@@ -1,0 +1,191 @@
+//! In-memory task store used by the web build and tests.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+
+use chrono::{Duration, Local, Utc};
+
+use crate::model::{is_valid_list_name, Task, TaskKey};
+
+use super::{StoreError, StoreKind, TaskStore};
+
+#[derive(Debug, Default, Clone)]
+pub struct MemoryTaskStore {
+    tasks: BTreeMap<TaskKey, Task>,
+    lists: BTreeSet<String>,
+}
+
+impl MemoryTaskStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Three sample tasks so the browser build is useful immediately.
+    pub fn seeded() -> Self {
+        let now = Utc::now();
+        let today = Local::now().date_naive();
+
+        let mut welcome = Task::new(
+            format!("{}-welcome-to-maham", today.format("%Y-%m-%d")),
+            "Welcome to Maham",
+            now - Duration::hours(3),
+        );
+        welcome.status = crate::model::Status::Done;
+        welcome.priority = crate::model::Priority::Medium;
+        welcome.tags = vec!["maham".to_owned(), "guide".to_owned()];
+        welcome.due_date = Some(today);
+        welcome.body = "Maham keeps every task as a plain Markdown file.\n\n- [x] Open the demo workspace\n- [x] Look around\n- [ ] Press Ctrl/Cmd + K to open the command palette\n- [ ] Create your first task from the sidebar".to_owned();
+
+        let mut roadmap = Task::new(
+            format!("{}-draft-the-q4-roadmap", today.format("%Y-%m-%d")),
+            "Draft the Q4 roadmap",
+            now - Duration::hours(2),
+        );
+        roadmap.list = Some("Work".to_owned());
+        roadmap.status = crate::model::Status::InProgress;
+        roadmap.priority = crate::model::Priority::High;
+        roadmap.tags = vec!["work".to_owned(), "planning".to_owned()];
+        roadmap.due_date = Some(today);
+        roadmap.body = "A tight, one-page narrative beats a slide deck.\n\n- [x] Gather team input\n- [ ] Write the one-page brief\n- [ ] Share with leads".to_owned();
+
+        let mut groceries = Task::new(
+            format!("{}-buy-groceries", today.format("%Y-%m-%d")),
+            "Buy groceries",
+            now - Duration::hours(1),
+        );
+        groceries.list = Some("Personal".to_owned());
+        groceries.priority = crate::model::Priority::Low;
+        groceries.tags = vec!["personal".to_owned()];
+        groceries.due_date = Some(today + Duration::days(1));
+        groceries.body = "- [ ] Oat milk\n- [ ] Coffee beans\n- [ ] Sourdough".to_owned();
+
+        let mut store = Self::new();
+        store.lists.insert("Work".to_owned());
+        store.lists.insert("Personal".to_owned());
+        store.insert(welcome);
+        store.insert(roadmap);
+        store.insert(groceries);
+        store
+    }
+
+    pub fn insert(&mut self, task: Task) {
+        self.tasks.insert(task.key(), task);
+    }
+
+    fn has_list(&self, name: &str) -> bool {
+        self.lists
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(name))
+    }
+}
+
+impl TaskStore for MemoryTaskStore {
+    fn kind(&self) -> StoreKind {
+        StoreKind::Memory
+    }
+
+    fn label(&self) -> String {
+        "Demo workspace".to_owned()
+    }
+
+    fn root(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn list_tasks(&self) -> Result<Vec<Task>, StoreError> {
+        Ok(self.tasks.values().cloned().collect())
+    }
+
+    fn read_task(&self, key: &str) -> Result<Task, StoreError> {
+        self.tasks
+            .get(key)
+            .cloned()
+            .ok_or_else(|| StoreError::NotFound(key.to_owned()))
+    }
+
+    fn write_task(&mut self, task: &Task) -> Result<(), StoreError> {
+        self.tasks.insert(task.key(), task.clone());
+        Ok(())
+    }
+
+    fn delete_task(&mut self, key: &str) -> Result<(), StoreError> {
+        if self.tasks.remove(key).is_none() {
+            return Err(StoreError::NotFound(key.to_owned()));
+        }
+        Ok(())
+    }
+
+    fn move_task(&mut self, from_key: &str, task: &Task) -> Result<(), StoreError> {
+        if self.tasks.remove(from_key).is_none() {
+            return Err(StoreError::NotFound(from_key.to_owned()));
+        }
+        self.tasks.insert(task.key(), task.clone());
+        Ok(())
+    }
+
+    fn list_lists(&self) -> Result<Vec<String>, StoreError> {
+        let mut lists: Vec<String> = self.lists.iter().cloned().collect();
+        lists.sort_by_key(|name| name.to_lowercase());
+        Ok(lists)
+    }
+
+    fn create_list(&mut self, name: &str) -> Result<(), StoreError> {
+        if !is_valid_list_name(name) {
+            return Err(StoreError::InvalidList(name.to_owned()));
+        }
+        if self.has_list(name) {
+            return Err(StoreError::ListExists(name.to_owned()));
+        }
+        self.lists.insert(name.to_owned());
+        Ok(())
+    }
+
+    fn rename_list(&mut self, from: &str, to: &str) -> Result<(), StoreError> {
+        if !is_valid_list_name(to) {
+            return Err(StoreError::InvalidList(to.to_owned()));
+        }
+        if !self.lists.contains(from) {
+            return Err(StoreError::ListNotFound(from.to_owned()));
+        }
+        if self.has_list(to) && !to.eq_ignore_ascii_case(from) {
+            return Err(StoreError::ListExists(to.to_owned()));
+        }
+
+        self.lists.remove(from);
+        self.lists.insert(to.to_owned());
+
+        let keys: Vec<TaskKey> = self
+            .tasks
+            .values()
+            .filter(|task| task.list.as_deref() == Some(from))
+            .map(Task::key)
+            .collect();
+        for key in keys {
+            if let Some(mut task) = self.tasks.remove(&key) {
+                task.list = Some(to.to_owned());
+                self.tasks.insert(task.key(), task);
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_list(&mut self, name: &str) -> Result<(), StoreError> {
+        if !self.lists.contains(name) {
+            return Err(StoreError::ListNotFound(name.to_owned()));
+        }
+        if self
+            .tasks
+            .values()
+            .any(|task| task.list.as_deref() == Some(name))
+        {
+            return Err(StoreError::ListNotEmpty(name.to_owned()));
+        }
+        self.lists.remove(name);
+        Ok(())
+    }
+
+    fn take_watch_events(&mut self) -> Option<Receiver<()>> {
+        None
+    }
+}

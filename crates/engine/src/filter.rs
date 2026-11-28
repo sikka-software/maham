@@ -1,0 +1,187 @@
+//! Filtering vocabulary shared by the engine and the UI.
+
+use chrono::NaiveDate;
+
+use crate::model::Task;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Filter {
+    #[default]
+    All,
+    Today,
+    Todo,
+    InProgress,
+    Done,
+}
+
+impl Filter {
+    /// Pills shown in the top bar, in this order.
+    pub const QUICK: [Filter; 4] = [Filter::All, Filter::Today, Filter::Todo, Filter::Done];
+
+    /// Every filter, including the one only exposed in the sidebar.
+    pub const ALL: [Filter; 5] = [
+        Filter::All,
+        Filter::Today,
+        Filter::Todo,
+        Filter::InProgress,
+        Filter::Done,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Filter::All => "All",
+            Filter::Today => "Today",
+            Filter::Todo => "To do",
+            Filter::InProgress => "In progress",
+            Filter::Done => "Done",
+        }
+    }
+
+    pub fn matches(self, task: &Task, today: NaiveDate) -> bool {
+        match self {
+            Filter::All => true,
+            // "Today" is an action view: overdue work belongs here too.
+            Filter::Today => !task.is_done() && task.due_date.is_some_and(|due| due <= today),
+            Filter::Todo => task.status == crate::model::Status::Todo,
+            Filter::InProgress => task.status == crate::model::Status::InProgress,
+            Filter::Done => task.is_done(),
+        }
+    }
+}
+
+/// Optional list scope applied on top of the status filter.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub enum ListFilter {
+    /// Tasks from every list, including unfiled tasks.
+    #[default]
+    Any,
+    /// Only tasks that do not live in a list folder.
+    Inbox,
+    /// Only tasks whose file lives in the named list folder.
+    List(String),
+}
+
+impl ListFilter {
+    pub fn matches(&self, task: &Task) -> bool {
+        match self {
+            ListFilter::Any => true,
+            ListFilter::Inbox => task.list.is_none(),
+            ListFilter::List(name) => task.list.as_deref() == Some(name.as_str()),
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            ListFilter::Any => "All lists",
+            ListFilter::Inbox => "Inbox",
+            ListFilter::List(name) => name,
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        !matches!(self, ListFilter::Any)
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            ListFilter::List(name) => Some(name),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub all: usize,
+    pub today: usize,
+    pub todo: usize,
+    pub in_progress: usize,
+    pub done: usize,
+}
+
+impl Counts {
+    pub fn from_tasks(tasks: &[Task], today: NaiveDate) -> Self {
+        let mut counts = Counts::default();
+        for task in tasks {
+            counts.all += 1;
+            if task.is_done() {
+                counts.done += 1;
+            }
+            if task.status == crate::model::Status::Todo {
+                counts.todo += 1;
+            }
+            if task.status == crate::model::Status::InProgress {
+                counts.in_progress += 1;
+            }
+            if Filter::Today.matches(task, today) {
+                counts.today += 1;
+            }
+        }
+        counts
+    }
+
+    pub fn open(&self) -> usize {
+        self.todo + self.in_progress
+    }
+
+    pub fn for_filter(&self, filter: Filter) -> usize {
+        match filter {
+            Filter::All => self.all,
+            Filter::Today => self.today,
+            Filter::Todo => self.todo,
+            Filter::InProgress => self.in_progress,
+            Filter::Done => self.done,
+        }
+    }
+}
+
+/// Shared ordering: active tasks first, then due date, priority, recency.
+pub fn compare_tasks(a: &Task, b: &Task) -> std::cmp::Ordering {
+    a.is_done()
+        .cmp(&b.is_done())
+        .then_with(|| a.due_rank().cmp(&b.due_rank()))
+        .then_with(|| b.priority.rank().cmp(&a.priority.rank()))
+        .then_with(|| b.created_at.cmp(&a.created_at))
+        .then_with(|| a.title.cmp(&b.title))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Status;
+
+    fn date(day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
+    }
+
+    #[test]
+    fn today_includes_overdue_but_not_done() {
+        let today = date(10);
+        let mut task = Task::new("a", "A", chrono::Utc::now());
+        task.due_date = Some(date(9));
+        assert!(Filter::Today.matches(&task, today));
+        task.status = Status::Done;
+        assert!(!Filter::Today.matches(&task, today));
+        task.status = Status::Todo;
+        task.due_date = Some(date(11));
+        assert!(!Filter::Today.matches(&task, today));
+    }
+
+    #[test]
+    fn counts_are_consistent() {
+        let today = date(10);
+        let mut a = Task::new("a", "A", chrono::Utc::now());
+        a.due_date = Some(today);
+        let mut b = Task::new("b", "B", chrono::Utc::now());
+        b.status = Status::InProgress;
+        let mut c = Task::new("c", "C", chrono::Utc::now());
+        c.status = Status::Done;
+        let counts = Counts::from_tasks(&[a, b, c], today);
+        assert_eq!(counts.all, 3);
+        assert_eq!(counts.today, 1);
+        assert_eq!(counts.todo, 1);
+        assert_eq!(counts.in_progress, 1);
+        assert_eq!(counts.done, 1);
+        assert_eq!(counts.open(), 2);
+    }
+}

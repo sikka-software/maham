@@ -1,0 +1,795 @@
+//! The right-hand inspector / Markdown editor.
+
+use std::time::{Duration, Instant};
+
+use chrono::NaiveDate;
+use egui::{Align, Layout, Margin, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui};
+use maham_engine::{Command, Engine, Priority, Status, Task, TaskPatch};
+
+use crate::fonts;
+use crate::theme::{Tokens, RADIUS_SM};
+use crate::widgets::{self, ButtonStyle, Icon, ToastState};
+
+const AUTOSAVE_DELAY: Duration = Duration::from_millis(650);
+
+#[derive(Default)]
+pub struct EditorState {
+    task_key: Option<String>,
+    title: String,
+    body: String,
+    tags: Vec<String>,
+    due_text: String,
+    tag_input: String,
+    dirty: bool,
+    last_edit: Option<Instant>,
+    last_saved: Option<Instant>,
+    confirm_delete: bool,
+    due_invalid: bool,
+    title_error: bool,
+    base: Option<Task>,
+}
+
+impl EditorState {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn load(&mut self, task: &Task) {
+        self.task_key = Some(task.key());
+        self.title = task.title.clone();
+        self.body = task.body.clone();
+        self.tags = task.tags.clone();
+        self.due_text = task
+            .due_date
+            .map(|date| date.format("%Y-%m-%d").to_string())
+            .unwrap_or_default();
+        self.tag_input.clear();
+        self.dirty = false;
+        self.last_edit = None;
+        self.last_saved = None;
+        self.confirm_delete = false;
+        self.due_invalid = false;
+        self.title_error = false;
+        self.base = Some(task.clone());
+    }
+
+    /// Keeps the inspector in step with engine selection and external edits.
+    pub fn sync(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        let selected_key = engine.selected_key().map(str::to_owned);
+        if self.task_key != selected_key {
+            // Save whatever was being edited before swapping documents.
+            self.flush(engine, toast);
+            match engine.selected_task().cloned() {
+                Some(task) => self.load(&task),
+                None => self.clear(),
+            }
+            return;
+        }
+
+        match engine.selected_task().cloned() {
+            Some(task) => {
+                if !self.dirty && self.base.as_ref() != Some(&task) {
+                    self.load(&task);
+                }
+            }
+            None if self.task_key.is_some() => self.clear(),
+            None => {}
+        }
+    }
+
+    /// Called after user input; schedules a debounced save.
+    pub fn mark_edited(&mut self) {
+        self.dirty = true;
+        self.last_edit = Some(Instant::now());
+        self.title_error = self.title.trim().is_empty();
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn maybe_autosave(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        if !self.dirty {
+            return;
+        }
+        if self.task_key.is_none() {
+            return;
+        }
+        if self.title.trim().is_empty() {
+            self.title_error = true;
+            return;
+        }
+        let Some(last_edit) = self.last_edit else {
+            return;
+        };
+        if last_edit.elapsed() < AUTOSAVE_DELAY {
+            return;
+        }
+        self.save_title_and_body(engine, toast);
+    }
+
+    /// Immediately writes pending title/body changes (selection changes and
+    /// Ctrl/Cmd+S). Uses the previous title if the field was temporarily empty.
+    pub fn flush(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        if !self.dirty || self.task_key.is_none() {
+            return;
+        }
+        if self.title.trim().is_empty() {
+            if let Some(base) = &self.base {
+                self.title = base.title.clone();
+                self.title_error = false;
+            }
+        }
+        if self.title.trim().is_empty() {
+            return;
+        }
+        self.save_title_and_body(engine, toast);
+    }
+
+    fn save_title_and_body(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        let Some(key) = self.task_key.clone() else {
+            return;
+        };
+        let patch = TaskPatch {
+            title: Some(self.title.trim().to_owned()),
+            body: Some(self.body.clone()),
+            ..Default::default()
+        };
+        match engine.execute(Command::UpdateTask {
+            key: key.clone(),
+            patch,
+        }) {
+            Ok(_) => {
+                self.dirty = false;
+                self.last_edit = None;
+                self.last_saved = Some(Instant::now());
+                self.title_error = false;
+                if let Some(task) = engine.task(&key) {
+                    self.base = Some(task.clone());
+                    self.title = task.title.clone();
+                }
+            }
+            Err(err) => {
+                toast.error(format!("Could not save task: {err}"));
+                // Stop retrying until the next edit.
+                self.last_edit = None;
+            }
+        }
+    }
+
+    fn dispatch_meta_patch(
+        &mut self,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+        patch: TaskPatch,
+    ) -> bool {
+        let Some(key) = self.task_key.clone() else {
+            return false;
+        };
+        match engine.execute(Command::UpdateTask {
+            key: key.clone(),
+            patch,
+        }) {
+            Ok(_) => {
+                if let Some(task) = engine.task(&key) {
+                    self.base = Some(task.clone());
+                    self.tags = task.tags.clone();
+                }
+                true
+            }
+            Err(err) => {
+                toast.error(format!("Could not update task: {err}"));
+                false
+            }
+        }
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let Some(task) = engine.selected_task().cloned() else {
+            widgets::empty_inspector(ui, tokens);
+            return;
+        };
+        if self.task_key.as_deref() != Some(task.key().as_str()) {
+            self.load(&task);
+        }
+
+        egui::ScrollArea::vertical()
+            .id_salt("inspector-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.show_header(ui, tokens, engine);
+                ui.add_space(6.0);
+                self.show_title(ui, tokens);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(task.relative_file_path())
+                        .font(fonts::mono(10.0))
+                        .color(tokens.text_faint),
+                );
+
+                ui.add_space(16.0);
+                self.show_status(ui, tokens, engine, toast);
+                ui.add_space(12.0);
+                self.show_priority(ui, tokens, engine, toast);
+                ui.add_space(12.0);
+                self.show_list(ui, tokens, engine, toast);
+                ui.add_space(12.0);
+                self.show_due_date(ui, tokens, engine, toast);
+                ui.add_space(12.0);
+                self.show_tags(ui, tokens, engine, toast);
+
+                widgets::divider(ui, tokens);
+
+                self.show_notes(ui, tokens);
+                ui.add_space(8.0);
+                self.show_save_state(ui, tokens, engine);
+                ui.add_space(12.0);
+                widgets::divider(ui, tokens);
+                self.show_footer(ui, tokens, engine, toast);
+                ui.add_space(10.0);
+            });
+    }
+
+    fn show_header(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &mut Engine) {
+        ui.horizontal(|ui| {
+            widgets::section_label(ui, tokens, "Task");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::icon_button(ui, tokens, Icon::Close, "Close inspector", false).clicked()
+                {
+                    let _ = engine.execute(Command::SelectTask { key: None });
+                }
+            });
+        });
+    }
+
+    fn show_title(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let response = ui.add(
+            TextEdit::singleline(&mut self.title)
+                .font(fonts::semibold(20.0))
+                .text_color(tokens.text)
+                .hint_text("Untitled task")
+                .frame(egui::Frame::NONE)
+                .margin(Margin::symmetric(0, 4))
+                .desired_width(f32::INFINITY)
+                .id_salt("editor-title"),
+        );
+        if response.changed() {
+            self.mark_edited();
+        }
+        if self.title_error {
+            ui.label(
+                RichText::new("A task needs a title before it can be saved.")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.danger),
+            );
+        }
+    }
+
+    fn show_status(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        widgets::field_label(ui, tokens, "Status");
+        ui.add_space(5.0);
+        ui.horizontal_wrapped(|ui| {
+            for status in Status::ALL {
+                let color = tokens.status_color(status);
+                if widgets::selectable_pill(
+                    ui,
+                    tokens,
+                    status.label(),
+                    self.base.as_ref().is_some_and(|t| t.status == status),
+                    color,
+                )
+                .clicked()
+                {
+                    self.dispatch_meta_patch(
+                        engine,
+                        toast,
+                        TaskPatch {
+                            status: Some(status),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        });
+    }
+
+    fn show_priority(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        widgets::field_label(ui, tokens, "Priority");
+        ui.add_space(5.0);
+        ui.horizontal_wrapped(|ui| {
+            for priority in Priority::ALL {
+                let color = tokens.priority_color(priority);
+                let selected = self
+                    .base
+                    .as_ref()
+                    .is_some_and(|task| task.priority == priority);
+                if widgets::selectable_pill(ui, tokens, priority.label(), selected, color).clicked()
+                {
+                    self.dispatch_meta_patch(
+                        engine,
+                        toast,
+                        TaskPatch {
+                            priority: Some(priority),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        });
+    }
+
+    fn show_list(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        widgets::field_label(ui, tokens, "List");
+        ui.add_space(5.0);
+
+        let current = self.base.as_ref().and_then(|task| task.list.clone());
+        let lists = engine.lists().to_vec();
+        ui.horizontal_wrapped(|ui| {
+            if widgets::selectable_pill(ui, tokens, "Inbox", current.is_none(), tokens.text_faint)
+                .clicked()
+                && current.is_some()
+            {
+                self.move_to_list(engine, toast, None);
+            }
+            for name in lists {
+                let selected = current.as_deref() == Some(name.as_str());
+                if widgets::selectable_pill(ui, tokens, &name, selected, tokens.accent).clicked()
+                    && !selected
+                {
+                    self.move_to_list(engine, toast, Some(name));
+                    break;
+                }
+            }
+        });
+    }
+
+    fn move_to_list(
+        &mut self,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+        list: Option<String>,
+    ) -> bool {
+        let Some(key) = self.task_key.clone() else {
+            return false;
+        };
+        match engine.execute(Command::MoveTaskToList { key, list }) {
+            Ok(_) => {
+                if let Some(task) = engine.selected_task().cloned() {
+                    self.task_key = Some(task.key());
+                    self.base = Some(task.clone());
+                    self.tags = task.tags;
+                }
+                true
+            }
+            Err(err) => {
+                toast.error(format!("Could not move task: {err}"));
+                false
+            }
+        }
+    }
+
+    fn show_due_date(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        ui.horizontal(|ui| {
+            widgets::field_label(ui, tokens, "Due date");
+            if !self.due_text.is_empty() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new("Clear")
+                                    .font(fonts::medium(10.0))
+                                    .color(tokens.text_faint),
+                            )
+                            .sense(Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.due_text.clear();
+                        self.due_invalid = false;
+                        self.dispatch_meta_patch(
+                            engine,
+                            toast,
+                            TaskPatch {
+                                due_date: Some(None),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                });
+            }
+        });
+        ui.add_space(5.0);
+
+        let border = if self.due_invalid {
+            tokens.danger
+        } else {
+            tokens.border
+        };
+        let frame = egui::Frame::NONE
+            .fill(tokens.panel_alt)
+            .stroke(Stroke::new(1.0, border))
+            .corner_radius(egui::CornerRadius::same(RADIUS_SM))
+            .inner_margin(Margin::symmetric(9, 5));
+        frame.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+                widgets::paint_icon(
+                    ui.painter(),
+                    icon_rect,
+                    Icon::Calendar,
+                    if self.due_invalid {
+                        tokens.danger
+                    } else {
+                        tokens.text_faint
+                    },
+                    tokens.panel_alt,
+                );
+                let response = ui.add(
+                    TextEdit::singleline(&mut self.due_text)
+                        .font(fonts::medium(12.0))
+                        .text_color(tokens.text)
+                        .hint_text("YYYY-MM-DD")
+                        .frame(egui::Frame::NONE)
+                        .desired_width(f32::INFINITY)
+                        .id_salt("editor-due"),
+                );
+                if response.changed() {
+                    self.apply_due_text(engine, toast);
+                }
+            });
+        });
+        if self.due_invalid {
+            ui.add_space(3.0);
+            ui.label(
+                RichText::new("Use a date like 2026-12-01.")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.danger),
+            );
+        }
+    }
+
+    fn apply_due_text(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        let raw = self.due_text.trim();
+        if raw.is_empty() {
+            self.due_invalid = false;
+            self.dispatch_meta_patch(
+                engine,
+                toast,
+                TaskPatch {
+                    due_date: Some(None),
+                    ..Default::default()
+                },
+            );
+            return;
+        }
+        match NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+            Ok(date) => {
+                self.due_invalid = false;
+                self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        due_date: Some(Some(date)),
+                        ..Default::default()
+                    },
+                );
+            }
+            Err(_) => {
+                self.due_invalid = true;
+            }
+        }
+    }
+
+    fn show_tags(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        widgets::field_label(ui, tokens, "Tags");
+        ui.add_space(5.0);
+        if self.tags.is_empty() {
+            ui.label(
+                RichText::new("No tags yet.")
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_faint),
+            );
+            ui.add_space(4.0);
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                let tags = self.tags.clone();
+                for tag in tags {
+                    if removable_tag(ui, tokens, &tag) {
+                        let mut next: Vec<String> =
+                            self.tags.iter().filter(|t| **t != tag).cloned().collect();
+                        next.retain(|t| t != &tag);
+                        if self.dispatch_meta_patch(
+                            engine,
+                            toast,
+                            TaskPatch {
+                                tags: Some(next),
+                                ..Default::default()
+                            },
+                        ) {
+                            self.tags.retain(|t| t != &tag);
+                        }
+                    }
+                }
+            });
+            ui.add_space(4.0);
+        }
+
+        let frame = egui::Frame::NONE
+            .fill(tokens.panel_alt)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(egui::CornerRadius::same(RADIUS_SM))
+            .inner_margin(Margin::symmetric(9, 5));
+        frame.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (plus_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+                widgets::paint_icon(
+                    ui.painter(),
+                    plus_rect,
+                    Icon::Plus,
+                    tokens.text_faint,
+                    tokens.panel_alt,
+                );
+                let response = ui.add(
+                    TextEdit::singleline(&mut self.tag_input)
+                        .font(fonts::regular(11.5))
+                        .text_color(tokens.text)
+                        .hint_text("Add a tag and press Enter")
+                        .frame(egui::Frame::NONE)
+                        .desired_width(f32::INFINITY)
+                        .id_salt("editor-tag-input"),
+                );
+                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                if enter && (response.has_focus() || response.lost_focus()) {
+                    self.add_tag(engine, toast);
+                }
+            });
+        });
+    }
+
+    fn add_tag(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        let tag = self
+            .tag_input
+            .trim()
+            .trim_start_matches('#')
+            .trim()
+            .to_owned();
+        if tag.is_empty() {
+            return;
+        }
+        let mut tags = self.tags.clone();
+        tags.push(tag);
+        if self.dispatch_meta_patch(
+            engine,
+            toast,
+            TaskPatch {
+                tags: Some(tags),
+                ..Default::default()
+            },
+        ) {
+            self.tag_input.clear();
+        }
+    }
+
+    fn show_notes(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Notes")
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new("Markdown")
+                        .font(fonts::medium(9.5))
+                        .color(tokens.text_faint),
+                );
+            });
+        });
+        ui.add_space(6.0);
+
+        let response = ui.add(
+            TextEdit::multiline(&mut self.body)
+                .font(fonts::mono(12.0))
+                .text_color(tokens.text)
+                .hint_text("Notes, links, or a checklist…")
+                .frame(
+                    egui::Frame::NONE
+                        .fill(tokens.panel_alt)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(egui::CornerRadius::same(RADIUS_SM)),
+                )
+                .margin(Margin::same(10))
+                .desired_width(f32::INFINITY)
+                .desired_rows(5)
+                .id_salt("editor-body"),
+        );
+        if response.changed() {
+            self.mark_edited();
+        }
+        let words = self.body.split_whitespace().count();
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!(
+                "{words} {} · Markdown",
+                if words == 1 { "word" } else { "words" }
+            ))
+            .font(fonts::regular(10.0))
+            .color(tokens.text_faint),
+        );
+    }
+
+    fn show_save_state(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &Engine) {
+        let (text, color) = if self.dirty {
+            ("Unsaved changes", tokens.warning)
+        } else if self.last_saved.is_some() {
+            ("Saved", tokens.success)
+        } else {
+            ("Autosave on", tokens.text_faint)
+        };
+        ui.horizontal(|ui| {
+            let saved_due = engine.selected_task().and_then(|task| task.due_date);
+            let hint = match saved_due {
+                Some(date) => format!("Due {}", date.format("%b %-d, %Y")),
+                None => "No due date".to_owned(),
+            };
+            ui.label(
+                RichText::new(hint)
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(text).font(fonts::medium(10.5)).color(color));
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 2.5, color);
+            });
+        });
+    }
+
+    fn show_footer(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        if self.confirm_delete {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Delete this task?")
+                        .font(fonts::medium(11.5))
+                        .color(tokens.danger),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button(ui, tokens, "Delete", ButtonStyle::Danger, false).clicked() {
+                        if let Some(key) = self.task_key.clone() {
+                            match engine.execute(Command::DeleteTask { key }) {
+                                Ok(_) => {
+                                    toast.success("Task deleted");
+                                    self.clear();
+                                }
+                                Err(err) => toast.error(format!("Could not delete task: {err}")),
+                            }
+                        }
+                    }
+                    if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        self.confirm_delete = false;
+                    }
+                });
+            });
+            return;
+        }
+
+        ui.horizontal(|ui| {
+            let created = engine
+                .selected_task()
+                .map(|task| {
+                    task.created_at
+                        .with_timezone(&chrono::Local)
+                        .format("%b %-d, %Y")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            ui.label(
+                RichText::new(format!("Created {created}"))
+                    .font(fonts::regular(10.0))
+                    .color(tokens.text_faint),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, tokens, "Delete", ButtonStyle::Ghost, false)
+                    .on_hover_text("Delete this task")
+                    .clicked()
+                {
+                    self.confirm_delete = true;
+                }
+            });
+        });
+    }
+}
+
+/// A `#tag` pill with a separate remove affordance.
+fn removable_tag(ui: &mut Ui, tokens: &Tokens, tag: &str) -> bool {
+    let label = format!("#{tag}");
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label, fonts::medium(10.0), egui::Color32::PLACEHOLDER);
+    let size = egui::vec2(galley.size().x + 30.0, 22.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = response.hovered();
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(5),
+        if hovered {
+            tokens.danger_soft
+        } else {
+            tokens.panel_alt
+        },
+        Stroke::new(
+            1.0,
+            if hovered {
+                tokens.danger_border
+            } else {
+                tokens.border
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        if hovered {
+            tokens.danger
+        } else {
+            tokens.text_muted
+        },
+    );
+    ui.painter().text(
+        egui::pos2(rect.right() - 9.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        "×",
+        fonts::medium(11.0),
+        if hovered {
+            tokens.danger
+        } else {
+            tokens.text_faint
+        },
+    );
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    response.on_hover_text("Remove tag").clicked()
+}

@@ -1,0 +1,479 @@
+//! Core domain types for Maham.
+//!
+//! Everything in this module is platform agnostic and free of UI concerns.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+
+pub type TaskId = String;
+
+/// Storage identity of a task: `id` for unfiled tasks, `list/id` when the
+/// task's Markdown file lives in a list folder.
+pub type TaskKey = String;
+
+/// Lifecycle state of a task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    #[default]
+    #[serde(alias = "open", alias = "inbox", alias = "pending")]
+    Todo,
+    #[serde(
+        alias = "in-progress",
+        alias = "inprogress",
+        alias = "in progress",
+        alias = "doing",
+        alias = "active"
+    )]
+    InProgress,
+    #[serde(alias = "complete", alias = "completed", alias = "closed")]
+    Done,
+}
+
+impl Status {
+    pub const ALL: [Status; 3] = [Status::Todo, Status::InProgress, Status::Done];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Status::Todo => "To do",
+            Status::InProgress => "In progress",
+            Status::Done => "Done",
+        }
+    }
+
+    /// The canonical value written to YAML frontmatter.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Todo => "todo",
+            Status::InProgress => "in_progress",
+            Status::Done => "done",
+        }
+    }
+
+    pub fn is_done(self) -> bool {
+        self == Status::Done
+    }
+
+    /// What a checkbox click should do: unfinished tasks become done and
+    /// completed tasks return to the todo state.
+    pub fn toggled(self) -> Self {
+        if self.is_done() {
+            Status::Todo
+        } else {
+            Status::Done
+        }
+    }
+}
+
+/// Task priority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    #[serde(alias = "minor", alias = "later")]
+    Low,
+    #[default]
+    #[serde(alias = "normal", alias = "default")]
+    Medium,
+    #[serde(alias = "urgent", alias = "critical")]
+    High,
+}
+
+impl Priority {
+    pub const ALL: [Priority; 3] = [Priority::Low, Priority::Medium, Priority::High];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Priority::Low => "Low",
+            Priority::Medium => "Medium",
+            Priority::High => "High",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Priority::Low => "low",
+            Priority::Medium => "medium",
+            Priority::High => "high",
+        }
+    }
+
+    /// Higher priority sorts first.
+    pub fn rank(self) -> u8 {
+        match self {
+            Priority::Low => 0,
+            Priority::Medium => 1,
+            Priority::High => 2,
+        }
+    }
+}
+
+/// A single Markdown-backed task.
+///
+/// The `id` doubles as the file stem under `<workspace>/tasks/`, so it must
+/// only contain characters that are safe on every supported platform.
+///
+/// `list` is not part of the file format: the task's folder is the list. It is
+/// filled in by the store from the file's location, so moving the file in
+/// Obsidian or Explorer moves the task between lists.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: TaskId,
+    #[serde(default, skip)]
+    pub list: Option<String>,
+    pub title: String,
+    pub status: Status,
+    pub priority: Priority,
+    pub tags: Vec<String>,
+    pub due_date: Option<NaiveDate>,
+    pub created_at: DateTime<Utc>,
+    /// Free-form Markdown notes, including checklists.
+    pub body: String,
+}
+
+impl Task {
+    pub fn new(id: impl Into<String>, title: impl Into<String>, created_at: DateTime<Utc>) -> Self {
+        Self {
+            id: id.into(),
+            list: None,
+            title: title.into().trim().to_owned(),
+            status: Status::Todo,
+            priority: Priority::Medium,
+            tags: Vec::new(),
+            due_date: None,
+            created_at,
+            body: String::new(),
+        }
+    }
+
+    pub fn is_done(&self) -> bool {
+        self.status.is_done()
+    }
+
+    /// Unique identity across the workspace. Two lists may contain a file with
+    /// the same stem; the list name keeps the keys distinct.
+    pub fn key(&self) -> TaskKey {
+        task_key(self.list.as_deref(), &self.id)
+    }
+
+    /// Path relative to the workspace's `tasks/` folder, for display.
+    pub fn relative_file_path(&self) -> String {
+        match &self.list {
+            Some(list) => format!("{list}/{}.md", self.id),
+            None => format!("{}.md", self.id),
+        }
+    }
+
+    /// Due date used for sorting: missing dates go to the bottom.
+    pub fn due_rank(&self) -> (u8, NaiveDate) {
+        match self.due_date {
+            Some(date) => (0, date),
+            None => (1, NaiveDate::MAX),
+        }
+    }
+
+    /// Human readable due marker for row rendering (`None` when no date).
+    pub fn due_label(&self, today: NaiveDate) -> Option<String> {
+        let due = self.due_date?;
+        let label = if due == today {
+            "Today".to_owned()
+        } else if due == today + chrono::Days::new(1) {
+            "Tomorrow".to_owned()
+        } else if due < today {
+            format!("Overdue · {}", due.format("%b %-d"))
+        } else if due <= today + chrono::Days::new(7) {
+            due.format("%a").to_string()
+        } else {
+            due.format("%b %-d").to_string()
+        };
+        Some(label)
+    }
+
+    pub fn matches_query(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return true;
+        }
+        self.title.to_lowercase().contains(&query)
+            || self.body.to_lowercase().contains(&query)
+            || self
+                .tags
+                .iter()
+                .any(|tag| tag.to_lowercase().contains(&query))
+    }
+
+    /// Merges a patch into this task. Missing fields are left untouched.
+    pub fn apply_patch(&mut self, patch: &TaskPatch) {
+        if let Some(title) = &patch.title {
+            self.title = title.trim().to_owned();
+        }
+        if let Some(status) = patch.status {
+            self.status = status;
+        }
+        if let Some(priority) = patch.priority {
+            self.priority = priority;
+        }
+        if let Some(tags) = &patch.tags {
+            self.tags = normalize_tags(tags.iter().cloned());
+        }
+        if let Some(due) = patch.due_date {
+            self.due_date = due;
+        }
+        if let Some(body) = &patch.body {
+            self.body = body.clone();
+        }
+    }
+}
+
+/// Partial update to a task. `due_date: Some(None)` explicitly clears the date.
+#[derive(Debug, Clone, Default)]
+pub struct TaskPatch {
+    pub title: Option<String>,
+    pub status: Option<Status>,
+    pub priority: Option<Priority>,
+    pub tags: Option<Vec<String>>,
+    pub due_date: Option<Option<NaiveDate>>,
+    pub body: Option<String>,
+}
+
+impl TaskPatch {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_none()
+            && self.status.is_none()
+            && self.priority.is_none()
+            && self.tags.is_none()
+            && self.due_date.is_none()
+            && self.body.is_none()
+    }
+}
+
+/// Trims tags, strips leading `#`, removes empties and de-duplicates while
+/// preserving the caller's spelling and order.
+pub fn normalize_tags<I>(tags: I) -> Vec<String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut out: Vec<String> = Vec::new();
+    for raw in tags {
+        let tag = raw.trim().trim_start_matches('#').trim();
+        if tag.is_empty() {
+            continue;
+        }
+        if !out
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(tag))
+        {
+            out.push(tag.to_owned());
+        }
+    }
+    out
+}
+
+/// Turns a title into a safe, human-readable file stem component.
+pub fn slugify(title: &str) -> String {
+    let mut slug = String::new();
+    let mut last_was_dash = false;
+    for ch in title.chars() {
+        if ch.is_alphanumeric() {
+            for lower in ch.to_lowercase() {
+                slug.push(lower);
+            }
+            last_was_dash = false;
+        } else if !last_was_dash && !slug.is_empty() {
+            slug.push('-');
+            last_was_dash = true;
+        }
+        if slug.chars().count() >= 48 {
+            break;
+        }
+    }
+    let slug = slug.trim_matches('-').to_owned();
+    if slug.is_empty() {
+        "task".to_owned()
+    } else {
+        slug
+    }
+}
+
+/// Builds a date-prefixed id, e.g. `2026-11-27-buy-groceries`.
+pub fn task_id_for(title: &str, date: NaiveDate) -> String {
+    format!("{}-{}", date.format("%Y-%m-%d"), slugify(title))
+}
+
+/// Recovers a readable title from an id when a file has no frontmatter.
+pub fn title_from_id(id: &str) -> String {
+    let without_date = if id.len() > 11
+        && id.as_bytes().get(4) == Some(&b'-')
+        && id.as_bytes().get(7) == Some(&b'-')
+        && id.as_bytes().get(10) == Some(&b'-')
+    {
+        &id[11..]
+    } else {
+        id
+    };
+    let words: Vec<String> = without_date
+        .split(['-', '_'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        "Untitled task".to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// Builds the storage key used by the store and the engine.
+pub fn task_key(list: Option<&str>, id: &str) -> TaskKey {
+    match list {
+        Some(list) => format!("{list}/{id}"),
+        None => id.to_owned(),
+    }
+}
+
+/// Splits a storage key into `(list, id)`. Returns `None` when either part is
+/// unsafe for the filesystem.
+pub fn split_task_key(key: &str) -> Option<(Option<&str>, &str)> {
+    match key.split_once('/') {
+        Some((list, id)) => {
+            if id.contains('/') || !is_valid_list_name(list) || !is_valid_task_id(id) {
+                None
+            } else {
+                Some((Some(list), id))
+            }
+        }
+        None => is_valid_task_id(key).then_some((None, key)),
+    }
+}
+
+const WINDOWS_RESERVED_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// True when a folder name is safe to use as a list directly inside `tasks/`.
+///
+/// List names are human-readable folder names, so spaces and Unicode are
+/// allowed; path separators, hidden names, and Windows-reserved names are not.
+pub fn is_valid_list_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.len() > 80
+        || name.trim() != name
+        || name.starts_with('.')
+        || name.ends_with('.')
+    {
+        return false;
+    }
+    if name.chars().any(|ch| {
+        matches!(
+            ch,
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'
+        ) || ch.is_control()
+    }) {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let upper = stem.to_ascii_uppercase();
+    !WINDOWS_RESERVED_NAMES.contains(&upper.as_str())
+}
+
+/// True when an id is safe to use as a file name and cannot escape `tasks/`.
+///
+/// Generated ids are strict slugs, but this deliberately accepts spaces and
+/// other harmless characters so hand-created Markdown files keep working.
+pub fn is_valid_task_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 120
+        && !id.starts_with('.')
+        && id != ".."
+        && !id.chars().any(|ch| {
+            matches!(
+                ch,
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugifies_titles() {
+        assert_eq!(slugify("Buy groceries"), "buy-groceries");
+        assert_eq!(slugify("  Ship the  MVP!!  "), "ship-the-mvp");
+        assert_eq!(slugify("ملح"), "ملح");
+        assert_eq!(slugify("!!!"), "task");
+    }
+
+    #[test]
+    fn ids_are_safe() {
+        assert!(is_valid_task_id("2026-11-27-buy-groceries"));
+        assert!(!is_valid_task_id("../escape"));
+        assert!(!is_valid_task_id("has/slash"));
+        assert!(!is_valid_task_id(""));
+    }
+
+    #[test]
+    fn list_names_are_safe_folder_names() {
+        assert!(is_valid_list_name("Work"));
+        assert!(is_valid_list_name("Home projects"));
+        assert!(is_valid_list_name("العمل"));
+        assert!(!is_valid_list_name(""));
+        assert!(!is_valid_list_name(" Work"));
+        assert!(!is_valid_list_name("Work."));
+        assert!(!is_valid_list_name(".hidden"));
+        assert!(!is_valid_list_name("a/b"));
+        assert!(!is_valid_list_name("../escape"));
+        assert!(!is_valid_list_name("CON"));
+        assert!(!is_valid_list_name("com1.notes"));
+    }
+
+    #[test]
+    fn keys_round_trip_lists_and_ids() {
+        let key = task_key(Some("Work"), "2026-11-27-buy-groceries");
+        assert_eq!(key, "Work/2026-11-27-buy-groceries");
+        assert_eq!(
+            split_task_key(&key),
+            Some((Some("Work"), "2026-11-27-buy-groceries"))
+        );
+        assert_eq!(
+            split_task_key("2026-11-27-buy-groceries"),
+            Some((None, "2026-11-27-buy-groceries"))
+        );
+        assert_eq!(split_task_key("Work/../escape"), None);
+        assert_eq!(split_task_key("Work/a/b"), None);
+    }
+
+    #[test]
+    fn task_key_includes_the_list() {
+        let mut task = Task::new("same-id", "Same id", Utc::now());
+        assert_eq!(task.key(), "same-id");
+        assert_eq!(task.relative_file_path(), "same-id.md");
+        task.list = Some("Work".to_owned());
+        assert_eq!(task.key(), "Work/same-id");
+        assert_eq!(task.relative_file_path(), "Work/same-id.md");
+    }
+
+    #[test]
+    fn tags_are_normalized() {
+        let tags = normalize_tags([
+            " work ".to_owned(),
+            "#mvp".to_owned(),
+            String::new(),
+            "Work".to_owned(),
+            "personal".to_owned(),
+        ]);
+        assert_eq!(tags, vec!["work", "mvp", "personal"]);
+    }
+
+    #[test]
+    fn title_from_id_is_readable() {
+        assert_eq!(title_from_id("2026-11-27-buy-groceries"), "Buy Groceries");
+    }
+}

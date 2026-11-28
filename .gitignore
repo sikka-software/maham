@@ -1,0 +1,16 @@
+/target
+/dist
+**/dist
+.DS_Store
+*.pdb
+*.log
+.playwright-mcp/
+.idea/
+.vscode/
+
+# Local signing material must never be committed.
+*.p12
+*.pfx
+*.pem
+*.key
+*.cer

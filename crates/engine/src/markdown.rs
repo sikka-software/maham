@@ -1,0 +1,336 @@
+//! Markdown + YAML frontmatter parsing and serialization.
+//!
+//! The writer is intentionally hand-rolled. It gives us stable, readable files
+//! that look exactly like the documented format, while the reader stays
+//! tolerant of files produced by Obsidian or edited by hand (CRLF line endings,
+//! aliases for status values, unquoted tags, missing fields, no frontmatter).
+
+use std::fmt::Write as _;
+
+use chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Utc};
+use serde::{Deserialize, Deserializer};
+
+use crate::model::{is_valid_task_id, normalize_tags, title_from_id, Priority, Status, Task};
+
+#[derive(Debug, thiserror::Error)]
+pub enum MarkdownError {
+    #[error("invalid YAML frontmatter: {0}")]
+    Yaml(String),
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Frontmatter {
+    id: Option<String>,
+    title: Option<String>,
+    #[serde(default)]
+    status: Status,
+    #[serde(default)]
+    priority: Priority,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_due_date")]
+    due_date: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "deserialize_created_at")]
+    created_at: Option<DateTime<Utc>>,
+}
+
+fn deserialize_due_date<'de, D>(deserializer: D) -> Result<Option<NaiveDate>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_yaml_ng::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match value {
+        serde_yaml_ng::Value::String(raw) => parse_date(&raw),
+        _ => None,
+    }))
+}
+
+fn deserialize_created_at<'de, D>(deserializer: D) -> Result<Option<DateTime<Utc>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_yaml_ng::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match value {
+        serde_yaml_ng::Value::String(raw) => parse_timestamp(&raw),
+        _ => None,
+    }))
+}
+
+fn parse_date(raw: &str) -> Option<NaiveDate> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()
+}
+
+fn parse_timestamp(raw: &str) -> Option<DateTime<Utc>> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(parsed) = DateTime::parse_from_rfc3339(raw) {
+        return Some(parsed.with_timezone(&Utc));
+    }
+    if let Ok(parsed) = chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S") {
+        return Some(Utc.from_utc_datetime(&parsed));
+    }
+    if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return Some(Utc.from_utc_datetime(&date.and_hms_opt(0, 0, 0)?));
+    }
+    None
+}
+
+/// Parses a `.md` file into a task.
+///
+/// `fallback_id` is normally the file stem. Frontmatter id wins when present.
+/// A file without frontmatter is still treated as a task, using the Markdown
+/// body as its notes.
+pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
+
+    let (frontmatter, body) = match split_frontmatter(&normalized) {
+        Some((yaml, body)) => {
+            let parsed = if yaml.trim().is_empty() {
+                Frontmatter::default()
+            } else {
+                serde_yaml_ng::from_str::<Frontmatter>(yaml)
+                    .map_err(|err| MarkdownError::Yaml(err.to_string()))?
+            };
+            (parsed, body)
+        }
+        None => (Frontmatter::default(), normalized.as_str()),
+    };
+
+    let id = frontmatter
+        .id
+        .filter(|id| is_valid_task_id(id))
+        .unwrap_or_else(|| {
+            if is_valid_task_id(fallback_id) {
+                fallback_id.to_owned()
+            } else {
+                "task".to_owned()
+            }
+        });
+
+    let title = frontmatter
+        .title
+        .map(|title| title.trim().to_owned())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| title_from_id(&id));
+
+    let body = body
+        .trim_start_matches('\n')
+        .trim_end_matches('\n')
+        .to_owned();
+
+    Ok(Task {
+        id,
+        // The store fills this in from the file's folder; the Markdown file
+        // itself carries no list metadata.
+        list: None,
+        title,
+        status: frontmatter.status,
+        priority: frontmatter.priority,
+        tags: normalize_tags(frontmatter.tags),
+        due_date: frontmatter.due_date,
+        created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
+        body,
+    })
+}
+
+/// Serializes a task as YAML frontmatter followed by its Markdown body.
+///
+/// Missing optional fields are omitted, which keeps diffs small and the files
+/// pleasant to read in Obsidian.
+pub fn serialize_task(task: &Task) -> String {
+    let mut out = String::with_capacity(task.body.len() + 512);
+    out.push_str("---\n");
+    let _ = writeln!(out, "id: {}", yaml_string(&task.id));
+    let _ = writeln!(out, "title: {}", yaml_string(task.title.trim()));
+    let _ = writeln!(out, "status: {}", yaml_string(task.status.as_str()));
+    let _ = writeln!(out, "priority: {}", yaml_string(task.priority.as_str()));
+
+    out.push_str("tags: [");
+    for (index, tag) in task.tags.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&yaml_string(tag));
+    }
+    out.push_str("]\n");
+
+    if let Some(due) = task.due_date {
+        let _ = writeln!(
+            out,
+            "due_date: {}",
+            yaml_string(&due.format("%Y-%m-%d").to_string())
+        );
+    }
+    let _ = writeln!(
+        out,
+        "created_at: {}",
+        yaml_string(&task.created_at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+    );
+    out.push_str("---\n");
+
+    let body = task.body.trim_start_matches('\n').trim_end_matches('\n');
+    if !body.is_empty() {
+        out.push_str(body);
+        out.push('\n');
+    }
+    out
+}
+
+/// Escapes a string for a YAML double-quoted scalar.
+fn yaml_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('"');
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if ch.is_control() => {
+                let _ = write!(out, "\\u{:04x}", ch as u32);
+            }
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Returns `(yaml, body)` only when the source starts with a complete,
+/// closing `---` delimiter. An unclosed leading rule is treated as Markdown.
+fn split_frontmatter(source: &str) -> Option<(&str, &str)> {
+    let mut pos = 0;
+    let mut yaml_start = None;
+
+    while pos < source.len() {
+        let line_end = source[pos..]
+            .find('\n')
+            .map(|offset| pos + offset)
+            .unwrap_or(source.len());
+        let line = source[pos..line_end].trim_end_matches('\r');
+        let next = (line_end + 1).min(source.len());
+
+        match yaml_start {
+            None => {
+                if line.trim() != "---" {
+                    return None;
+                }
+                yaml_start = Some(next);
+            }
+            Some(start) => {
+                if line.trim_end() == "---" {
+                    return Some((&source[start..pos], &source[next..]));
+                }
+            }
+        }
+
+        if line_end >= source.len() {
+            break;
+        }
+        pos = next;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Priority, Status};
+    use chrono::NaiveDate;
+
+    fn sample() -> Task {
+        let mut task = Task::new(
+            "2026-11-27-buy-groceries",
+            "Buy groceries",
+            parse_timestamp("2026-11-27T16:00:00Z").unwrap(),
+        );
+        task.status = Status::InProgress;
+        task.priority = Priority::High;
+        task.tags = vec!["work".to_owned(), "mvp".to_owned()];
+        task.due_date = Some(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
+        task.body = "Pick up milk.\n\n- [ ] eggs\n- [x] bread".to_owned();
+        task
+    }
+
+    #[test]
+    fn serializes_the_documented_format() {
+        let text = serialize_task(&sample());
+        assert!(text.starts_with("---\n"));
+        assert!(text.contains("id: \"2026-11-27-buy-groceries\""));
+        assert!(text.contains("title: \"Buy groceries\""));
+        assert!(text.contains("status: \"in_progress\""));
+        assert!(text.contains("priority: \"high\""));
+        assert!(text.contains("tags: [\"work\", \"mvp\"]"));
+        assert!(text.contains("due_date: \"2026-12-01\""));
+        assert!(text.contains("created_at: \"2026-11-27T16:00:00Z\""));
+        assert!(text.ends_with("---\nPick up milk.\n\n- [ ] eggs\n- [x] bread\n"));
+    }
+
+    #[test]
+    fn round_trips_a_task() {
+        let original = sample();
+        let parsed = parse_task(&serialize_task(&original), &original.id).unwrap();
+        assert_eq!(parsed, original);
+    }
+
+    #[test]
+    fn round_trip_is_stable() {
+        let once = serialize_task(&sample());
+        let twice = serialize_task(&parse_task(&once, "fallback").unwrap());
+        assert_eq!(once, twice);
+    }
+
+    #[test]
+    fn parses_crlf_and_aliases() {
+        let source = "---\r\nid: \"external\"\r\ntitle: \"Hand edited\"\r\nstatus: in-progress\r\npriority: urgent\r\ntags: [work, \"#mvp\"]\r\ndue_date: 2026-12-01\r\ncreated_at: 2026-11-27T16:00:00Z\r\n---\r\nHello\r\n";
+        let task = parse_task(source, "file-stem").unwrap();
+        assert_eq!(task.id, "external");
+        assert_eq!(task.status, Status::InProgress);
+        assert_eq!(task.priority, Priority::High);
+        assert_eq!(task.tags, vec!["work", "mvp"]);
+        assert_eq!(task.body, "Hello");
+        assert_eq!(
+            task.due_date,
+            Some(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap())
+        );
+    }
+
+    #[test]
+    fn tolerates_missing_fields_and_frontmatter() {
+        let task = parse_task("Just some notes", "2026-01-02-groceries").unwrap();
+        assert_eq!(task.id, "2026-01-02-groceries");
+        assert_eq!(task.title, "Groceries");
+        assert_eq!(task.body, "Just some notes");
+        assert_eq!(task.status, Status::Todo);
+        assert_eq!(task.priority, Priority::Medium);
+    }
+
+    #[test]
+    fn unknown_dates_become_none() {
+        let source = "---\ntitle: \"x\"\ndue_date: \"not-a-date\"\n---\n";
+        let task = parse_task(source, "x").unwrap();
+        assert_eq!(task.due_date, None);
+    }
+
+    #[test]
+    fn invalid_yaml_is_reported() {
+        let source = "---\ntitle: [unclosed\n---\n";
+        assert!(parse_task(source, "x").is_err());
+    }
+
+    #[test]
+    fn titles_with_quotes_round_trip() {
+        let mut task = sample();
+        task.title = "Say \"hello\" \\ now".to_owned();
+        let parsed = parse_task(&serialize_task(&task), &task.id).unwrap();
+        assert_eq!(parsed.title, task.title);
+    }
+}

@@ -1,0 +1,15 @@
+//! Thin egui frontend for Maham.
+//!
+//! This crate only renders engine state and dispatches [`maham_engine::Command`]s.
+//! It never performs file or Git I/O itself.
+
+mod app;
+mod editor;
+mod fonts;
+mod palette;
+mod platform;
+mod theme;
+mod widgets;
+
+pub use app::MahamApp;
+pub use platform::{Platform, WebPlatform};

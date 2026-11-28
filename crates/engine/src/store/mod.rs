@@ -1,0 +1,96 @@
+//! Storage abstraction and implementations.
+
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+
+use crate::model::Task;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod fs;
+mod memory;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use fs::FsTaskStore;
+pub use memory::MemoryTaskStore;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StoreKind {
+    Filesystem,
+    Memory,
+}
+
+impl StoreKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            StoreKind::Filesystem => "Local folder",
+            StoreKind::Memory => "In-browser demo",
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("task '{0}' was not found")]
+    NotFound(String),
+    #[error("'{0}' is not a valid task id")]
+    InvalidId(String),
+    #[error("'{0}' is not a valid list name")]
+    InvalidList(String),
+    #[error("list '{0}' was not found")]
+    ListNotFound(String),
+    #[error("a list named '{0}' already exists")]
+    ListExists(String),
+    #[error("list '{0}' still contains files that Maham does not manage")]
+    ListNotEmpty(String),
+    #[error("could not access {path}: {source}")]
+    Io {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("could not parse {path}: {message}")]
+    Parse { path: String, message: String },
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StoreError {
+    pub(crate) fn io(path: impl Into<String>, source: std::io::Error) -> Self {
+        Self::Io {
+            path: path.into(),
+            source,
+        }
+    }
+}
+
+/// Persistence boundary for tasks.
+///
+/// Implementations must not interpret domain rules; they only read and write
+/// complete, already-validated [`Task`] values.
+pub trait TaskStore: Send {
+    fn kind(&self) -> StoreKind;
+    /// Short human-readable workspace name, e.g. the folder name.
+    fn label(&self) -> String;
+    fn root(&self) -> Option<PathBuf>;
+    fn list_tasks(&self) -> Result<Vec<Task>, StoreError>;
+    fn read_task(&self, key: &str) -> Result<Task, StoreError>;
+    fn write_task(&mut self, task: &Task) -> Result<(), StoreError>;
+    fn delete_task(&mut self, key: &str) -> Result<(), StoreError>;
+
+    /// Moves a task file from `from_key` to the location implied by
+    /// `task.list` and `task.id`. The caller is responsible for picking a
+    /// non-colliding id.
+    fn move_task(&mut self, from_key: &str, task: &Task) -> Result<(), StoreError>;
+
+    /// Names of the list folders directly inside `tasks/`, sorted for display.
+    fn list_lists(&self) -> Result<Vec<String>, StoreError>;
+    fn create_list(&mut self, name: &str) -> Result<(), StoreError>;
+    fn rename_list(&mut self, from: &str, to: &str) -> Result<(), StoreError>;
+    /// Removes an empty list folder. Callers move tasks out first.
+    fn delete_list(&mut self, name: &str) -> Result<(), StoreError>;
+
+    /// Hands the engine a channel that fires when files change externally.
+    /// Returns `None` for stores without an external change source.
+    fn take_watch_events(&mut self) -> Option<Receiver<()>> {
+        None
+    }
+}

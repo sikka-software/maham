@@ -1,0 +1,239 @@
+# Maham
+
+A local-first Markdown task manager for the desktop and the browser, written in
+Rust. Every task is a plain `.md` file with YAML frontmatter, so your workspace
+stays readable and editable in Obsidian, VS Code, or any text editor.
+
+Maham uses a decoupled engine (`crates/engine`) with a command-driven API and a
+thin `egui`/`eframe` frontend (`crates/ui-egui`) that compiles to both native
+desktop and WebAssembly.
+
+| Dark | Light |
+| --- | --- |
+| ![Maham dark](docs/screenshot-dark.png) | ![Maham light](docs/screenshot-light.png) |
+
+## Download
+
+Prebuilt desktop builds are attached to
+[GitHub releases](https://github.com/sikka-software/maham/releases/latest):
+
+| Platform | Download |
+| --- | --- |
+| Windows | [Portable `.zip`](https://github.com/sikka-software/maham/releases/latest/download/maham-windows-x86_64-portable.zip) · [Installer `.exe`](https://github.com/sikka-software/maham/releases/latest/download/maham-windows-x86_64-setup.exe) |
+| macOS (Apple silicon + Intel) | [`.dmg`](https://github.com/sikka-software/maham/releases/latest/download/Maham-macos-universal.dmg) |
+| Linux | [`.deb`](https://github.com/sikka-software/maham/releases/latest/download/maham-linux-x86_64.deb) · [Portable `.tar.gz`](https://github.com/sikka-software/maham/releases/latest/download/maham-linux-x86_64.tar.gz) |
+
+The current builds are **unsigned**: Windows SmartScreen may warn, and macOS
+Gatekeeper requires right-click → Open the first time. Signing steps are in
+[`docs/releasing.md`](docs/releasing.md).
+
+## Features
+
+- **Plain Markdown files** — one file per task under `<workspace>/tasks/`.
+- **Lists are folders** — create lists in the sidebar and file tasks into them.
+  A task in the `Work` list lives at `tasks/Work/<task>.md`; unfiled tasks stay
+  in `tasks/`. Moving the file in Obsidian or Explorer moves the task.
+- **Local-first** — no account, no server, no database. The folder is the source
+  of truth.
+- **Live external edits** — a filesystem watcher picks up changes made in other
+  editors.
+- **Debounced autosave** — title and notes save automatically while you type.
+- **Three-pane workspace** — filters and tags on the left, tasks in the middle,
+  the Markdown inspector on the right.
+- **Command palette** — `Ctrl/Cmd + K` searches tasks and runs commands.
+- **Git sync** — commits task changes in the background, then pulls with rebase
+  and pushes when a remote is configured.
+- **Desktop and web** — the same UI and engine compile to native (wgpu) and
+  WebAssembly. The web build starts with an in-memory demo workspace.
+
+## Quick start
+
+Requirements:
+
+- Rust 1.95 or newer
+- Git on `PATH` (optional, for sync)
+- `wasm32-unknown-unknown` and [Trunk](https://trunkrs.dev/) for the web build
+
+### Desktop
+
+```bash
+cargo run -p maham-desktop
+```
+
+Choose a folder in the welcome screen, or pass a workspace path directly:
+
+```bash
+cargo run -p maham-desktop -- "C:\Users\me\Documents\Tasks"
+```
+
+Maham creates a `tasks/` subfolder if it doesn't exist. The last opened folder is
+remembered between launches. A native folder picker is available from the top
+bar, sidebar, and command palette.
+
+### Web
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install trunk
+cd apps/web
+trunk serve --open
+```
+
+The browser build uses `MemoryTaskStore` seeded with three demo tasks and two
+lists, because browsers cannot open a native folder. Changes live for the
+session.
+
+## Using Maham
+
+### Tasks
+
+Click **New task**, type a title, and press `Enter`. Fill in the details in the
+right inspector:
+
+- **Status** — To do, In progress, or Done
+- **Priority** — Low, Medium, or High
+- **Due date** — `YYYY-MM-DD`
+- **Tags** — add with `Enter`, remove with the chip's `×`
+- **Notes** — free-form Markdown, including checklists
+
+Clicking a task's checkbox toggles it between done and not done. Title and notes
+are saved 650 ms after you stop typing; status, priority, due date, and tags save
+immediately.
+
+### Lists
+
+Lists are folders directly inside `tasks/`. Create one with the **+** button in
+the sidebar's **Lists** section, then pick a list in the inspector to file the
+task there. The new-task dialog also lets you choose a list up front.
+
+- **Inbox** contains tasks that are not in any list.
+- Clicking a list shows only that list's tasks; clicking it again clears the
+  filter.
+- Right-click a list to rename or delete it.
+- Deleting a list moves its tasks back to the inbox and removes the empty
+  folder. Folders containing files Maham does not manage are left alone.
+- Creating a list creates a real folder, so empty lists still exist on disk.
+
+### Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl/Cmd + K` | Open the command palette |
+| `Ctrl/Cmd + N` | New task |
+| `Ctrl/Cmd + S` | Save the current task now |
+| `Ctrl/Cmd + F` or `/` | Focus search |
+| `Ctrl/Cmd + O` | Open a workspace folder |
+
+On the web, the command palette also has a toolbar button in case the browser
+intercepts `Ctrl + K`.
+
+### Git sync
+
+The **Sync Git** button:
+
+1. Initializes a Git repository in the workspace if one does not exist.
+2. Stages task files under `tasks/` only.
+3. Creates a commit if anything changed.
+4. Pulls with `--rebase` when an upstream is configured.
+5. Pushes, or sets the upstream on the first push.
+
+Sync runs on a worker thread. The toolbar shows `Syncing…`, `Synced`, or
+`Retry` on failure, and the tooltip contains the repository branch, remote, and
+last result. Authentication uses your existing system Git setup (SSH agent,
+credential helper, GitHub CLI, etc.).
+
+If Git has no configured identity, Maham uses a local-only fallback identity
+(`Maham <maham@localhost>`) for the commit so a first sync still works.
+
+## File format
+
+```markdown
+---
+id: "2026-11-27-buy-groceries"
+title: "Buy groceries"
+status: "todo"
+priority: "medium"
+tags: ["work", "mvp"]
+due_date: "2026-12-01"
+created_at: "2026-11-27T16:00:00Z"
+---
+Optional Markdown notes and checklist items for this task...
+
+- [ ] Milk
+- [ ] Bread
+```
+
+- `status` — `todo`, `in_progress`, or `done`
+- `priority` — `low`, `medium`, or `high`
+- `due_date` — optional `YYYY-MM-DD`
+- `created_at` — RFC 3339 timestamp
+- Unknown frontmatter fields are ignored.
+- Files without frontmatter still load, using the file name as a fallback title.
+- The file name is the storage identity; keep task files under `tasks/` with a
+  `.md` extension.
+- A task's list is its folder, not a frontmatter field. A file at
+  `tasks/Work/brief.md` is in the `Work` list; a file at `tasks/brief.md` is in
+  the inbox.
+
+## Architecture
+
+```
+crates/engine   pure domain: markdown parser/writer, model, task stores,
+                command dispatcher, background Git sync. No UI dependencies.
+crates/ui-egui  theme, three-pane egui UI, inspector, command palette.
+apps/desktop    eframe + wgpu entry point, rfd folder picker.
+apps/web        wasm-bindgen + eframe entry point, Trunk assets, in-memory store.
+```
+
+All mutations flow through `Engine::execute(Command)`:
+
+```
+UI event -> Command -> Engine -> TaskStore (filesystem / memory)
+                          |
+                          +-> background Git worker -> channel -> status
+```
+
+`crates/engine` must never import `egui`, `eframe`, `winit`, `rfd`, or browser
+crates. See [`AGENTS.md`](AGENTS.md) for the full architecture rules.
+
+### Storage
+
+- `FsTaskStore` (native) — writes `.md` files, manages list folders, and watches
+  `tasks/` recursively for external changes with `notify`.
+- `MemoryTaskStore` (web/tests) — seeded demo workspace with lists.
+
+## Development
+
+```bash
+cargo fmt --all
+cargo test -p maham-engine
+cargo check --workspace
+cargo check --target wasm32-unknown-unknown -p web
+cargo run -p maham-desktop
+```
+
+The engine tests cover Markdown round-tripping, CRLF and alias tolerance, file
+store CRUD, path-traversal rejection, command dispatch, filtering, and Git
+initialization/commit behavior. Git tests are local-only and never contact a
+remote.
+
+To build the production web bundle:
+
+```bash
+cd apps/web
+trunk build --release
+```
+
+To build desktop release artifacts (portable zip, NSIS installer, `.dmg`, `.deb`),
+see [`docs/releasing.md`](docs/releasing.md). On Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
+```
+
+## License
+
+Maham is MIT licensed. See [`LICENSE`](LICENSE).
+
+The bundled IBM Plex Sans and IBM Plex Mono fonts are licensed under the SIL
+Open Font License; see `crates/ui-egui/assets/fonts/OFL-*.txt`.

@@ -1,0 +1,75 @@
+[package]
+name = "maham-desktop"
+description = "Native desktop shell for Maham"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "maham"
+path = "src/main.rs"
+
+[dependencies]
+maham-engine.workspace = true
+maham-ui.workspace = true
+eframe.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.18"
+
+[build-dependencies]
+winresource = "0.1"
+
+# Packaging config for cargo-packager.
+# Build with: cargo packager --release --formats nsis --out-dir ../../dist
+# See docs/releasing.md for the full release process.
+[package.metadata.packager]
+productName = "Maham"
+identifier = "com.maham.tasks"
+description = "A local-first Markdown task manager for the desktop"
+longDescription = """
+Maham is a local-first task manager that keeps every task as a plain Markdown
+file with YAML frontmatter. Lists are folders, notes are Markdown, and the
+workspace stays readable and editable in Obsidian, VS Code, or any text editor.
+"""
+authors = ["Maham contributors"]
+publisher = "Maham"
+copyright = "Copyright (c) 2026 Maham contributors"
+licenseFile = "../../LICENSE"
+homepage = "https://github.com/sikka-software/maham"
+category = "Productivity"
+icons = [
+    "assets/icons/icon.png",
+    "assets/icons/32x32.png",
+    "assets/icons/128x128.png",
+    "assets/icons/256x256.png",
+    "assets/icons/icon.ico",
+    "assets/icons/icon.icns",
+]
+
+[package.metadata.packager.deb]
+depends = [
+    "libxkbcommon0",
+    "libwayland-client0",
+    "libx11-6",
+    "libxcursor1",
+    "libxrandr2",
+    "libxi6",
+    "libgl1",
+    "libvulkan1",
+]
+
+[package.metadata.packager.nsis]
+installerIcon = "assets/icons/icon.ico"
+installMode = "currentUser"
+compression = "lzma"
+appdataPaths = ["$APPDATA/$PRODUCTNAME"]
+
+[package.metadata.packager.macos]
+minimumSystemVersion = "11.0"
+
+[package.metadata.packager.dmg]
+windowSize = { width = 660, height = 420 }
+appPosition = { x = 180, y = 210 }
+appFolderPosition = { x = 480, y = 210 }

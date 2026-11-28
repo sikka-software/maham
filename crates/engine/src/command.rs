@@ -1,0 +1,94 @@
+//! The complete mutation vocabulary of the engine.
+//!
+//! The UI never edits state directly. Every user action is represented here
+//! and executed by [`crate::Engine::execute`].
+
+use std::path::PathBuf;
+
+use crate::filter::{Filter, ListFilter};
+use crate::model::{TaskKey, TaskPatch};
+
+#[derive(Debug, Clone)]
+pub enum Command {
+    CreateTask {
+        title: String,
+        /// Target list folder. `None` creates an unfiled task in the inbox.
+        list: Option<String>,
+    },
+    UpdateTask {
+        key: TaskKey,
+        patch: TaskPatch,
+    },
+    ToggleStatus {
+        key: TaskKey,
+    },
+    DeleteTask {
+        key: TaskKey,
+    },
+    /// Files a task under `list` (a folder inside `tasks/`), or moves it back
+    /// to the inbox when `list` is `None`.
+    MoveTaskToList {
+        key: TaskKey,
+        list: Option<String>,
+    },
+    CreateList {
+        name: String,
+    },
+    RenameList {
+        from: String,
+        to: String,
+    },
+    /// Deletes an empty list. Any tasks it contained are moved to the inbox
+    /// first.
+    DeleteList {
+        name: String,
+    },
+    SelectTask {
+        key: Option<TaskKey>,
+    },
+    SetFilter {
+        filter: Filter,
+    },
+    SetListFilter {
+        list: ListFilter,
+    },
+    SetQuery {
+        query: String,
+    },
+    SetTagFilter {
+        tag: Option<String>,
+    },
+    OpenWorkspace {
+        path: PathBuf,
+    },
+    Refresh,
+    GitSync,
+    ToggleTheme,
+}
+
+/// Result of a successful command.
+#[derive(Debug, Clone, Default)]
+pub struct Outcome {
+    pub created: Option<TaskKey>,
+    pub notice: Option<String>,
+}
+
+impl Outcome {
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    pub fn created(key: TaskKey) -> Self {
+        Self {
+            created: Some(key),
+            notice: None,
+        }
+    }
+
+    pub fn notice(message: impl Into<String>) -> Self {
+        Self {
+            created: None,
+            notice: Some(message.into()),
+        }
+    }
+}

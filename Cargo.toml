@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/engine",
+    "crates/ui-egui",
+    "apps/desktop",
+    "apps/web",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+authors = ["Maham contributors"]
+
+[workspace.dependencies]
+maham-engine = { path = "crates/engine" }
+maham-ui = { path = "crates/ui-egui" }
+
+serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
+chrono = { version = "0.4", features = ["serde", "wasmbind"] }
+thiserror = "2"
+notify = "9"
+tempfile = "3"
+
+eframe = { version = "0.37", features = ["wgpu"] }
+egui = "0.37"
+egui_extras = "0.37"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# WebAssembly size matters for the browser build.
+[profile.release.package."*"]
+opt-level = "s"
