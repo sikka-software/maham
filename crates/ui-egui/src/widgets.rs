@@ -570,6 +570,7 @@ pub fn search_input(
             .max_rect(outer)
             .layout(Layout::top_down(Align::Min)),
     );
+    child.spacing_mut().interact_size.y = 20.0;
 
     let pad = 12.0;
     let hint_width = if opts.hint.is_some() { 20.0 } else { 0.0 };
@@ -602,23 +603,13 @@ pub fn search_input(
         TextEdit::singleline(text)
             .font(fonts::regular(opts.text_size))
             .text_color(tokens.text)
-            .hint_text("")
+            .hint_text(opts.placeholder)
             .frame(Frame::NONE)
             .margin(Margin::ZERO)
             .desired_width(edit_rect.width())
             .align(Align2::LEFT_CENTER)
             .id_salt(opts.id_salt),
     );
-
-    if text.is_empty() && !text_response.has_focus() {
-        child.painter().text(
-            pos2(edit_rect.left(), edit_rect.center().y),
-            Align2::LEFT_CENTER,
-            opts.placeholder,
-            fonts::regular(opts.text_size),
-            tokens.text_faint,
-        );
-    }
 
     let mut hint_clicked = false;
     if let Some(hint) = opts.hint {
