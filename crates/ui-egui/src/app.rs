@@ -4,10 +4,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use egui::{
-    Align, Align2, CentralPanel, CornerRadius, Frame, Key, Layout, Margin, Modifiers, Panel,
+    Align, Align2, CentralPanel, CornerRadius, Frame, Key, Layout, Margin, Modifiers, Panel, Rect,
     RichText, Sense, Stroke, Ui,
 };
-use maham_engine::{Command, Engine, Filter, GitStatus, ListFilter, Status, Task, Theme};
+use maham_engine::{
+    Command, Engine, Filter, GitStatus, ListFilter, Status, Task, TaskPatch, Theme,
+};
 
 use crate::editor::EditorState;
 use crate::fonts;
@@ -985,6 +987,10 @@ impl MahamApp {
         let selected = self.engine.selected_key().map(str::to_owned);
         let height = ui.available_height();
         let column_width = ((ui.available_width() - 24.0) / 3.0).max(150.0);
+        let dragging_status = egui::DragAndDrop::payload::<widgets::BoardDrag>(ui.ctx())
+            .and_then(|drag| self.engine.task(&drag.key).map(|task| task.status));
+        let mut pending_drop: Option<(String, Status)> = None;
+
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = SPACE_3;
             for status in Status::ALL.iter().copied() {
@@ -993,9 +999,35 @@ impl MahamApp {
                     Layout::top_down(Align::Min),
                     |ui| {
                         ui.set_width(column_width);
+                        let column_rect =
+                            Rect::from_min_size(ui.cursor().min, egui::vec2(column_width, height));
+                        let accepts_drop =
+                            dragging_status.is_some_and(|dragging| dragging != status);
+                        let drop_target = accepts_drop
+                            && ui.ctx().rect_contains_pointer(ui.layer_id(), column_rect);
+
+                        if drop_target && ui.ctx().input(|input| input.pointer.primary_released()) {
+                            if let Some(drag) =
+                                egui::DragAndDrop::take_payload::<widgets::BoardDrag>(ui.ctx())
+                            {
+                                pending_drop = Some((drag.key.clone(), status));
+                            }
+                        }
+
                         Frame::NONE
-                            .fill(tokens.panel)
-                            .stroke(Stroke::new(1.0, tokens.border))
+                            .fill(if drop_target {
+                                tokens.accent_soft
+                            } else {
+                                tokens.panel
+                            })
+                            .stroke(Stroke::new(
+                                if drop_target { 1.5 } else { 1.0 },
+                                if drop_target {
+                                    tokens.accent
+                                } else {
+                                    tokens.border
+                                },
+                            ))
                             .corner_radius(CornerRadius::same(RADIUS_LG))
                             .inner_margin(Margin::same(8))
                             .show(ui, |ui| {
@@ -1043,7 +1075,7 @@ impl MahamApp {
                                     .show(ui, |ui| {
                                         ui.spacing_mut().item_spacing.y = SPACE_2;
                                         if tasks.is_empty() {
-                                            board_empty(ui, tokens);
+                                            board_empty(ui, tokens, drop_target);
                                         }
                                         for task in tasks {
                                             let response = widgets::board_card(
@@ -1062,6 +1094,16 @@ impl MahamApp {
                 );
             }
         });
+
+        if let Some((key, status)) = pending_drop {
+            let patch = TaskPatch {
+                status: Some(status),
+                ..Default::default()
+            };
+            if let Err(err) = self.engine.execute(Command::UpdateTask { key, patch }) {
+                self.toast.error(format!("Could not move task: {err}"));
+            }
+        }
     }
 
     fn central_header(&mut self, ui: &mut Ui, tokens: &Tokens, visible: usize) {
@@ -1508,21 +1550,40 @@ impl eframe::App for MahamApp {
     }
 }
 
-fn board_empty(ui: &mut Ui, tokens: &Tokens) {
+fn board_empty(ui: &mut Ui, tokens: &Tokens, drop_target: bool) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), Sense::hover());
     ui.painter().rect(
         rect,
         CornerRadius::same(RADIUS_MD),
-        tokens.panel_alt,
-        Stroke::new(1.0, tokens.border),
+        if drop_target {
+            tokens.accent_soft
+        } else {
+            tokens.panel_alt
+        },
+        Stroke::new(
+            1.0,
+            if drop_target {
+                tokens.accent_border
+            } else {
+                tokens.border
+            },
+        ),
         egui::StrokeKind::Inside,
     );
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
-        "No tasks",
+        if drop_target {
+            "Drop to move"
+        } else {
+            "No tasks"
+        },
         fonts::regular(11.0),
-        tokens.text_faint,
+        if drop_target {
+            tokens.accent
+        } else {
+            tokens.text_faint
+        },
     );
 }
 

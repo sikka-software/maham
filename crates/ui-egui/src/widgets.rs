@@ -1189,6 +1189,12 @@ pub fn task_table_row(
     }
 }
 
+/// Payload carried between columns while a board card is being dragged.
+#[derive(Debug, Clone)]
+pub struct BoardDrag {
+    pub key: String,
+}
+
 pub fn board_card(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -1266,16 +1272,32 @@ pub fn board_card(
     let response = ui.interact(
         inner.response.rect,
         ui.scope_id().with(("board-card", task.key())),
-        Sense::click(),
+        Sense::click_and_drag(),
     );
-    if response.hovered() {
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        egui::DragAndDrop::set_payload(ui.ctx(), BoardDrag { key: task.key() });
+    }
+    let dragging = response.dragged_by(egui::PointerButton::Primary);
+
+    if response.hovered() && !dragging {
         ui.painter().rect_stroke(
             inner.response.rect,
             CornerRadius::same(RADIUS_MD),
             Stroke::new(1.0, tokens.border_strong),
             StrokeKind::Inside,
         );
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    }
+
+    if dragging {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        // Dim the card in its column while the drag ghost follows the pointer.
+        ui.painter().rect_filled(
+            inner.response.rect,
+            CornerRadius::same(RADIUS_MD),
+            Tokens::with_alpha(tokens.bg, 168),
+        );
+        paint_board_drag_ghost(ui, tokens, task, &response);
     }
 
     TaskRowResponse {
@@ -1283,6 +1305,41 @@ pub fn board_card(
         toggle: false,
         response,
     }
+}
+
+fn paint_board_drag_ghost(ui: &Ui, tokens: &Tokens, task: &Task, response: &Response) {
+    let Some(pointer) = ui.ctx().pointer_interact_pos() else {
+        return;
+    };
+    let width = response.rect.width().clamp(160.0, 280.0);
+    let rect = Rect::from_min_size(pointer + vec2(14.0, 14.0), vec2(width, 48.0));
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        ui.scope_id().with("board-drag-ghost"),
+    ));
+
+    painter.rect(
+        rect,
+        CornerRadius::same(RADIUS_MD),
+        tokens.card,
+        Stroke::new(1.0, tokens.accent_border),
+        StrokeKind::Inside,
+    );
+
+    let content = painter.with_clip_rect(rect.shrink(10.0));
+    let title = content.layout_no_wrap(task.title.clone(), fonts::medium(13.0), tokens.text);
+    content.galley(
+        pos2(rect.left() + 12.0, rect.top() + 9.0),
+        title,
+        tokens.text,
+    );
+    content.text(
+        pos2(rect.left() + 12.0, rect.bottom() - 9.0),
+        Align2::LEFT_BOTTOM,
+        task.status.label(),
+        fonts::regular(10.5),
+        tokens.status_color(task.status),
+    );
 }
 
 fn paint_checkbox(painter: &Painter, tokens: &Tokens, rect: Rect, status: Status, hovered: bool) {

@@ -109,7 +109,8 @@ The header switches between two views:
 - **List** — a grouped table with task, priority, due date, and status columns.
   Open tasks and completed tasks are grouped separately.
 - **Board** — a kanban board with To do, In progress, and Done columns. Click a
-  card to open it in the inspector.
+  card to open it in the inspector, or drag it to another column to change its
+  status.
 
 The inspector only takes space when a task is selected. Close it with `×` or
 `Esc`; the list expands to the full width.
