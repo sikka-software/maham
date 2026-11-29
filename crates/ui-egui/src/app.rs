@@ -7,16 +7,26 @@ use egui::{
     Align, Align2, CentralPanel, CornerRadius, Frame, Key, Layout, Margin, Modifiers, Panel,
     RichText, Sense, Stroke, TextEdit, Ui,
 };
-use maham_engine::{Command, Engine, Filter, GitStatus, ListFilter, Task, Theme};
+use maham_engine::{Command, Engine, Filter, GitStatus, ListFilter, Status, Task, Theme};
 
 use crate::editor::EditorState;
 use crate::fonts;
 use crate::palette::{ListEditAction, ListEditorState, NewTaskState, PaletteAction, PaletteState};
 use crate::platform::{Platform, WebPlatform};
-use crate::theme::{self, Tokens, RADIUS_LG, RADIUS_MD, RADIUS_SM};
+use crate::theme::{
+    self, Tokens, CONTROL_HEIGHT, RADIUS_LG, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3,
+    SPACE_4, SPACE_5, SPACE_6, TOP_BAR_HEIGHT,
+};
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 
-const SIDEBAR_FOOTER_HEIGHT: f32 = 208.0;
+const SIDEBAR_FOOTER_HEIGHT: f32 = 72.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ViewMode {
+    #[default]
+    List,
+    Board,
+}
 
 pub struct MahamApp {
     engine: Engine,
@@ -31,6 +41,7 @@ pub struct MahamApp {
     search_draft: String,
     focus_search: bool,
     last_git_status: GitStatus,
+    view: ViewMode,
 }
 
 impl MahamApp {
@@ -65,6 +76,7 @@ impl MahamApp {
             search_draft,
             focus_search: false,
             last_git_status,
+            view: ViewMode::List,
         };
 
         if let Some(path) = last_workspace {
@@ -302,48 +314,32 @@ impl MahamApp {
     fn show_top_bar(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
         Panel::top("topbar")
-            .exact_size(60.0)
+            .exact_size(TOP_BAR_HEIGHT)
             .frame(
                 Frame::NONE
                     .fill(tokens.panel)
+                    .stroke(Stroke::new(1.0, tokens.border))
                     .inner_margin(Margin::symmetric(16, 0)),
             )
             .show(ui, |ui| {
+                let inner_width = ui.available_width();
                 ui.horizontal_centered(|ui| {
-                    self.brand_block(ui, &tokens);
+                    let brand = self.brand_block(ui, &tokens);
+                    let brand_width = brand.response.rect.width();
 
                     if self.engine.has_workspace() {
-                        for filter in Filter::QUICK {
-                            let selected = self.engine.filter() == filter;
-                            if widgets::chip_button(ui, &tokens, filter.label(), selected, true)
-                                .clicked()
-                            {
-                                let _ = self.engine.execute(Command::SetFilter { filter });
-                            }
-                        }
-                        let active_list = self.engine.list_filter().clone();
-                        if active_list.is_active() {
-                            let label = format!("{}  ×", active_list.label());
-                            if widgets::chip_button(ui, &tokens, &label, true, true)
-                                .on_hover_text("Clear list filter")
-                                .clicked()
-                            {
-                                let _ = self.engine.execute(Command::SetListFilter {
-                                    list: ListFilter::Any,
-                                });
-                            }
-                        }
-                        if let Some(tag) = self.engine.tag_filter().map(str::to_owned) {
-                            if widgets::chip_button(ui, &tokens, &format!("#{tag}  ×"), true, true)
-                                .on_hover_text("Clear tag filter")
-                                .clicked()
-                            {
-                                let _ = self.engine.execute(Command::SetTagFilter { tag: None });
-                            }
-                        }
+                        let actions_width = 200.0;
+                        let search_width = 400.0_f32
+                            .min((inner_width - brand_width - actions_width - 24.0).max(240.0));
+                        let spacer = ((inner_width - search_width) / 2.0 - brand_width).max(12.0);
+                        ui.add_space(spacer);
+                        self.search_field(ui, &tokens, search_width);
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
                             self.sync_button(ui, &tokens);
+                            ui.add_space(SPACE_2);
+
                             let theme = self.engine.theme();
                             let (icon, tip) = if theme == Theme::Dark {
                                 (Icon::Moon, "Switch to light theme")
@@ -353,6 +349,7 @@ impl MahamApp {
                             if widgets::icon_button(ui, &tokens, icon, tip, false).clicked() {
                                 let _ = self.engine.execute(Command::ToggleTheme);
                             }
+                            ui.add_space(SPACE_1);
                             if widgets::icon_button(
                                 ui,
                                 &tokens,
@@ -364,10 +361,10 @@ impl MahamApp {
                             {
                                 self.palette.open();
                             }
-                            self.search_field(ui, &tokens, 212.0);
                         });
                     } else {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
                             let theme = self.engine.theme();
                             let (icon, tip) = if theme == Theme::Dark {
                                 (Icon::Moon, "Switch to light theme")
@@ -378,7 +375,7 @@ impl MahamApp {
                                 let _ = self.engine.execute(Command::ToggleTheme);
                             }
                             if self.platform.supports_folder_picking() {
-                                ui.add_space(6.0);
+                                ui.add_space(SPACE_2);
                                 if widgets::button(
                                     ui,
                                     &tokens,
@@ -397,10 +394,7 @@ impl MahamApp {
             });
     }
 
-    fn brand_block(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        widgets::brand_mark(ui, tokens, 30.0);
-        ui.add_space(9.0);
-
+    fn brand_block(&mut self, ui: &mut Ui, tokens: &Tokens) -> egui::InnerResponse<()> {
         let workspace = self.engine.workspace().cloned();
         let task_count = self.engine.tasks().len();
         let tooltip = workspace
@@ -417,140 +411,113 @@ impl MahamApp {
             .map(|workspace| workspace.label.clone())
             .unwrap_or_else(|| "Maham".to_owned());
 
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let title_response = ui.add_sized(
-                [158.0, 16.0],
-                egui::Label::new(
-                    RichText::new(title)
-                        .font(fonts::semibold(13.0))
-                        .color(tokens.text),
-                )
-                .truncate()
-                .selectable(false),
-            );
-            let subtitle_response = ui.add_sized(
-                [158.0, 14.0],
-                egui::Label::new(
-                    RichText::new(subtitle)
-                        .font(fonts::regular(10.0))
-                        .color(tokens.text_faint),
-                )
-                .truncate()
-                .selectable(false),
-            );
-            title_response.on_hover_text(tooltip.clone());
-            subtitle_response.on_hover_text(tooltip);
+        let response = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            widgets::brand_mark(ui, tokens, 30.0);
+
+            ui.vertical(|ui| {
+                ui.set_max_width(200.0);
+                ui.add_space(1.0);
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let title_response = ui.add(
+                    egui::Label::new(
+                        RichText::new(title)
+                            .font(fonts::medium(13.0))
+                            .color(tokens.text),
+                    )
+                    .truncate()
+                    .selectable(false),
+                );
+                let subtitle_response = ui.add(
+                    egui::Label::new(
+                        RichText::new(subtitle)
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    )
+                    .truncate()
+                    .selectable(false),
+                );
+                title_response.on_hover_text(tooltip.clone());
+                subtitle_response.on_hover_text(tooltip);
+            });
+
+            if workspace.is_some() && self.platform.supports_folder_picking() {
+                ui.add_space(8.0);
+                if widgets::icon_button(ui, tokens, Icon::Folder, "Open another folder", false)
+                    .clicked()
+                {
+                    self.open_workspace_dialog();
+                }
+            }
+        });
+        response
+    }
+    fn search_field(&mut self, ui: &mut Ui, tokens: &Tokens, width: f32) {
+        let inner_width = width - 20.0;
+        let field_width = (inner_width - 14.0 - 24.0 - 16.0).max(80.0);
+        let frame = Frame::NONE
+            .fill(tokens.panel_alt)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_SM))
+            .inner_margin(Margin::symmetric(10, 0));
+
+        let inner = frame.show(ui, |ui| {
+            ui.set_width(inner_width);
+            ui.set_height(CONTROL_HEIGHT);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+                widgets::paint_icon(
+                    ui.painter(),
+                    icon_rect,
+                    Icon::Search,
+                    tokens.text_faint,
+                    tokens.panel_alt,
+                );
+
+                let response = ui.add_sized(
+                    [field_width, 18.0],
+                    TextEdit::singleline(&mut self.search_draft)
+                        .font(fonts::regular(12.5))
+                        .text_color(tokens.text)
+                        .hint_text("Search tasks")
+                        .frame(Frame::NONE)
+                        .margin(Margin::ZERO)
+                        .desired_width(field_width)
+                        .align(Align2::LEFT_CENTER)
+                        .id_salt("top-search"),
+                );
+
+                if self.focus_search {
+                    response.request_focus();
+                    self.focus_search = false;
+                }
+                if response.changed() {
+                    let query = self.search_draft.clone();
+                    let _ = self.engine.execute(Command::SetQuery { query });
+                }
+
+                let clear_hint = !self.search_draft.is_empty();
+                let key_rect = widgets::keycap(ui, tokens, if clear_hint { "×" } else { "/" });
+                let key_response =
+                    ui.interact(key_rect, ui.scope_id().with("search-key"), Sense::click());
+                if key_response.clicked() && clear_hint {
+                    self.search_draft.clear();
+                    let _ = self.engine.execute(Command::SetQuery {
+                        query: String::new(),
+                    });
+                    self.focus_search = true;
+                }
+                if key_response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                response
+            })
+            .inner
         });
 
-        if workspace.is_some() && self.platform.supports_folder_picking() {
-            ui.add_space(2.0);
-            if widgets::icon_button(ui, tokens, Icon::Folder, "Open another folder", false)
-                .clicked()
-            {
-                self.open_workspace_dialog();
-            }
-        }
-        ui.add_space(18.0);
-    }
-
-    fn search_field(&mut self, ui: &mut Ui, tokens: &Tokens, width: f32) {
-        let (rect, bg_response) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::click());
-        let hovered = bg_response.hovered();
-        ui.painter().rect(
-            rect,
-            CornerRadius::same(RADIUS_SM),
-            tokens.panel_alt,
-            Stroke::new(
-                1.0,
-                if hovered {
-                    tokens.border_strong
-                } else {
-                    tokens.border
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
-
-        let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.left() + 17.0, rect.center().y),
-            egui::vec2(14.0, 14.0),
-        );
-        widgets::paint_icon(
-            ui.painter(),
-            icon_rect,
-            Icon::Search,
-            tokens.text_faint,
-            tokens.panel_alt,
-        );
-
-        let hint_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - 17.0, rect.center().y),
-            egui::vec2(18.0, 18.0),
-        );
-        let edit_rect = egui::Rect::from_min_max(
-            egui::pos2(rect.left() + 30.0, rect.top() + 5.0),
-            egui::pos2(hint_rect.left() - 4.0, rect.bottom() - 5.0),
-        );
-
-        let response = ui
-            .scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(edit_rect)
-                    .layout(Layout::left_to_right(Align::Center)),
-                |ui| {
-                    ui.add(
-                        TextEdit::singleline(&mut self.search_draft)
-                            .font(fonts::regular(11.5))
-                            .text_color(tokens.text)
-                            .hint_text("Search tasks")
-                            .frame(Frame::NONE)
-                            .margin(Margin::ZERO)
-                            .desired_width(edit_rect.width())
-                            .align(Align2::LEFT_CENTER)
-                            .id_salt("top-search"),
-                    )
-                },
-            )
-            .inner;
-
-        if bg_response.clicked() && !response.has_focus() {
-            response.request_focus();
-        }
-        if self.focus_search {
-            response.request_focus();
-            self.focus_search = false;
-        }
-        if response.changed() {
-            let query = self.search_draft.clone();
-            let _ = self.engine.execute(Command::SetQuery { query });
-        }
-
-        let clear_hint = !self.search_draft.is_empty();
-        ui.painter().rect(
-            hint_rect,
-            CornerRadius::same(4),
-            tokens.panel_alt,
-            Stroke::new(1.0, tokens.border),
-            egui::StrokeKind::Inside,
-        );
-        ui.painter().text(
-            hint_rect.center(),
-            Align2::CENTER_CENTER,
-            if clear_hint { "×" } else { "/" },
-            fonts::medium(10.0),
-            tokens.text_faint,
-        );
-        if bg_response.clicked()
-            && hint_rect
-                .contains(ui.input(|input| input.pointer.interact_pos().unwrap_or_default()))
-            && clear_hint
-        {
-            self.search_draft.clear();
-            let _ = self.engine.execute(Command::SetQuery {
-                query: String::new(),
-            });
-            self.focus_search = true;
+        if inner.inner.has_focus() {
+            widgets::paint_focus_ring(ui, tokens, inner.response.rect);
         }
     }
 
@@ -576,7 +543,7 @@ impl MahamApp {
         };
 
         let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(104.0, 32.0),
+            egui::vec2(112.0, CONTROL_HEIGHT),
             if enabled {
                 Sense::click()
             } else {
@@ -584,25 +551,24 @@ impl MahamApp {
             },
         );
         let hovered = enabled && ui.rect_contains_pointer(rect);
-        let fill = if hovered {
-            tokens.panel_hover
-        } else {
-            tokens.panel_alt
-        };
         ui.painter().rect(
             rect,
             CornerRadius::same(RADIUS_SM),
-            if enabled { fill } else { tokens.panel_alt },
+            if hovered {
+                tokens.panel_alt
+            } else {
+                tokens.card
+            },
             Stroke::new(1.0, tokens.border),
             egui::StrokeKind::Inside,
         );
         ui.painter()
             .circle_filled(egui::pos2(rect.left() + 14.0, rect.center().y), 3.0, dot);
         ui.painter().text(
-            egui::pos2(rect.left() + 23.0, rect.center().y),
+            egui::pos2(rect.left() + 24.0, rect.center().y),
             Align2::LEFT_CENTER,
             label,
-            fonts::medium(11.5),
+            fonts::medium(12.0),
             if enabled {
                 tokens.text
             } else {
@@ -629,13 +595,13 @@ impl MahamApp {
             ui.add_space(2.0);
             ui.label(
                 RichText::new(repo_summary)
-                    .font(fonts::regular(10.5))
+                    .font(fonts::regular(11.0))
                     .color(tokens.text_muted),
             );
             if let Some(detail) = &detail {
                 ui.label(
                     RichText::new(detail)
-                        .font(fonts::regular(10.5))
+                        .font(fonts::regular(11.0))
                         .color(tokens.text_muted),
                 );
             }
@@ -645,14 +611,14 @@ impl MahamApp {
                         "Last sync {}",
                         last.with_timezone(&chrono::Local).format("%H:%M")
                     ))
-                    .font(fonts::regular(10.0))
+                    .font(fonts::regular(10.5))
                     .color(tokens.text_faint),
                 );
             }
             if !can_sync {
                 ui.label(
                     RichText::new("Available in the desktop app with a local folder.")
-                        .font(fonts::regular(10.0))
+                        .font(fonts::regular(10.5))
                         .color(tokens.text_faint),
                 );
             }
@@ -670,55 +636,68 @@ impl MahamApp {
 
         Panel::left("sidebar")
             .resizable(true)
-            .default_size(222.0)
-            .min_size(198.0)
-            .max_size(280.0)
+            .default_size(248.0)
+            .min_size(228.0)
+            .max_size(300.0)
             .frame(
                 Frame::NONE
                     .fill(tokens.panel)
-                    .inner_margin(Margin::symmetric(12, 14)),
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .inner_margin(Margin::symmetric(12, 16)),
             )
             .show(ui, |ui| {
-                if widgets::button(ui, &tokens, "+  New task", ButtonStyle::Primary, true).clicked()
+                if widgets::button_icon(
+                    ui,
+                    &tokens,
+                    Icon::Plus,
+                    "New task",
+                    ButtonStyle::Primary,
+                    true,
+                )
+                .clicked()
                 {
                     self.open_new_task();
                 }
-                ui.add_space(16.0);
+                ui.add_space(SPACE_5);
 
-                widgets::section_label(ui, &tokens, "Filters");
-                ui.add_space(3.0);
-                let counts = self.engine.counts();
-                let active_filter = self.engine.filter();
-                for filter in Filter::ALL {
-                    let dot = match filter {
-                        Filter::All => Some(tokens.text_faint),
-                        Filter::Today => Some(tokens.accent),
-                        Filter::Todo => Some(tokens.text_muted),
-                        Filter::InProgress => Some(tokens.warning),
-                        Filter::Done => Some(tokens.success),
-                    };
-                    if widgets::sidebar_row(
-                        ui,
-                        &tokens,
-                        filter.label(),
-                        counts.for_filter(filter),
-                        dot,
-                        active_filter == filter,
-                    )
-                    .clicked()
-                    {
-                        let _ = self.engine.execute(Command::SetFilter { filter });
-                    }
-                }
-
-                ui.add_space(15.0);
-                let scroll_height = (ui.available_height() - SIDEBAR_FOOTER_HEIGHT).max(120.0);
+                let scroll_height = (ui.available_height() - SIDEBAR_FOOTER_HEIGHT).max(140.0);
                 egui::ScrollArea::vertical()
                     .id_salt("sidebar-scroll")
                     .max_height(scroll_height)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            ui.add_space(8.0);
+                            widgets::section_label(ui, &tokens, "Filters");
+                        });
+                        ui.add_space(SPACE_2);
+                        let counts = self.engine.counts();
+                        let active_filter = self.engine.filter();
+                        for filter in Filter::ALL {
+                            let icon = match filter {
+                                Filter::All => Icon::Inbox,
+                                Filter::Today => Icon::Calendar,
+                                Filter::Todo => Icon::Circle,
+                                Filter::InProgress => Icon::Clock,
+                                Filter::Done => Icon::CheckCircle,
+                            };
+                            if widgets::sidebar_row(
+                                ui,
+                                &tokens,
+                                icon,
+                                filter.label(),
+                                counts.for_filter(filter),
+                                active_filter == filter,
+                            )
+                            .clicked()
+                            {
+                                let _ = self.engine.execute(Command::SetFilter { filter });
+                            }
+                        }
+
+                        ui.add_space(SPACE_5);
+                        ui.horizontal(|ui| {
+                            ui.add_space(8.0);
                             widgets::section_label(ui, &tokens, "Lists");
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if widgets::icon_button(ui, &tokens, Icon::Plus, "New list", false)
@@ -728,7 +707,7 @@ impl MahamApp {
                                 }
                             });
                         });
-                        ui.add_space(3.0);
+                        ui.add_space(SPACE_2);
 
                         let active_list = self.engine.list_filter().clone();
                         let inbox_selected = matches!(active_list, ListFilter::Inbox);
@@ -774,9 +753,10 @@ impl MahamApp {
                             });
                         }
 
-                        ui.add_space(16.0);
+                        ui.add_space(SPACE_5);
                         let tag_filter = self.engine.tag_filter().map(str::to_owned);
                         ui.horizontal(|ui| {
+                            ui.add_space(8.0);
                             widgets::section_label(ui, &tokens, "Tags");
                             if tag_filter.is_some() {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -784,7 +764,7 @@ impl MahamApp {
                                         .add(
                                             egui::Label::new(
                                                 RichText::new("Clear")
-                                                    .font(fonts::medium(9.5))
+                                                    .font(fonts::medium(10.5))
                                                     .color(tokens.text_faint),
                                             )
                                             .sense(Sense::click()),
@@ -799,40 +779,39 @@ impl MahamApp {
                                 });
                             }
                         });
-                        ui.add_space(3.0);
+                        ui.add_space(SPACE_2);
 
                         let tags = self.engine.tag_counts();
                         if tags.is_empty() {
-                            ui.add_space(4.0);
-                            ui.label(
-                                RichText::new("Tags appear here as you add them.")
-                                    .font(fonts::regular(10.5))
-                                    .color(tokens.text_faint),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new("Tags appear here as you add them.")
+                                        .font(fonts::regular(11.0))
+                                        .color(tokens.text_faint),
+                                );
+                            });
                         } else {
-                            for (tag, count) in tags {
-                                let selected = tag_filter
-                                    .as_deref()
-                                    .is_some_and(|active| active.eq_ignore_ascii_case(&tag));
-                                if widgets::sidebar_row(
-                                    ui,
-                                    &tokens,
-                                    &format!("#{tag}"),
-                                    count,
-                                    None,
-                                    selected,
-                                )
-                                .clicked()
-                                {
-                                    let next = if selected { None } else { Some(tag.clone()) };
-                                    let _ =
-                                        self.engine.execute(Command::SetTagFilter { tag: next });
+                            ui.horizontal_wrapped(|ui| {
+                                for (tag, count) in tags {
+                                    let selected = tag_filter
+                                        .as_deref()
+                                        .is_some_and(|active| active.eq_ignore_ascii_case(&tag));
+                                    if widgets::tag_chip(ui, &tokens, &tag, count, selected)
+                                        .clicked()
+                                    {
+                                        let next = if selected { None } else { Some(tag.clone()) };
+                                        let _ = self
+                                            .engine
+                                            .execute(Command::SetTagFilter { tag: next });
+                                    }
                                 }
-                            }
+                            });
                         }
+                        ui.add_space(SPACE_2);
                     });
 
-                ui.add_space(8.0);
+                ui.add_space(SPACE_3);
                 self.sidebar_footer(ui, &tokens);
             });
 
@@ -848,84 +827,16 @@ impl MahamApp {
     }
 
     fn sidebar_footer(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        let counts = self.engine.counts();
-        let fraction = if counts.all == 0 {
-            0.0
-        } else {
-            counts.done as f32 / counts.all as f32
-        };
+        let rect = ui.available_rect_before_wrap();
+        ui.painter()
+            .hline(rect.x_range(), rect.top(), Stroke::new(1.0, tokens.border));
+        ui.add_space(SPACE_3);
 
-        Frame::NONE
-            .fill(tokens.panel_alt)
-            .stroke(Stroke::new(1.0, tokens.border))
-            .corner_radius(CornerRadius::same(RADIUS_MD))
-            .inner_margin(Margin::same(11))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Progress")
-                            .font(fonts::medium(10.0))
-                            .color(tokens.text_faint),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("{} / {}", counts.done, counts.all))
-                                .font(fonts::medium(10.0))
-                                .color(tokens.text_muted),
-                        );
-                    });
-                });
-                ui.add_space(6.0);
-                widgets::progress_bar(ui, tokens, fraction);
-            });
-
-        ui.add_space(9.0);
-        let info = self.engine.git_info();
-        let can_sync = self.engine.can_sync_git();
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Git")
-                    .font(fonts::regular(10.5))
-                    .color(tokens.text_faint),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (label, color) = if !can_sync {
-                    ("Desktop only".to_owned(), tokens.text_faint)
-                } else if info.is_repo {
-                    (info.summary(), tokens.success)
-                } else {
-                    ("Not initialized".to_owned(), tokens.text_faint)
-                };
-                ui.label(
-                    RichText::new(label)
-                        .font(fonts::regular(10.5))
-                        .color(tokens.text_muted),
-                );
-                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
-                ui.painter().circle_filled(dot.center(), 2.5, color);
-            });
-        });
-
-        ui.add_space(8.0);
-        if self.platform.supports_folder_picking() {
-            if widgets::button(ui, tokens, "Open folder…", ButtonStyle::Secondary, true).clicked()
-            {
-                self.open_workspace_dialog();
-            }
-        } else {
-            ui.label(
-                RichText::new("Demo workspace · changes stay in memory")
-                    .font(fonts::regular(9.5))
-                    .color(tokens.text_faint),
-            );
-        }
-        ui.add_space(7.0);
         ui.horizontal(|ui| {
             widgets::keycap(ui, tokens, command_key_label());
             ui.label(
                 RichText::new("Commands")
-                    .font(fonts::regular(9.5))
+                    .font(fonts::regular(10.5))
                     .color(tokens.text_faint),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -951,77 +862,96 @@ impl MahamApp {
             .frame(
                 Frame::NONE
                     .fill(tokens.bg)
-                    .inner_margin(Margin::symmetric(22, 16)),
+                    .inner_margin(Margin::symmetric(24, 20)),
             )
             .show(ui, |ui| {
                 let visible: Vec<Task> = self.engine.visible_tasks().into_iter().cloned().collect();
                 self.central_header(ui, &tokens, visible.len());
-                ui.add_space(14.0);
+                ui.add_space(SPACE_4);
 
                 if visible.is_empty() {
                     self.central_empty(ui, &tokens);
                     return;
                 }
 
-                let today = self.engine.today();
-                let selected = self.engine.selected_key().map(str::to_owned);
                 let filter = self.engine.filter();
                 let grouped = filter == Filter::All
                     && self.engine.query().is_empty()
                     && self.engine.tag_filter().is_none();
 
-                egui::ScrollArea::vertical()
-                    .id_salt("task-list")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 6.0;
-                        if grouped {
-                            let open: Vec<&Task> =
-                                visible.iter().filter(|task| !task.is_done()).collect();
-                            let done: Vec<&Task> =
-                                visible.iter().filter(|task| task.is_done()).collect();
-                            let has_open = !open.is_empty();
-                            let has_done = !done.is_empty();
-                            if has_open {
-                                self.group_heading(ui, &tokens, "Open", open.len());
-                                for &task in &open {
-                                    self.task_item(ui, &tokens, task, today, selected.as_deref());
-                                }
-                            }
-                            if has_open && has_done {
-                                ui.add_space(12.0);
-                            }
-                            if has_done {
-                                self.group_heading(ui, &tokens, "Completed", done.len());
-                                for &task in &done {
-                                    self.task_item(ui, &tokens, task, today, selected.as_deref());
-                                }
-                            }
-                        } else {
-                            for task in &visible {
-                                self.task_item(ui, &tokens, task, today, selected.as_deref());
-                            }
-                        }
-                        ui.add_space(16.0);
-                    });
+                match self.view {
+                    ViewMode::List => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("task-list")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                self.show_list_view(ui, &tokens, &visible, grouped);
+                                ui.add_space(SPACE_5);
+                            });
+                    }
+                    ViewMode::Board => {
+                        self.show_board(ui, &tokens, &visible);
+                    }
+                }
             });
     }
 
-    fn task_item(
+    fn show_list_view(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task], grouped: bool) {
+        if grouped {
+            let open: Vec<&Task> = visible.iter().filter(|task| !task.is_done()).collect();
+            let done: Vec<&Task> = visible.iter().filter(|task| task.is_done()).collect();
+            if !open.is_empty() {
+                self.task_group(ui, tokens, "Open", tokens.text_faint, &open);
+            }
+            if !done.is_empty() {
+                if !open.is_empty() {
+                    ui.add_space(SPACE_5);
+                }
+                self.task_group(ui, tokens, "Completed", tokens.success, &done);
+            }
+        } else {
+            let all: Vec<&Task> = visible.iter().collect();
+            self.task_group(ui, tokens, "Tasks", tokens.text_faint, &all);
+        }
+    }
+
+    fn task_group(
         &mut self,
         ui: &mut Ui,
         tokens: &Tokens,
-        task: &Task,
-        today: chrono::NaiveDate,
-        selected: Option<&str>,
+        label: &str,
+        color: egui::Color32,
+        tasks: &[&Task],
     ) {
-        let response = widgets::task_row(
-            ui,
-            tokens,
-            task,
-            today,
-            selected == Some(task.key().as_str()),
-        );
+        let today = self.engine.today();
+        let selected = self.engine.selected_key().map(str::to_owned);
+        self.group_heading(ui, tokens, label, tasks.len(), color);
+        ui.add_space(SPACE_2);
+
+        Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_MD))
+            .inner_margin(Margin::ZERO)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 0.0;
+                widgets::table_header(ui, tokens);
+                for (index, &task) in tasks.iter().enumerate() {
+                    let response = widgets::task_table_row(
+                        ui,
+                        tokens,
+                        task,
+                        today,
+                        selected.as_deref() == Some(task.key().as_str()),
+                        index + 1 == tasks.len(),
+                    );
+                    self.handle_task_response(task, response);
+                }
+            });
+    }
+
+    fn handle_task_response(&mut self, task: &Task, response: widgets::TaskRowResponse) {
         if response.toggle {
             let _ = self
                 .engine
@@ -1032,43 +962,186 @@ impl MahamApp {
                 key: Some(task.key()),
             });
         }
+
+        let done = task.is_done();
+        response.response.context_menu(|ui| {
+            let toggle = if done {
+                "Mark as to do"
+            } else {
+                "Mark as done"
+            };
+            if ui.button(toggle).clicked() {
+                let _ = self
+                    .engine
+                    .execute(Command::ToggleStatus { key: task.key() });
+                ui.close();
+            }
+            if ui.button("Open details").clicked() {
+                let _ = self.engine.execute(Command::SelectTask {
+                    key: Some(task.key()),
+                });
+                ui.close();
+            }
+        });
     }
 
-    fn group_heading(&self, ui: &mut Ui, tokens: &Tokens, label: &str, count: usize) {
+    fn group_heading(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        label: &str,
+        count: usize,
+        color: egui::Color32,
+    ) {
         ui.horizontal(|ui| {
-            widgets::section_label(ui, tokens, label);
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.0, color);
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(label.to_uppercase())
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.add_space(2.0);
             ui.label(
                 RichText::new(count.to_string())
-                    .font(fonts::medium(9.5))
+                    .font(fonts::medium(11.0))
                     .color(tokens.text_faint),
             );
         });
-        ui.add_space(2.0);
+    }
+
+    fn show_board(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        let today = self.engine.today();
+        let selected = self.engine.selected_key().map(str::to_owned);
+        let height = ui.available_height();
+        let column_width = ((ui.available_width() - 24.0) / 3.0).max(150.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = SPACE_3;
+            for status in Status::ALL.iter().copied() {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(column_width, height),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(column_width);
+                        Frame::NONE
+                            .fill(tokens.panel)
+                            .stroke(Stroke::new(1.0, tokens.border))
+                            .corner_radius(CornerRadius::same(RADIUS_LG))
+                            .inner_margin(Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.set_min_height((height - 16.0).max(120.0));
+                                let tasks: Vec<&Task> = visible
+                                    .iter()
+                                    .filter(|task| task.status == status)
+                                    .collect();
+
+                                ui.horizontal(|ui| {
+                                    let (dot, _) = ui
+                                        .allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
+                                    ui.painter().circle_filled(
+                                        dot.center(),
+                                        3.0,
+                                        tokens.status_color(status),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(status.label().to_uppercase())
+                                            .font(fonts::medium(11.0))
+                                            .color(tokens.text_muted),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            RichText::new(tasks.len().to_string())
+                                                .font(fonts::medium(11.0))
+                                                .color(tokens.text_faint),
+                                        );
+                                    });
+                                });
+                                ui.add_space(SPACE_2);
+                                let line = ui.available_rect_before_wrap();
+                                ui.painter().hline(
+                                    line.x_range(),
+                                    line.top(),
+                                    Stroke::new(1.0, tokens.border),
+                                );
+                                ui.add_space(SPACE_2);
+
+                                egui::ScrollArea::vertical()
+                                    .id_salt(("board-column", status.label()))
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.y = SPACE_2;
+                                        if tasks.is_empty() {
+                                            board_empty(ui, tokens);
+                                        }
+                                        for task in tasks {
+                                            let response = widgets::board_card(
+                                                ui,
+                                                tokens,
+                                                task,
+                                                today,
+                                                selected.as_deref() == Some(task.key().as_str()),
+                                            );
+                                            self.handle_task_response(task, response);
+                                        }
+                                        ui.add_space(SPACE_2);
+                                    });
+                            });
+                    },
+                );
+            }
+        });
     }
 
     fn central_header(&mut self, ui: &mut Ui, tokens: &Tokens, visible: usize) {
         let (title, subtitle) = self.header_copy(visible);
+        ui.label(
+            RichText::new(self.breadcrumb())
+                .font(fonts::regular(11.0))
+                .color(tokens.text_faint),
+        );
+        ui.add_space(SPACE_1);
+
         ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 3.0;
-                ui.label(
-                    RichText::new(title)
-                        .font(fonts::semibold(24.0))
-                        .color(tokens.text),
-                );
-                ui.label(
-                    RichText::new(subtitle)
-                        .font(fonts::regular(11.5))
-                        .color(tokens.text_faint),
-                );
-            });
+            ui.label(
+                RichText::new(title)
+                    .font(fonts::semibold(26.0))
+                    .color(tokens.text),
+            );
+            let galley = ui.painter().layout_no_wrap(
+                visible.to_string(),
+                fonts::medium(11.0),
+                tokens.text_muted,
+            );
+            let (count_rect, _) =
+                ui.allocate_exact_size(egui::vec2(galley.size().x + 14.0, 20.0), Sense::hover());
+            ui.painter()
+                .rect_filled(count_rect, CornerRadius::same(RADIUS_SM), tokens.panel_alt);
+            ui.painter().galley(
+                egui::pos2(
+                    count_rect.center().x - galley.size().x / 2.0,
+                    count_rect.center().y - galley.size().y / 2.0,
+                ),
+                galley,
+                tokens.text_muted,
+            );
+
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::button(ui, tokens, "+  New task", ButtonStyle::Secondary, false)
-                    .clicked()
+                if widgets::button_icon(
+                    ui,
+                    tokens,
+                    Icon::Plus,
+                    "New task",
+                    ButtonStyle::Primary,
+                    false,
+                )
+                .clicked()
                 {
                     self.open_new_task();
                 }
-                ui.add_space(4.0);
+                ui.add_space(SPACE_1);
                 if widgets::icon_button(ui, tokens, Icon::Refresh, "Reload from disk", false)
                     .clicked()
                 {
@@ -1081,8 +1154,55 @@ impl MahamApp {
                         Err(err) => self.toast.error(format!("Could not refresh: {err}")),
                     }
                 }
+                ui.add_space(SPACE_1);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(176.0, CONTROL_HEIGHT),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        let selected = if self.view == ViewMode::List { 0 } else { 1 };
+                        if let Some(next) = widgets::segmented(
+                            ui,
+                            tokens,
+                            "view-mode",
+                            &[("List", None), ("Board", None)],
+                            Some(selected),
+                        ) {
+                            self.view = if next == 0 {
+                                ViewMode::List
+                            } else {
+                                ViewMode::Board
+                            };
+                        }
+                    },
+                );
             });
         });
+        ui.add_space(SPACE_1);
+        ui.label(
+            RichText::new(subtitle)
+                .font(fonts::regular(12.5))
+                .color(tokens.text_muted),
+        );
+    }
+
+    fn breadcrumb(&self) -> String {
+        let scope = match self.engine.list_filter() {
+            ListFilter::Any => "Workspace",
+            ListFilter::Inbox => "Inbox",
+            ListFilter::List(name) => name.as_str(),
+        };
+        let view = match self.engine.tag_filter() {
+            Some(tag) => format!("#{tag}"),
+            None => match self.engine.filter() {
+                Filter::All => "All tasks".to_owned(),
+                filter => filter.label().to_owned(),
+            },
+        };
+        if scope == view {
+            view
+        } else {
+            format!("{scope} / {view}")
+        }
     }
 
     fn header_copy(&self, visible: usize) -> (String, String) {
@@ -1130,7 +1250,7 @@ impl MahamApp {
         let has_tasks = !self.engine.tasks().is_empty();
         ui.add_space((ui.available_height() * 0.16).clamp(20.0, 120.0));
         ui.vertical_centered(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(48.0, 48.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), Sense::hover());
             ui.painter().rect(
                 rect,
                 CornerRadius::same(RADIUS_LG),
@@ -1140,12 +1260,12 @@ impl MahamApp {
             );
             widgets::paint_icon(
                 ui.painter(),
-                rect.shrink(13.0),
+                rect.shrink(14.0),
                 if has_tasks { Icon::Search } else { Icon::Check },
                 tokens.text_faint,
                 tokens.panel_alt,
             );
-            ui.add_space(14.0);
+            ui.add_space(SPACE_4);
             ui.label(
                 RichText::new(if has_tasks {
                     "No tasks match"
@@ -1155,17 +1275,17 @@ impl MahamApp {
                 .font(fonts::semibold(16.0))
                 .color(tokens.text),
             );
-            ui.add_space(4.0);
+            ui.add_space(SPACE_1);
             ui.label(
                 RichText::new(if has_tasks {
                     "Try a different filter or clear your search."
                 } else {
                     "Create a task and Maham will write its Markdown file inside tasks/."
                 })
-                .font(fonts::regular(11.5))
-                .color(tokens.text_faint),
+                .font(fonts::regular(12.5))
+                .color(tokens.text_muted),
             );
-            ui.add_space(14.0);
+            ui.add_space(SPACE_4);
             ui.horizontal(|ui| {
                 if has_tasks
                     && (self.engine.filter() != Filter::All
@@ -1187,7 +1307,15 @@ impl MahamApp {
                     });
                     self.search_draft.clear();
                 }
-                if widgets::button(ui, tokens, "+  New task", ButtonStyle::Primary, false).clicked()
+                if widgets::button_icon(
+                    ui,
+                    tokens,
+                    Icon::Plus,
+                    "New task",
+                    ButtonStyle::Primary,
+                    false,
+                )
+                .clicked()
                 {
                     self.open_new_task();
                 }
@@ -1199,12 +1327,13 @@ impl MahamApp {
         let tokens = self.tokens;
         Panel::right("inspector")
             .resizable(true)
-            .default_size(378.0)
-            .min_size(322.0)
-            .max_size(520.0)
+            .default_size(368.0)
+            .min_size(320.0)
+            .max_size(480.0)
             .frame(
                 Frame::NONE
                     .fill(tokens.panel)
+                    .stroke(Stroke::new(1.0, tokens.border))
                     .inner_margin(Margin::symmetric(20, 16)),
             )
             .show(ui, |ui| {
@@ -1215,21 +1344,20 @@ impl MahamApp {
 
     fn show_welcome(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
+        let open_key = if cfg!(target_os = "macos") {
+            "\u{2318} O"
+        } else {
+            "Ctrl O"
+        };
         CentralPanel::default()
-            .frame(Frame::NONE.fill(tokens.bg))
+            .frame(Frame::NONE.fill(tokens.bg).inner_margin(Margin::same(24)))
             .show(ui, |ui| {
-                let rect = ui.max_rect();
-                ui.painter().circle_filled(
-                    egui::pos2(rect.center().x, rect.top() + 120.0),
-                    280.0,
-                    Tokens::with_alpha(tokens.accent, if tokens.dark { 12 } else { 8 }),
-                );
 
-                ui.add_space((ui.available_height() * 0.11).clamp(24.0, 90.0));
-                let content_width = 720.0_f32.min(ui.available_width() - 24.0);
+                ui.add_space((ui.available_height() * 0.12).clamp(24.0, 96.0));
+                let content_width = 760.0_f32.min(ui.available_width());
                 let left = ((ui.available_width() - content_width) * 0.5).max(0.0);
-                let card_gap = 10.0;
-                let card_width = ((content_width - card_gap * 2.0) / 3.0).max(160.0);
+                let card_gap = 12.0;
+                let card_width = ((content_width - card_gap * 2.0) / 3.0).max(170.0);
 
                 ui.horizontal(|ui| {
                     ui.add_space(left);
@@ -1237,29 +1365,29 @@ impl MahamApp {
                         egui::vec2(content_width, ui.available_height()),
                         Layout::top_down(Align::Center),
                         |ui| {
-                            widgets::brand_mark(ui, &tokens, 54.0);
-                            ui.add_space(16.0);
+                            widgets::brand_mark(ui, &tokens, 56.0);
+                            ui.add_space(SPACE_6);
                             ui.label(
                                 RichText::new("Tasks that stay yours.")
-                                    .font(fonts::semibold(32.0))
+                                    .font(fonts::semibold(30.0))
                                     .color(tokens.text),
                             );
-                            ui.add_space(6.0);
+                            ui.add_space(SPACE_2);
                             ui.label(
                                 RichText::new(
                                     "A local-first Markdown task manager. Every task is a plain file on your disk — no account, no lock-in.",
                                 )
-                                .font(fonts::regular(13.0))
+                                .font(fonts::regular(13.5))
                                 .color(tokens.text_muted),
                             );
-                            ui.add_space(20.0);
+                            ui.add_space(SPACE_5);
 
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(196.0, 34.0),
-                                Layout::left_to_right(Align::Center),
-                                |ui| {
-                                    if self.platform.supports_folder_picking()
-                                        && widgets::button(
+                            if self.platform.supports_folder_picking() {
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(180.0, CONTROL_HEIGHT),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        if widgets::button(
                                             ui,
                                             &tokens,
                                             "Open a folder…",
@@ -1267,39 +1395,37 @@ impl MahamApp {
                                             true,
                                         )
                                         .clicked()
-                                    {
-                                        self.open_workspace_dialog();
-                                    }
-                                },
-                            );
-                            ui.add_space(8.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(230.0, 20.0),
-                                Layout::left_to_right(Align::Center),
-                                |ui| {
-                                    widgets::keycap(ui, &tokens, "Ctrl/Cmd O");
-                                    ui.label(
-                                        RichText::new("to open a folder")
-                                            .font(fonts::regular(10.0))
-                                            .color(tokens.text_faint),
-                                    );
-                                },
-                            );
-                            ui.add_space(10.0);
+                                        {
+                                            self.open_workspace_dialog();
+                                        }
+                                    },
+                                );
+                                ui.add_space(SPACE_2);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(160.0, 20.0),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        widgets::keycap(ui, &tokens, open_key);
+                                        ui.label(
+                                            RichText::new("to open a folder")
+                                                .font(fonts::regular(11.0))
+                                                .color(tokens.text_faint),
+                                        );
+                                    },
+                                );
+                            }
+                            ui.add_space(SPACE_3);
                             ui.label(
                                 RichText::new(
                                     "Maham creates a tasks/ folder inside the folder you choose and never touches anything else.",
                                 )
-                                .font(fonts::regular(10.5))
+                                .font(fonts::regular(11.0))
                                 .color(tokens.text_faint),
                             );
 
-                            ui.add_space(34.0);
+                            ui.add_space(SPACE_6);
                             ui.allocate_ui_with_layout(
-                                egui::vec2(
-                                    card_width * 3.0 + card_gap * 2.0,
-                                    106.0,
-                                ),
+                                egui::vec2(card_width * 3.0 + card_gap * 2.0, 132.0),
                                 Layout::left_to_right(Align::Min),
                                 |ui| {
                                     ui.spacing_mut().item_spacing.x = card_gap;
@@ -1397,7 +1523,9 @@ impl eframe::App for MahamApp {
         self.show_top_bar(ui);
         if self.engine.has_workspace() {
             self.show_sidebar(ui);
-            self.show_inspector(ui);
+            if self.engine.selected_key().is_some() {
+                self.show_inspector(ui);
+            }
             self.show_central(ui);
         } else {
             self.show_welcome(ui);
@@ -1409,6 +1537,24 @@ impl eframe::App for MahamApp {
         self.toast.show(&ctx, &self.tokens);
         self.schedule_repaint(&ctx);
     }
+}
+
+fn board_empty(ui: &mut Ui, tokens: &Tokens) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), Sense::hover());
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(RADIUS_MD),
+        tokens.panel_alt,
+        Stroke::new(1.0, tokens.border),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "No tasks",
+        fonts::regular(11.0),
+        tokens.text_faint,
+    );
 }
 
 fn high_priority_count(engine: &Engine) -> usize {
@@ -1430,23 +1576,23 @@ fn command_key_label() -> &'static str {
 
 fn welcome_card(ui: &mut Ui, tokens: &Tokens, width: f32, title: &str, body: &str) {
     Frame::NONE
-        .fill(tokens.panel)
+        .fill(tokens.card)
         .stroke(Stroke::new(1.0, tokens.border))
         .corner_radius(CornerRadius::same(RADIUS_MD))
-        .inner_margin(Margin::same(14))
+        .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.vertical(|ui| {
-                ui.set_width((width - 28.0).max(80.0));
-                ui.set_min_height(74.0);
+                ui.set_width((width - 32.0).max(80.0));
+                ui.set_min_height(96.0);
                 ui.label(
                     RichText::new(title)
-                        .font(fonts::semibold(12.0))
+                        .font(fonts::medium(13.0))
                         .color(tokens.text),
                 );
-                ui.add_space(5.0);
+                ui.add_space(SPACE_1);
                 ui.label(
                     RichText::new(body)
-                        .font(fonts::regular(10.5))
+                        .font(fonts::regular(11.5))
                         .color(tokens.text_muted),
                 );
             });

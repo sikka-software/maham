@@ -8,9 +8,9 @@ Maham uses a decoupled engine (`crates/engine`) with a command-driven API and a
 thin `egui`/`eframe` frontend (`crates/ui-egui`) that compiles to both native
 desktop and WebAssembly.
 
-| Dark | Light |
-| --- | --- |
-| ![Maham dark](docs/screenshot-dark.png) | ![Maham light](docs/screenshot-light.png) |
+| List · dark | List · light | Board · dark |
+| --- | --- | --- |
+| ![Maham list dark](docs/screenshot-dark.png) | ![Maham list light](docs/screenshot-light.png) | ![Maham board dark](docs/screenshot-board.png) |
 
 ## Download
 
@@ -38,6 +38,8 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
 - **Live external edits** — a filesystem watcher picks up changes made in other
   editors.
 - **Debounced autosave** — title and notes save automatically while you type.
+- **List and board views** — a dense grouped table with priority, due date, and
+  status columns, or a kanban board grouped by status.
 - **Three-pane workspace** — filters and tags on the left, tasks in the middle,
   the Markdown inspector on the right.
 - **Command palette** — `Ctrl/Cmd + K` searches tasks and runs commands.
@@ -99,6 +101,18 @@ right inspector:
 Clicking a task's checkbox toggles it between done and not done. Title and notes
 are saved 650 ms after you stop typing; status, priority, due date, and tags save
 immediately.
+
+### Views
+
+The header switches between two views:
+
+- **List** — a grouped table with task, priority, due date, and status columns.
+  Open tasks and completed tasks are grouped separately.
+- **Board** — a kanban board with To do, In progress, and Done columns. Click a
+  card to open it in the inspector.
+
+The inspector only takes space when a task is selected. Close it with `×` or
+`Esc`; the list expands to the full width.
 
 ### Lists
 

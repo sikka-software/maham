@@ -3,11 +3,16 @@
 use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
-use egui::{Align, Layout, Margin, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui};
+use egui::{
+    pos2, vec2, Align, Align2, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke,
+    StrokeKind, TextEdit, Ui,
+};
 use maham_engine::{Command, Engine, Priority, Status, Task, TaskPatch};
 
 use crate::fonts;
-use crate::theme::{Tokens, RADIUS_SM};
+use crate::theme::{
+    Tokens, CONTROL_HEIGHT, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
+};
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(650);
@@ -199,40 +204,52 @@ impl EditorState {
             self.load(&task);
         }
 
+        egui::Panel::bottom("inspector-task-footer")
+            .resizable(false)
+            .frame(
+                Frame::NONE
+                    .fill(tokens.panel)
+                    .inner_margin(Margin::symmetric(0, 8)),
+            )
+            .show(ui, |ui| {
+                let rect = ui.available_rect_before_wrap();
+                ui.painter()
+                    .hline(rect.x_range(), rect.top(), Stroke::new(1.0, tokens.border));
+                ui.add_space(SPACE_2);
+                self.show_save_state(ui, tokens, engine);
+                ui.add_space(SPACE_2);
+                self.show_footer(ui, tokens, engine, toast);
+            });
+
         egui::ScrollArea::vertical()
             .id_salt("inspector-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 self.show_header(ui, tokens, engine);
-                ui.add_space(6.0);
+                ui.add_space(SPACE_3);
                 self.show_title(ui, tokens);
-                ui.add_space(4.0);
+                ui.add_space(SPACE_1);
                 ui.label(
                     RichText::new(task.relative_file_path())
-                        .font(fonts::mono(10.0))
+                        .font(fonts::mono(11.0))
                         .color(tokens.text_faint),
                 );
 
-                ui.add_space(16.0);
+                ui.add_space(SPACE_5);
                 self.show_status(ui, tokens, engine, toast);
-                ui.add_space(12.0);
+                ui.add_space(SPACE_4);
                 self.show_priority(ui, tokens, engine, toast);
-                ui.add_space(12.0);
+                ui.add_space(SPACE_4);
                 self.show_list(ui, tokens, engine, toast);
-                ui.add_space(12.0);
+                ui.add_space(SPACE_4);
                 self.show_due_date(ui, tokens, engine, toast);
-                ui.add_space(12.0);
+                ui.add_space(SPACE_4);
                 self.show_tags(ui, tokens, engine, toast);
 
                 widgets::divider(ui, tokens);
 
                 self.show_notes(ui, tokens);
-                ui.add_space(8.0);
-                self.show_save_state(ui, tokens, engine);
-                ui.add_space(12.0);
-                widgets::divider(ui, tokens);
-                self.show_footer(ui, tokens, engine, toast);
-                ui.add_space(10.0);
+                ui.add_space(SPACE_3);
             });
     }
 
@@ -251,11 +268,11 @@ impl EditorState {
     fn show_title(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let response = ui.add(
             TextEdit::singleline(&mut self.title)
-                .font(fonts::semibold(20.0))
+                .font(fonts::semibold(22.0))
                 .text_color(tokens.text)
                 .hint_text("Untitled task")
-                .frame(egui::Frame::NONE)
-                .margin(Margin::symmetric(0, 4))
+                .frame(Frame::NONE)
+                .margin(Margin::ZERO)
                 .desired_width(f32::INFINITY)
                 .id_salt("editor-title"),
         );
@@ -263,9 +280,10 @@ impl EditorState {
             self.mark_edited();
         }
         if self.title_error {
+            ui.add_space(SPACE_1);
             ui.label(
                 RichText::new("A task needs a title before it can be saved.")
-                    .font(fonts::regular(10.5))
+                    .font(fonts::regular(11.0))
                     .color(tokens.danger),
             );
         }
@@ -278,31 +296,28 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        widgets::field_label(ui, tokens, "Status");
-        ui.add_space(5.0);
-        ui.horizontal_wrapped(|ui| {
-            for status in Status::ALL {
-                let color = tokens.status_color(status);
-                if widgets::selectable_pill(
-                    ui,
-                    tokens,
-                    status.label(),
-                    self.base.as_ref().is_some_and(|t| t.status == status),
-                    color,
-                )
-                .clicked()
-                {
-                    self.dispatch_meta_patch(
-                        engine,
-                        toast,
-                        TaskPatch {
-                            status: Some(status),
-                            ..Default::default()
-                        },
-                    );
-                }
-            }
+        let selected = self
+            .base
+            .as_ref()
+            .and_then(|task| Status::ALL.iter().position(|status| *status == task.status));
+        let options: Vec<(&str, Option<egui::Color32>)> = Status::ALL
+            .iter()
+            .map(|status| (status.label(), Some(tokens.status_color(*status))))
+            .collect();
+        let mut next = None;
+        property_row(ui, tokens, Icon::Circle, "Status", |ui| {
+            next = widgets::segmented(ui, tokens, "status", &options, selected);
         });
+        if let Some(index) = next {
+            self.dispatch_meta_patch(
+                engine,
+                toast,
+                TaskPatch {
+                    status: Some(Status::ALL[index]),
+                    ..Default::default()
+                },
+            );
+        }
     }
 
     fn show_priority(
@@ -312,28 +327,29 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        widgets::field_label(ui, tokens, "Priority");
-        ui.add_space(5.0);
-        ui.horizontal_wrapped(|ui| {
-            for priority in Priority::ALL {
-                let color = tokens.priority_color(priority);
-                let selected = self
-                    .base
-                    .as_ref()
-                    .is_some_and(|task| task.priority == priority);
-                if widgets::selectable_pill(ui, tokens, priority.label(), selected, color).clicked()
-                {
-                    self.dispatch_meta_patch(
-                        engine,
-                        toast,
-                        TaskPatch {
-                            priority: Some(priority),
-                            ..Default::default()
-                        },
-                    );
-                }
-            }
+        let selected = self.base.as_ref().and_then(|task| {
+            Priority::ALL
+                .iter()
+                .position(|priority| *priority == task.priority)
         });
+        let options: Vec<(&str, Option<egui::Color32>)> = Priority::ALL
+            .iter()
+            .map(|priority| (priority.label(), Some(tokens.priority_color(*priority))))
+            .collect();
+        let mut next = None;
+        property_row(ui, tokens, Icon::Flag, "Priority", |ui| {
+            next = widgets::segmented(ui, tokens, "priority", &options, selected);
+        });
+        if let Some(index) = next {
+            self.dispatch_meta_patch(
+                engine,
+                toast,
+                TaskPatch {
+                    priority: Some(Priority::ALL[index]),
+                    ..Default::default()
+                },
+            );
+        }
     }
 
     fn show_list(
@@ -343,28 +359,36 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        widgets::field_label(ui, tokens, "List");
-        ui.add_space(5.0);
-
         let current = self.base.as_ref().and_then(|task| task.list.clone());
         let lists = engine.lists().to_vec();
-        ui.horizontal_wrapped(|ui| {
-            if widgets::selectable_pill(ui, tokens, "Inbox", current.is_none(), tokens.text_faint)
+        let mut chosen: Option<Option<String>> = None;
+        property_row(ui, tokens, Icon::Folder, "List", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if widgets::selectable_pill(
+                    ui,
+                    tokens,
+                    "Inbox",
+                    current.is_none(),
+                    tokens.text_faint,
+                )
                 .clicked()
-                && current.is_some()
-            {
-                self.move_to_list(engine, toast, None);
-            }
-            for name in lists {
-                let selected = current.as_deref() == Some(name.as_str());
-                if widgets::selectable_pill(ui, tokens, &name, selected, tokens.accent).clicked()
-                    && !selected
+                    && current.is_some()
                 {
-                    self.move_to_list(engine, toast, Some(name));
-                    break;
+                    chosen = Some(None);
                 }
-            }
+                for name in &lists {
+                    let selected = current.as_deref() == Some(name.as_str());
+                    if widgets::selectable_pill(ui, tokens, name, selected, tokens.accent).clicked()
+                        && !selected
+                    {
+                        chosen = Some(Some(name.clone()));
+                    }
+                }
+            });
         });
+        if let Some(list) = chosen {
+            self.move_to_list(engine, toast, list);
+        }
     }
 
     fn move_to_list(
@@ -399,84 +423,166 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        ui.horizontal(|ui| {
-            widgets::field_label(ui, tokens, "Due date");
-            if !self.due_text.is_empty() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Label::new(
-                                RichText::new("Clear")
-                                    .font(fonts::medium(10.0))
-                                    .color(tokens.text_faint),
-                            )
-                            .sense(Sense::click()),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        self.due_text.clear();
-                        self.due_invalid = false;
-                        self.dispatch_meta_patch(
-                            engine,
-                            toast,
-                            TaskPatch {
-                                due_date: Some(None),
-                                ..Default::default()
-                            },
-                        );
+        let invalid = self.due_invalid;
+        property_row(ui, tokens, Icon::Calendar, "Due date", |ui| {
+            let clear = !self.due_text.is_empty();
+            let frame = if invalid {
+                widgets::input_frame(tokens).stroke(Stroke::new(1.0, tokens.danger))
+            } else {
+                widgets::input_frame(tokens)
+            };
+            let inner = frame.show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_height(22.0);
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (icon_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                    widgets::paint_icon(
+                        ui.painter(),
+                        icon_rect,
+                        Icon::Calendar,
+                        if invalid {
+                            tokens.danger
+                        } else {
+                            tokens.text_faint
+                        },
+                        tokens.panel_alt,
+                    );
+
+                    let clear_width = if clear { 24.0 } else { 0.0 };
+                    let field_width = (ui.available_width() - clear_width - 8.0).max(56.0);
+                    let response = ui.add_sized(
+                        [field_width, 18.0],
+                        TextEdit::singleline(&mut self.due_text)
+                            .font(fonts::regular(12.5))
+                            .text_color(tokens.text)
+                            .hint_text("YYYY-MM-DD")
+                            .frame(Frame::NONE)
+                            .margin(Margin::ZERO)
+                            .desired_width(field_width)
+                            .id_salt("editor-due"),
+                    );
+                    if response.changed() {
+                        self.apply_due_text(engine, toast);
                     }
-                });
+
+                    if clear {
+                        let (rect, clear_response) =
+                            ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
+                        if clear_response.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            ui.painter().rect_filled(
+                                rect,
+                                CornerRadius::same(4),
+                                tokens.panel_hover,
+                            );
+                        }
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            "×",
+                            fonts::medium(12.0),
+                            tokens.text_faint,
+                        );
+                        if clear_response.clicked() {
+                            self.due_text.clear();
+                            self.due_invalid = false;
+                            self.dispatch_meta_patch(
+                                engine,
+                                toast,
+                                TaskPatch {
+                                    due_date: Some(None),
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    }
+                    response
+                })
+                .inner
+            });
+            if inner.inner.has_focus() {
+                widgets::paint_focus_ring(ui, tokens, inner.response.rect);
+            }
+            if invalid {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new("Use a date like 2026-12-01.")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.danger),
+                );
             }
         });
-        ui.add_space(5.0);
+    }
 
-        let border = if self.due_invalid {
-            tokens.danger
-        } else {
-            tokens.border
-        };
-        let frame = egui::Frame::NONE
-            .fill(tokens.panel_alt)
-            .stroke(Stroke::new(1.0, border))
-            .corner_radius(egui::CornerRadius::same(RADIUS_SM))
-            .inner_margin(Margin::symmetric(9, 5));
-        frame.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
-                widgets::paint_icon(
-                    ui.painter(),
-                    icon_rect,
-                    Icon::Calendar,
-                    if self.due_invalid {
-                        tokens.danger
-                    } else {
-                        tokens.text_faint
-                    },
-                    tokens.panel_alt,
-                );
-                let response = ui.add(
-                    TextEdit::singleline(&mut self.due_text)
-                        .font(fonts::medium(12.0))
-                        .text_color(tokens.text)
-                        .hint_text("YYYY-MM-DD")
-                        .frame(egui::Frame::NONE)
-                        .desired_width(f32::INFINITY)
-                        .id_salt("editor-due"),
-                );
-                if response.changed() {
-                    self.apply_due_text(engine, toast);
-                }
+    fn show_tags(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        property_row(ui, tokens, Icon::Tag, "Tags", |ui| {
+            if !self.tags.is_empty() {
+                let tags = self.tags.clone();
+                ui.horizontal_wrapped(|ui| {
+                    for tag in tags {
+                        if removable_tag(ui, tokens, &tag) {
+                            let mut next: Vec<String> =
+                                self.tags.iter().filter(|t| **t != tag).cloned().collect();
+                            next.retain(|t| t != &tag);
+                            if self.dispatch_meta_patch(
+                                engine,
+                                toast,
+                                TaskPatch {
+                                    tags: Some(next),
+                                    ..Default::default()
+                                },
+                            ) {
+                                self.tags.retain(|t| t != &tag);
+                            }
+                        }
+                    }
+                });
+                ui.add_space(SPACE_2);
+            }
+
+            let frame = widgets::input_frame(tokens);
+            let inner = frame.show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_height(22.0);
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let (plus_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                    widgets::paint_icon(
+                        ui.painter(),
+                        plus_rect,
+                        Icon::Plus,
+                        tokens.text_faint,
+                        tokens.panel_alt,
+                    );
+                    let response = ui.add(
+                        TextEdit::singleline(&mut self.tag_input)
+                            .font(fonts::regular(12.5))
+                            .text_color(tokens.text)
+                            .hint_text("Add a tag and press Enter")
+                            .frame(Frame::NONE)
+                            .margin(Margin::ZERO)
+                            .desired_width(f32::INFINITY)
+                            .id_salt("editor-tag-input"),
+                    );
+                    let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    if enter && (response.has_focus() || response.lost_focus()) {
+                        self.add_tag(engine, toast);
+                    }
+                    response
+                })
+                .inner
             });
+            if inner.inner.has_focus() {
+                widgets::paint_focus_ring(ui, tokens, inner.response.rect);
+            }
         });
-        if self.due_invalid {
-            ui.add_space(3.0);
-            ui.label(
-                RichText::new("Use a date like 2026-12-01.")
-                    .font(fonts::regular(10.5))
-                    .color(tokens.danger),
-            );
-        }
     }
 
     fn apply_due_text(&mut self, engine: &mut Engine, toast: &mut ToastState) {
@@ -511,78 +617,6 @@ impl EditorState {
         }
     }
 
-    fn show_tags(
-        &mut self,
-        ui: &mut Ui,
-        tokens: &Tokens,
-        engine: &mut Engine,
-        toast: &mut ToastState,
-    ) {
-        widgets::field_label(ui, tokens, "Tags");
-        ui.add_space(5.0);
-        if self.tags.is_empty() {
-            ui.label(
-                RichText::new("No tags yet.")
-                    .font(fonts::regular(11.0))
-                    .color(tokens.text_faint),
-            );
-            ui.add_space(4.0);
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                let tags = self.tags.clone();
-                for tag in tags {
-                    if removable_tag(ui, tokens, &tag) {
-                        let mut next: Vec<String> =
-                            self.tags.iter().filter(|t| **t != tag).cloned().collect();
-                        next.retain(|t| t != &tag);
-                        if self.dispatch_meta_patch(
-                            engine,
-                            toast,
-                            TaskPatch {
-                                tags: Some(next),
-                                ..Default::default()
-                            },
-                        ) {
-                            self.tags.retain(|t| t != &tag);
-                        }
-                    }
-                }
-            });
-            ui.add_space(4.0);
-        }
-
-        let frame = egui::Frame::NONE
-            .fill(tokens.panel_alt)
-            .stroke(Stroke::new(1.0, tokens.border))
-            .corner_radius(egui::CornerRadius::same(RADIUS_SM))
-            .inner_margin(Margin::symmetric(9, 5));
-        frame.show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (plus_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
-                widgets::paint_icon(
-                    ui.painter(),
-                    plus_rect,
-                    Icon::Plus,
-                    tokens.text_faint,
-                    tokens.panel_alt,
-                );
-                let response = ui.add(
-                    TextEdit::singleline(&mut self.tag_input)
-                        .font(fonts::regular(11.5))
-                        .text_color(tokens.text)
-                        .hint_text("Add a tag and press Enter")
-                        .frame(egui::Frame::NONE)
-                        .desired_width(f32::INFINITY)
-                        .id_salt("editor-tag-input"),
-                );
-                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
-                if enter && (response.has_focus() || response.lost_focus()) {
-                    self.add_tag(engine, toast);
-                }
-            });
-        });
-    }
-
     fn add_tag(&mut self, engine: &mut Engine, toast: &mut ToastState) {
         let tag = self
             .tag_input
@@ -611,46 +645,52 @@ impl EditorState {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("Notes")
-                    .font(fonts::semibold(13.0))
+                    .font(fonts::semibold(13.5))
                     .color(tokens.text),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.label(
                     RichText::new("Markdown")
-                        .font(fonts::medium(9.5))
+                        .font(fonts::medium(10.5))
                         .color(tokens.text_faint),
                 );
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(SPACE_2);
 
-        let response = ui.add(
-            TextEdit::multiline(&mut self.body)
-                .font(fonts::mono(12.0))
-                .text_color(tokens.text)
-                .hint_text("Notes, links, or a checklist…")
-                .frame(
-                    egui::Frame::NONE
-                        .fill(tokens.panel_alt)
-                        .stroke(Stroke::new(1.0, tokens.border))
-                        .corner_radius(egui::CornerRadius::same(RADIUS_SM)),
-                )
-                .margin(Margin::same(10))
-                .desired_width(f32::INFINITY)
-                .desired_rows(5)
-                .id_salt("editor-body"),
-        );
-        if response.changed() {
+        let frame = Frame::NONE
+            .fill(tokens.panel_alt)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_SM))
+            .inner_margin(Margin::same(10));
+        let inner = frame.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(
+                TextEdit::multiline(&mut self.body)
+                    .font(fonts::mono(12.5))
+                    .text_color(tokens.text)
+                    .hint_text("Notes, links, or a checklist…")
+                    .frame(Frame::NONE)
+                    .margin(Margin::ZERO)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(4)
+                    .id_salt("editor-body"),
+            )
+        });
+        if inner.inner.has_focus() {
+            widgets::paint_focus_ring(ui, tokens, inner.response.rect);
+        }
+        if inner.inner.changed() {
             self.mark_edited();
         }
         let words = self.body.split_whitespace().count();
-        ui.add_space(4.0);
+        ui.add_space(SPACE_2);
         ui.label(
             RichText::new(format!(
                 "{words} {} · Markdown",
                 if words == 1 { "word" } else { "words" }
             ))
-            .font(fonts::regular(10.0))
+            .font(fonts::regular(10.5))
             .color(tokens.text_faint),
         );
     }
@@ -671,11 +711,11 @@ impl EditorState {
             };
             ui.label(
                 RichText::new(hint)
-                    .font(fonts::regular(10.5))
+                    .font(fonts::regular(11.0))
                     .color(tokens.text_faint),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(text).font(fonts::medium(10.5)).color(color));
+                ui.label(RichText::new(text).font(fonts::medium(11.0)).color(color));
                 let (dot, _) = ui.allocate_exact_size(egui::vec2(7.0, 7.0), Sense::hover());
                 ui.painter().circle_filled(dot.center(), 2.5, color);
             });
@@ -693,7 +733,7 @@ impl EditorState {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Delete this task?")
-                        .font(fonts::medium(11.5))
+                        .font(fonts::medium(12.0))
                         .color(tokens.danger),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -728,11 +768,11 @@ impl EditorState {
                 .unwrap_or_default();
             ui.label(
                 RichText::new(format!("Created {created}"))
-                    .font(fonts::regular(10.0))
+                    .font(fonts::regular(10.5))
                     .color(tokens.text_faint),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::button(ui, tokens, "Delete", ButtonStyle::Ghost, false)
+                if widgets::button(ui, tokens, "Delete", ButtonStyle::Danger, false)
                     .on_hover_text("Delete this task")
                     .clicked()
                 {
@@ -743,18 +783,53 @@ impl EditorState {
     }
 }
 
+/// A row with a fixed label column and a control column, used by the inspector.
+fn property_row(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, add: impl FnOnce(&mut Ui)) {
+    const LABEL_WIDTH: f32 = 82.0;
+    const GAP: f32 = 12.0;
+    let control_width = (ui.available_width() - LABEL_WIDTH - GAP).max(120.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (label_rect, _) =
+            ui.allocate_exact_size(vec2(LABEL_WIDTH, CONTROL_HEIGHT), Sense::hover());
+        let icon_rect = Rect::from_center_size(
+            pos2(label_rect.left() + 7.0, label_rect.center().y),
+            vec2(13.0, 13.0),
+        );
+        widgets::paint_icon(
+            ui.painter(),
+            icon_rect,
+            icon,
+            tokens.text_faint,
+            tokens.panel,
+        );
+        ui.painter().text(
+            pos2(label_rect.left() + 22.0, label_rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            fonts::medium(11.5),
+            tokens.text_muted,
+        );
+        ui.add_space(GAP);
+        ui.vertical(|ui| {
+            ui.set_width(control_width);
+            add(ui);
+        });
+    });
+}
+
 /// A `#tag` pill with a separate remove affordance.
 fn removable_tag(ui: &mut Ui, tokens: &Tokens, tag: &str) -> bool {
     let label = format!("#{tag}");
     let galley =
         ui.painter()
-            .layout_no_wrap(label, fonts::medium(10.0), egui::Color32::PLACEHOLDER);
-    let size = egui::vec2(galley.size().x + 30.0, 22.0);
+            .layout_no_wrap(label, fonts::medium(10.5), egui::Color32::PLACEHOLDER);
+    let size = egui::vec2(galley.size().x + 34.0, 22.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let hovered = response.hovered();
     ui.painter().rect(
         rect,
-        egui::CornerRadius::same(5),
+        egui::CornerRadius::same(RADIUS_SM),
         if hovered {
             tokens.danger_soft
         } else {
@@ -771,7 +846,7 @@ fn removable_tag(ui: &mut Ui, tokens: &Tokens, tag: &str) -> bool {
         StrokeKind::Inside,
     );
     ui.painter().galley(
-        egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
+        egui::pos2(rect.left() + 9.0, rect.center().y - galley.size().y / 2.0),
         galley,
         if hovered {
             tokens.danger
@@ -781,7 +856,7 @@ fn removable_tag(ui: &mut Ui, tokens: &Tokens, tag: &str) -> bool {
     );
     ui.painter().text(
         egui::pos2(rect.right() - 9.0, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
+        Align2::RIGHT_CENTER,
         "×",
         fonts::medium(11.0),
         if hovered {

@@ -1,14 +1,21 @@
-//! Small custom-painted widgets that give Maham its own visual language.
+//! Small custom-painted widgets that give Maham its visual language.
+//!
+//! Everything here is presentational: widgets read [`Tokens`] and render, but
+//! never touch engine state. Sizes deliberately follow the token scale in
+//! [`crate::theme`] so panels line up across the app.
 
 use chrono::NaiveDate;
 use egui::{
-    epaint::Shape, pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Layout, Painter,
-    Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+    epaint::{Shadow, Shape},
+    pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Painter,
+    Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 use maham_engine::{Priority, Status, Task};
 
 use crate::fonts;
-use crate::theme::{Tokens, RADIUS_MD, RADIUS_SM};
+use crate::theme::{
+    Tokens, CONTROL_HEIGHT, ICON_BUTTON_SIZE, RADIUS_MD, RADIUS_SM, ROW_HEIGHT, SPACE_1, SPACE_4,
+};
 
 // ---------------------------------------------------------------------------
 // Buttons
@@ -28,19 +35,19 @@ pub fn button(
     style: ButtonStyle,
     full_width: bool,
 ) -> Response {
-    let font = fonts::medium(12.5);
+    let font = fonts::medium(13.0);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
     let enabled = ui.is_enabled();
-    let (height, pad_x) = (34.0, 30.0);
+    let pad_x = 24.0;
     let width = if full_width {
         ui.available_width()
     } else {
         galley.size().x + pad_x
     };
     let (rect, response) = ui.allocate_exact_size(
-        vec2(width.max(galley.size().x + pad_x), height),
+        vec2(width.max(galley.size().x + pad_x), CONTROL_HEIGHT),
         if enabled {
             Sense::click()
         } else {
@@ -61,16 +68,16 @@ pub fn button(
         ),
         ButtonStyle::Secondary => (
             if hovered {
-                tokens.panel_hover
-            } else {
                 tokens.panel_alt
+            } else {
+                tokens.card
             },
             Stroke::new(1.0, tokens.border),
             tokens.text,
         ),
         ButtonStyle::Ghost => (
             if hovered {
-                tokens.panel_hover
+                tokens.panel_alt
             } else {
                 Color32::TRANSPARENT
             },
@@ -87,13 +94,16 @@ pub fn button(
             } else {
                 tokens.danger_soft
             },
-            Stroke::new(1.0, tokens.danger_border),
-            if hovered {
-                if tokens.dark {
-                    Color32::from_rgb(30, 9, 13)
+            Stroke::new(
+                1.0,
+                if hovered {
+                    tokens.danger
                 } else {
-                    Color32::WHITE
-                }
+                    tokens.danger_border
+                },
+            ),
+            if hovered {
+                tokens.on_accent
             } else {
                 tokens.danger
             },
@@ -113,16 +123,19 @@ pub fn button(
     let painter = ui.painter();
     painter.rect(
         rect,
-        CornerRadius::same(RADIUS_MD),
+        CornerRadius::same(RADIUS_SM),
         fill,
         stroke,
         StrokeKind::Inside,
     );
-    let pos = pos2(
-        rect.center().x - galley.size().x / 2.0,
-        rect.center().y - galley.size().y / 2.0,
+    painter.galley(
+        pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        text,
     );
-    painter.galley(pos, galley, text);
 
     if enabled && hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -132,6 +145,100 @@ pub fn button(
     } else {
         response
     }
+}
+
+/// A button with a leading icon. Used for primary task-creation actions.
+pub fn button_icon(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    label: &str,
+    style: ButtonStyle,
+    full_width: bool,
+) -> Response {
+    let font = fonts::medium(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let content_width = 16.0 + 8.0 + galley.size().x;
+    let width = if full_width {
+        ui.available_width()
+    } else {
+        content_width + 24.0
+    };
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(width.max(content_width + 24.0), CONTROL_HEIGHT),
+        Sense::click(),
+    );
+    let hovered = ui.rect_contains_pointer(rect);
+    let (fill, stroke, text) = match style {
+        ButtonStyle::Primary => (
+            if hovered {
+                tokens.accent_hover
+            } else {
+                tokens.accent
+            },
+            Stroke::NONE,
+            tokens.on_accent,
+        ),
+        ButtonStyle::Secondary => (
+            if hovered {
+                tokens.panel_alt
+            } else {
+                tokens.card
+            },
+            Stroke::new(1.0, tokens.border),
+            tokens.text,
+        ),
+        ButtonStyle::Ghost => (
+            if hovered {
+                tokens.panel_alt
+            } else {
+                Color32::TRANSPARENT
+            },
+            Stroke::NONE,
+            if hovered {
+                tokens.text
+            } else {
+                tokens.text_muted
+            },
+        ),
+        ButtonStyle::Danger => (
+            if hovered {
+                tokens.danger
+            } else {
+                tokens.danger_soft
+            },
+            Stroke::new(1.0, tokens.danger_border),
+            if hovered {
+                tokens.on_accent
+            } else {
+                tokens.danger
+            },
+        ),
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(RADIUS_SM),
+        fill,
+        stroke,
+        StrokeKind::Inside,
+    );
+    let start_x = rect.center().x - content_width / 2.0;
+    let icon_rect = Rect::from_center_size(pos2(start_x + 8.0, rect.center().y), vec2(16.0, 16.0));
+    let icon_bg = if fill == Color32::TRANSPARENT {
+        tokens.panel
+    } else {
+        fill
+    };
+    paint_icon(ui.painter(), icon_rect, icon, text, icon_bg);
+    ui.painter().galley(
+        pos2(start_x + 24.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        text,
+    );
+    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,6 +253,12 @@ pub enum Icon {
     Check,
     Calendar,
     List,
+    Inbox,
+    Circle,
+    Clock,
+    CheckCircle,
+    Tag,
+    Flag,
 }
 
 pub fn icon_button(
@@ -155,18 +268,18 @@ pub fn icon_button(
     tooltip: &str,
     active: bool,
 ) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE), Sense::click());
     let hovered = response.hovered();
     let enabled = ui.is_enabled();
-    let base = tokens.panel;
     let bg = if active {
         tokens.accent_soft
     } else if hovered && enabled {
-        tokens.panel_hover
+        tokens.panel_alt
     } else {
-        base
+        Color32::TRANSPARENT
     };
-    if bg != base {
+    if bg != Color32::TRANSPARENT {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(RADIUS_SM), bg);
     }
@@ -179,52 +292,75 @@ pub fn icon_button(
     } else {
         tokens.text_muted
     };
-    paint_icon(ui.painter(), rect.shrink(9.0), icon, color, bg);
+    // The moon glyph is a cut-out, so it needs the colour underneath it.
+    let backdrop = if bg == Color32::TRANSPARENT {
+        tokens.panel
+    } else {
+        bg
+    };
+    paint_icon(ui.painter(), rect.shrink(8.0), icon, color, backdrop);
     if enabled {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     response.on_hover_text(tooltip)
 }
 
-/// Compact full-width control used in the filter and tag sidebars.
+// ---------------------------------------------------------------------------
+// Navigation rows
+
+/// Compact full-width navigation row used in the sidebar.
 pub fn sidebar_row(
     ui: &mut Ui,
     tokens: &Tokens,
+    icon: Icon,
     label: &str,
     count: usize,
-    dot: Option<Color32>,
     selected: bool,
 ) -> Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
     let hovered = ui.rect_contains_pointer(rect);
 
     if selected {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.accent_soft);
+            .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_alt);
+        ui.painter().rect_filled(
+            Rect::from_center_size(pos2(rect.left() + 4.0, rect.center().y), vec2(2.0, 16.0)),
+            CornerRadius::same(1),
+            tokens.accent,
+        );
     } else if hovered {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_hover);
     }
 
-    let text_left = if dot.is_some() {
-        if let Some(color) = dot {
-            ui.painter()
-                .circle_filled(pos2(rect.left() + 13.0, rect.center().y), 3.0, color);
-        }
-        rect.left() + 25.0
-    } else {
-        rect.left() + 10.0
-    };
-    let text_color = if selected {
-        tokens.accent
-    } else if hovered {
+    let icon_rect =
+        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(16.0, 16.0));
+    paint_icon(
+        ui.painter(),
+        icon_rect,
+        icon,
+        if selected {
+            tokens.accent
+        } else if hovered {
+            tokens.text
+        } else {
+            tokens.text_faint
+        },
+        if hovered {
+            tokens.panel_hover
+        } else {
+            tokens.panel
+        },
+    );
+
+    let text_color = if selected || hovered {
         tokens.text
     } else {
         tokens.text_muted
     };
     ui.painter().text(
-        pos2(text_left, rect.center().y),
+        pos2(rect.left() + 34.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         fonts::medium(12.5),
@@ -235,9 +371,9 @@ pub fn sidebar_row(
             pos2(rect.right() - 10.0, rect.center().y),
             Align2::RIGHT_CENTER,
             count.to_string(),
-            fonts::medium(10.5),
+            fonts::medium(11.0),
             if selected {
-                tokens.accent
+                tokens.text_muted
             } else {
                 tokens.text_faint
             },
@@ -256,10 +392,10 @@ pub fn sidebar_list_row(
     selected: bool,
 ) -> Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
     let hovered = ui.rect_contains_pointer(rect);
     let fill = if selected {
-        tokens.accent_soft
+        tokens.panel_alt
     } else if hovered {
         tokens.panel_hover
     } else {
@@ -271,7 +407,7 @@ pub fn sidebar_list_row(
     }
 
     let icon_rect =
-        Rect::from_center_size(pos2(rect.left() + 15.0, rect.center().y), vec2(13.0, 13.0));
+        Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0));
     paint_icon(
         ui.painter(),
         icon_rect,
@@ -288,9 +424,7 @@ pub fn sidebar_list_row(
         },
     );
 
-    let text_color = if selected {
-        tokens.accent
-    } else if hovered {
+    let text_color = if selected || hovered {
         tokens.text
     } else {
         tokens.text_muted
@@ -315,9 +449,9 @@ pub fn sidebar_list_row(
             pos2(rect.right() - 10.0, rect.center().y),
             Align2::RIGHT_CENTER,
             count.to_string(),
-            fonts::medium(10.5),
+            fonts::medium(11.0),
             if selected {
-                tokens.accent
+                tokens.text_muted
             } else {
                 tokens.text_faint
             },
@@ -331,18 +465,18 @@ pub fn sidebar_list_row(
 pub fn list_pill(ui: &mut Ui, tokens: &Tokens, list: &str) {
     let galley =
         ui.painter()
-            .layout_no_wrap(list.to_owned(), fonts::medium(10.0), Color32::PLACEHOLDER);
-    let size = vec2(galley.size().x + 27.0, 18.0);
+            .layout_no_wrap(list.to_owned(), fonts::medium(10.5), Color32::PLACEHOLDER);
+    let size = vec2(galley.size().x + 27.0, 20.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(RADIUS_SM),
         tokens.panel_alt,
         Stroke::new(1.0, tokens.border),
         StrokeKind::Inside,
     );
     let icon_rect =
-        Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(9.0, 9.0));
+        Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(10.0, 10.0));
     paint_icon(
         ui.painter(),
         icon_rect,
@@ -353,80 +487,27 @@ pub fn list_pill(ui: &mut Ui, tokens: &Tokens, list: &str) {
     ui.painter().galley(
         pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0),
         galley,
-        tokens.text_faint,
+        tokens.text_muted,
     );
 }
 
 pub fn section_label(ui: &mut Ui, tokens: &Tokens, text: &str) {
     ui.label(
         RichText::new(text.to_uppercase())
-            .font(fonts::medium(10.0))
+            .font(fonts::medium(11.0))
             .color(tokens.text_faint),
     );
 }
 
-/// Compact bordered pill used for quick filters.
-pub fn chip_button(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    label: &str,
-    selected: bool,
-    enabled: bool,
-) -> Response {
+pub fn keycap(ui: &mut Ui, tokens: &Tokens, text: &str) -> Rect {
     let galley =
         ui.painter()
-            .layout_no_wrap(label.to_owned(), fonts::medium(11.5), Color32::PLACEHOLDER);
-    let size = vec2(galley.size().x + 20.0, 27.0);
-    let (rect, response) = ui.allocate_exact_size(
-        size,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let hovered = ui.rect_contains_pointer(rect);
-    let (fill, stroke, text) = if selected {
-        (
-            tokens.accent_soft,
-            Stroke::new(1.0, tokens.accent_border),
-            tokens.accent,
-        )
-    } else if hovered && enabled {
-        (tokens.panel_hover, Stroke::NONE, tokens.text)
-    } else {
-        (Color32::TRANSPARENT, Stroke::NONE, tokens.text_muted)
-    };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(7),
-        fill,
-        stroke,
-        StrokeKind::Inside,
-    );
-    ui.painter().galley(
-        pos2(
-            rect.center().x - galley.size().x / 2.0,
-            rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        if enabled { text } else { tokens.text_faint },
-    );
-    if enabled {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    response
-}
-
-pub fn keycap(ui: &mut Ui, tokens: &Tokens, text: &str) {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), fonts::medium(9.5), Color32::PLACEHOLDER);
-    let size = vec2(galley.size().x + 10.0, 18.0);
+            .layout_no_wrap(text.to_owned(), fonts::medium(10.0), Color32::PLACEHOLDER);
+    let size = vec2(galley.size().x + 12.0, 20.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(RADIUS_SM),
         tokens.panel_alt,
         Stroke::new(1.0, tokens.border),
         StrokeKind::Inside,
@@ -439,77 +520,328 @@ pub fn keycap(ui: &mut Ui, tokens: &Tokens, text: &str) {
         galley,
         tokens.text_faint,
     );
+    rect
 }
 
 pub fn divider(ui: &mut Ui, tokens: &Tokens) {
-    ui.add_space(12.0);
+    ui.add_space(SPACE_4);
     let rect = ui.available_rect_before_wrap();
     ui.painter()
         .hline(rect.x_range(), rect.top(), Stroke::new(1.0, tokens.border));
-    ui.add_space(13.0);
+    ui.add_space(SPACE_4);
 }
 
-pub fn progress_bar(ui: &mut Ui, tokens: &Tokens, fraction: f32) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 5.0), Sense::hover());
-    let radius = CornerRadius::same(3);
-    ui.painter().rect_filled(rect, radius, tokens.border);
-    if fraction > 0.0 {
-        let filled = Rect::from_min_size(
-            rect.min,
-            vec2(
-                (rect.width() * fraction.clamp(0.0, 1.0)).max(5.0),
-                rect.height(),
-            ),
-        );
-        ui.painter().rect_filled(filled, radius, tokens.accent);
+// ---------------------------------------------------------------------------
+// Selection controls
+
+/// A shadcn-style toggle group. Returns the newly selected index.
+pub fn segmented(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    salt: &str,
+    options: &[(&str, Option<Color32>)],
+    selected: Option<usize>,
+) -> Option<usize> {
+    if options.is_empty() {
+        return None;
     }
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, CONTROL_HEIGHT), Sense::hover());
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(RADIUS_SM),
+        tokens.panel_alt,
+        Stroke::new(1.0, tokens.border),
+        StrokeKind::Inside,
+    );
+
+    let inner = rect.shrink(3.0);
+    let segment_width = inner.width() / options.len() as f32;
+    let mut clicked = None;
+
+    for (index, (label, dot)) in options.iter().enumerate() {
+        let segment = Rect::from_min_size(
+            pos2(inner.left() + segment_width * index as f32, inner.top()),
+            vec2(segment_width, inner.height()),
+        );
+        let response = ui.interact(
+            segment,
+            ui.scope_id().with(("segment", salt, index)),
+            Sense::click(),
+        );
+        let is_selected = selected == Some(index);
+        let hovered = response.hovered();
+
+        if is_selected {
+            ui.painter().rect(
+                segment,
+                CornerRadius::same(4),
+                tokens.card,
+                Stroke::new(1.0, tokens.border_strong),
+                StrokeKind::Inside,
+            );
+        } else if hovered {
+            ui.painter()
+                .rect_filled(segment, CornerRadius::same(4), tokens.panel_hover);
+        }
+
+        let text_color = if !ui.is_enabled() {
+            tokens.text_faint
+        } else if is_selected {
+            tokens.text
+        } else {
+            tokens.text_muted
+        };
+        let galley =
+            ui.painter()
+                .layout_no_wrap((*label).to_owned(), fonts::medium(11.5), text_color);
+        let mut text_center = segment.center();
+        if let Some(color) = dot {
+            let dot_offset = if galley.size().x > 0.0 {
+                galley.size().x / 2.0 + 6.0
+            } else {
+                0.0
+            };
+            ui.painter().circle_filled(
+                pos2(segment.center().x - dot_offset, segment.center().y),
+                2.5,
+                if is_selected {
+                    *color
+                } else {
+                    tokens.text_faint
+                },
+            );
+            text_center.x += 5.0;
+        }
+        ui.painter().galley(
+            pos2(
+                text_center.x - galley.size().x / 2.0,
+                text_center.y - galley.size().y / 2.0,
+            ),
+            galley,
+            text_color,
+        );
+        if response.clicked() && ui.is_enabled() {
+            clicked = Some(index);
+        }
+        if hovered {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+    }
+
+    clicked
 }
 
-#[derive(Debug, Default)]
+/// A pill used for list selection and similar compact choices.
+pub fn selectable_pill(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    label: &str,
+    selected: bool,
+    color: Color32,
+) -> Response {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), fonts::medium(11.5), Color32::PLACEHOLDER);
+    let size = vec2(galley.size().x + 24.0, 30.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = response.hovered();
+    let fill = if selected {
+        Tokens::with_alpha(color, if tokens.dark { 30 } else { 22 })
+    } else if hovered {
+        tokens.panel_hover
+    } else {
+        tokens.panel_alt
+    };
+    let stroke = if selected {
+        Stroke::new(1.0, Tokens::with_alpha(color, 86))
+    } else {
+        Stroke::new(1.0, tokens.border)
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(RADIUS_SM),
+        fill,
+        stroke,
+        StrokeKind::Inside,
+    );
+    let text_color = if selected { color } else { tokens.text_muted };
+    ui.painter().circle_filled(
+        pos2(rect.left() + 10.0, rect.center().y),
+        2.5,
+        if selected { color } else { tokens.text_faint },
+    );
+    ui.painter().galley(
+        pos2(rect.left() + 17.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        text_color,
+    );
+    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    response
+}
+
+/// The bordered container used for text inputs in the inspector.
+pub fn input_frame(tokens: &Tokens) -> Frame {
+    Frame::NONE
+        .fill(tokens.panel_alt)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(RADIUS_SM))
+        .inner_margin(Margin::symmetric(10, 6))
+}
+
+pub fn paint_focus_ring(ui: &Ui, tokens: &Tokens, rect: Rect) {
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(RADIUS_SM),
+        Stroke::new(1.0, tokens.accent),
+        StrokeKind::Inside,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Task rows
+
+#[derive(Debug)]
 pub struct TaskRowResponse {
     pub select: bool,
     pub toggle: bool,
+    pub response: Response,
 }
 
-pub fn task_row(
+const TABLE_HEADER_HEIGHT: f32 = 32.0;
+const TABLE_ROW_HEIGHT: f32 = 52.0;
+const TABLE_PAD: f32 = 12.0;
+const COL_PRIORITY: f32 = 76.0;
+const COL_DUE: f32 = 86.0;
+const COL_STATUS: f32 = 94.0;
+const COL_GAP: f32 = 8.0;
+
+fn table_columns(rect: Rect) -> (Rect, Rect, Rect, Rect) {
+    let right = rect.right() - TABLE_PAD;
+    let status = Rect::from_min_max(
+        pos2(right - COL_STATUS, rect.top()),
+        pos2(right, rect.bottom()),
+    );
+    let due_right = status.left() - COL_GAP;
+    let due = Rect::from_min_max(
+        pos2(due_right - COL_DUE, rect.top()),
+        pos2(due_right, rect.bottom()),
+    );
+    let priority_right = due.left() - COL_GAP;
+    let priority = Rect::from_min_max(
+        pos2(priority_right - COL_PRIORITY, rect.top()),
+        pos2(priority_right, rect.bottom()),
+    );
+    let task = Rect::from_min_max(
+        pos2(rect.left() + 44.0, rect.top()),
+        pos2(priority.left() - 12.0, rect.bottom()),
+    );
+    (task, priority, due, status)
+}
+
+pub fn table_header(ui: &mut Ui, tokens: &Tokens) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, TABLE_HEADER_HEIGHT), Sense::hover());
+    let (task, priority, due, status) = table_columns(rect);
+
+    ui.painter().rect_filled(
+        Rect::from_min_max(rect.left_top(), pos2(rect.right(), rect.bottom() - 1.0)),
+        CornerRadius {
+            nw: RADIUS_MD,
+            ne: RADIUS_MD,
+            sw: 0,
+            se: 0,
+        },
+        tokens.panel_alt,
+    );
+    ui.painter().hline(
+        egui::Rangef::new(rect.left(), rect.right()),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, tokens.border),
+    );
+
+    let font = fonts::medium(10.5);
+    let color = tokens.text_faint;
+    let y = rect.center().y;
+    ui.painter().text(
+        pos2(task.left(), y),
+        Align2::LEFT_CENTER,
+        "TASK",
+        font.clone(),
+        color,
+    );
+    ui.painter().text(
+        pos2(priority.left(), y),
+        Align2::LEFT_CENTER,
+        "PRIORITY",
+        font.clone(),
+        color,
+    );
+    ui.painter().text(
+        pos2(due.left(), y),
+        Align2::LEFT_CENTER,
+        "DUE DATE",
+        font.clone(),
+        color,
+    );
+    ui.painter().text(
+        pos2(status.right(), y),
+        Align2::RIGHT_CENTER,
+        "STATUS",
+        font,
+        color,
+    );
+}
+
+pub fn task_table_row(
     ui: &mut Ui,
     tokens: &Tokens,
     task: &Task,
     today: NaiveDate,
     selected: bool,
+    is_last: bool,
 ) -> TaskRowResponse {
-    let width = ui.available_width();
-    let (rect, row_response) = ui.allocate_exact_size(vec2(width, 62.0), Sense::click());
+    let (rect, row_response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), TABLE_ROW_HEIGHT), Sense::click());
     let hovered = ui.rect_contains_pointer(rect);
+    let (task_col, priority_col, due_col, status_col) = table_columns(rect);
 
-    let fill = if selected {
-        tokens.accent_soft
-    } else if hovered {
-        tokens.panel_hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    let stroke = if selected {
-        Stroke::new(1.0, tokens.accent_border)
-    } else {
-        Stroke::NONE
-    };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(RADIUS_MD),
-        fill,
-        stroke,
-        StrokeKind::Inside,
-    );
+    if selected || hovered {
+        let inset = Rect::from_min_max(
+            rect.left_top() + vec2(4.0, 1.0),
+            rect.right_bottom() - vec2(4.0, 1.0),
+        );
+        ui.painter().rect_filled(
+            inset,
+            CornerRadius::same(RADIUS_SM),
+            if selected {
+                tokens.accent_soft
+            } else {
+                tokens.panel_alt
+            },
+        );
+    }
+    if selected {
+        ui.painter().rect_filled(
+            Rect::from_center_size(pos2(rect.left() + 4.0, rect.center().y), vec2(2.0, 18.0)),
+            CornerRadius::same(1),
+            tokens.accent,
+        );
+    }
+    if !is_last {
+        ui.painter().hline(
+            egui::Rangef::new(rect.left() + 12.0, rect.right() - 12.0),
+            rect.bottom() - 0.5,
+            Stroke::new(1.0, tokens.border),
+        );
+    }
 
-    // Checkbox interaction is separate from row selection.
     let check_rect =
-        Rect::from_center_size(pos2(rect.left() + 27.0, rect.center().y), vec2(24.0, 24.0));
+        Rect::from_center_size(pos2(rect.left() + 23.0, rect.center().y), vec2(18.0, 18.0));
     let check_response = ui
         .interact(
             check_rect,
-            ui.scope_id().with(("task-check", task.key())),
+            ui.scope_id().with(("table-check", task.key())),
             Sense::click(),
         )
         .on_hover_cursor(CursorIcon::PointingHand)
@@ -521,46 +853,244 @@ pub fn task_row(
     paint_checkbox(
         ui.painter(),
         tokens,
-        check_rect.shrink(3.0),
+        check_rect,
         task.status,
         check_response.hovered(),
     );
 
-    let due = task.due_label(today);
-    let due_width = if due.is_some() { 84.0 } else { 0.0 };
-    let content_rect = Rect::from_min_max(
-        pos2(rect.left() + 49.0, rect.top() + 10.0),
-        pos2(rect.right() - 14.0, rect.bottom() - 9.0),
+    let title_rect = Rect::from_min_max(
+        pos2(task_col.left(), rect.top() + 8.0),
+        pos2(task_col.right(), rect.top() + 28.0),
+    );
+    let title_color = if task.is_done() {
+        tokens.text_faint
+    } else {
+        tokens.text
+    };
+    let title_painter = ui.painter().with_clip_rect(title_rect);
+    let title_galley =
+        title_painter.layout_no_wrap(task.title.clone(), fonts::medium(14.0), title_color);
+    let title_width = title_galley.size().x.min(title_rect.width());
+    title_painter.galley(
+        pos2(
+            title_rect.left(),
+            title_rect.center().y - title_galley.size().y / 2.0,
+        ),
+        title_galley,
+        title_color,
+    );
+    if task.is_done() {
+        title_painter.hline(
+            egui::Rangef::new(title_rect.left(), title_rect.left() + title_width),
+            title_rect.center().y,
+            Stroke::new(1.0, title_color),
+        );
+    }
+
+    let meta_y = rect.top() + 38.0;
+    let clip = Rect::from_min_max(
+        pos2(task_col.left(), meta_y - 8.0),
+        pos2(task_col.right(), meta_y + 8.0),
+    );
+    let painter = ui.painter().with_clip_rect(clip);
+    let mut x = task_col.left();
+    if let Some(list) = &task.list {
+        let icon_rect = Rect::from_center_size(pos2(x + 5.0, meta_y), vec2(10.0, 10.0));
+        paint_icon(
+            &painter,
+            icon_rect,
+            Icon::Folder,
+            tokens.text_faint,
+            tokens.card,
+        );
+        x += 14.0;
+        let galley = painter.layout_no_wrap(list.clone(), fonts::regular(11.0), tokens.text_muted);
+        let width = galley.size().x;
+        painter.galley(
+            pos2(x, meta_y - galley.size().y / 2.0),
+            galley,
+            tokens.text_muted,
+        );
+        x += width + 10.0;
+    }
+    for tag in task.tags.iter().take(3) {
+        let text = format!("#{tag}");
+        let galley = painter.layout_no_wrap(text, fonts::regular(11.0), tokens.text_faint);
+        let width = galley.size().x;
+        painter.galley(
+            pos2(x, meta_y - galley.size().y / 2.0),
+            galley,
+            tokens.text_faint,
+        );
+        x += width + 8.0;
+    }
+
+    let priority_color = tokens.priority_color(task.priority);
+    let flag_rect = Rect::from_center_size(
+        pos2(priority_col.left() + 6.0, rect.center().y),
+        vec2(12.0, 12.0),
+    );
+    paint_icon(
+        ui.painter(),
+        flag_rect,
+        Icon::Flag,
+        priority_color,
+        if selected {
+            tokens.accent_soft
+        } else {
+            tokens.card
+        },
+    );
+    ui.painter().text(
+        pos2(priority_col.left() + 18.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        task.priority.label(),
+        fonts::medium(11.5),
+        priority_color,
     );
 
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(content_rect)
-            .layout(Layout::top_down(Align::Min)),
-        |ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+    if let Some(label) = task.due_label(today) {
+        let color = if task
+            .due_date
+            .is_some_and(|date| date < today && !task.is_done())
+        {
+            tokens.danger
+        } else if task.due_date == Some(today) {
+            tokens.warning
+        } else {
+            tokens.text_faint
+        };
+        let icon_rect = Rect::from_center_size(
+            pos2(due_col.left() + 6.0, rect.center().y),
+            vec2(12.0, 12.0),
+        );
+        paint_icon(
+            ui.painter(),
+            icon_rect,
+            Icon::Calendar,
+            color,
+            if selected {
+                tokens.accent_soft
+            } else {
+                tokens.card
+            },
+        );
+        ui.painter().text(
+            pos2(due_col.left() + 18.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            fonts::medium(11.5),
+            color,
+        );
+    }
+
+    let status = task.status;
+    let color = tokens.status_color(status);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(status.label().to_owned(), fonts::medium(11.0), color);
+    let pill_width = (galley.size().x + 24.0).min(status_col.width());
+    let pill_rect = Rect::from_min_max(
+        pos2(status_col.right() - pill_width, rect.center().y - 11.0),
+        pos2(status_col.right(), rect.center().y + 11.0),
+    );
+    let fill = match status {
+        Status::Todo => tokens.panel_alt,
+        Status::InProgress => tokens.warning_soft,
+        Status::Done => Tokens::with_alpha(tokens.success, 26),
+    };
+    ui.painter().rect(
+        pill_rect,
+        CornerRadius::same(RADIUS_SM),
+        fill,
+        Stroke::new(1.0, Tokens::with_alpha(color, 64)),
+        StrokeKind::Inside,
+    );
+    ui.painter().circle_filled(
+        pos2(pill_rect.left() + 10.0, pill_rect.center().y),
+        2.5,
+        color,
+    );
+    ui.painter().galley(
+        pos2(
+            pill_rect.left() + 17.0,
+            pill_rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        color,
+    );
+
+    if hovered {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let pointer_over_check = ui
+        .input(|input| input.pointer.interact_pos())
+        .is_some_and(|pos| check_rect.contains(pos));
+
+    TaskRowResponse {
+        select: row_response.clicked() && !pointer_over_check,
+        toggle: check_response.clicked(),
+        response: row_response,
+    }
+}
+
+pub fn board_card(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    task: &Task,
+    today: NaiveDate,
+    selected: bool,
+) -> TaskRowResponse {
+    let width = ui.available_width();
+    let frame = Frame::NONE
+        .fill(if selected {
+            tokens.accent_soft
+        } else {
+            tokens.card
+        })
+        .stroke(Stroke::new(
+            1.0,
+            if selected {
+                tokens.accent_border
+            } else {
+                tokens.border
+            },
+        ))
+        .corner_radius(CornerRadius::same(RADIUS_MD))
+        .inner_margin(Margin::same(12));
+    let inner = frame.show(ui, |ui| {
+        ui.set_width((width - 24.0).max(80.0));
+        ui.vertical(|ui| {
+            let mut title =
+                RichText::new(&task.title)
+                    .font(fonts::medium(13.5))
+                    .color(if task.is_done() {
+                        tokens.text_faint
+                    } else {
+                        tokens.text
+                    });
+            if task.is_done() {
+                title = title.strikethrough();
+            }
+            ui.add(egui::Label::new(title).wrap().selectable(false));
+
+            if task.list.is_some() || !task.tags.is_empty() {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(list) = &task.list {
+                        list_pill(ui, tokens, list);
+                    }
+                    for tag in task.tags.iter().take(2) {
+                        tag_pill(ui, tokens, tag);
+                    }
+                });
+            }
+
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
-                let title_width = (ui.available_width() - due_width).max(40.0);
-                let mut title =
-                    RichText::new(&task.title)
-                        .font(fonts::medium(14.0))
-                        .color(if task.is_done() {
-                            tokens.text_faint
-                        } else {
-                            tokens.text
-                        });
-                if task.is_done() {
-                    title = title.strikethrough();
-                }
-                ui.allocate_ui_with_layout(
-                    vec2(title_width, 20.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.add(egui::Label::new(title).truncate().selectable(false));
-                    },
-                );
-                if let Some(label) = &due {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                priority_badge(ui, tokens, task.priority);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(label) = task.due_label(today) {
                         let color = if task
                             .due_date
                             .is_some_and(|date| date < today && !task.is_done())
@@ -571,58 +1101,32 @@ pub fn task_row(
                         } else {
                             tokens.text_faint
                         };
-                        due_chip(ui, label, color);
-                    });
-                }
+                        due_chip(ui, &label, color);
+                    }
+                });
             });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if let Some(list) = &task.list {
-                    list_pill(ui, tokens, list);
-                    ui.add_space(2.0);
-                }
-                priority_badge(ui, tokens, task.priority);
-                ui.add_space(2.0);
-                let shown = task.tags.iter().take(2);
-                for tag in shown {
-                    tag_pill(ui, tokens, tag);
-                }
-                if task.tags.len() > 2 {
-                    ui.label(
-                        RichText::new(format!("+{}", task.tags.len() - 2))
-                            .font(fonts::medium(10.0))
-                            .color(tokens.text_faint),
-                    );
-                }
-                if task.status == Status::InProgress {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("In progress")
-                                .font(fonts::medium(10.0))
-                                .color(tokens.warning),
-                        );
-                        ui.painter().circle_filled(
-                            pos2(ui.cursor().right() - 2.0, ui.cursor().center().y),
-                            2.5,
-                            tokens.warning,
-                        );
-                    });
-                }
-            });
-        },
-    );
+        });
+    });
 
-    if hovered {
+    let response = ui.interact(
+        inner.response.rect,
+        ui.scope_id().with(("board-card", task.key())),
+        Sense::click(),
+    );
+    if response.hovered() {
+        ui.painter().rect_stroke(
+            inner.response.rect,
+            CornerRadius::same(RADIUS_MD),
+            Stroke::new(1.0, tokens.border_strong),
+            StrokeKind::Inside,
+        );
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
 
-    let pointer_over_check = ui
-        .input(|input| input.pointer.interact_pos())
-        .is_some_and(|pos| check_rect.contains(pos));
-
     TaskRowResponse {
-        select: row_response.clicked() && !pointer_over_check,
-        toggle: check_response.clicked(),
+        select: response.clicked(),
+        toggle: false,
+        response,
     }
 }
 
@@ -633,8 +1137,8 @@ fn paint_checkbox(painter: &Painter, tokens: &Tokens, rect: Rect, status: Status
             painter.rect(
                 rect,
                 radius,
-                tokens.success,
-                Stroke::new(1.0, tokens.success),
+                tokens.accent,
+                Stroke::new(1.0, tokens.accent),
                 StrokeKind::Inside,
             );
             let c = rect.center();
@@ -644,7 +1148,7 @@ fn paint_checkbox(painter: &Painter, tokens: &Tokens, rect: Rect, status: Status
                 pos2(c.x - size * 0.05, c.y + size * 0.18),
                 pos2(c.x + size * 0.24, c.y - size * 0.17),
             ];
-            painter.add(Shape::line(points, Stroke::new(1.7, tokens.on_success)));
+            painter.add(Shape::line(points, Stroke::new(1.7, tokens.on_accent)));
         }
         Status::InProgress => {
             painter.rect(
@@ -657,8 +1161,8 @@ fn paint_checkbox(painter: &Painter, tokens: &Tokens, rect: Rect, status: Status
             let y = rect.center().y;
             painter.line_segment(
                 [
-                    pos2(rect.center().x - rect.width() * 0.22, y),
-                    pos2(rect.center().x + rect.width() * 0.22, y),
+                    pos2(rect.center().x - rect.width() * 0.20, y),
+                    pos2(rect.center().x + rect.width() * 0.20, y),
                 ],
                 Stroke::new(1.8, tokens.warning),
             );
@@ -675,9 +1179,9 @@ fn paint_checkbox(painter: &Painter, tokens: &Tokens, rect: Rect, status: Status
                 Stroke::new(
                     1.4,
                     if hovered {
-                        tokens.accent_border
+                        tokens.accent
                     } else {
-                        tokens.text_faint
+                        tokens.border_strong
                     },
                 ),
                 StrokeKind::Inside,
@@ -691,11 +1195,14 @@ pub fn priority_badge(ui: &mut Ui, tokens: &Tokens, priority: Priority) {
     let text = priority.label();
     let galley =
         ui.painter()
-            .layout_no_wrap(text.to_owned(), fonts::medium(10.0), Color32::PLACEHOLDER);
-    let size = vec2(galley.size().x + 22.0, 18.0);
+            .layout_no_wrap(text.to_owned(), fonts::medium(10.5), Color32::PLACEHOLDER);
+    let size = vec2(galley.size().x + 22.0, 20.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(4), tokens.priority_soft(priority));
+    ui.painter().rect_filled(
+        rect,
+        CornerRadius::same(RADIUS_SM),
+        tokens.priority_soft(priority),
+    );
     ui.painter()
         .circle_filled(pos2(rect.left() + 8.0, rect.center().y), 2.5, color);
     ui.painter().galley(
@@ -709,12 +1216,12 @@ pub fn tag_pill(ui: &mut Ui, tokens: &Tokens, tag: &str) {
     let text = format!("#{tag}");
     let galley = ui
         .painter()
-        .layout_no_wrap(text, fonts::medium(10.0), Color32::PLACEHOLDER);
-    let size = vec2(galley.size().x + 14.0, 18.0);
+        .layout_no_wrap(text, fonts::medium(10.5), Color32::PLACEHOLDER);
+    let size = vec2(galley.size().x + 14.0, 20.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(RADIUS_SM),
         tokens.panel_alt,
         Stroke::new(1.0, tokens.border),
         StrokeKind::Inside,
@@ -729,10 +1236,68 @@ pub fn tag_pill(ui: &mut Ui, tokens: &Tokens, tag: &str) {
     );
 }
 
+/// A compact tag filter chip for the sidebar.
+pub fn tag_chip(ui: &mut Ui, tokens: &Tokens, tag: &str, count: usize, selected: bool) -> Response {
+    let label = format!("#{tag}");
+    let label_galley =
+        ui.painter()
+            .layout_no_wrap(label, fonts::medium(11.0), Color32::PLACEHOLDER);
+    let count_galley = ui.painter().layout_no_wrap(
+        count.to_string(),
+        fonts::regular(10.0),
+        Color32::PLACEHOLDER,
+    );
+    let width = label_galley.size().x + 8.0 + count_galley.size().x + 16.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
+    let hovered = response.hovered();
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(RADIUS_SM),
+        if selected {
+            tokens.accent_soft
+        } else if hovered {
+            tokens.panel_hover
+        } else {
+            tokens.panel_alt
+        },
+        Stroke::new(
+            1.0,
+            if selected {
+                tokens.accent_border
+            } else {
+                tokens.border
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    ui.painter().galley(
+        pos2(
+            rect.left() + 8.0,
+            rect.center().y - label_galley.size().y / 2.0,
+        ),
+        label_galley,
+        if selected {
+            tokens.accent
+        } else {
+            tokens.text_muted
+        },
+    );
+    ui.painter().galley(
+        pos2(
+            rect.right() - 8.0 - count_galley.size().x,
+            rect.center().y - count_galley.size().y / 2.0,
+        ),
+        count_galley,
+        tokens.text_faint,
+    );
+    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    response
+}
+
 pub fn due_chip(ui: &mut Ui, label: &str, color: Color32) {
     let galley =
         ui.painter()
-            .layout_no_wrap(label.to_owned(), fonts::medium(10.5), Color32::PLACEHOLDER);
+            .layout_no_wrap(label.to_owned(), fonts::medium(11.0), Color32::PLACEHOLDER);
     let size = vec2(galley.size().x + 12.0, 18.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter()
@@ -744,61 +1309,13 @@ pub fn due_chip(ui: &mut Ui, label: &str, color: Color32) {
     );
 }
 
-/// A pill used for status/priority selection in the inspector.
-pub fn selectable_pill(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    label: &str,
-    selected: bool,
-    color: Color32,
-) -> Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), fonts::medium(11.0), Color32::PLACEHOLDER);
-    let size = vec2(galley.size().x + 22.0, 28.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let hovered = response.hovered();
-    let fill = if selected {
-        Tokens::with_alpha(color, if tokens.dark { 34 } else { 26 })
-    } else if hovered {
-        tokens.panel_hover
-    } else {
-        tokens.panel_alt
-    };
-    let stroke = if selected {
-        Stroke::new(1.0, Tokens::with_alpha(color, 90))
-    } else {
-        Stroke::new(1.0, tokens.border)
-    };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(RADIUS_SM),
-        fill,
-        stroke,
-        StrokeKind::Inside,
-    );
-    let text_color = if selected { color } else { tokens.text_muted };
-    ui.painter().circle_filled(
-        pos2(rect.left() + 9.0, rect.center().y),
-        2.5,
-        if selected { color } else { tokens.text_faint },
-    );
-    ui.painter().galley(
-        pos2(rect.left() + 15.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        text_color,
-    );
-    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    response
-}
-
 // ---------------------------------------------------------------------------
 // Brand
 
 pub fn brand_mark(ui: &mut Ui, tokens: &Tokens, size: f32) -> Rect {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     ui.painter()
-        .rect_filled(rect, CornerRadius::same((size * 0.28) as u8), tokens.accent);
+        .rect_filled(rect, CornerRadius::same((size * 0.26) as u8), tokens.accent);
     let font = fonts::semibold(size * 0.52);
     ui.painter().text(
         rect.center() + vec2(0.0, -0.5),
@@ -816,7 +1333,7 @@ pub fn brand_mark(ui: &mut Ui, tokens: &Tokens, size: f32) -> Rect {
 pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, bg: Color32) {
     let c = rect.center();
     let s = rect.width().min(rect.height());
-    let stroke = Stroke::new(1.6, color);
+    let stroke = Stroke::new(1.5, color);
 
     match icon {
         Icon::Search => {
@@ -928,25 +1445,89 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, bg:
                 );
             }
         }
+        Icon::Inbox => {
+            let l = rect.left();
+            let r = rect.right();
+            let t = rect.top();
+            let b = rect.bottom();
+            painter.rect_stroke(
+                Rect::from_min_max(pos2(l, t + s * 0.14), pos2(r, b - s * 0.12)),
+                CornerRadius::same(2),
+                stroke,
+                StrokeKind::Inside,
+            );
+            painter.add(Shape::line(
+                vec![
+                    pos2(l, t + s * 0.48),
+                    pos2(l + s * 0.24, t + s * 0.48),
+                    pos2(l + s * 0.32, b - s * 0.24),
+                    pos2(r - s * 0.32, b - s * 0.24),
+                    pos2(r - s * 0.24, t + s * 0.48),
+                    pos2(r, t + s * 0.48),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Circle => {
+            painter.circle_stroke(c, s * 0.34, stroke);
+        }
+        Icon::Clock => {
+            painter.circle_stroke(c, s * 0.34, stroke);
+            painter.line_segment([c, c + vec2(0.0, -s * 0.2)], stroke);
+            painter.line_segment([c, c + vec2(s * 0.15, s * 0.04)], stroke);
+        }
+        Icon::CheckCircle => {
+            painter.circle_stroke(c, s * 0.34, stroke);
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(-s * 0.16, 0.0),
+                    c + vec2(-s * 0.03, s * 0.13),
+                    c + vec2(s * 0.18, -s * 0.14),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Tag => {
+            let l = rect.left();
+            let r = rect.right();
+            let t = rect.top();
+            let b = rect.bottom();
+            painter.add(Shape::closed_line(
+                vec![
+                    pos2(l + s * 0.14, t + s * 0.18),
+                    pos2(l + s * 0.52, t + s * 0.18),
+                    pos2(r - s * 0.12, c.y),
+                    pos2(l + s * 0.52, b - s * 0.18),
+                    pos2(l + s * 0.14, b - s * 0.18),
+                ],
+                stroke,
+            ));
+            painter.circle_filled(pos2(l + s * 0.26, t + s * 0.3), s * 0.05, color);
+        }
+        Icon::Flag => {
+            let pole_x = rect.left() + s * 0.24;
+            painter.line_segment(
+                [
+                    pos2(pole_x, rect.top() + s * 0.1),
+                    pos2(pole_x, rect.bottom() - s * 0.08),
+                ],
+                stroke,
+            );
+            painter.add(Shape::convex_polygon(
+                vec![
+                    pos2(pole_x, rect.top() + s * 0.1),
+                    pos2(rect.right() - s * 0.12, rect.top() + s * 0.2),
+                    pos2(pole_x, rect.top() + s * 0.4),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
     }
 }
 
 // ---------------------------------------------------------------------------
 // Toasts
-
-fn paint_copy_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
-    let stroke = Stroke::new(1.2, color);
-    let back = Rect::from_min_size(
-        rect.left_top() + vec2(2.0, 1.0),
-        vec2(rect.width() * 0.68, rect.height() * 0.72),
-    );
-    let front = Rect::from_min_size(
-        rect.left_top() + vec2(0.0, 3.0),
-        vec2(rect.width() * 0.68, rect.height() * 0.72),
-    );
-    painter.rect_stroke(back, CornerRadius::same(1), stroke, StrokeKind::Inside);
-    painter.rect_stroke(front, CornerRadius::same(1), stroke, StrokeKind::Inside);
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
@@ -1023,79 +1604,58 @@ impl ToastState {
         };
         let copied = copied_at.is_some_and(|instant| instant.elapsed().as_secs_f32() < 1.5);
 
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_MD))
+            .inner_margin(Margin::symmetric(14, 10))
+            .shadow(Shadow {
+                offset: [0, 8],
+                blur: 24,
+                spread: 0,
+                color: tokens.shadow,
+            });
+
         egui::Area::new(egui::Id::unique("maham-toast"))
-            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -22.0))
+            .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
             .order(egui::Order::Foreground)
             .interactable(true)
             .show(ctx, |ui| {
-                let galley =
-                    ui.painter()
-                        .layout(message.clone(), fonts::regular(12.5), tokens.text, 420.0);
-                let button_size = vec2(58.0, 24.0);
-                let horizontal_padding = 30.0 + 12.0 + button_size.x + 14.0;
-                let size = vec2(
-                    galley.size().x + horizontal_padding,
-                    (galley.size().y + 22.0).max(40.0),
-                );
-                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                ui.painter().rect(
-                    rect,
-                    CornerRadius::same(RADIUS_MD),
-                    tokens.panel,
-                    Stroke::new(1.0, Tokens::with_alpha(accent, 90)),
-                    StrokeKind::Inside,
-                );
-                ui.painter()
-                    .circle_filled(pos2(rect.left() + 17.0, rect.center().y), 3.5, accent);
-                ui.painter().galley(
-                    pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0),
-                    galley,
-                    tokens.text,
-                );
+                frame.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let (dot, _) = ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 3.5, accent);
 
-                let copy_rect = Rect::from_center_size(
-                    pos2(rect.right() - 14.0 - button_size.x / 2.0, rect.center().y),
-                    button_size,
-                );
-                let copy_response = ui
-                    .interact(copy_rect, ui.scope_id().with("toast-copy"), Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Copy message to clipboard");
-                let copy_hovered = copy_response.hovered();
-                ui.painter().rect(
-                    copy_rect,
-                    CornerRadius::same(RADIUS_SM),
-                    if copy_hovered {
-                        tokens.panel_hover
-                    } else {
-                        tokens.panel_alt
-                    },
-                    Stroke::new(1.0, tokens.border),
-                    StrokeKind::Inside,
-                );
-                let copy_icon_rect = Rect::from_center_size(
-                    pos2(copy_rect.left() + 12.0, copy_rect.center().y),
-                    vec2(10.0, 10.0),
-                );
-                paint_copy_icon(ui.painter(), copy_icon_rect, tokens.text_muted);
-                ui.painter().text(
-                    pos2(copy_rect.left() + 20.0, copy_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    if copied { "Copied" } else { "Copy" },
-                    fonts::medium(10.5),
-                    if copied {
-                        tokens.success
-                    } else {
-                        tokens.text_muted
-                    },
-                );
+                        ui.set_max_width(430.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(message.clone())
+                                    .font(fonts::regular(12.5))
+                                    .color(tokens.text),
+                            )
+                            .wrap(),
+                        );
 
-                if copy_response.clicked() {
-                    ctx.copy_text(message.clone());
-                    if let Some(toast) = self.toast.as_mut() {
-                        toast.copied_at = Some(std::time::Instant::now());
-                    }
-                }
+                        if kind == ToastKind::Error {
+                            ui.add_space(4.0);
+                            let copy = button(ui, tokens, "Copy", ButtonStyle::Ghost, false);
+                            if copy.clicked() {
+                                ctx.copy_text(message.clone());
+                                if let Some(toast) = self.toast.as_mut() {
+                                    toast.copied_at = Some(std::time::Instant::now());
+                                }
+                            }
+                            if copied {
+                                ui.label(
+                                    RichText::new("Copied")
+                                        .font(fonts::medium(11.0))
+                                        .color(tokens.success),
+                                );
+                            }
+                        }
+                    });
+                });
             });
     }
 }
@@ -1106,39 +1666,39 @@ impl ToastState {
 pub fn field_label(ui: &mut Ui, tokens: &Tokens, text: &str) {
     ui.label(
         RichText::new(text)
-            .font(fonts::medium(10.5))
-            .color(tokens.text_faint),
+            .font(fonts::medium(11.5))
+            .color(tokens.text_muted),
     );
 }
 
 pub fn empty_inspector(ui: &mut Ui, tokens: &Tokens) {
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.28);
-        let (rect, _) = ui.allocate_exact_size(vec2(46.0, 46.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
         ui.painter().rect(
             rect,
-            CornerRadius::same(12),
+            CornerRadius::same(RADIUS_MD),
             tokens.panel_alt,
             Stroke::new(1.0, tokens.border),
             StrokeKind::Inside,
         );
         paint_icon(
             ui.painter(),
-            rect.shrink(12.0),
+            rect.shrink(13.0),
             Icon::Check,
             tokens.text_faint,
             tokens.panel_alt,
         );
-        ui.add_space(14.0);
+        ui.add_space(SPACE_4);
         ui.label(
             RichText::new("Select a task")
                 .font(fonts::semibold(14.0))
                 .color(tokens.text),
         );
-        ui.add_space(4.0);
+        ui.add_space(SPACE_1);
         ui.label(
             RichText::new("Pick a task from the list to edit its Markdown, tags, and due date.")
-                .font(fonts::regular(11.5))
+                .font(fonts::regular(12.0))
                 .color(tokens.text_faint),
         );
     });
@@ -1155,11 +1715,11 @@ pub fn palette_row(
     dot: Option<Color32>,
 ) -> Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
     let hovered = ui.rect_contains_pointer(rect);
     if selected {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.accent_soft);
+            .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_alt);
     } else if hovered && enabled {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_hover);
@@ -1190,7 +1750,7 @@ pub fn palette_row(
             pos2(rect.right() - 11.0, rect.center().y),
             Align2::RIGHT_CENTER,
             hint,
-            fonts::regular(10.5),
+            fonts::regular(11.0),
             tokens.text_faint,
         );
     }

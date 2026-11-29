@@ -1,11 +1,36 @@
-//! Command palette (Ctrl/Cmd+K) and the quick-create dialog.
+//! Command palette (Ctrl/Cmd+K), quick-create, and list dialogs.
 
-use egui::{Align, Align2, Id, Key, Layout, Margin, Modal, Modifiers, Sense, Stroke, TextEdit};
+use egui::{
+    epaint::Shadow, Align, Align2, CornerRadius, Frame, Id, Key, Layout, Margin, Modal, Modifiers,
+    RichText, Sense, Stroke, TextEdit,
+};
 use maham_engine::{Engine, Filter, ListFilter};
 
 use crate::fonts;
-use crate::theme::{Tokens, RADIUS_LG, RADIUS_SM};
+use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
 use crate::widgets::{self, ButtonStyle, Icon};
+
+fn modal_frame(tokens: &Tokens) -> Frame {
+    Frame::NONE
+        .fill(tokens.card)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(RADIUS_XL))
+        .inner_margin(Margin::same(20))
+        .shadow(Shadow {
+            offset: [0, 16],
+            blur: 48,
+            spread: 0,
+            color: tokens.shadow,
+        })
+}
+
+fn field_frame(tokens: &Tokens) -> Frame {
+    Frame::NONE
+        .fill(tokens.panel_alt)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(RADIUS_SM))
+        .inner_margin(Margin::symmetric(12, 9))
+}
 
 #[derive(Debug, Clone)]
 pub enum PaletteAction {
@@ -70,32 +95,22 @@ impl PaletteState {
         let mut action: Option<PaletteAction> = None;
         let mut close_after = false;
 
-        let frame = egui::Frame::NONE
-            .fill(tokens.panel)
-            .stroke(Stroke::new(1.0, tokens.border_strong))
-            .corner_radius(egui::CornerRadius::same(RADIUS_LG))
-            .inner_margin(Margin::same(14));
-
         let modal = Modal::new(Id::unique("command-palette"))
             .backdrop_color(tokens.overlay)
-            .frame(frame)
+            .frame(modal_frame(tokens))
             .area(
                 Modal::default_area(Id::unique("command-palette"))
-                    .anchor(Align2::CENTER_TOP, egui::vec2(0.0, 82.0)),
+                    .anchor(Align2::CENTER_TOP, egui::vec2(0.0, 72.0)),
             );
 
         let response = modal.show(ctx, |ui| {
-            ui.set_width(552.0);
+            ui.set_width(560.0);
 
-            let query_frame = egui::Frame::NONE
-                .fill(tokens.panel_alt)
-                .stroke(Stroke::new(1.0, tokens.border))
-                .corner_radius(egui::CornerRadius::same(RADIUS_SM))
-                .inner_margin(Margin::symmetric(10, 7));
-            query_frame.show(ui, |ui| {
+            let search = field_frame(tokens).show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
                     let (search_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(15.0, 15.0), Sense::hover());
+                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
                     widgets::paint_icon(
                         ui.painter(),
                         search_rect,
@@ -103,40 +118,45 @@ impl PaletteState {
                         tokens.text_faint,
                         tokens.panel_alt,
                     );
-                    let response = ui.add(
+                    ui.add(
                         TextEdit::singleline(&mut self.query)
                             .font(fonts::regular(14.0))
                             .text_color(tokens.text)
                             .hint_text("Search tasks or run a command…")
-                            .frame(egui::Frame::NONE)
+                            .frame(Frame::NONE)
+                            .margin(Margin::ZERO)
                             .desired_width(f32::INFINITY)
                             .id_salt("palette-search"),
-                    );
-                    if self.focus {
-                        response.request_focus();
-                        self.focus = false;
-                    }
-                    if response.changed() {
-                        self.selected = 0;
-                    }
-                });
+                    )
+                })
+                .inner
             });
+            if self.focus {
+                search.inner.request_focus();
+                self.focus = false;
+            }
+            if search.inner.changed() {
+                self.selected = 0;
+            }
+            if search.inner.has_focus() {
+                widgets::paint_focus_ring(ui, tokens, search.response.rect);
+            }
 
-            ui.add_space(10.0);
+            ui.add_space(SPACE_4);
             let query = self.query.trim().to_lowercase();
             let items = build_items(engine, &query, can_pick_folder, tokens);
             let count = items.len();
 
             if count == 0 {
-                ui.add_space(18.0);
+                ui.add_space(SPACE_5);
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        egui::RichText::new("Nothing matches that search.")
-                            .font(fonts::regular(12.0))
+                        RichText::new("Nothing matches that search.")
+                            .font(fonts::regular(12.5))
                             .color(tokens.text_muted),
                     );
                 });
-                ui.add_space(18.0);
+                ui.add_space(SPACE_5);
             } else {
                 if down {
                     self.selected = (self.selected + 1) % count;
@@ -163,14 +183,14 @@ impl PaletteState {
                         for (index, item) in items.iter().enumerate() {
                             if item.section != last_section {
                                 if !last_section.is_empty() {
-                                    ui.add_space(6.0);
+                                    ui.add_space(SPACE_2);
                                 }
                                 ui.label(
-                                    egui::RichText::new(item.section)
-                                        .font(fonts::medium(9.5))
+                                    RichText::new(item.section.to_uppercase())
+                                        .font(fonts::medium(11.0))
                                         .color(tokens.text_faint),
                                 );
-                                ui.add_space(2.0);
+                                ui.add_space(SPACE_1);
                                 last_section = item.section;
                             }
                             let row = widgets::palette_row(
@@ -193,34 +213,36 @@ impl PaletteState {
                     });
             }
 
-            ui.add_space(8.0);
+            ui.add_space(SPACE_3);
+            let separator = ui.available_rect_before_wrap();
             ui.painter().hline(
-                ui.available_rect_before_wrap().x_range(),
+                separator.x_range(),
                 ui.cursor().top(),
                 Stroke::new(1.0, tokens.border),
             );
-            ui.add_space(8.0);
+            ui.add_space(SPACE_3);
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 widgets::keycap(ui, tokens, "↑↓");
                 ui.label(
-                    egui::RichText::new("navigate")
-                        .font(fonts::regular(10.0))
+                    RichText::new("navigate")
+                        .font(fonts::regular(11.0))
                         .color(tokens.text_faint),
                 );
-                ui.add_space(4.0);
+                ui.add_space(SPACE_2);
                 widgets::keycap(ui, tokens, "Enter");
                 ui.label(
-                    egui::RichText::new("run")
-                        .font(fonts::regular(10.0))
+                    RichText::new("run")
+                        .font(fonts::regular(11.0))
                         .color(tokens.text_faint),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    widgets::keycap(ui, tokens, "Esc");
                     ui.label(
-                        egui::RichText::new("close")
-                            .font(fonts::regular(10.0))
+                        RichText::new("close")
+                            .font(fonts::regular(11.0))
                             .color(tokens.text_faint),
                     );
+                    widgets::keycap(ui, tokens, "Esc");
                 });
             });
         });
@@ -275,7 +297,7 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
         ),
         (
             "Open workspace folder",
-            "Folder",
+            "Ctrl/Cmd O",
             PaletteAction::OpenWorkspace,
             can_pick_folder,
         ),
@@ -402,49 +424,37 @@ impl NewTaskState {
         let mut submitted = false;
         let mut close = false;
 
-        let frame = egui::Frame::NONE
-            .fill(tokens.panel)
-            .stroke(Stroke::new(1.0, tokens.border_strong))
-            .corner_radius(egui::CornerRadius::same(RADIUS_LG))
-            .inner_margin(Margin::same(18));
-
         let modal = Modal::new(Id::unique("new-task"))
             .backdrop_color(tokens.overlay)
-            .frame(frame)
+            .frame(modal_frame(tokens))
             .area(
                 Modal::default_area(Id::unique("new-task"))
                     .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, -40.0)),
             );
 
         let response = modal.show(ctx, |ui| {
-            ui.set_width(430.0);
+            ui.set_width(440.0);
             ui.label(
-                egui::RichText::new("New task")
+                RichText::new("New task")
                     .font(fonts::semibold(18.0))
                     .color(tokens.text),
             );
-            ui.add_space(2.0);
+            ui.add_space(SPACE_1);
             ui.label(
-                egui::RichText::new(
-                    "A Markdown file will be created in the workspace's tasks folder.",
-                )
-                .font(fonts::regular(11.5))
-                .color(tokens.text_muted),
+                RichText::new("A Markdown file will be created in the workspace's tasks folder.")
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
             );
-            ui.add_space(12.0);
+            ui.add_space(SPACE_4);
 
-            let field = egui::Frame::NONE
-                .fill(tokens.panel_alt)
-                .stroke(Stroke::new(1.0, tokens.border))
-                .corner_radius(egui::CornerRadius::same(RADIUS_SM))
-                .inner_margin(Margin::symmetric(10, 8));
-            field.show(ui, |ui| {
+            let field = field_frame(tokens).show(ui, |ui| {
                 let response = ui.add(
                     TextEdit::singleline(&mut self.title)
-                        .font(fonts::medium(14.0))
+                        .font(fonts::regular(14.0))
                         .text_color(tokens.text)
                         .hint_text("What needs doing?")
-                        .frame(egui::Frame::NONE)
+                        .frame(Frame::NONE)
+                        .margin(Margin::ZERO)
                         .desired_width(f32::INFINITY)
                         .id_salt("new-task-title"),
                 );
@@ -456,11 +466,15 @@ impl NewTaskState {
                     submitted = true;
                     close = true;
                 }
+                response
             });
+            if field.inner.has_focus() {
+                widgets::paint_focus_ring(ui, tokens, field.response.rect);
+            }
 
-            ui.add_space(12.0);
+            ui.add_space(SPACE_4);
             widgets::field_label(ui, tokens, "List");
-            ui.add_space(5.0);
+            ui.add_space(SPACE_2);
             egui::ScrollArea::vertical()
                 .id_salt("new-task-lists")
                 .max_height(92.0)
@@ -489,7 +503,7 @@ impl NewTaskState {
                     });
                 });
 
-            ui.add_space(14.0);
+            ui.add_space(SPACE_4);
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if widgets::button(ui, tokens, "Create task", ButtonStyle::Primary, false)
@@ -504,10 +518,10 @@ impl NewTaskState {
                     }
                 });
             });
-            ui.add_space(2.0);
+            ui.add_space(SPACE_2);
             ui.label(
-                egui::RichText::new("Enter to create · Esc to close")
-                    .font(fonts::regular(10.0))
+                RichText::new("Enter to create · Esc to close")
+                    .font(fonts::regular(10.5))
                     .color(tokens.text_faint),
             );
         });
@@ -593,49 +607,39 @@ impl ListEditorState {
         let mut submitted = false;
         let mut close = false;
 
-        let frame = egui::Frame::NONE
-            .fill(tokens.panel)
-            .stroke(Stroke::new(1.0, tokens.border_strong))
-            .corner_radius(egui::CornerRadius::same(RADIUS_LG))
-            .inner_margin(Margin::same(18));
-
         let modal = Modal::new(Id::unique("list-editor"))
             .backdrop_color(tokens.overlay)
-            .frame(frame)
+            .frame(modal_frame(tokens))
             .area(
                 Modal::default_area(Id::unique("list-editor"))
                     .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, -40.0)),
             );
 
         let response = modal.show(ctx, |ui| {
-            ui.set_width(390.0);
+            ui.set_width(400.0);
             ui.label(
-                egui::RichText::new(if renaming { "Rename list" } else { "New list" })
+                RichText::new(if renaming { "Rename list" } else { "New list" })
                     .font(fonts::semibold(18.0))
                     .color(tokens.text),
             );
-            ui.add_space(2.0);
+            ui.add_space(SPACE_1);
             ui.label(
-                egui::RichText::new(
+                RichText::new(
                     "Lists are folders inside tasks/. Move tasks into them from the inspector.",
                 )
-                .font(fonts::regular(11.5))
+                .font(fonts::regular(12.0))
                 .color(tokens.text_muted),
             );
-            ui.add_space(12.0);
+            ui.add_space(SPACE_4);
 
-            let field = egui::Frame::NONE
-                .fill(tokens.panel_alt)
-                .stroke(Stroke::new(1.0, tokens.border))
-                .corner_radius(egui::CornerRadius::same(RADIUS_SM))
-                .inner_margin(Margin::symmetric(10, 8));
-            field.show(ui, |ui| {
+            let field = field_frame(tokens).show(ui, |ui| {
                 let response = ui.add(
                     TextEdit::singleline(&mut self.name)
-                        .font(fonts::medium(14.0))
+                        .font(fonts::regular(14.0))
                         .text_color(tokens.text)
                         .hint_text("List name")
-                        .frame(egui::Frame::NONE)
+                        .frame(Frame::NONE)
+                        .margin(Margin::ZERO)
                         .desired_width(f32::INFINITY)
                         .id_salt("list-editor-name"),
                 );
@@ -647,9 +651,13 @@ impl ListEditorState {
                     submitted = true;
                     close = true;
                 }
+                response
             });
+            if field.inner.has_focus() {
+                widgets::paint_focus_ring(ui, tokens, field.response.rect);
+            }
 
-            ui.add_space(14.0);
+            ui.add_space(SPACE_4);
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let confirm = if renaming {
@@ -668,10 +676,10 @@ impl ListEditorState {
                     }
                 });
             });
-            ui.add_space(2.0);
+            ui.add_space(SPACE_2);
             ui.label(
-                egui::RichText::new("Enter to save · Esc to close")
-                    .font(fonts::regular(10.0))
+                RichText::new("Enter to save · Esc to close")
+                    .font(fonts::regular(10.5))
                     .color(tokens.text_faint),
             );
         });
