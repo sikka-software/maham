@@ -112,9 +112,9 @@ impl PaletteState {
                 &mut self.query,
                 widgets::SearchInput {
                     width: 560.0,
-                    height: 40.0,
-                    text_size: 14.0,
-                    icon_size: 16.0,
+                    height: 32.0,
+                    text_size: 13.0,
+                    icon_size: 15.0,
                     placeholder: "Search tasks or run a command…",
                     hint: None,
                     hint_tooltip: None,

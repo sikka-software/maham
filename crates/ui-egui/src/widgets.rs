@@ -603,13 +603,24 @@ pub fn search_input(
         TextEdit::singleline(text)
             .font(fonts::regular(opts.text_size))
             .text_color(tokens.text)
-            .hint_text(opts.placeholder)
+            .hint_text("")
             .frame(Frame::NONE)
             .margin(Margin::ZERO)
             .desired_width(edit_rect.width())
             .align(Align2::LEFT_CENTER)
             .id_salt(opts.id_salt),
     );
+
+    if text.is_empty() {
+        let offset = if text_response.has_focus() { 2.0 } else { 0.0 };
+        child.painter().text(
+            pos2(edit_rect.left() + offset, edit_rect.center().y),
+            Align2::LEFT_CENTER,
+            opts.placeholder,
+            fonts::regular(opts.text_size),
+            tokens.text_faint,
+        );
+    }
 
     let mut hint_clicked = false;
     if let Some(hint) = opts.hint {
