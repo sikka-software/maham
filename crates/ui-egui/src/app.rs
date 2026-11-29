@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use egui::{
     Align, Align2, CentralPanel, CornerRadius, Frame, Key, Layout, Margin, Modifiers, Panel,
-    RichText, Sense, Stroke, TextEdit, Ui,
+    RichText, Sense, Stroke, Ui,
 };
 use maham_engine::{Command, Engine, Filter, GitStatus, ListFilter, Status, Task, Theme};
 
@@ -453,74 +453,43 @@ impl MahamApp {
         response
     }
     fn search_field(&mut self, ui: &mut Ui, tokens: &Tokens, width: f32) {
-        let inner_width = width - 20.0;
-        let field_width = (inner_width - 14.0 - 24.0 - 16.0).max(80.0);
-        let frame = Frame::NONE
-            .fill(tokens.panel_alt)
-            .stroke(Stroke::new(1.0, tokens.border))
-            .corner_radius(CornerRadius::same(RADIUS_SM))
-            .inner_margin(Margin::symmetric(10, 0));
+        let clear_hint = !self.search_draft.is_empty();
+        let result = widgets::search_input(
+            ui,
+            tokens,
+            &mut self.search_draft,
+            widgets::SearchInput {
+                width,
+                height: 32.0,
+                text_size: 13.0,
+                icon_size: 15.0,
+                placeholder: "Search tasks",
+                hint: Some(if clear_hint { "×" } else { "/" }),
+                hint_tooltip: Some(if clear_hint {
+                    "Clear search"
+                } else {
+                    "Press / to search"
+                }),
+                id_salt: "top-search",
+            },
+        );
 
-        let inner = frame.show(ui, |ui| {
-            ui.set_width(inner_width);
-            ui.set_height(CONTROL_HEIGHT);
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
-                widgets::paint_icon(
-                    ui.painter(),
-                    icon_rect,
-                    Icon::Search,
-                    tokens.text_faint,
-                    tokens.panel_alt,
-                );
-
-                let response = ui.add_sized(
-                    [field_width, 18.0],
-                    TextEdit::singleline(&mut self.search_draft)
-                        .font(fonts::regular(12.5))
-                        .text_color(tokens.text)
-                        .hint_text("Search tasks")
-                        .frame(Frame::NONE)
-                        .margin(Margin::ZERO)
-                        .desired_width(field_width)
-                        .align(Align2::LEFT_CENTER)
-                        .id_salt("top-search"),
-                );
-
-                if self.focus_search {
-                    response.request_focus();
-                    self.focus_search = false;
-                }
-                if response.changed() {
-                    let query = self.search_draft.clone();
-                    let _ = self.engine.execute(Command::SetQuery { query });
-                }
-
-                let clear_hint = !self.search_draft.is_empty();
-                let key_rect = widgets::keycap(ui, tokens, if clear_hint { "×" } else { "/" });
-                let key_response =
-                    ui.interact(key_rect, ui.scope_id().with("search-key"), Sense::click());
-                if key_response.clicked() && clear_hint {
-                    self.search_draft.clear();
-                    let _ = self.engine.execute(Command::SetQuery {
-                        query: String::new(),
-                    });
-                    self.focus_search = true;
-                }
-                if key_response.hovered() {
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                }
-                response
-            })
-            .inner
-        });
-
-        if inner.inner.has_focus() {
-            widgets::paint_focus_ring(ui, tokens, inner.response.rect);
+        if self.focus_search {
+            result.text.request_focus();
+            self.focus_search = false;
+        }
+        if result.text.changed() {
+            let query = self.search_draft.clone();
+            let _ = self.engine.execute(Command::SetQuery { query });
+        }
+        if result.hint_clicked && clear_hint {
+            self.search_draft.clear();
+            let _ = self.engine.execute(Command::SetQuery {
+                query: String::new(),
+            });
+            self.focus_search = true;
         }
     }
-
     fn sync_button(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let status = self.engine.git_status().clone();
         let info = self.engine.git_info().clone();

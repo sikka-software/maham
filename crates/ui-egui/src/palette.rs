@@ -2,13 +2,13 @@
 
 use egui::{
     epaint::Shadow, Align, Align2, CornerRadius, Frame, Id, Key, Layout, Margin, Modal, Modifiers,
-    RichText, Sense, Stroke, TextEdit,
+    RichText, Stroke, TextEdit,
 };
 use maham_engine::{Engine, Filter, ListFilter};
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
-use crate::widgets::{self, ButtonStyle, Icon};
+use crate::widgets::{self, ButtonStyle};
 
 fn modal_frame(tokens: &Tokens) -> Frame {
     Frame::NONE
@@ -106,40 +106,27 @@ impl PaletteState {
         let response = modal.show(ctx, |ui| {
             ui.set_width(560.0);
 
-            let search = field_frame(tokens).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    let (search_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
-                    widgets::paint_icon(
-                        ui.painter(),
-                        search_rect,
-                        Icon::Search,
-                        tokens.text_faint,
-                        tokens.panel_alt,
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut self.query)
-                            .font(fonts::regular(14.0))
-                            .text_color(tokens.text)
-                            .hint_text("Search tasks or run a command…")
-                            .frame(Frame::NONE)
-                            .margin(Margin::ZERO)
-                            .desired_width(f32::INFINITY)
-                            .id_salt("palette-search"),
-                    )
-                })
-                .inner
-            });
+            let search = widgets::search_input(
+                ui,
+                tokens,
+                &mut self.query,
+                widgets::SearchInput {
+                    width: 560.0,
+                    height: 40.0,
+                    text_size: 14.0,
+                    icon_size: 16.0,
+                    placeholder: "Search tasks or run a command…",
+                    hint: None,
+                    hint_tooltip: None,
+                    id_salt: "palette-search",
+                },
+            );
             if self.focus {
-                search.inner.request_focus();
+                search.text.request_focus();
                 self.focus = false;
             }
-            if search.inner.changed() {
+            if search.text.changed() {
                 self.selected = 0;
-            }
-            if search.inner.has_focus() {
-                widgets::paint_focus_ring(ui, tokens, search.response.rect);
             }
 
             ui.add_space(SPACE_4);

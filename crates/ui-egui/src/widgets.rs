@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 use egui::{
     epaint::{Shadow, Shape},
     pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Painter,
-    Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
+    Rect, Response, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
 };
 use maham_engine::{Priority, Status, Task};
 
@@ -518,9 +518,162 @@ pub fn keycap(ui: &mut Ui, tokens: &Tokens, text: &str) -> Rect {
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        tokens.text_faint,
+        tokens.text_muted,
     );
     rect
+}
+
+/// Configuration for the shared search field.
+pub struct SearchInput<'a> {
+    pub width: f32,
+    pub height: f32,
+    pub text_size: f32,
+    pub icon_size: f32,
+    pub placeholder: &'a str,
+    pub hint: Option<&'a str>,
+    pub hint_tooltip: Option<&'a str>,
+    pub id_salt: &'a str,
+}
+
+pub struct SearchInputResponse {
+    pub text: Response,
+    pub hint_clicked: bool,
+}
+
+/// A search field with an icon, placeholder, text edit, and optional shortcut
+/// badge. Everything is positioned against the same text row so the icon,
+/// placeholder, typed text, and badge always share one centre line.
+pub fn search_input(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    text: &mut String,
+    opts: SearchInput<'_>,
+) -> SearchInputResponse {
+    let (outer, field_response) =
+        ui.allocate_exact_size(vec2(opts.width, opts.height), Sense::click());
+    let fill = if tokens.dark {
+        tokens.panel_alt
+    } else {
+        tokens.card
+    };
+    let radius = CornerRadius::same(RADIUS_MD);
+    ui.painter().rect(
+        outer,
+        radius,
+        fill,
+        Stroke::new(1.0, tokens.border),
+        StrokeKind::Inside,
+    );
+
+    let mut child = ui.new_child(
+        UiBuilder::new()
+            .max_rect(outer)
+            .layout(Layout::top_down(Align::Min)),
+    );
+
+    let pad = 12.0;
+    let hint_width = if opts.hint.is_some() { 20.0 } else { 0.0 };
+    let hint_gap = if opts.hint.is_some() { 8.0 } else { 0.0 };
+    let icon_gap = 10.0;
+    let edit_left = outer.left() + pad + opts.icon_size + icon_gap;
+    let edit_right = outer.right() - pad - hint_width - hint_gap;
+    let edit_rect = Rect::from_min_max(
+        pos2(edit_left, outer.center().y - 10.0),
+        pos2(edit_right, outer.center().y + 10.0),
+    );
+
+    let icon_rect = Rect::from_center_size(
+        pos2(
+            outer.left() + pad + opts.icon_size / 2.0,
+            edit_rect.center().y,
+        ),
+        vec2(opts.icon_size, opts.icon_size),
+    );
+    paint_icon(
+        child.painter(),
+        icon_rect,
+        Icon::Search,
+        tokens.text_faint,
+        fill,
+    );
+
+    let text_response = child.put(
+        edit_rect,
+        TextEdit::singleline(text)
+            .font(fonts::regular(opts.text_size))
+            .text_color(tokens.text)
+            .hint_text("")
+            .frame(Frame::NONE)
+            .margin(Margin::ZERO)
+            .desired_width(edit_rect.width())
+            .align(Align2::LEFT_CENTER)
+            .id_salt(opts.id_salt),
+    );
+
+    if text.is_empty() && !text_response.has_focus() {
+        child.painter().text(
+            pos2(edit_rect.left(), edit_rect.center().y),
+            Align2::LEFT_CENTER,
+            opts.placeholder,
+            fonts::regular(opts.text_size),
+            tokens.text_faint,
+        );
+    }
+
+    let mut hint_clicked = false;
+    if let Some(hint) = opts.hint {
+        let hint_rect = Rect::from_center_size(
+            pos2(outer.right() - pad - hint_width / 2.0, edit_rect.center().y),
+            vec2(hint_width, 20.0),
+        );
+        let hint_response = child
+            .interact(
+                hint_rect,
+                child.scope_id().with("search-hint"),
+                Sense::click(),
+            )
+            .on_hover_text(opts.hint_tooltip.unwrap_or_default());
+        let hovered = hint_response.hovered();
+        child.painter().rect(
+            hint_rect,
+            CornerRadius::same(5),
+            tokens.panel_alt,
+            Stroke::new(1.0, tokens.border),
+            StrokeKind::Inside,
+        );
+        child.painter().text(
+            hint_rect.center() + vec2(0.0, -0.5),
+            Align2::CENTER_CENTER,
+            hint,
+            fonts::medium(10.5),
+            if hovered {
+                tokens.text
+            } else {
+                tokens.text_muted
+            },
+        );
+        if hovered {
+            child.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        hint_clicked = hint_response.clicked();
+    }
+
+    if field_response.clicked() && !text_response.has_focus() {
+        text_response.request_focus();
+    }
+    if text_response.has_focus() {
+        child.painter().rect_stroke(
+            outer,
+            radius,
+            Stroke::new(1.0, tokens.accent),
+            StrokeKind::Inside,
+        );
+    }
+
+    SearchInputResponse {
+        text: text_response,
+        hint_clicked,
+    }
 }
 
 pub fn divider(ui: &mut Ui, tokens: &Tokens) {
