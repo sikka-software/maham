@@ -33,6 +33,7 @@ and to WebAssembly. Read these rules before changing code.
 ```
 crates/engine   pure domain: model, markdown, stores, commands, git worker
 crates/ui-egui  theme + three-pane egui UI + command palette (no I/O)
+apps/cli        native agent-facing CLI, depends only on the engine
 apps/desktop    eframe + wgpu entry point, rfd folder picking
 apps/web        wasm-bindgen/eframe web entry point, Trunk, in-memory demo store
 ```
@@ -40,6 +41,9 @@ apps/web        wasm-bindgen/eframe web entry point, Trunk, in-memory demo store
 ## Conventions
 
 - UI copy uses sentence case. Identifiers and code comments use clear English.
+- The agent-facing CLI (`apps/cli`) must route all mutations through
+  `Engine::execute`; never write task files directly. In `--json` mode stdout
+  carries only JSON and errors go to stderr.
 - Domain errors are typed (`EngineError`); UI converts them into a transient toast.
 - Autosave is debounced in the UI, but the actual write happens inside the engine
   when `UpdateTask` is executed. Save failures must not silently disappear.

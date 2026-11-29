@@ -70,6 +70,11 @@ pub enum Command {
 #[derive(Debug, Clone, Default)]
 pub struct Outcome {
     pub created: Option<TaskKey>,
+    /// Key of the task created or updated by this command, if any.
+    ///
+    /// This is the post-command key, which can differ from the input key when a
+    /// task moves between lists or its file stem is de-duplicated.
+    pub task: Option<TaskKey>,
     pub notice: Option<String>,
 }
 
@@ -80,14 +85,32 @@ impl Outcome {
 
     pub fn created(key: TaskKey) -> Self {
         Self {
-            created: Some(key),
+            created: Some(key.clone()),
+            task: Some(key),
             notice: None,
+        }
+    }
+
+    pub fn updated(key: TaskKey) -> Self {
+        Self {
+            created: None,
+            task: Some(key),
+            notice: None,
+        }
+    }
+
+    pub fn updated_with_notice(key: TaskKey, message: impl Into<String>) -> Self {
+        Self {
+            created: None,
+            task: Some(key),
+            notice: Some(message.into()),
         }
     }
 
     pub fn notice(message: impl Into<String>) -> Self {
         Self {
             created: None,
+            task: None,
             notice: Some(message.into()),
         }
     }

@@ -39,6 +39,9 @@ jobs:
       - name: Engine tests
         run: cargo test -p maham-engine
 
+      - name: CLI tests
+        run: cargo test -p maham-cli
+
       - name: Native check
         run: cargo check --workspace
 

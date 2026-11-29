@@ -452,12 +452,13 @@ impl Engine {
         let mut task = self.tasks[index].clone();
         task.apply_patch(&patch);
         validate_title(&task.title)?;
+        let key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
-        Ok(Outcome::none())
+        Ok(Outcome::updated(key))
     }
 
     fn toggle_status(&mut self, key: &str) -> Result<Outcome, EngineError> {
@@ -469,12 +470,13 @@ impl Engine {
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
         let mut task = self.tasks[index].clone();
         task.status = task.status.toggled();
+        let key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
-        Ok(Outcome::none())
+        Ok(Outcome::updated(key))
     }
 
     fn delete_task(&mut self, key: &str) -> Result<Outcome, EngineError> {
@@ -509,7 +511,7 @@ impl Engine {
 
         let mut task = self.tasks[index].clone();
         if task.list == target {
-            return Ok(Outcome::none());
+            return Ok(Outcome::updated(task.key()));
         }
 
         let original_id = task.id.clone();
@@ -531,11 +533,14 @@ impl Engine {
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
         if self.selected_key.as_deref() == Some(key) {
-            self.selected_key = Some(new_key);
+            self.selected_key = Some(new_key.clone());
         }
 
         let label = target.as_deref().unwrap_or("Inbox");
-        Ok(Outcome::notice(format!("Moved to {label}")))
+        Ok(Outcome::updated_with_notice(
+            new_key,
+            format!("Moved to {label}"),
+        ))
     }
 
     fn create_list(&mut self, name: String) -> Result<Outcome, EngineError> {
@@ -784,7 +789,7 @@ mod tests {
         assert_eq!(engine.selected_key(), Some(key.as_str()));
         assert_eq!(engine.task(&key).unwrap().title, "Write the brief");
 
-        engine
+        let outcome = engine
             .execute(Command::UpdateTask {
                 key: key.clone(),
                 patch: TaskPatch {
@@ -796,14 +801,16 @@ mod tests {
                 },
             })
             .unwrap();
+        assert_eq!(outcome.task.as_deref(), Some(key.as_str()));
         let task = engine.task(&key).unwrap();
         assert_eq!(task.priority, Priority::High);
         assert_eq!(task.tags, vec!["work"]);
         assert_eq!(task.body, "- [ ] first");
 
-        engine
+        let outcome = engine
             .execute(Command::ToggleStatus { key: key.clone() })
             .unwrap();
+        assert_eq!(outcome.task.as_deref(), Some(key.as_str()));
         assert_eq!(engine.task(&key).unwrap().status, Status::Done);
         engine
             .execute(Command::ToggleStatus { key: key.clone() })
@@ -884,18 +891,18 @@ mod tests {
             .join(format!("{}.md", task.id));
         assert!(listed_path.exists());
 
-        engine
+        let outcome = engine
             .execute(Command::MoveTaskToList {
                 key: key.clone(),
                 list: None,
             })
             .unwrap();
         assert!(engine.task(&key).is_none());
+        let moved_key = outcome.task.expect("move reports the new key");
         let moved = engine
-            .tasks()
-            .iter()
-            .find(|task| task.title == "Deep work")
-            .unwrap();
+            .task(&moved_key)
+            .expect("moved task should exist under its new key");
+        assert_eq!(moved.title, "Deep work");
         assert!(moved.list.is_none());
         assert!(!listed_path.exists());
         assert!(dir

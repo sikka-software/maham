@@ -47,6 +47,8 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
   and pushes when a remote is configured.
 - **Desktop and web** — the same UI and engine compile to native (wgpu) and
   WebAssembly. The web build starts with an in-memory demo workspace.
+- **Agent-ready CLI** — `maham-cli` reads and writes the same workspace from a
+  terminal, with stable `--json` output for AI agents and scripts.
 
 ## Quick start
 
@@ -71,6 +73,22 @@ cargo run -p maham-desktop -- "C:\Users\me\Documents\Tasks"
 Maham creates a `tasks/` subfolder if it doesn't exist. The last opened folder is
 remembered between launches. A native folder picker is available from the top
 bar, sidebar, and command palette.
+
+### Command line / agents
+
+Agents with shell access can manage the same workspace without an MCP server:
+
+```bash
+cargo build --release -p maham-cli
+
+./target/release/maham-cli --workspace ~/Tasks tasks list --json
+./target/release/maham-cli --workspace ~/Tasks tasks create \
+  --title "Review the import" --list Work --json
+./target/release/maham-cli --workspace ~/Tasks summary --json
+```
+
+Use `maham-cli tools` for a machine-readable command manifest, or
+[`docs/cli.md`](docs/cli.md) for the full guide and JSON shapes.
 
 ### Web
 
