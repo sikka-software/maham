@@ -1,15 +1,16 @@
 //! Design tokens and egui style installation.
 //!
-//! The visual language is shadcn-inspired: neutral zinc surfaces, one violet
-//! brand accent used sparingly, hairline borders, 6-10px radii, and a strict
-//! 4px spacing scale. Components read these tokens rather than hard-coding
-//! colours or paddings.
+//! The visual language is shadcn-inspired: neutral zinc surfaces, one brand
+//! accent used sparingly, hairline borders, 6-10px radii, and a strict 4px
+//! spacing scale. Components read these tokens rather than hard-coding colours
+//! or paddings.
 
 use egui::{
     epaint::Shadow, Color32, Context, CornerRadius, Margin, Stroke, Style, TextStyle,
     Theme as EguiTheme, ThemePreference, Visuals,
 };
 use maham_engine::{Priority, Status, Theme as AppTheme};
+use serde::{Deserialize, Serialize};
 
 use crate::fonts;
 
@@ -31,6 +32,75 @@ pub const RADIUS_SM: u8 = 6;
 pub const RADIUS_MD: u8 = 8;
 pub const RADIUS_LG: u8 = 10;
 pub const RADIUS_XL: u8 = 12;
+
+/// The brand colour used for buttons, selections, and highlights.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccentScheme {
+    #[default]
+    Violet,
+    Blue,
+    Teal,
+    Green,
+    Amber,
+    Rose,
+}
+
+impl AccentScheme {
+    pub const ALL: [AccentScheme; 6] = [
+        AccentScheme::Violet,
+        AccentScheme::Blue,
+        AccentScheme::Teal,
+        AccentScheme::Green,
+        AccentScheme::Amber,
+        AccentScheme::Rose,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AccentScheme::Violet => "Violet",
+            AccentScheme::Blue => "Blue",
+            AccentScheme::Teal => "Teal",
+            AccentScheme::Green => "Green",
+            AccentScheme::Amber => "Amber",
+            AccentScheme::Rose => "Rose",
+        }
+    }
+
+    /// The representative colour shown in settings.
+    pub fn color(self, dark: bool) -> Color32 {
+        self.colors(dark).0
+    }
+
+    fn colors(self, dark: bool) -> (Color32, Color32) {
+        match (self, dark) {
+            (AccentScheme::Violet, true) => (rgb(139, 92, 246), rgb(159, 122, 234)),
+            (AccentScheme::Violet, false) => (rgb(124, 58, 237), rgb(109, 40, 217)),
+            (AccentScheme::Blue, true) => (rgb(59, 130, 246), rgb(96, 165, 250)),
+            (AccentScheme::Blue, false) => (rgb(37, 99, 235), rgb(29, 78, 216)),
+            (AccentScheme::Teal, true) => (rgb(20, 184, 166), rgb(45, 212, 191)),
+            (AccentScheme::Teal, false) => (rgb(13, 148, 136), rgb(15, 118, 110)),
+            (AccentScheme::Green, true) => (rgb(5, 150, 105), rgb(16, 185, 129)),
+            (AccentScheme::Green, false) => (rgb(5, 150, 105), rgb(4, 120, 87)),
+            (AccentScheme::Amber, true) => (rgb(217, 119, 6), rgb(245, 158, 11)),
+            (AccentScheme::Amber, false) => (rgb(180, 83, 9), rgb(146, 64, 14)),
+            (AccentScheme::Rose, true) => (rgb(225, 29, 72), rgb(244, 63, 94)),
+            (AccentScheme::Rose, false) => (rgb(225, 29, 72), rgb(190, 18, 60)),
+        }
+    }
+
+    fn on_accent(self, dark: bool) -> Color32 {
+        match (self, dark) {
+            (AccentScheme::Teal | AccentScheme::Green, _) => Color32::from_rgb(9, 9, 11),
+            (AccentScheme::Amber, true) => Color32::from_rgb(9, 9, 11),
+            _ => Color32::WHITE,
+        }
+    }
+}
+
+fn rgb(r: u8, g: u8, b: u8) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Tokens {
@@ -67,14 +137,16 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    pub fn for_theme(theme: AppTheme) -> Self {
+    pub fn for_theme(theme: AppTheme, accent: AccentScheme) -> Self {
         match theme {
-            AppTheme::Dark => Self::dark(),
-            AppTheme::Light => Self::light(),
+            AppTheme::Dark => Self::dark(accent),
+            AppTheme::Light => Self::light(accent),
         }
     }
 
-    pub fn dark() -> Self {
+    pub fn dark(accent: AccentScheme) -> Self {
+        let scheme = accent;
+        let (accent, accent_hover) = scheme.colors(true);
         Self {
             dark: true,
             bg: Color32::from_rgb(9, 9, 11),
@@ -87,11 +159,11 @@ impl Tokens {
             text: Color32::from_rgb(250, 250, 250),
             text_muted: Color32::from_rgb(161, 161, 170),
             text_faint: Color32::from_rgb(113, 113, 122),
-            accent: Color32::from_rgb(139, 92, 246),
-            accent_hover: Color32::from_rgb(159, 122, 234),
-            accent_soft: Color32::from_rgba_unmultiplied(139, 92, 246, 30),
-            accent_border: Color32::from_rgba_unmultiplied(139, 92, 246, 96),
-            on_accent: Color32::WHITE,
+            accent,
+            accent_hover,
+            accent_soft: Self::with_alpha(accent, 30),
+            accent_border: Self::with_alpha(accent, 96),
+            on_accent: scheme.on_accent(true),
             success: Color32::from_rgb(74, 222, 128),
             warning: Color32::from_rgb(251, 191, 36),
             warning_soft: Color32::from_rgba_unmultiplied(251, 191, 36, 26),
@@ -105,7 +177,9 @@ impl Tokens {
         }
     }
 
-    pub fn light() -> Self {
+    pub fn light(accent: AccentScheme) -> Self {
+        let scheme = accent;
+        let (accent, accent_hover) = scheme.colors(false);
         Self {
             dark: false,
             bg: Color32::WHITE,
@@ -118,11 +192,11 @@ impl Tokens {
             text: Color32::from_rgb(9, 9, 11),
             text_muted: Color32::from_rgb(113, 113, 122),
             text_faint: Color32::from_rgb(161, 161, 170),
-            accent: Color32::from_rgb(124, 58, 237),
-            accent_hover: Color32::from_rgb(109, 40, 217),
-            accent_soft: Color32::from_rgba_unmultiplied(124, 58, 237, 18),
-            accent_border: Color32::from_rgba_unmultiplied(124, 58, 237, 58),
-            on_accent: Color32::WHITE,
+            accent,
+            accent_hover,
+            accent_soft: Self::with_alpha(accent, 18),
+            accent_border: Self::with_alpha(accent, 58),
+            on_accent: scheme.on_accent(false),
             success: Color32::from_rgb(22, 163, 74),
             warning: Color32::from_rgb(180, 83, 9),
             warning_soft: Color32::from_rgba_unmultiplied(180, 83, 9, 16),
@@ -166,17 +240,18 @@ impl Tokens {
 }
 
 /// Installs both theme styles and switches egui to the requested one.
-pub fn apply(ctx: &Context, theme: AppTheme) {
+pub fn apply(ctx: &Context, theme: AppTheme, accent: AccentScheme) {
     let preference = match theme {
         AppTheme::Dark => ThemePreference::Dark,
         AppTheme::Light => ThemePreference::Light,
     };
     ctx.set_theme(preference);
 
-    for (egui_theme, tokens) in [
-        (EguiTheme::Dark, Tokens::dark()),
-        (EguiTheme::Light, Tokens::light()),
+    for (egui_theme, app_theme) in [
+        (EguiTheme::Dark, AppTheme::Dark),
+        (EguiTheme::Light, AppTheme::Light),
     ] {
+        let tokens = Tokens::for_theme(app_theme, accent);
         ctx.set_visuals_of(egui_theme, visuals(&tokens));
         ctx.style_mut_of(egui_theme, |style| configure_style(style, &tokens));
     }

@@ -6,6 +6,7 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, Outcome};
 use crate::error::EngineError;
@@ -22,7 +23,8 @@ use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
 const MAX_TITLE_CHARS: usize = 300;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Theme {
     #[default]
     Dark,
@@ -377,6 +379,10 @@ impl Engine {
             Command::GitSync => self.git_sync(),
             Command::ToggleTheme => {
                 self.theme = self.theme.toggled();
+                Ok(Outcome::none())
+            }
+            Command::SetTheme { theme } => {
+                self.theme = theme;
                 Ok(Outcome::none())
             }
         }
@@ -1098,6 +1104,22 @@ mod tests {
         .unwrap();
         engine.execute(Command::Refresh).unwrap();
         assert!(engine.task("2026-01-01-external").is_some());
+    }
+
+    #[test]
+    fn sets_an_explicit_theme() {
+        let mut engine = Engine::new();
+        assert_eq!(engine.theme(), Theme::Dark);
+        engine
+            .execute(Command::SetTheme {
+                theme: Theme::Light,
+            })
+            .unwrap();
+        assert_eq!(engine.theme(), Theme::Light);
+        engine
+            .execute(Command::SetTheme { theme: Theme::Dark })
+            .unwrap();
+        assert_eq!(engine.theme(), Theme::Dark);
     }
 
     #[test]

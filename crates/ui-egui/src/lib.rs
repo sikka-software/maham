@@ -8,8 +8,10 @@ mod editor;
 mod fonts;
 mod palette;
 mod platform;
+mod settings;
 mod theme;
 mod widgets;
 
 pub use app::MahamApp;
 pub use platform::{Platform, WebPlatform};
+pub use settings::Preferences;

@@ -1,0 +1,539 @@
+//! Persisted presentation preferences and the settings page.
+//!
+//! Preferences are pure presentation state: they change how the UI looks and
+//! behaves but never touch task files. The host shell stores them through
+//! [`crate::Platform`], so this module stays free of file I/O.
+
+use egui::{
+    vec2, Align, CentralPanel, Color32, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea,
+    Stroke, Ui,
+};
+use maham_engine::{Engine, Theme};
+use serde::{Deserialize, Serialize};
+
+use crate::fonts;
+use crate::theme::{
+    AccentScheme, Tokens, CONTROL_HEIGHT, RADIUS_LG, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
+};
+use crate::widgets::{self, ButtonStyle};
+
+const CONTENT_WIDTH: f32 = 760.0;
+
+const SCALES: [(f32, &str); 4] = [(0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%")];
+
+/// User-configurable presentation settings, stored by the host shell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub theme: Theme,
+    pub accent: AccentScheme,
+    /// egui zoom factor, clamped to a safe range.
+    pub scale: f32,
+    /// Open the workspace in the board view.
+    pub board_view: bool,
+    /// Show completed tasks under their own heading.
+    pub group_completed: bool,
+    /// Pre-fill the new-task dialog with the list currently being viewed.
+    pub new_tasks_in_current_list: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Dark,
+            accent: AccentScheme::Violet,
+            scale: 1.0,
+            board_view: false,
+            group_completed: true,
+            new_tasks_in_current_list: true,
+        }
+    }
+}
+
+impl Preferences {
+    pub fn from_json(raw: &str) -> Option<Self> {
+        serde_json::from_str::<Self>(raw).ok().map(Self::sanitized)
+    }
+
+    pub fn to_json(&self) -> Option<String> {
+        serde_json::to_string(self).ok()
+    }
+
+    fn sanitized(mut self) -> Self {
+        if !self.scale.is_finite() {
+            self.scale = 1.0;
+        }
+        self.scale = self.scale.clamp(0.8, 1.4);
+        self
+    }
+}
+
+/// Actions the settings page asks the app to perform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsAction {
+    Close,
+    OpenWorkspace,
+    Refresh,
+    SyncGit,
+    ResetDefaults,
+}
+
+#[derive(Debug, Default)]
+pub struct SettingsPage {
+    open: bool,
+}
+
+impl SettingsPage {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &Engine,
+        prefs: &mut Preferences,
+        can_pick_folder: bool,
+    ) -> Option<SettingsAction> {
+        let mut action = None;
+
+        CentralPanel::default()
+            .frame(
+                Frame::NONE
+                    .fill(tokens.bg)
+                    .inner_margin(Margin::symmetric(32, 22)),
+            )
+            .show(ui, |ui| {
+                let width = CONTENT_WIDTH.min(ui.available_width());
+                let left = ((ui.available_width() - width) * 0.5).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(left);
+                    ui.allocate_ui_with_layout(
+                        vec2(width, ui.available_height()),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new("Settings")
+                                            .font(fonts::semibold(26.0))
+                                            .color(tokens.text),
+                                    );
+                                    ui.add_space(SPACE_1);
+                                    ui.label(
+                                        RichText::new("Make Maham work the way you do.")
+                                            .font(fonts::regular(12.5))
+                                            .color(tokens.text_muted),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::button(
+                                        ui,
+                                        tokens,
+                                        "Done",
+                                        ButtonStyle::Primary,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(SettingsAction::Close);
+                                    }
+                                });
+                            });
+                            ui.add_space(SPACE_5);
+
+                            ScrollArea::vertical()
+                                .id_salt("settings-scroll")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    appearance(ui, tokens, prefs);
+                                    tasks(ui, tokens, prefs);
+                                    workspace(ui, tokens, engine, can_pick_folder, &mut action);
+                                    about(ui, tokens, &mut action);
+                                    ui.add_space(SPACE_5);
+                                });
+                        },
+                    );
+                });
+            });
+
+        action
+    }
+}
+
+fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
+    section(
+        ui,
+        tokens,
+        "Appearance",
+        "Choose how Maham looks and feels.",
+        |ui| {
+            setting_label(
+                ui,
+                tokens,
+                "Theme",
+                "Switch between the dark and light interface.",
+            );
+            ui.add_space(SPACE_2);
+            let theme_selected = match prefs.theme {
+                Theme::Dark => 0,
+                Theme::Light => 1,
+            };
+            ui.allocate_ui_with_layout(
+                vec2(220.0, CONTROL_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    if let Some(index) = widgets::segmented(
+                        ui,
+                        tokens,
+                        "settings-theme",
+                        &[("Dark", None), ("Light", None)],
+                        Some(theme_selected),
+                    ) {
+                        prefs.theme = if index == 0 {
+                            Theme::Dark
+                        } else {
+                            Theme::Light
+                        };
+                    }
+                },
+            );
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Accent color",
+                "Used for primary actions, selections, and highlights.",
+            );
+            ui.add_space(SPACE_2);
+            ui.horizontal_wrapped(|ui| {
+                for scheme in AccentScheme::ALL {
+                    let selected = prefs.accent == scheme;
+                    if widgets::selectable_pill(
+                        ui,
+                        tokens,
+                        scheme.label(),
+                        selected,
+                        scheme.color(tokens.dark),
+                    )
+                    .clicked()
+                    {
+                        prefs.accent = scheme;
+                    }
+                }
+            });
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Interface scale",
+                "Make text and controls larger or smaller.",
+            );
+            ui.add_space(SPACE_2);
+            let scale_selected = SCALES
+                .iter()
+                .position(|(value, _)| (value - prefs.scale).abs() < 0.01);
+            let options: Vec<(&str, Option<Color32>)> =
+                SCALES.iter().map(|(_, label)| (*label, None)).collect();
+            ui.allocate_ui_with_layout(
+                vec2(360.0, CONTROL_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    if let Some(index) =
+                        widgets::segmented(ui, tokens, "settings-scale", &options, scale_selected)
+                    {
+                        prefs.scale = SCALES[index].0;
+                    }
+                },
+            );
+        },
+    );
+}
+
+fn tasks(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
+    section(
+        ui,
+        tokens,
+        "Tasks",
+        "Defaults for creating and browsing tasks.",
+        |ui| {
+            setting_label(ui, tokens, "Opening view", "The layout Maham opens with.");
+            ui.add_space(SPACE_2);
+            let view_selected = if prefs.board_view { 1 } else { 0 };
+            ui.allocate_ui_with_layout(
+                vec2(220.0, CONTROL_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    if let Some(index) = widgets::segmented(
+                        ui,
+                        tokens,
+                        "settings-view",
+                        &[("List", None), ("Board", None)],
+                        Some(view_selected),
+                    ) {
+                        prefs.board_view = index == 1;
+                    }
+                },
+            );
+
+            ui.add_space(SPACE_4);
+            toggle_row(
+                ui,
+                tokens,
+                "Group completed tasks",
+                "Show completed work under a separate heading in the list.",
+                &mut prefs.group_completed,
+            );
+
+            ui.add_space(SPACE_3);
+            toggle_row(
+                ui,
+                tokens,
+                "Use the current list for new tasks",
+                "New tasks go into the list you are viewing instead of the inbox.",
+                &mut prefs.new_tasks_in_current_list,
+            );
+        },
+    );
+}
+
+fn workspace(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    can_pick_folder: bool,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Workspace",
+        "Tasks are stored as Markdown files in the folder you choose.",
+        |ui| match engine.workspace() {
+            Some(workspace) => {
+                ui.label(
+                    RichText::new(&workspace.label)
+                        .font(fonts::medium(12.5))
+                        .color(tokens.text),
+                );
+                if let Some(root) = &workspace.root {
+                    ui.add_space(SPACE_1);
+                    ui.label(
+                        RichText::new(root.display().to_string())
+                            .font(fonts::mono(11.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {} tasks · {} lists",
+                        workspace.kind.label(),
+                        engine.tasks().len(),
+                        engine.lists().len()
+                    ))
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+                );
+                ui.add_space(SPACE_3);
+                ui.horizontal(|ui| {
+                    if can_pick_folder
+                        && widgets::button(
+                            ui,
+                            tokens,
+                            "Open folder…",
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::OpenWorkspace);
+                    }
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Reload from disk",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        *action = Some(SettingsAction::Refresh);
+                    }
+                    let sync_enabled = engine.can_sync_git() && !engine.git_status().is_syncing();
+                    ui.add_enabled_ui(sync_enabled, |ui| {
+                        if widgets::button(ui, tokens, "Sync Git", ButtonStyle::Secondary, false)
+                            .clicked()
+                        {
+                            *action = Some(SettingsAction::SyncGit);
+                        }
+                    });
+                });
+            }
+            None => {
+                ui.label(
+                    RichText::new("No workspace is open yet.")
+                        .font(fonts::medium(12.5))
+                        .color(tokens.text),
+                );
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(
+                        "Choose a folder and Maham will create a tasks/ directory inside it.",
+                    )
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+                );
+                if can_pick_folder {
+                    ui.add_space(SPACE_3);
+                    if widgets::button(ui, tokens, "Open a folder…", ButtonStyle::Primary, false)
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::OpenWorkspace);
+                    }
+                }
+            }
+        },
+    );
+}
+
+fn about(ui: &mut Ui, tokens: &Tokens, action: &mut Option<SettingsAction>) {
+    section(ui, tokens, "About", "Local-first by design.", |ui| {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Maham")
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+            ui.label(
+                RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+            );
+        });
+        ui.add_space(SPACE_1);
+        ui.label(
+                RichText::new(
+                    "Every task is a standalone Markdown file with YAML frontmatter, readable in Obsidian, VS Code, or any text editor.",
+                )
+                .font(fonts::regular(11.5))
+                .color(tokens.text_muted),
+            );
+        ui.add_space(SPACE_4);
+        if widgets::button(ui, tokens, "Reset settings", ButtonStyle::Secondary, false).clicked() {
+            *action = Some(SettingsAction::ResetDefaults);
+        }
+    });
+}
+
+fn section(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    title: &str,
+    description: &str,
+    add: impl FnOnce(&mut Ui),
+) {
+    Frame::NONE
+        .fill(tokens.card)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(RADIUS_LG))
+        .inner_margin(Margin::same(20))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(title)
+                    .font(fonts::semibold(14.5))
+                    .color(tokens.text),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(description)
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+            );
+            ui.add_space(SPACE_4);
+            add(ui);
+        });
+    ui.add_space(SPACE_3);
+}
+
+fn setting_label(ui: &mut Ui, tokens: &Tokens, title: &str, description: &str) {
+    ui.label(
+        RichText::new(title)
+            .font(fonts::medium(12.5))
+            .color(tokens.text),
+    );
+    if !description.is_empty() {
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(description)
+                .font(fonts::regular(11.5))
+                .color(tokens.text_muted),
+        );
+    }
+}
+
+fn toggle_row(ui: &mut Ui, tokens: &Tokens, title: &str, description: &str, value: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 60.0).max(160.0));
+            ui.label(
+                RichText::new(title)
+                    .font(fonts::medium(12.5))
+                    .color(tokens.text),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(description)
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+            );
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            widgets::switch(ui, tokens, value);
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preferences_round_trip_through_json() {
+        let prefs = Preferences {
+            theme: Theme::Light,
+            accent: AccentScheme::Teal,
+            scale: 1.1,
+            board_view: true,
+            group_completed: false,
+            new_tasks_in_current_list: false,
+        };
+        let json = prefs.to_json().expect("preferences serialize");
+        assert_eq!(Preferences::from_json(&json), Some(prefs));
+    }
+
+    #[test]
+    fn preferences_clamp_scale_and_fill_missing_fields() {
+        let prefs = Preferences::from_json(r#"{"scale": 9.0}"#).expect("partial preferences");
+        assert_eq!(prefs.scale, 1.4);
+        assert_eq!(prefs.theme, Theme::Dark);
+        assert_eq!(prefs.accent, AccentScheme::Violet);
+        assert!(prefs.group_completed);
+    }
+}

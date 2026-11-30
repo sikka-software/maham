@@ -33,6 +33,19 @@ impl Platform for DesktopPlatform {
             let _ = std::fs::write(file, path.display().to_string());
         }
     }
+
+    fn load_preferences(&mut self) -> Option<String> {
+        std::fs::read_to_string(preferences_file()?).ok()
+    }
+
+    fn save_preferences(&mut self, json: &str) {
+        if let Some(file) = preferences_file() {
+            if let Some(parent) = file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(file, json);
+        }
+    }
 }
 
 fn config_file() -> Option<PathBuf> {
@@ -60,6 +73,10 @@ fn read_last_workspace() -> Option<PathBuf> {
     let raw = std::fs::read_to_string(file).ok()?;
     let path = PathBuf::from(raw.trim());
     path.is_dir().then_some(path)
+}
+
+fn preferences_file() -> Option<PathBuf> {
+    config_file().map(|file| file.with_file_name("preferences.json"))
 }
 
 fn app_icon() -> egui::IconData {

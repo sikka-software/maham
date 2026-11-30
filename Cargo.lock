@@ -2038,6 +2038,8 @@ dependencies = [
  "egui",
  "egui_extras",
  "maham-engine",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
 use crate::model::{TaskKey, TaskPatch};
 
@@ -64,6 +65,11 @@ pub enum Command {
     Refresh,
     GitSync,
     ToggleTheme,
+    /// Sets an explicit theme, used by the settings page and persisted
+    /// preferences.
+    SetTheme {
+        theme: Theme,
+    },
 }
 
 /// Result of a successful command.

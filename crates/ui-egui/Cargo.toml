@@ -13,3 +13,5 @@ chrono.workspace = true
 eframe.workspace = true
 egui.workspace = true
 egui_extras.workspace = true
+serde.workspace = true
+serde_json.workspace = true

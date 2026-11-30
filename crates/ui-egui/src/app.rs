@@ -13,22 +13,18 @@ use maham_engine::{
 
 use crate::editor::EditorState;
 use crate::fonts;
-use crate::palette::{ListEditAction, ListEditorState, NewTaskState, PaletteAction, PaletteState};
+use crate::palette::{
+    ListEditAction, ListEditorState, NewTaskDraft, NewTaskState, PaletteAction, PaletteState,
+};
 use crate::platform::{Platform, WebPlatform};
+use crate::settings::{Preferences, SettingsAction, SettingsPage};
 use crate::theme::{
-    self, Tokens, CONTROL_HEIGHT, RADIUS_LG, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3,
-    SPACE_4, SPACE_5, SPACE_6, TOP_BAR_HEIGHT,
+    self, AccentScheme, Tokens, CONTROL_HEIGHT, RADIUS_LG, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_2,
+    SPACE_3, SPACE_4, SPACE_5, SPACE_6, TOP_BAR_HEIGHT,
 };
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 
 const SIDEBAR_FOOTER_HEIGHT: f32 = 72.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum ViewMode {
-    #[default]
-    List,
-    Board,
-}
 
 pub struct MahamApp {
     engine: Engine,
@@ -37,23 +33,32 @@ pub struct MahamApp {
     palette: PaletteState,
     new_task: NewTaskState,
     list_editor: ListEditorState,
+    settings: SettingsPage,
+    prefs: Preferences,
+    saved_prefs: Preferences,
+    applied: Option<(Theme, AccentScheme, f32)>,
     toast: ToastState,
     tokens: Tokens,
-    applied_theme: Option<Theme>,
     search_draft: String,
     focus_search: bool,
     last_git_status: GitStatus,
-    view: ViewMode,
 }
 
 impl MahamApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
-        engine: Engine,
+        mut engine: Engine,
         mut platform: Box<dyn Platform>,
     ) -> Self {
         fonts::install(&cc.egui_ctx);
-        theme::apply(&cc.egui_ctx, engine.theme());
+
+        let prefs = platform
+            .load_preferences()
+            .and_then(|raw| Preferences::from_json(&raw))
+            .unwrap_or_default();
+        let _ = engine.execute(Command::SetTheme { theme: prefs.theme });
+        theme::apply(&cc.egui_ctx, prefs.theme, prefs.accent);
+        cc.egui_ctx.set_zoom_factor(prefs.scale);
 
         let last_workspace = if engine.has_workspace() {
             None
@@ -61,10 +66,11 @@ impl MahamApp {
             platform.last_workspace()
         };
 
-        let tokens = Tokens::for_theme(engine.theme());
+        let tokens = Tokens::for_theme(prefs.theme, prefs.accent);
         let last_git_status = engine.git_status().clone();
         let search_draft = engine.query().to_owned();
-        let applied_theme = Some(engine.theme());
+        let saved_prefs = prefs.clone();
+        let applied = Some((prefs.theme, prefs.accent, prefs.scale));
         let mut app = Self {
             engine,
             platform,
@@ -72,13 +78,15 @@ impl MahamApp {
             palette: PaletteState::default(),
             new_task: NewTaskState::default(),
             list_editor: ListEditorState::default(),
+            settings: SettingsPage::default(),
+            prefs,
+            saved_prefs,
+            applied,
             toast: ToastState::default(),
             tokens,
-            applied_theme,
             search_draft,
             focus_search: false,
             last_git_status,
-            view: ViewMode::List,
         };
 
         if let Some(path) = last_workspace {
@@ -145,7 +153,53 @@ impl MahamApp {
 
     /// New tasks default to the list the user is currently looking at.
     fn default_list(&self) -> Option<String> {
+        if !self.prefs.new_tasks_in_current_list {
+            return None;
+        }
         self.engine.list_filter().name().map(str::to_owned)
+    }
+
+    fn create_task(&mut self, draft: NewTaskDraft) {
+        let NewTaskDraft {
+            title,
+            list,
+            status,
+            priority,
+            due_date,
+            tags,
+            notes,
+        } = draft;
+
+        match self.engine.execute(Command::CreateTask { title, list }) {
+            Ok(outcome) => {
+                let Some(key) = outcome.task else {
+                    self.toast
+                        .error("Could not create task: the engine did not report it");
+                    return;
+                };
+                let patch = TaskPatch {
+                    status: Some(status),
+                    priority: Some(priority),
+                    due_date: Some(due_date),
+                    tags: Some(tags),
+                    body: if notes.trim().is_empty() {
+                        None
+                    } else {
+                        Some(notes)
+                    },
+                    ..Default::default()
+                };
+                if !patch.is_empty() {
+                    if let Err(err) = self.engine.execute(Command::UpdateTask { key, patch }) {
+                        self.toast
+                            .error(format!("Task created, but details were not saved: {err}"));
+                        return;
+                    }
+                }
+                self.toast.success("Task created");
+            }
+            Err(err) => self.toast.error(format!("Could not create task: {err}")),
+        }
     }
 
     fn open_new_task(&mut self) {
@@ -207,6 +261,27 @@ impl MahamApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.settings.is_open()
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.settings.close();
+        }
+
+        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Comma)) {
+            if self.settings.is_open() {
+                self.settings.close();
+            } else {
+                self.palette.close();
+                self.new_task.close();
+                self.list_editor.close();
+                self.settings.open();
+            }
+        }
+
+        if self.settings.is_open() {
+            return;
+        }
+
         if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::K)) {
             if self.palette.is_open() {
                 self.palette.close();
@@ -288,7 +363,10 @@ impl MahamApp {
             PaletteAction::OpenWorkspace => self.open_workspace_dialog(),
             PaletteAction::SyncGit => self.sync_git(),
             PaletteAction::ToggleTheme => {
-                let _ = self.engine.execute(Command::ToggleTheme);
+                self.prefs.theme = self.prefs.theme.toggled();
+            }
+            PaletteAction::OpenSettings => {
+                self.settings.open();
             }
             PaletteAction::Refresh => match self.engine.execute(Command::Refresh) {
                 Ok(outcome) => {
@@ -342,14 +420,25 @@ impl MahamApp {
                             self.sync_button(ui, &tokens);
                             ui.add_space(SPACE_2);
 
-                            let theme = self.engine.theme();
-                            let (icon, tip) = if theme == Theme::Dark {
+                            let (icon, tip) = if self.prefs.theme == Theme::Dark {
                                 (Icon::Moon, "Switch to light theme")
                             } else {
                                 (Icon::Sun, "Switch to dark theme")
                             };
                             if widgets::icon_button(ui, &tokens, icon, tip, false).clicked() {
-                                let _ = self.engine.execute(Command::ToggleTheme);
+                                self.prefs.theme = self.prefs.theme.toggled();
+                            }
+                            ui.add_space(SPACE_1);
+                            if widgets::icon_button(
+                                ui,
+                                &tokens,
+                                Icon::Settings,
+                                "Settings (Ctrl/Cmd ,)",
+                                self.settings.is_open(),
+                            )
+                            .clicked()
+                            {
+                                self.settings.toggle();
                             }
                             ui.add_space(SPACE_1);
                             if widgets::icon_button(
@@ -367,14 +456,25 @@ impl MahamApp {
                     } else {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            let theme = self.engine.theme();
-                            let (icon, tip) = if theme == Theme::Dark {
+                            let (icon, tip) = if self.prefs.theme == Theme::Dark {
                                 (Icon::Moon, "Switch to light theme")
                             } else {
                                 (Icon::Sun, "Switch to dark theme")
                             };
                             if widgets::icon_button(ui, &tokens, icon, tip, false).clicked() {
-                                let _ = self.engine.execute(Command::ToggleTheme);
+                                self.prefs.theme = self.prefs.theme.toggled();
+                            }
+                            ui.add_space(SPACE_1);
+                            if widgets::icon_button(
+                                ui,
+                                &tokens,
+                                Icon::Settings,
+                                "Settings (Ctrl/Cmd ,)",
+                                self.settings.is_open(),
+                            )
+                            .clicked()
+                            {
+                                self.settings.toggle();
                             }
                             if self.platform.supports_folder_picking() {
                                 ui.add_space(SPACE_2);
@@ -546,7 +646,7 @@ impl MahamApp {
                 tokens.text_faint
             },
         );
-        if enabled {
+        if hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
 
@@ -846,23 +946,21 @@ impl MahamApp {
                 }
 
                 let filter = self.engine.filter();
-                let grouped = filter == Filter::All
+                let grouped = self.prefs.group_completed
+                    && filter == Filter::All
                     && self.engine.query().is_empty()
                     && self.engine.tag_filter().is_none();
 
-                match self.view {
-                    ViewMode::List => {
-                        egui::ScrollArea::vertical()
-                            .id_salt("task-list")
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                self.show_list_view(ui, &tokens, &visible, grouped);
-                                ui.add_space(SPACE_5);
-                            });
-                    }
-                    ViewMode::Board => {
-                        self.show_board(ui, &tokens, &visible);
-                    }
+                if self.prefs.board_view {
+                    self.show_board(ui, &tokens, &visible);
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("task-list")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.show_list_view(ui, &tokens, &visible, grouped);
+                            ui.add_space(SPACE_5);
+                        });
                 }
             });
     }
@@ -1170,7 +1268,7 @@ impl MahamApp {
                     egui::vec2(176.0, CONTROL_HEIGHT),
                     Layout::left_to_right(Align::Center),
                     |ui| {
-                        let selected = if self.view == ViewMode::List { 0 } else { 1 };
+                        let selected = if self.prefs.board_view { 1 } else { 0 };
                         if let Some(next) = widgets::segmented(
                             ui,
                             tokens,
@@ -1178,11 +1276,7 @@ impl MahamApp {
                             &[("List", None), ("Board", None)],
                             Some(selected),
                         ) {
-                            self.view = if next == 0 {
-                                ViewMode::List
-                            } else {
-                                ViewMode::Board
-                            };
+                            self.prefs.board_view = next == 1;
                         }
                     },
                 );
@@ -1479,11 +1573,8 @@ impl MahamApp {
 
         if self.new_task.is_open() {
             let lists = self.engine.lists().to_vec();
-            if let Some((title, list)) = self.new_task.show(ctx, &self.tokens, &lists) {
-                match self.engine.execute(Command::CreateTask { title, list }) {
-                    Ok(_) => {}
-                    Err(err) => self.toast.error(format!("Could not create task: {err}")),
-                }
+            if let Some(draft) = self.new_task.show(ctx, &self.tokens, &lists) {
+                self.create_task(draft);
             }
             return;
         }
@@ -1494,6 +1585,68 @@ impl MahamApp {
             .show(ctx, &self.tokens, &self.engine, can_pick_folder)
         {
             self.handle_palette_action(action);
+        }
+    }
+
+    fn show_settings(&mut self, ui: &mut Ui) {
+        let action = self.settings.show(
+            ui,
+            &self.tokens,
+            &self.engine,
+            &mut self.prefs,
+            self.platform.supports_folder_picking(),
+        );
+        if let Some(action) = action {
+            self.handle_settings_action(action);
+        }
+    }
+
+    fn handle_settings_action(&mut self, action: SettingsAction) {
+        match action {
+            SettingsAction::Close => self.settings.close(),
+            SettingsAction::OpenWorkspace => self.open_workspace_dialog(),
+            SettingsAction::Refresh => self.refresh(),
+            SettingsAction::SyncGit => self.sync_git(),
+            SettingsAction::ResetDefaults => {
+                self.prefs = Preferences::default();
+                self.toast.info("Settings reset to defaults");
+            }
+        }
+    }
+
+    fn refresh(&mut self) {
+        match self.engine.execute(Command::Refresh) {
+            Ok(outcome) => {
+                if let Some(notice) = outcome.notice {
+                    self.toast.info(notice);
+                }
+            }
+            Err(err) => self.toast.error(format!("Could not refresh: {err}")),
+        }
+    }
+
+    /// Keeps egui styling, the engine theme, and the persisted preferences in
+    /// step with whichever one changed.
+    fn sync_preferences(&mut self, ctx: &egui::Context) {
+        if self.engine.theme() != self.prefs.theme {
+            let _ = self.engine.execute(Command::SetTheme {
+                theme: self.prefs.theme,
+            });
+        }
+
+        let applied = (self.prefs.theme, self.prefs.accent, self.prefs.scale);
+        if self.applied != Some(applied) {
+            theme::apply(ctx, self.prefs.theme, self.prefs.accent);
+            ctx.set_zoom_factor(self.prefs.scale);
+            self.applied = Some(applied);
+        }
+        self.tokens = Tokens::for_theme(self.prefs.theme, self.prefs.accent);
+
+        if self.prefs != self.saved_prefs {
+            if let Some(json) = self.prefs.to_json() {
+                self.platform.save_preferences(&json);
+                self.saved_prefs = self.prefs.clone();
+            }
         }
     }
 
@@ -1517,12 +1670,7 @@ impl eframe::App for MahamApp {
         let ctx = ui.ctx().clone();
         self.engine.poll();
         self.handle_git_transition();
-
-        if self.applied_theme != Some(self.engine.theme()) {
-            theme::apply(&ctx, self.engine.theme());
-            self.applied_theme = Some(self.engine.theme());
-        }
-        self.tokens = Tokens::for_theme(self.engine.theme());
+        self.sync_preferences(&ctx);
 
         if self.search_draft != self.engine.query() {
             self.search_draft = self.engine.query().to_owned();
@@ -1532,7 +1680,9 @@ impl eframe::App for MahamApp {
         self.editor.sync(&mut self.engine, &mut self.toast);
 
         self.show_top_bar(ui);
-        if self.engine.has_workspace() {
+        if self.settings.is_open() {
+            self.show_settings(ui);
+        } else if self.engine.has_workspace() {
             self.show_sidebar(ui);
             if self.engine.selected_key().is_some() {
                 self.show_inspector(ui);

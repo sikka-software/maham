@@ -137,9 +137,6 @@ pub fn button(
         text,
     );
 
-    if enabled && hovered {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
     if enabled {
         response.on_hover_cursor(CursorIcon::PointingHand)
     } else {
@@ -237,7 +234,6 @@ pub fn button_icon(
         galley,
         text,
     );
-    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -259,6 +255,7 @@ pub enum Icon {
     CheckCircle,
     Tag,
     Flag,
+    Settings,
 }
 
 pub fn icon_button(
@@ -268,7 +265,7 @@ pub fn icon_button(
     tooltip: &str,
     active: bool,
 ) -> Response {
-    let (rect, response) =
+    let (rect, mut response) =
         ui.allocate_exact_size(vec2(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE), Sense::click());
     let hovered = response.hovered();
     let enabled = ui.is_enabled();
@@ -300,7 +297,7 @@ pub fn icon_button(
     };
     paint_icon(ui.painter(), rect.shrink(8.0), icon, color, backdrop);
     if enabled {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        response = response.on_hover_cursor(CursorIcon::PointingHand);
     }
     response.on_hover_text(tooltip)
 }
@@ -379,8 +376,7 @@ pub fn sidebar_row(
             },
         );
     }
-    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    response
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// A sidebar row for a list folder, with a folder glyph instead of a dot.
@@ -457,8 +453,7 @@ pub fn sidebar_list_row(
             },
         );
     }
-    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    response
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// A compact folder + name chip shown on task rows inside a list.
@@ -831,8 +826,7 @@ pub fn selectable_pill(
         galley,
         text_color,
     );
-    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    response
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// The bordered container used for text inputs in the inspector.
@@ -851,6 +845,54 @@ pub fn paint_focus_ring(ui: &Ui, tokens: &Tokens, rect: Rect) {
         Stroke::new(1.0, tokens.accent),
         StrokeKind::Inside,
     );
+}
+
+/// A small on/off switch used by the settings page.
+pub fn switch(ui: &mut Ui, tokens: &Tokens, value: &mut bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
+    let hovered = response.hovered();
+    if response.clicked() {
+        *value = !*value;
+    }
+
+    let track = if *value {
+        if hovered {
+            tokens.accent_hover
+        } else {
+            tokens.accent
+        }
+    } else if hovered {
+        tokens.panel_hover
+    } else {
+        tokens.panel_alt
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(11),
+        track,
+        Stroke::new(1.0, if *value { track } else { tokens.border_strong }),
+        StrokeKind::Inside,
+    );
+    let knob_x = if *value {
+        rect.right() - 11.0
+    } else {
+        rect.left() + 11.0
+    };
+    ui.painter().circle_filled(
+        pos2(knob_x, rect.center().y),
+        7.0,
+        if *value {
+            tokens.on_accent
+        } else {
+            tokens.text_faint
+        },
+    );
+
+    if hovered {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1013,10 +1055,21 @@ pub fn task_table_row(
         check_response.hovered(),
     );
 
-    let title_rect = Rect::from_min_max(
-        pos2(task_col.left(), rect.top() + 8.0),
-        pos2(task_col.right(), rect.top() + 28.0),
-    );
+    // Titles sit above the list/tag line when a task has metadata; without any
+    // metadata they are centred in the whole row instead of leaving an empty
+    // gap underneath.
+    let has_meta = task.list.is_some() || !task.tags.is_empty();
+    let title_rect = if has_meta {
+        Rect::from_min_max(
+            pos2(task_col.left(), rect.top() + 8.0),
+            pos2(task_col.right(), rect.top() + 28.0),
+        )
+    } else {
+        Rect::from_min_max(
+            pos2(task_col.left(), rect.top()),
+            pos2(task_col.right(), rect.bottom()),
+        )
+    };
     let title_color = if task.is_done() {
         tokens.text_faint
     } else {
@@ -1502,8 +1555,7 @@ pub fn tag_chip(ui: &mut Ui, tokens: &Tokens, tag: &str, count: usize, selected:
         count_galley,
         tokens.text_faint,
     );
-    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    response
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 pub fn due_chip(ui: &mut Ui, label: &str, color: Color32) {
@@ -1735,6 +1787,15 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, bg:
                 Stroke::NONE,
             ));
         }
+        Icon::Settings => {
+            painter.circle_stroke(c, s * 0.2, stroke);
+            painter.circle_filled(c, s * 0.06, color);
+            for i in 0..8 {
+                let angle = std::f32::consts::TAU * i as f32 / 8.0;
+                let dir = Vec2::angled(angle);
+                painter.line_segment([c + dir * (s * 0.3), c + dir * (s * 0.4)], stroke);
+            }
+        }
     }
 }
 
@@ -1815,6 +1876,25 @@ impl ToastState {
             ToastKind::Error => tokens.danger,
         };
         let copied = copied_at.is_some_and(|instant| instant.elapsed().as_secs_f32() < 1.5);
+        let is_error = kind == ToastKind::Error;
+
+        // Lay the toast out by hand so the accent dot, message, and controls
+        // always share clean gaps and the message can wrap without colliding
+        // with the dot or the close button.
+        let message_galley = ctx.fonts_mut(|fonts| {
+            fonts.layout(message.clone(), fonts::regular(12.5), tokens.text, 420.0)
+        });
+        let dot_width = 14.0;
+        let gap = 10.0;
+        let copy_width = 52.0;
+        let close_width = 22.0;
+        let content_width = dot_width
+            + gap
+            + message_galley.size().x
+            + if is_error { gap + copy_width } else { 0.0 }
+            + gap
+            + close_width;
+        let content_height = message_galley.size().y.max(22.0);
 
         let frame = Frame::NONE
             .fill(tokens.card)
@@ -1828,47 +1908,130 @@ impl ToastState {
                 color: tokens.shadow,
             });
 
+        let mut dismissed = false;
+        let mut copied_now = false;
+
         egui::Area::new(egui::Id::unique("maham-toast"))
             .anchor(Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
             .order(egui::Order::Foreground)
             .interactable(true)
             .show(ctx, |ui| {
                 frame.show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-                        let (dot, _) = ui.allocate_exact_size(vec2(7.0, 7.0), Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 3.5, accent);
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(content_width, content_height), Sense::hover());
+                    let painter = ui.painter();
 
-                        ui.set_max_width(430.0);
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(message.clone())
-                                    .font(fonts::regular(12.5))
-                                    .color(tokens.text),
-                            )
-                            .wrap(),
+                    painter.circle_filled(
+                        pos2(rect.left() + dot_width / 2.0, rect.center().y),
+                        3.5,
+                        accent,
+                    );
+                    painter.galley(
+                        pos2(
+                            rect.left() + dot_width + gap,
+                            rect.center().y - message_galley.size().y / 2.0,
+                        ),
+                        message_galley.clone(),
+                        tokens.text,
+                    );
+
+                    if is_error {
+                        let copy_rect = Rect::from_center_size(
+                            pos2(
+                                rect.left()
+                                    + dot_width
+                                    + gap
+                                    + message_galley.size().x
+                                    + gap
+                                    + copy_width / 2.0,
+                                rect.center().y,
+                            ),
+                            vec2(copy_width, 24.0),
                         );
-
-                        if kind == ToastKind::Error {
-                            ui.add_space(4.0);
-                            let copy = button(ui, tokens, "Copy", ButtonStyle::Ghost, false);
-                            if copy.clicked() {
-                                ctx.copy_text(message.clone());
-                                if let Some(toast) = self.toast.as_mut() {
-                                    toast.copied_at = Some(std::time::Instant::now());
-                                }
-                            }
-                            if copied {
-                                ui.label(
-                                    RichText::new("Copied")
-                                        .font(fonts::medium(11.0))
-                                        .color(tokens.success),
-                                );
-                            }
+                        let copy = ui.interact(
+                            copy_rect,
+                            ui.scope_id().with("toast-copy"),
+                            Sense::click(),
+                        );
+                        let hovered = copy.hovered();
+                        if hovered {
+                            painter.rect_filled(
+                                copy_rect,
+                                CornerRadius::same(RADIUS_SM),
+                                tokens.panel_alt,
+                            );
                         }
-                    });
+                        painter.text(
+                            copy_rect.center(),
+                            Align2::CENTER_CENTER,
+                            if copied { "Copied" } else { "Copy" },
+                            fonts::medium(11.0),
+                            if copied {
+                                tokens.success
+                            } else if hovered {
+                                tokens.text
+                            } else {
+                                tokens.text_muted
+                            },
+                        );
+                        let copy = if hovered {
+                            copy.on_hover_cursor(CursorIcon::PointingHand)
+                        } else {
+                            copy
+                        };
+                        if copy.clicked() {
+                            ctx.copy_text(message.clone());
+                            copied_now = true;
+                        }
+                    }
+
+                    let close_rect = Rect::from_center_size(
+                        pos2(rect.right() - close_width / 2.0, rect.center().y),
+                        vec2(close_width, 22.0),
+                    );
+                    let close = ui.interact(
+                        close_rect,
+                        ui.scope_id().with("toast-close"),
+                        Sense::click(),
+                    );
+                    let hovered = close.hovered();
+                    if hovered {
+                        painter.rect_filled(
+                            close_rect,
+                            CornerRadius::same(RADIUS_SM),
+                            tokens.panel_alt,
+                        );
+                    }
+                    paint_icon(
+                        painter,
+                        close_rect.shrink(5.0),
+                        Icon::Close,
+                        if hovered {
+                            tokens.text
+                        } else {
+                            tokens.text_faint
+                        },
+                        tokens.card,
+                    );
+                    let close = if hovered {
+                        close.on_hover_cursor(CursorIcon::PointingHand)
+                    } else {
+                        close
+                    };
+                    if close.clicked() {
+                        dismissed = true;
+                    }
                 });
             });
+
+        if copied_now {
+            if let Some(toast) = self.toast.as_mut() {
+                toast.copied_at = Some(std::time::Instant::now());
+            }
+        }
+        if dismissed {
+            self.toast = None;
+        }
     }
 }
 
@@ -1967,7 +2130,8 @@ pub fn palette_row(
         );
     }
     if enabled {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
     }
-    response
 }

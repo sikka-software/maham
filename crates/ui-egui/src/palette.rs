@@ -1,14 +1,15 @@
 //! Command palette (Ctrl/Cmd+K), quick-create, and list dialogs.
 
+use chrono::NaiveDate;
 use egui::{
-    epaint::Shadow, Align, Align2, CornerRadius, Frame, Id, Key, Layout, Margin, Modal, Modifiers,
-    RichText, Stroke, TextEdit,
+    epaint::Shadow, Align, Align2, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Modal,
+    Modifiers, RichText, Sense, Stroke, TextEdit,
 };
-use maham_engine::{Engine, Filter, ListFilter};
+use maham_engine::{Engine, Filter, ListFilter, Priority, Status};
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
-use crate::widgets::{self, ButtonStyle};
+use crate::widgets::{self, ButtonStyle, Icon};
 
 fn modal_frame(tokens: &Tokens) -> Frame {
     Frame::NONE
@@ -39,6 +40,7 @@ pub enum PaletteAction {
     OpenWorkspace,
     SyncGit,
     ToggleTheme,
+    OpenSettings,
     Refresh,
     Filter(Filter),
     List(ListFilter),
@@ -288,6 +290,7 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
             PaletteAction::OpenWorkspace,
             can_pick_folder,
         ),
+        ("Settings", "Ctrl/Cmd ,", PaletteAction::OpenSettings, true),
         ("Toggle theme", "Theme", PaletteAction::ToggleTheme, true),
     ];
     for (label, hint, action, enabled) in commands {
@@ -361,14 +364,32 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
 }
 
 // ---------------------------------------------------------------------------
-// Quick create
+// New task
 
 #[derive(Default)]
 pub struct NewTaskState {
     open: bool,
     title: String,
+    notes: String,
     list: Option<String>,
+    priority: Priority,
+    status: Status,
+    due_text: String,
+    tags_text: String,
+    due_invalid: bool,
     focus: bool,
+}
+
+/// Everything the user filled in before the task file is created.
+#[derive(Debug, Clone)]
+pub struct NewTaskDraft {
+    pub title: String,
+    pub list: Option<String>,
+    pub status: Status,
+    pub priority: Priority,
+    pub due_date: Option<NaiveDate>,
+    pub tags: Vec<String>,
+    pub notes: String,
 }
 
 impl NewTaskState {
@@ -379,24 +400,36 @@ impl NewTaskState {
     pub fn open(&mut self, list: Option<String>) {
         self.open = true;
         self.title.clear();
+        self.notes.clear();
         self.list = list;
+        self.priority = Priority::Medium;
+        self.status = Status::Todo;
+        self.due_text.clear();
+        self.tags_text.clear();
+        self.due_invalid = false;
         self.focus = true;
     }
 
     pub fn close(&mut self) {
         self.open = false;
         self.title.clear();
+        self.notes.clear();
         self.list = None;
+        self.priority = Priority::Medium;
+        self.status = Status::Todo;
+        self.due_text.clear();
+        self.tags_text.clear();
+        self.due_invalid = false;
         self.focus = false;
     }
 
-    /// Returns the title and chosen list when the user confirms.
+    /// Returns the finished draft when the user confirms.
     pub fn show(
         &mut self,
         ctx: &egui::Context,
         tokens: &Tokens,
         lists: &[String],
-    ) -> Option<(String, Option<String>)> {
+    ) -> Option<NewTaskDraft> {
         if !self.open {
             return None;
         }
@@ -406,7 +439,9 @@ impl NewTaskState {
             self.close();
             return None;
         }
-        let enter = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+        let enter = ctx.input(|input| input.key_pressed(Key::Enter));
+        let submit_combo =
+            ctx.input(|input| input.modifiers.command && input.key_pressed(Key::Enter));
 
         let mut submitted = false;
         let mut close = false;
@@ -416,11 +451,11 @@ impl NewTaskState {
             .frame(modal_frame(tokens))
             .area(
                 Modal::default_area(Id::unique("new-task"))
-                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, -40.0)),
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
             );
 
         let response = modal.show(ctx, |ui| {
-            ui.set_width(440.0);
+            ui.set_width(560.0);
             ui.label(
                 RichText::new("New task")
                     .font(fonts::semibold(18.0))
@@ -428,78 +463,271 @@ impl NewTaskState {
             );
             ui.add_space(SPACE_1);
             ui.label(
-                RichText::new("A Markdown file will be created in the workspace's tasks folder.")
+                RichText::new("Add the details now, or leave them for later.")
                     .font(fonts::regular(12.0))
                     .color(tokens.text_muted),
             );
             ui.add_space(SPACE_4);
 
-            let field = field_frame(tokens).show(ui, |ui| {
-                let response = ui.add(
-                    TextEdit::singleline(&mut self.title)
-                        .font(fonts::regular(14.0))
-                        .text_color(tokens.text)
-                        .hint_text("What needs doing?")
-                        .frame(Frame::NONE)
-                        .margin(Margin::ZERO)
-                        .desired_width(f32::INFINITY)
-                        .id_salt("new-task-title"),
-                );
-                if self.focus {
-                    response.request_focus();
-                    self.focus = false;
-                }
-                if enter && !self.title.trim().is_empty() {
-                    submitted = true;
-                    close = true;
-                }
-                response
-            });
-            if field.inner.has_focus() {
-                widgets::paint_focus_ring(ui, tokens, field.response.rect);
-            }
-
-            ui.add_space(SPACE_4);
-            widgets::field_label(ui, tokens, "List");
-            ui.add_space(SPACE_2);
             egui::ScrollArea::vertical()
-                .id_salt("new-task-lists")
-                .max_height(92.0)
+                .id_salt("new-task-form")
+                .max_height(360.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        if widgets::selectable_pill(
-                            ui,
-                            tokens,
-                            "Inbox",
-                            self.list.is_none(),
-                            tokens.text_faint,
-                        )
-                        .clicked()
-                        {
-                            self.list = None;
+                    let field = field_frame(tokens).show(ui, |ui| {
+                        let response = ui.add(
+                            TextEdit::singleline(&mut self.title)
+                                .font(fonts::regular(14.0))
+                                .text_color(tokens.text)
+                                .hint_text("What needs doing?")
+                                .frame(Frame::NONE)
+                                .margin(Margin::ZERO)
+                                .desired_width(f32::INFINITY)
+                                .id_salt("new-task-title"),
+                        );
+                        if self.focus {
+                            response.request_focus();
+                            self.focus = false;
                         }
-                        for name in lists {
-                            let selected = self.list.as_deref() == Some(name.as_str());
-                            if widgets::selectable_pill(ui, tokens, name, selected, tokens.accent)
-                                .clicked()
-                            {
-                                self.list = Some(name.clone());
+                        if enter && response.has_focus() && !self.title.trim().is_empty() {
+                            submitted = true;
+                            close = true;
+                        }
+                        response
+                    });
+                    if field.inner.has_focus() {
+                        widgets::paint_focus_ring(ui, tokens, field.response.rect);
+                    }
+
+                    ui.add_space(SPACE_4);
+                    widgets::field_label(ui, tokens, "Priority");
+                    ui.add_space(SPACE_2);
+                    let priority_options: Vec<(&str, Option<Color32>)> = Priority::ALL
+                        .iter()
+                        .map(|priority| (priority.label(), Some(tokens.priority_color(*priority))))
+                        .collect();
+                    let priority_selected = Priority::ALL
+                        .iter()
+                        .position(|priority| *priority == self.priority);
+                    if let Some(index) = widgets::segmented(
+                        ui,
+                        tokens,
+                        "new-task-priority",
+                        &priority_options,
+                        priority_selected,
+                    ) {
+                        self.priority = Priority::ALL[index];
+                    }
+
+                    ui.add_space(SPACE_3);
+                    widgets::field_label(ui, tokens, "Status");
+                    ui.add_space(SPACE_2);
+                    let status_options: Vec<(&str, Option<Color32>)> = Status::ALL
+                        .iter()
+                        .map(|status| (status.label(), Some(tokens.status_color(*status))))
+                        .collect();
+                    let status_selected =
+                        Status::ALL.iter().position(|status| *status == self.status);
+                    if let Some(index) = widgets::segmented(
+                        ui,
+                        tokens,
+                        "new-task-status",
+                        &status_options,
+                        status_selected,
+                    ) {
+                        self.status = Status::ALL[index];
+                    }
+
+                    ui.add_space(SPACE_3);
+                    widgets::field_label(ui, tokens, "List");
+                    ui.add_space(SPACE_2);
+                    egui::ScrollArea::vertical()
+                        .id_salt("new-task-lists")
+                        .max_height(84.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            if lists.is_empty() {
+                                ui.label(
+                                    RichText::new("No lists yet — create one from the sidebar.")
+                                        .font(fonts::regular(11.5))
+                                        .color(tokens.text_faint),
+                                );
                             }
-                        }
+                            ui.horizontal_wrapped(|ui| {
+                                if widgets::selectable_pill(
+                                    ui,
+                                    tokens,
+                                    "Inbox",
+                                    self.list.is_none(),
+                                    tokens.text_faint,
+                                )
+                                .clicked()
+                                {
+                                    self.list = None;
+                                }
+                                for name in lists {
+                                    let selected = self.list.as_deref() == Some(name.as_str());
+                                    if widgets::selectable_pill(
+                                        ui,
+                                        tokens,
+                                        name,
+                                        selected,
+                                        tokens.accent,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.list = Some(name.clone());
+                                    }
+                                }
+                            });
+                        });
+
+                    ui.add_space(SPACE_3);
+                    widgets::field_label(ui, tokens, "Due date");
+                    ui.add_space(SPACE_2);
+                    let invalid = self.due_invalid;
+                    let due_frame = if invalid {
+                        widgets::input_frame(tokens).stroke(Stroke::new(1.0, tokens.danger))
+                    } else {
+                        widgets::input_frame(tokens)
+                    };
+                    due_frame.show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let (icon_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+                            widgets::paint_icon(
+                                ui.painter(),
+                                icon_rect,
+                                Icon::Calendar,
+                                if invalid {
+                                    tokens.danger
+                                } else {
+                                    tokens.text_faint
+                                },
+                                tokens.panel_alt,
+                            );
+                            let clear_width = if self.due_text.is_empty() { 0.0 } else { 24.0 };
+                            let field_width = (ui.available_width() - clear_width - 8.0).max(80.0);
+                            let response = ui.add_sized(
+                                [field_width, 18.0],
+                                TextEdit::singleline(&mut self.due_text)
+                                    .font(fonts::regular(12.5))
+                                    .text_color(tokens.text)
+                                    .hint_text("YYYY-MM-DD")
+                                    .frame(Frame::NONE)
+                                    .margin(Margin::ZERO)
+                                    .desired_width(field_width)
+                                    .id_salt("new-task-due"),
+                            );
+                            if response.changed() {
+                                self.due_invalid = false;
+                            }
+                            if !self.due_text.is_empty() {
+                                let (rect, clear) =
+                                    ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
+                                let hovered = clear.hovered();
+                                let clear = if hovered {
+                                    clear.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                } else {
+                                    clear
+                                };
+                                if hovered {
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        CornerRadius::same(4),
+                                        tokens.panel_hover,
+                                    );
+                                }
+                                ui.painter().text(
+                                    rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    "×",
+                                    fonts::medium(12.0),
+                                    tokens.text_faint,
+                                );
+                                if clear.clicked() {
+                                    self.due_text.clear();
+                                    self.due_invalid = false;
+                                }
+                            }
+                        });
+                    });
+                    if invalid {
+                        ui.add_space(SPACE_1);
+                        ui.label(
+                            RichText::new("Use a date like 2026-12-01.")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.danger),
+                        );
+                    }
+
+                    ui.add_space(SPACE_3);
+                    widgets::field_label(ui, tokens, "Tags");
+                    ui.add_space(SPACE_2);
+                    widgets::input_frame(tokens).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let (icon_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+                            widgets::paint_icon(
+                                ui.painter(),
+                                icon_rect,
+                                Icon::Tag,
+                                tokens.text_faint,
+                                tokens.panel_alt,
+                            );
+                            ui.add(
+                                TextEdit::singleline(&mut self.tags_text)
+                                    .font(fonts::regular(12.5))
+                                    .text_color(tokens.text)
+                                    .hint_text("Comma-separated, e.g. design, launch")
+                                    .frame(Frame::NONE)
+                                    .margin(Margin::ZERO)
+                                    .desired_width(f32::INFINITY)
+                                    .id_salt("new-task-tags"),
+                            );
+                        });
+                    });
+
+                    ui.add_space(SPACE_3);
+                    widgets::field_label(ui, tokens, "Notes");
+                    ui.add_space(SPACE_2);
+                    widgets::input_frame(tokens).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.add(
+                            TextEdit::multiline(&mut self.notes)
+                                .font(fonts::regular(12.5))
+                                .text_color(tokens.text)
+                                .hint_text("Context, links, or a checklist…")
+                                .frame(Frame::NONE)
+                                .margin(Margin::ZERO)
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(3)
+                                .id_salt("new-task-notes"),
+                        );
                     });
                 });
+
+            if submit_combo && !self.title.trim().is_empty() {
+                submitted = true;
+                close = true;
+            }
 
             ui.add_space(SPACE_4);
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::button(ui, tokens, "Create task", ButtonStyle::Primary, false)
-                        .clicked()
-                        && !self.title.trim().is_empty()
-                    {
-                        submitted = true;
-                        close = true;
-                    }
+                    let can_create = !self.title.trim().is_empty();
+                    ui.add_enabled_ui(can_create, |ui| {
+                        if widgets::button(ui, tokens, "Create task", ButtonStyle::Primary, false)
+                            .clicked()
+                        {
+                            submitted = true;
+                            close = true;
+                        }
+                    });
                     if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
                         close = true;
                     }
@@ -507,21 +735,61 @@ impl NewTaskState {
             });
             ui.add_space(SPACE_2);
             ui.label(
-                RichText::new("Enter to create · Esc to close")
-                    .font(fonts::regular(10.5))
-                    .color(tokens.text_faint),
+                RichText::new(
+                    "Enter in the title creates · Ctrl/Cmd + Enter from anywhere · Esc closes",
+                )
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
             );
         });
 
         if response.backdrop_response.clicked() {
             close = true;
         }
-        let result = submitted.then(|| (self.title.trim().to_owned(), self.list.clone()));
+
+        let mut draft = None;
+        if submitted {
+            match parse_due(&self.due_text) {
+                Ok(due_date) => {
+                    draft = Some(NewTaskDraft {
+                        title: self.title.trim().to_owned(),
+                        list: self.list.clone(),
+                        status: self.status,
+                        priority: self.priority,
+                        due_date,
+                        tags: parse_tags(&self.tags_text),
+                        notes: self.notes.clone(),
+                    });
+                }
+                Err(()) => {
+                    self.due_invalid = true;
+                    close = false;
+                }
+            }
+        }
         if close {
             self.close();
         }
-        result
+        draft
     }
+}
+
+fn parse_due(raw: &str) -> Result<Option<NaiveDate>, ()> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map(Some)
+        .map_err(|_| ())
+}
+
+fn parse_tags(raw: &str) -> Vec<String> {
+    raw.split([',', ';'])
+        .flat_map(str::split_whitespace)
+        .map(|tag| tag.trim().trim_start_matches('#').to_owned())
+        .filter(|tag| !tag.is_empty())
+        .collect()
 }
 
 // ---------------------------------------------------------------------------

@@ -865,6 +865,8 @@ fn removable_tag(ui: &mut Ui, tokens: &Tokens, tag: &str) -> bool {
             tokens.text_faint
         },
     );
-    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    response.on_hover_text("Remove tag").clicked()
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Remove tag")
+        .clicked()
 }
