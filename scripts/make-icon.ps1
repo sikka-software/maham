@@ -1,18 +1,20 @@
-# Regenerates the Maham app icon set from the in-app brand mark:
-# a violet rounded square with a white "M" in IBM Plex Sans SemiBold.
+# Regenerates the Maham app icon set from the brand symbol:
+# a violet rounded square with the white Maham "M" mark.
 #
-# Usage: powershell -ExecutionPolicy Bypass -File scripts/make-icon.ps1
+# Source: assets/brand/maham-symbol.svg
+# Usage:  powershell -ExecutionPolicy Bypass -File scripts/make-icon.ps1
 
 $ErrorActionPreference = "Stop"
 
 Add-Type -AssemblyName System.Drawing
 
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
-$fontPath = Join-Path $root "crates\ui-egui\assets\fonts\IBMPlexSans-SemiBold.ttf"
+$symbolPath = Join-Path $root "assets\brand\maham-symbol.svg"
+$faviconPath = Join-Path $root "apps\web\favicon.svg"
 $outDir = Join-Path $root "apps\desktop\assets\icons"
 
-if (-not (Test-Path $fontPath)) {
-    throw "Brand font not found: $fontPath"
+if (-not (Test-Path $symbolPath)) {
+    throw "Brand symbol not found: $symbolPath"
 }
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
@@ -22,6 +24,214 @@ $margin = 84
 $radius = 232
 $topColor = [Drawing.Color]::FromArgb(255, 139, 92, 246)     # #8B5CF6
 $bottomColor = [Drawing.Color]::FromArgb(255, 109, 74, 230)  # #6D4AE6
+
+function Get-SvgSymbol {
+    param([string]$Path)
+
+    $svg = Get-Content -Path $Path -Raw
+    $viewBox = [regex]::Match($svg, 'viewBox="([^"]+)"')
+    if (-not $viewBox.Success) {
+        throw "Missing viewBox in $Path"
+    }
+
+    $box = $viewBox.Groups[1].Value -split '[\s,]+' |
+        ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }
+    if ($box.Count -ne 4) {
+        throw "Unexpected viewBox in $Path"
+    }
+
+    $pathMatch = [regex]::Match($svg, '<path\s+[^>]*\bd="([^"]+)"')
+    if (-not $pathMatch.Success) {
+        throw "Missing <path d=...> in $Path"
+    }
+
+    return [pscustomobject]@{
+        Data   = $pathMatch.Groups[1].Value
+        Width  = $box[2]
+        Height = $box[3]
+    }
+}
+
+function Test-SvgNumber {
+    param([string]$Token)
+    return $Token -match '^-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$'
+}
+
+function Get-SvgNumber {
+    param([Collections.Generic.Queue[string]]$Tokens)
+
+    if ($Tokens.Count -eq 0) {
+        throw "Unexpected end of SVG path data"
+    }
+    return [double]::Parse(
+        $Tokens.Dequeue(),
+        [Globalization.CultureInfo]::InvariantCulture
+    )
+}
+
+# Minimal SVG path reader for the commands used by the brand mark. Coordinates
+# stay in viewBox space; callers scale the finished GraphicsPath.
+function New-SvgGraphicsPath {
+    param([string]$Data)
+
+    $tokens = [Collections.Generic.Queue[string]]::new()
+    foreach ($match in [regex]::Matches(
+        $Data,
+        '[MmLlHhVvCcSsZz]|-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?'
+    )) {
+        $tokens.Enqueue($match.Value)
+    }
+
+    $path = [Drawing.Drawing2D.GraphicsPath]::new()
+    $command = $null
+    $cx = 0.0
+    $cy = 0.0
+    $sx = 0.0
+    $sy = 0.0
+    $lastCubic = $null
+    $open = $false
+
+    while ($tokens.Count -gt 0) {
+        if (-not (Test-SvgNumber $tokens.Peek())) {
+            $command = $tokens.Dequeue()
+
+            if ($command -match '^[Zz]$') {
+                if ($open) {
+                    $path.CloseFigure()
+                    $open = $false
+                }
+                $cx = $sx
+                $cy = $sy
+                $lastCubic = $null
+                $command = $null
+                continue
+            }
+
+            if ($command -match '^[Mm]$') {
+                $x = Get-SvgNumber $tokens
+                $y = Get-SvgNumber $tokens
+                if ([char]::IsLower($command[0])) {
+                    $x += $cx
+                    $y += $cy
+                }
+                if ($open) {
+                    $path.CloseFigure()
+                }
+                $path.StartFigure()
+                $open = $true
+                $cx = $x
+                $cy = $y
+                $sx = $x
+                $sy = $y
+                $lastCubic = $null
+                $command = if ([char]::IsLower($command[0])) { 'l' } else { 'L' }
+                continue
+            }
+
+            if ($command -notmatch '^[LlHhVvCcSs]$') {
+                throw "Unsupported SVG path command: $command"
+            }
+        }
+
+        if ($null -eq $command) {
+            throw "SVG path data is missing a command"
+        }
+
+        $relative = [char]::IsLower($command[0])
+        $upper = $command.ToUpperInvariant()
+
+        switch ($upper) {
+            'L' {
+                $x = Get-SvgNumber $tokens
+                $y = Get-SvgNumber $tokens
+                if ($relative) {
+                    $x += $cx
+                    $y += $cy
+                }
+                $path.AddLine([single]$cx, [single]$cy, [single]$x, [single]$y)
+                $cx = $x
+                $cy = $y
+                $lastCubic = $null
+            }
+            'H' {
+                $x = Get-SvgNumber $tokens
+                if ($relative) {
+                    $x += $cx
+                }
+                $path.AddLine([single]$cx, [single]$cy, [single]$x, [single]$cy)
+                $cx = $x
+                $lastCubic = $null
+            }
+            'V' {
+                $y = Get-SvgNumber $tokens
+                if ($relative) {
+                    $y += $cy
+                }
+                $path.AddLine([single]$cx, [single]$cy, [single]$cx, [single]$y)
+                $cy = $y
+                $lastCubic = $null
+            }
+            'C' {
+                $x1 = Get-SvgNumber $tokens
+                $y1 = Get-SvgNumber $tokens
+                $x2 = Get-SvgNumber $tokens
+                $y2 = Get-SvgNumber $tokens
+                $x = Get-SvgNumber $tokens
+                $y = Get-SvgNumber $tokens
+                if ($relative) {
+                    $x1 += $cx
+                    $y1 += $cy
+                    $x2 += $cx
+                    $y2 += $cy
+                    $x += $cx
+                    $y += $cy
+                }
+                $path.AddBezier(
+                    [single]$cx, [single]$cy,
+                    [single]$x1, [single]$y1,
+                    [single]$x2, [single]$y2,
+                    [single]$x, [single]$y
+                )
+                $lastCubic = [Drawing.PointF]::new([single]$x2, [single]$y2)
+                $cx = $x
+                $cy = $y
+            }
+            'S' {
+                $x2 = Get-SvgNumber $tokens
+                $y2 = Get-SvgNumber $tokens
+                $x = Get-SvgNumber $tokens
+                $y = Get-SvgNumber $tokens
+                if ($relative) {
+                    $x2 += $cx
+                    $y2 += $cy
+                    $x += $cx
+                    $y += $cy
+                }
+                if ($null -ne $lastCubic) {
+                    $x1 = 2 * $cx - $lastCubic.X
+                    $y1 = 2 * $cy - $lastCubic.Y
+                } else {
+                    $x1 = $cx
+                    $y1 = $cy
+                }
+                $path.AddBezier(
+                    [single]$cx, [single]$cy,
+                    [single]$x1, [single]$y1,
+                    [single]$x2, [single]$y2,
+                    [single]$x, [single]$y
+                )
+                $lastCubic = [Drawing.PointF]::new([single]$x2, [single]$y2)
+                $cx = $x
+                $cy = $y
+            }
+        }
+    }
+
+    if ($open) {
+        $path.CloseFigure()
+    }
+    return $path
+}
 
 function New-RoundedPath {
     param([Drawing.RectangleF]$Rect, [float]$Radius)
@@ -37,7 +247,7 @@ function New-RoundedPath {
 }
 
 function New-Tile {
-    param([int]$Size)
+    param([int]$Size, [pscustomobject]$Symbol)
 
     $bitmap = [Drawing.Bitmap]::new($Size, $Size, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
@@ -45,7 +255,6 @@ function New-Tile {
     $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     $graphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $graphics.CompositingQuality = [Drawing.Drawing2D.CompositingQuality]::HighQuality
-    $graphics.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAlias
     $graphics.Clear([Drawing.Color]::Transparent)
 
     $scale = $Size / 1024.0
@@ -74,34 +283,25 @@ function New-Tile {
     $graphics.FillRectangle($highlight, $highlightRect)
     $graphics.Clip = $oldClip
 
-    $fonts = [Drawing.Text.PrivateFontCollection]::new()
-    $fonts.AddFontFile($fontPath)
-    $family = $fonts.Families[0]
-    $fontSize = [float]($Size * 0.60)
-    $font = [Drawing.Font]::new(
-        $family,
-        $fontSize,
-        [Drawing.FontStyle]::Regular,
-        [Drawing.GraphicsUnit]::Pixel
-    )
-    $format = [Drawing.StringFormat]::GenericTypographic.Clone()
-    $format.Alignment = [Drawing.StringAlignment]::Center
-    $format.LineAlignment = [Drawing.StringAlignment]::Center
-    $format.FormatFlags = $format.FormatFlags -bor [Drawing.StringFormatFlags]::NoClip
+    # Scale the SVG symbol to 58% of the tile and center it.
+    $symbolWidth = $rect.Width * 0.58
+    $symbolScale = $symbolWidth / $Symbol.Width
+    $symbolHeight = $Symbol.Height * $symbolScale
+    $symbolX = $rect.X + ($rect.Width - $symbolWidth) / 2.0
+    $symbolY = $rect.Y + ($rect.Height - $symbolHeight) / 2.0
 
-    $textRect = [Drawing.RectangleF]::new(
-        0,
-        [float]($Size * 0.015),
-        $Size,
-        $Size
-    )
+    $symbolPath = New-SvgGraphicsPath -Data $Symbol.Data
+    $matrix = [Drawing.Drawing2D.Matrix]::new()
+    $matrix.Translate([single]$symbolX, [single]$symbolY)
+    $matrix.Scale([single]$symbolScale, [single]$symbolScale)
+    $symbolPath.Transform($matrix)
+
     $white = [Drawing.SolidBrush]::new([Drawing.Color]::White)
-    $graphics.DrawString("M", $font, $white, $textRect, $format)
+    $graphics.FillPath($white, $symbolPath)
 
+    $matrix.Dispose()
+    $symbolPath.Dispose()
     $white.Dispose()
-    $format.Dispose()
-    $font.Dispose()
-    $fonts.Dispose()
     $highlight.Dispose()
     $gradient.Dispose()
     $path.Dispose()
@@ -172,13 +372,13 @@ function Get-DibBytes {
 }
 
 function Save-Ico {
-    param([string]$Path)
+    param([string]$Path, [pscustomobject]$Symbol)
 
     $sizes = @(16, 24, 32, 48, 64, 128, 256)
     $images = @()
 
     foreach ($size in $sizes) {
-        $bitmap = New-Tile -Size $size
+        $bitmap = New-Tile -Size $size -Symbol $Symbol
         $bytes = if ($size -ge 256) { Get-PngBytes -Bitmap $bitmap } else { Get-DibBytes -Bitmap $bitmap }
         $bitmap.Dispose()
         $images += [pscustomobject]@{ Size = $size; Bytes = $bytes }
@@ -223,7 +423,7 @@ function Write-BigEndian32 {
 }
 
 function Save-Icns {
-    param([string]$Path)
+    param([string]$Path, [pscustomobject]$Symbol)
 
     $entries = @(
         @{ Type = "icp4"; Size = 16 },
@@ -245,7 +445,7 @@ function Save-Icns {
     foreach ($entry in $entries) {
         $size = $entry.Size
         if (-not $cache.ContainsKey($size)) {
-            $bitmap = New-Tile -Size $size
+            $bitmap = New-Tile -Size $size -Symbol $Symbol
             $cache[$size] = Get-PngBytes -Bitmap $bitmap
             $bitmap.Dispose()
         }
@@ -274,8 +474,47 @@ function Save-Icns {
     $stream.Dispose()
 }
 
+function Save-Favicon {
+    param([string]$Path, [pscustomobject]$Symbol)
+
+    $size = 96.0
+    $symbolWidth = $size * 0.58
+    $scale = $symbolWidth / $Symbol.Width
+    $symbolHeight = $Symbol.Height * $scale
+    $x = ($size - $symbolWidth) / 2.0
+    $y = ($size - $symbolHeight) / 2.0
+    $transform = [string]::Format(
+        [Globalization.CultureInfo]::InvariantCulture,
+        "translate({0:0.###} {1:0.###}) scale({2:0.#####})",
+        $x,
+        $y,
+        $scale
+    )
+
+    $svg = @"
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="1" stop-color="#6D4AE6"/>
+    </linearGradient>
+  </defs>
+  <rect width="96" height="96" rx="22" fill="url(#tile)"/>
+  <path d="$($Symbol.Data)" transform="$transform" fill="#FFFFFF"/>
+</svg>
+"@
+
+    $svg = $svg -replace "`r`n", "`n"
+    if (-not $svg.EndsWith("`n")) {
+        $svg += "`n"
+    }
+    [IO.File]::WriteAllText($Path, $svg, [Text.UTF8Encoding]::new($false))
+}
+
+$symbol = Get-SvgSymbol -Path $symbolPath
+
 Write-Host "Rendering 1024px master..."
-$master = New-Tile -Size $canvas
+$master = New-Tile -Size $canvas -Symbol $symbol
 Save-Png -Bitmap $master -Path (Join-Path $outDir "icon.png")
 
 foreach ($size in @(1024, 512, 256, 128, 64, 48, 32, 24, 16)) {
@@ -304,10 +543,13 @@ foreach ($size in @(1024, 512, 256, 128, 64, 48, 32, 24, 16)) {
 $master.Dispose()
 
 Write-Host "Writing icon.ico..."
-Save-Ico -Path (Join-Path $outDir "icon.ico")
+Save-Ico -Path (Join-Path $outDir "icon.ico") -Symbol $symbol
 
 Write-Host "Writing icon.icns..."
-Save-Icns -Path (Join-Path $outDir "icon.icns")
+Save-Icns -Path (Join-Path $outDir "icon.icns") -Symbol $symbol
+
+Write-Host "Writing web favicon..."
+Save-Favicon -Path $faviconPath -Symbol $symbol
 
 Write-Host "Done. Icons written to $outDir"
 Get-ChildItem $outDir | Select-Object Name, Length

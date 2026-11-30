@@ -118,60 +118,64 @@ impl SettingsPage {
             )
             .show(ui, |ui| {
                 let width = CONTENT_WIDTH.min(ui.available_width());
-                let left = ((ui.available_width() - width) * 0.5).max(0.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(left);
-                    ui.allocate_ui_with_layout(
-                        vec2(width, ui.available_height()),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        RichText::new("Settings")
-                                            .font(fonts::semibold(26.0))
-                                            .color(tokens.text),
-                                    );
-                                    ui.add_space(SPACE_1);
-                                    ui.label(
-                                        RichText::new("Make Maham work the way you do.")
-                                            .font(fonts::regular(12.5))
-                                            .color(tokens.text_muted),
-                                    );
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if widgets::button(
-                                        ui,
-                                        tokens,
-                                        "Done",
-                                        ButtonStyle::Primary,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        action = Some(SettingsAction::Close);
-                                    }
-                                });
-                            });
-                            ui.add_space(SPACE_5);
+                centered_column(ui, width, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Settings")
+                                    .font(fonts::semibold(26.0))
+                                    .color(tokens.text),
+                            );
+                            ui.add_space(SPACE_1);
+                            ui.label(
+                                RichText::new("Make Maham work the way you do.")
+                                    .font(fonts::regular(12.5))
+                                    .color(tokens.text_muted),
+                            );
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::button(ui, tokens, "Done", ButtonStyle::Primary, false)
+                                .clicked()
+                            {
+                                action = Some(SettingsAction::Close);
+                            }
+                        });
+                    });
+                    ui.add_space(SPACE_5);
 
-                            ScrollArea::vertical()
-                                .id_salt("settings-scroll")
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    appearance(ui, tokens, prefs);
-                                    tasks(ui, tokens, prefs);
-                                    workspace(ui, tokens, engine, can_pick_folder, &mut action);
-                                    about(ui, tokens, &mut action);
-                                    ui.add_space(SPACE_5);
-                                });
-                        },
-                    );
+                    ScrollArea::vertical()
+                        .id_salt("settings-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            appearance(ui, tokens, prefs);
+                            tasks(ui, tokens, prefs);
+                            workspace(ui, tokens, engine, can_pick_folder, &mut action);
+                            about(ui, tokens, &mut action);
+                            ui.add_space(SPACE_5);
+                        });
                 });
             });
 
         action
     }
+}
+
+/// Centers a fixed-width column in the available space.
+///
+/// The height is captured before entering the horizontal row: inside a
+/// horizontal layout `Ui::available_height` reports the current row height
+/// (about 20px), not the height left in the page.
+fn centered_column(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
+    let content_height = ui.available_height();
+    let left = ((ui.available_width() - width) * 0.5).max(0.0);
+    ui.horizontal(|ui| {
+        ui.add_space(left);
+        ui.allocate_ui_with_layout(
+            vec2(width, content_height),
+            Layout::top_down(Align::Min),
+            add,
+        );
+    });
 }
 
 fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
@@ -415,6 +419,8 @@ fn workspace(
 fn about(ui: &mut Ui, tokens: &Tokens, action: &mut Option<SettingsAction>) {
     section(ui, tokens, "About", "Local-first by design.", |ui| {
         ui.horizontal(|ui| {
+            widgets::brand_mark(ui, tokens, 22.0);
+            ui.add_space(SPACE_1);
             ui.label(
                 RichText::new("Maham")
                     .font(fonts::semibold(13.0))
@@ -535,5 +541,44 @@ mod tests {
         assert_eq!(prefs.theme, Theme::Dark);
         assert_eq!(prefs.accent, AccentScheme::Violet);
         assert!(prefs.group_completed);
+    }
+
+    #[test]
+    fn centered_column_keeps_the_full_page_height() {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(1200.0, 800.0),
+            )),
+            ..Default::default()
+        };
+
+        let mut column_height = 0.0;
+        let mut scroll_height = 0.0;
+        let mut output = ctx.run_ui(raw, |ui| {
+            centered_column(ui, CONTENT_WIDTH, |column| {
+                column_height = column.available_height();
+                column.label("Settings");
+                column.add_space(SPACE_5);
+                let scroll =
+                    ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(column, |ui| {
+                            ui.label("content");
+                        });
+                scroll_height = scroll.inner_rect.height();
+            });
+        });
+        output.textures_delta.clear();
+
+        assert!(
+            column_height > 700.0,
+            "settings column was only {column_height}px tall"
+        );
+        assert!(
+            scroll_height > 600.0,
+            "settings scroll area was only {scroll_height}px tall"
+        );
     }
 }

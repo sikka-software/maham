@@ -1576,18 +1576,52 @@ pub fn due_chip(ui: &mut Ui, label: &str, color: Color32) {
 // ---------------------------------------------------------------------------
 // Brand
 
+/// The Maham symbol from `assets/brand/maham-symbol.svg`.
+///
+/// egui fills only convex paths, so the mark is split into its body below the
+/// V notch and the two upper arms. Keep these anchors in sync with the SVG;
+/// `brand_symbol_matches_the_svg_asset` guards the values.
+const BRAND_SYMBOL_WIDTH: f32 = 95.703;
+const BRAND_SYMBOL_HEIGHT: f32 = 95.807;
+
+fn paint_brand_symbol(painter: &Painter, rect: Rect, color: Color32) {
+    let scale = rect.width().min(rect.height()) / BRAND_SYMBOL_HEIGHT;
+    let origin = rect.center()
+        - vec2(
+            BRAND_SYMBOL_WIDTH * scale / 2.0,
+            BRAND_SYMBOL_HEIGHT * scale / 2.0,
+        );
+    let point = |x: f32, y: f32| origin + vec2(x * scale, y * scale);
+    let parts = [
+        vec![
+            point(0.0, 31.153),
+            point(BRAND_SYMBOL_WIDTH, 31.153),
+            point(BRAND_SYMBOL_WIDTH, BRAND_SYMBOL_HEIGHT),
+            point(0.0, BRAND_SYMBOL_HEIGHT),
+        ],
+        vec![
+            point(0.0, 0.652),
+            point(0.731, 0.104),
+            point(47.121, 31.153),
+            point(0.0, 32.0),
+        ],
+        vec![
+            point(48.582, 31.153),
+            point(94.972, 0.104),
+            point(BRAND_SYMBOL_WIDTH, 0.652),
+            point(BRAND_SYMBOL_WIDTH, 32.0),
+        ],
+    ];
+    for points in parts {
+        painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+    }
+}
+
 pub fn brand_mark(ui: &mut Ui, tokens: &Tokens, size: f32) -> Rect {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     ui.painter()
         .rect_filled(rect, CornerRadius::same((size * 0.26) as u8), tokens.accent);
-    let font = fonts::semibold(size * 0.52);
-    ui.painter().text(
-        rect.center() + vec2(0.0, -0.5),
-        Align2::CENTER_CENTER,
-        "M",
-        font,
-        tokens.on_accent,
-    );
+    paint_brand_symbol(ui.painter(), rect.shrink(size * 0.23), tokens.on_accent);
     rect
 }
 
@@ -2133,5 +2167,29 @@ pub fn palette_row(
         response.on_hover_cursor(CursorIcon::PointingHand)
     } else {
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn brand_symbol_matches_the_svg_asset() {
+        let svg = include_str!("../../../assets/brand/maham-symbol.svg");
+
+        assert!(svg.contains("viewBox=\"0 0 95.703 95.807\""));
+        for anchor in [
+            "M0 94.894",
+            "L0 0.652",
+            "C0 0.043 0.244 -0.139 0.731 0.104",
+            "L47.121 31.153",
+            "L94.972 0.104",
+            "C95.459 -0.139 95.703 0.043 95.703 0.652",
+            "L95.703 94.894",
+        ] {
+            assert!(
+                svg.contains(anchor),
+                "brand symbol changed: missing `{anchor}`"
+            );
+        }
     }
 }

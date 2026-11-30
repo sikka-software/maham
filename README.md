@@ -1,5 +1,12 @@
 # Maham
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/maham-logo-white.svg">
+    <img src="assets/brand/maham-logo.svg" alt="Maham" width="280">
+  </picture>
+</p>
+
 A local-first Markdown task manager for the desktop and the browser, written in
 Rust. Every task is a plain `.md` file with YAML frontmatter, so your workspace
 stays readable and editable in Obsidian, VS Code, or any text editor.

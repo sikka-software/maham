@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 95.703 95.807">
+  <defs>
+    <style>
+      .cls-1{fill:#000000}
+    </style>
+  </defs>
+  <title>Asset 1</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g>
+      <path d="M0 94.894 L0 0.652 C0 0.043 0.244 -0.139 0.731 0.104 L47.121 31.153 C47.608 31.64 48.095 31.64 48.582 31.153 L94.972 0.104 C95.459 -0.139 95.703 0.043 95.703 0.652 L95.703 94.894 C95.703 95.503 95.399 95.807 94.79 95.807 L0.913 95.807 C0.304 95.807 0 95.503 0 94.894 Z" class="cls-1"/>
+    </g>
+  </g>
+</svg>
