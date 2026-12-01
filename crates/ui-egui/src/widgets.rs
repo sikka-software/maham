@@ -8,13 +8,13 @@ use chrono::NaiveDate;
 use egui::{
     epaint::{Shadow, Shape},
     pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Painter,
-    Rect, Response, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
+    Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo,
 };
 use maham_engine::{Priority, Task};
 
 use crate::fonts;
 use crate::theme::{
-    Tokens, CONTROL_HEIGHT, ICON_BUTTON_SIZE, RADIUS_MD, RADIUS_SM, ROW_HEIGHT, SPACE_1, SPACE_4,
+    Tokens, CONTROL_HEIGHT, ICON_BUTTON_SIZE, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_4,
 };
 
 // ---------------------------------------------------------------------------
@@ -54,6 +54,7 @@ pub fn button(
             Sense::hover()
         },
     );
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
     let hovered = enabled && ui.rect_contains_pointer(rect);
 
     let (fill, stroke, text) = match style {
@@ -167,6 +168,7 @@ pub fn button_icon(
         vec2(width.max(content_width + 24.0), CONTROL_HEIGHT),
         Sense::click(),
     );
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
     let hovered = ui.rect_contains_pointer(rect);
     let (fill, stroke, text) = match style {
         ButtonStyle::Primary => (
@@ -264,6 +266,18 @@ pub enum Icon {
     Sliders,
     SortAsc,
     SortDesc,
+    Planet,
+    Bag,
+    Users,
+    Doc,
+    Chart,
+    Clipboard,
+    Trophy,
+    More,
+    Flask,
+    Download,
+    Help,
+    Star,
 }
 
 pub fn icon_button(
@@ -275,8 +289,9 @@ pub fn icon_button(
 ) -> Response {
     let (rect, mut response) =
         ui.allocate_exact_size(vec2(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE), Sense::click());
-    let hovered = response.hovered();
     let enabled = ui.is_enabled();
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, tooltip));
+    let hovered = response.hovered();
     let bg = if active {
         tokens.accent_soft
     } else if hovered && enabled {
@@ -312,157 +327,6 @@ pub fn icon_button(
 
 // ---------------------------------------------------------------------------
 // Navigation rows
-
-/// Compact full-width navigation row used in the sidebar.
-pub fn sidebar_row(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    icon: Icon,
-    label: &str,
-    count: usize,
-    selected: bool,
-) -> Response {
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
-    let hovered = ui.rect_contains_pointer(rect);
-
-    if selected {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_alt);
-        ui.painter().rect_filled(
-            Rect::from_center_size(pos2(rect.left() + 4.0, rect.center().y), vec2(2.0, 16.0)),
-            CornerRadius::same(1),
-            tokens.accent,
-        );
-    } else if hovered {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_hover);
-    }
-
-    let icon_rect =
-        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(16.0, 16.0));
-    paint_icon(
-        ui.painter(),
-        icon_rect,
-        icon,
-        if selected {
-            tokens.accent
-        } else if hovered {
-            tokens.text
-        } else {
-            tokens.text_faint
-        },
-        if hovered {
-            tokens.panel_hover
-        } else {
-            tokens.panel
-        },
-    );
-
-    let text_color = if selected || hovered {
-        tokens.text
-    } else {
-        tokens.text_muted
-    };
-    ui.painter().text(
-        pos2(rect.left() + 34.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        fonts::medium(12.5),
-        text_color,
-    );
-    if count > 0 {
-        ui.painter().text(
-            pos2(rect.right() - 10.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            count.to_string(),
-            fonts::medium(11.0),
-            if selected {
-                tokens.text_muted
-            } else {
-                tokens.text_faint
-            },
-        );
-    }
-    response.on_hover_cursor(CursorIcon::PointingHand)
-}
-
-/// A sidebar row for a list folder, with a folder glyph instead of a dot.
-pub fn sidebar_list_row(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    label: &str,
-    count: usize,
-    selected: bool,
-) -> Response {
-    let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
-    let hovered = ui.rect_contains_pointer(rect);
-    let fill = if selected {
-        tokens.panel_alt
-    } else if hovered {
-        tokens.panel_hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    if fill != Color32::TRANSPARENT {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(RADIUS_SM), fill);
-    }
-
-    let icon_rect =
-        Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0));
-    paint_icon(
-        ui.painter(),
-        icon_rect,
-        Icon::Folder,
-        if selected {
-            tokens.accent
-        } else {
-            tokens.text_faint
-        },
-        if hovered {
-            tokens.panel_hover
-        } else {
-            tokens.panel
-        },
-    );
-
-    let text_color = if selected || hovered {
-        tokens.text
-    } else {
-        tokens.text_muted
-    };
-    let text_left = rect.left() + 29.0;
-    let text_right = rect.right() - if count > 0 { 34.0 } else { 10.0 };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), fonts::medium(12.5), text_color);
-    let clip = Rect::from_min_max(
-        pos2(text_left, rect.top() + 4.0),
-        pos2(text_right, rect.bottom() - 4.0),
-    );
-    ui.painter().with_clip_rect(clip).galley(
-        pos2(text_left, rect.center().y - galley.size().y / 2.0),
-        galley,
-        text_color,
-    );
-
-    if count > 0 {
-        ui.painter().text(
-            pos2(rect.right() - 10.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            count.to_string(),
-            fonts::medium(11.0),
-            if selected {
-                tokens.text_muted
-            } else {
-                tokens.text_faint
-            },
-        );
-    }
-    response.on_hover_cursor(CursorIcon::PointingHand)
-}
 
 /// A compact folder + name chip shown on task rows inside a list.
 pub fn list_pill(ui: &mut Ui, tokens: &Tokens, list: &str) {
@@ -601,18 +465,20 @@ pub fn search_input(
         fill,
     );
 
-    let text_response = child.put(
-        edit_rect,
-        TextEdit::singleline(text)
-            .font(fonts::regular(opts.text_size))
-            .text_color(tokens.text)
-            .hint_text("")
-            .frame(Frame::NONE)
-            .margin(Margin::ZERO)
-            .desired_width(edit_rect.width())
-            .align(Align2::LEFT_CENTER)
-            .id_salt(opts.id_salt),
-    );
+    let text_response = child
+        .put(
+            edit_rect,
+            TextEdit::singleline(text)
+                .font(fonts::regular(opts.text_size))
+                .text_color(tokens.text)
+                .hint_text("")
+                .frame(Frame::NONE)
+                .margin(Margin::ZERO)
+                .desired_width(edit_rect.width())
+                .align(Align2::LEFT_CENTER)
+                .id_salt(opts.id_salt),
+        )
+        .accessible_name(opts.placeholder);
 
     if text.is_empty() {
         let offset = if text_response.has_focus() { 2.0 } else { 0.0 };
@@ -728,6 +594,9 @@ pub fn segmented(
             Sense::click(),
         );
         let is_selected = selected == Some(index);
+        response.widget_info(|| {
+            WidgetInfo::selected(Role::Button, ui.is_enabled(), is_selected, *label)
+        });
         let hovered = response.hovered();
 
         if is_selected {
@@ -803,6 +672,7 @@ pub fn selectable_pill(
             .layout_no_wrap(label.to_owned(), fonts::medium(11.5), Color32::PLACEHOLDER);
     let size = vec2(galley.size().x + 24.0, 30.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, label));
     let hovered = response.hovered();
     let fill = if selected {
         Tokens::with_alpha(color, if tokens.dark { 30 } else { 22 })
@@ -856,8 +726,10 @@ pub fn paint_focus_ring(ui: &Ui, tokens: &Tokens, rect: Rect) {
 }
 
 /// A small on/off switch used by the settings page.
-pub fn switch(ui: &mut Ui, tokens: &Tokens, value: &mut bool) -> Response {
+pub fn switch(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
+    let checked = *value;
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, checked, label));
     let hovered = response.hovered();
     if response.clicked() {
         *value = !*value;
@@ -998,6 +870,7 @@ pub fn board_card(
         ui.scope_id().with(("board-card", task.key())),
         Sense::click_and_drag(),
     );
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &task.title));
     if response.drag_started_by(egui::PointerButton::Primary) {
         egui::DragAndDrop::set_payload(ui.ctx(), BoardDrag { key: task.key() });
     }
@@ -1117,7 +990,7 @@ pub fn tag_chip(ui: &mut Ui, tokens: &Tokens, tag: &str, count: usize, selected:
     let label = format!("#{tag}");
     let label_galley =
         ui.painter()
-            .layout_no_wrap(label, fonts::medium(11.0), Color32::PLACEHOLDER);
+            .layout_no_wrap(label.clone(), fonts::medium(11.0), Color32::PLACEHOLDER);
     let count_galley = ui.painter().layout_no_wrap(
         count.to_string(),
         fonts::regular(10.0),
@@ -1125,6 +998,7 @@ pub fn tag_chip(ui: &mut Ui, tokens: &Tokens, tag: &str, count: usize, selected:
     );
     let width = label_galley.size().x + 8.0 + count_galley.size().x + 16.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &label));
     let hovered = response.hovered();
     ui.painter().rect(
         rect,
@@ -1239,301 +1113,62 @@ pub fn brand_mark(ui: &mut Ui, tokens: &Tokens, size: f32) -> Rect {
 // ---------------------------------------------------------------------------
 // Vector icons (no dependency on emoji fonts)
 
-pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, bg: Color32) {
-    let c = rect.center();
-    let s = rect.width().min(rect.height());
-    let stroke = Stroke::new(1.5, color);
+pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, _bg: Color32) {
+    let size = rect.width().min(rect.height());
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        char::from(icon.lucide()),
+        crate::fonts::icon(size * 1.18),
+        color,
+    );
+}
 
-    match icon {
-        Icon::Search => {
-            let center = c + vec2(-s * 0.06, -s * 0.06);
-            painter.circle_stroke(center, s * 0.29, stroke);
-            painter.line_segment(
-                [
-                    center + vec2(s * 0.21, s * 0.21),
-                    center + vec2(s * 0.42, s * 0.42),
-                ],
-                stroke,
-            );
-        }
-        Icon::Close => {
-            painter.line_segment(
-                [c + vec2(-s * 0.24, -s * 0.24), c + vec2(s * 0.24, s * 0.24)],
-                stroke,
-            );
-            painter.line_segment(
-                [c + vec2(s * 0.24, -s * 0.24), c + vec2(-s * 0.24, s * 0.24)],
-                stroke,
-            );
-        }
-        Icon::Refresh => {
-            let mut points = Vec::new();
-            let radius = s * 0.33;
-            for i in 0..=20 {
-                let angle = 0.55 + (5.3 * i as f32 / 20.0);
-                points.push(c + Vec2::angled(angle) * radius);
-            }
-            painter.add(Shape::line(points, stroke));
-            let tip = c + Vec2::angled(5.85) * radius;
-            painter.line_segment([tip, tip + vec2(-s * 0.18, -s * 0.04)], stroke);
-            painter.line_segment([tip, tip + vec2(-s * 0.02, -s * 0.19)], stroke);
-        }
-        Icon::Sun => {
-            painter.circle_filled(c, s * 0.2, color);
-            for i in 0..8 {
-                let angle = std::f32::consts::TAU * i as f32 / 8.0;
-                let dir = Vec2::angled(angle);
-                painter.line_segment([c + dir * (s * 0.3), c + dir * (s * 0.45)], stroke);
-            }
-        }
-        Icon::Moon => {
-            painter.circle_filled(c, s * 0.34, color);
-            painter.circle_filled(c + vec2(s * 0.17, -s * 0.19), s * 0.29, bg);
-        }
-        Icon::Folder => {
-            let l = rect.left();
-            let r = rect.right();
-            let t = rect.top();
-            let b = rect.bottom();
-            let points = vec![
-                pos2(l, t + s * 0.14),
-                pos2(l + s * 0.36, t + s * 0.14),
-                pos2(l + s * 0.46, t + s * 0.25),
-                pos2(r, t + s * 0.25),
-                pos2(r, b - s * 0.12),
-                pos2(l, b - s * 0.12),
-            ];
-            painter.add(Shape::closed_line(points, stroke));
-        }
-        Icon::Plus => {
-            painter.line_segment([c + vec2(-s * 0.28, 0.0), c + vec2(s * 0.28, 0.0)], stroke);
-            painter.line_segment([c + vec2(0.0, -s * 0.28), c + vec2(0.0, s * 0.28)], stroke);
-        }
-        Icon::Check => {
-            painter.add(Shape::line(
-                vec![
-                    c + vec2(-s * 0.28, 0.0),
-                    c + vec2(-s * 0.07, s * 0.22),
-                    c + vec2(s * 0.3, -s * 0.22),
-                ],
-                Stroke::new(1.8, color),
-            ));
-        }
-        Icon::Calendar => {
-            let box_rect = Rect::from_center_size(c, vec2(s * 0.74, s * 0.66));
-            painter.rect_stroke(box_rect, CornerRadius::same(2), stroke, StrokeKind::Inside);
-            let y = box_rect.top() + box_rect.height() * 0.32;
-            painter.line_segment(
-                [pos2(box_rect.left(), y), pos2(box_rect.right(), y)],
-                stroke,
-            );
-            let t = box_rect.top();
-            painter.line_segment(
-                [
-                    pos2(box_rect.left() + box_rect.width() * 0.28, t - s * 0.06),
-                    pos2(box_rect.left() + box_rect.width() * 0.28, t + s * 0.08),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    pos2(box_rect.left() + box_rect.width() * 0.72, t - s * 0.06),
-                    pos2(box_rect.left() + box_rect.width() * 0.72, t + s * 0.08),
-                ],
-                stroke,
-            );
-        }
-        Icon::List => {
-            let left = c.x - s * 0.28;
-            let right = c.x + s * 0.28;
-            for (index, factor) in [0.75_f32, 1.0, 0.6].into_iter().enumerate() {
-                let y = c.y + (index as f32 - 1.0) * s * 0.22;
-                painter.line_segment(
-                    [pos2(left, y), pos2(left + (right - left) * factor, y)],
-                    stroke,
-                );
-            }
-        }
-        Icon::Inbox => {
-            let l = rect.left();
-            let r = rect.right();
-            let t = rect.top();
-            let b = rect.bottom();
-            painter.rect_stroke(
-                Rect::from_min_max(pos2(l, t + s * 0.14), pos2(r, b - s * 0.12)),
-                CornerRadius::same(2),
-                stroke,
-                StrokeKind::Inside,
-            );
-            painter.add(Shape::line(
-                vec![
-                    pos2(l, t + s * 0.48),
-                    pos2(l + s * 0.24, t + s * 0.48),
-                    pos2(l + s * 0.32, b - s * 0.24),
-                    pos2(r - s * 0.32, b - s * 0.24),
-                    pos2(r - s * 0.24, t + s * 0.48),
-                    pos2(r, t + s * 0.48),
-                ],
-                stroke,
-            ));
-        }
-        Icon::Circle => {
-            painter.circle_stroke(c, s * 0.34, stroke);
-        }
-        Icon::Clock => {
-            painter.circle_stroke(c, s * 0.34, stroke);
-            painter.line_segment([c, c + vec2(0.0, -s * 0.2)], stroke);
-            painter.line_segment([c, c + vec2(s * 0.15, s * 0.04)], stroke);
-        }
-        Icon::CheckCircle => {
-            painter.circle_stroke(c, s * 0.34, stroke);
-            painter.add(Shape::line(
-                vec![
-                    c + vec2(-s * 0.16, 0.0),
-                    c + vec2(-s * 0.03, s * 0.13),
-                    c + vec2(s * 0.18, -s * 0.14),
-                ],
-                stroke,
-            ));
-        }
-        Icon::Tag => {
-            let l = rect.left();
-            let r = rect.right();
-            let t = rect.top();
-            let b = rect.bottom();
-            painter.add(Shape::closed_line(
-                vec![
-                    pos2(l + s * 0.14, t + s * 0.18),
-                    pos2(l + s * 0.52, t + s * 0.18),
-                    pos2(r - s * 0.12, c.y),
-                    pos2(l + s * 0.52, b - s * 0.18),
-                    pos2(l + s * 0.14, b - s * 0.18),
-                ],
-                stroke,
-            ));
-            painter.circle_filled(pos2(l + s * 0.26, t + s * 0.3), s * 0.05, color);
-        }
-        Icon::Flag => {
-            let pole_x = rect.left() + s * 0.24;
-            painter.line_segment(
-                [
-                    pos2(pole_x, rect.top() + s * 0.1),
-                    pos2(pole_x, rect.bottom() - s * 0.08),
-                ],
-                stroke,
-            );
-            painter.add(Shape::convex_polygon(
-                vec![
-                    pos2(pole_x, rect.top() + s * 0.1),
-                    pos2(rect.right() - s * 0.12, rect.top() + s * 0.2),
-                    pos2(pole_x, rect.top() + s * 0.4),
-                ],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Icon::Settings => {
-            painter.circle_stroke(c, s * 0.2, stroke);
-            painter.circle_filled(c, s * 0.06, color);
-            for i in 0..8 {
-                let angle = std::f32::consts::TAU * i as f32 / 8.0;
-                let dir = Vec2::angled(angle);
-                painter.line_segment([c + dir * (s * 0.3), c + dir * (s * 0.4)], stroke);
-            }
-        }
-        Icon::Home => {
-            painter.add(Shape::closed_line(
-                vec![
-                    pos2(c.x - s * 0.34, c.y - s * 0.02),
-                    pos2(c.x, c.y - s * 0.34),
-                    pos2(c.x + s * 0.34, c.y - s * 0.02),
-                ],
-                stroke,
-            ));
-            painter.add(Shape::closed_line(
-                vec![
-                    pos2(c.x - s * 0.24, c.y - s * 0.04),
-                    pos2(c.x - s * 0.24, c.y + s * 0.3),
-                    pos2(c.x + s * 0.24, c.y + s * 0.3),
-                    pos2(c.x + s * 0.24, c.y - s * 0.04),
-                ],
-                stroke,
-            ));
-        }
-        Icon::Grid => {
-            let gap = s * 0.08;
-            let cell = s * 0.22;
-            for row in 0..2 {
-                for col in 0..2 {
-                    let x = c.x - cell - gap / 2.0 + col as f32 * (cell + gap);
-                    let y = c.y - cell - gap / 2.0 + row as f32 * (cell + gap);
-                    painter.rect_stroke(
-                        Rect::from_min_size(pos2(x, y), vec2(cell, cell)),
-                        CornerRadius::same(2),
-                        stroke,
-                        StrokeKind::Inside,
-                    );
-                }
-            }
-        }
-        Icon::Board => {
-            for i in 0..3 {
-                let x = rect.left() + s * (0.12 + i as f32 * 0.3);
-                painter.rect_stroke(
-                    Rect::from_min_size(pos2(x, rect.top() + s * 0.16), vec2(s * 0.2, s * 0.66)),
-                    CornerRadius::same(2),
-                    stroke,
-                    StrokeKind::Inside,
-                );
-            }
-        }
-        Icon::ChevronDown => {
-            painter.add(Shape::line(
-                vec![
-                    c + vec2(-s * 0.2, -s * 0.1),
-                    c + vec2(0.0, s * 0.1),
-                    c + vec2(s * 0.2, -s * 0.1),
-                ],
-                stroke,
-            ));
-        }
-        Icon::ChevronRight => {
-            painter.add(Shape::line(
-                vec![
-                    c + vec2(-s * 0.1, -s * 0.2),
-                    c + vec2(s * 0.1, 0.0),
-                    c + vec2(-s * 0.1, s * 0.2),
-                ],
-                stroke,
-            ));
-        }
-        Icon::Sliders => {
-            for (index, y) in [-0.22_f32, 0.0, 0.22].iter().enumerate() {
-                let y = c.y + y * s;
-                painter.line_segment([pos2(c.x - s * 0.3, y), pos2(c.x + s * 0.3, y)], stroke);
-                let knob_x = c.x + if index == 1 { s * 0.12 } else { -s * 0.12 };
-                painter.circle_filled(pos2(knob_x, y), s * 0.06, color);
-            }
-        }
-        Icon::SortAsc | Icon::SortDesc => {
-            let up = matches!(icon, Icon::SortAsc);
-            let dir = if up { -1.0 } else { 1.0 };
-            painter.line_segment(
-                [
-                    pos2(c.x, c.y - dir * s * 0.3),
-                    pos2(c.x, c.y + dir * s * 0.3),
-                ],
-                stroke,
-            );
-            let tip = pos2(c.x, c.y + dir * s * 0.3);
-            painter.line_segment([tip, tip + vec2(-s * 0.14, -dir * s * 0.14)], stroke);
-            painter.line_segment([tip, tip + vec2(s * 0.14, -dir * s * 0.14)], stroke);
+impl Icon {
+    /// Maps Maham's semantic icon names onto the Lucide catalogue.
+    pub fn lucide(self) -> lucide_icons::Icon {
+        use lucide_icons::Icon as L;
+        match self {
+            Icon::Search => L::Search,
+            Icon::Close => L::X,
+            Icon::Refresh => L::RotateCw,
+            Icon::Sun => L::Sun,
+            Icon::Moon => L::Moon,
+            Icon::Folder => L::Folder,
+            Icon::Plus => L::Plus,
+            Icon::Check => L::Check,
+            Icon::Calendar => L::Calendar,
+            Icon::List => L::List,
+            Icon::Inbox => L::Inbox,
+            Icon::Circle => L::Circle,
+            Icon::Clock => L::Clock,
+            Icon::CheckCircle => L::CircleCheck,
+            Icon::Tag => L::Tag,
+            Icon::Flag => L::Flag,
+            Icon::Settings => L::Settings,
+            Icon::Home => L::House,
+            Icon::Grid => L::LayoutGrid,
+            Icon::Board => L::SquareKanban,
+            Icon::ChevronDown => L::ChevronDown,
+            Icon::ChevronRight => L::ChevronRight,
+            Icon::Sliders => L::SlidersHorizontal,
+            Icon::SortAsc => L::ArrowUpNarrowWide,
+            Icon::SortDesc => L::ArrowDownWideNarrow,
+            Icon::Planet => L::Orbit,
+            Icon::Bag => L::Briefcase,
+            Icon::Users => L::Users,
+            Icon::Doc => L::FileText,
+            Icon::Chart => L::ChartColumn,
+            Icon::Clipboard => L::ClipboardList,
+            Icon::Trophy => L::Trophy,
+            Icon::More => L::Grip,
+            Icon::Flask => L::FlaskConical,
+            Icon::Download => L::Download,
+            Icon::Help => L::CircleHelp,
+            Icon::Star => L::Star,
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Toasts
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
@@ -1824,6 +1459,7 @@ pub fn palette_row(
 ) -> Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, enabled, selected, label));
     let hovered = ui.rect_contains_pointer(rect);
     if selected {
         ui.painter()

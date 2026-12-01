@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use egui::{
-    pos2, vec2, Align, Align2, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke,
-    StrokeKind, TextEdit, Ui,
+    pos2, vec2, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense,
+    Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
 };
 use maham_engine::{
     Command, Engine, FieldDef, FieldKind, FieldValue, Priority, Status, Task, TaskPatch,
@@ -230,62 +230,273 @@ impl EditorState {
                 self.show_footer(ui, tokens, engine, toast);
             });
 
-        egui::ScrollArea::vertical()
-            .id_salt("inspector-scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                self.show_header(ui, tokens, engine);
-                ui.add_space(SPACE_3);
-                self.show_title(ui, tokens);
-                ui.add_space(SPACE_1);
-                ui.label(
-                    RichText::new(task.relative_file_path())
-                        .font(fonts::mono(11.0))
-                        .color(tokens.text_faint),
-                );
+        self.show_header(ui, tokens, engine, toast, &task);
+        ui.add_space(8.0);
 
-                ui.add_space(SPACE_5);
-                self.show_status(ui, tokens, engine, toast);
-                ui.add_space(SPACE_4);
-                self.show_priority(ui, tokens, engine, toast);
-                ui.add_space(SPACE_4);
-                self.show_list(ui, tokens, engine, toast);
-                ui.add_space(SPACE_4);
-                self.show_due_date(ui, tokens, engine, toast);
-                ui.add_space(SPACE_4);
-                self.show_tags(ui, tokens, engine, toast);
-                self.show_custom_fields(ui, tokens, engine, toast);
+        ui.horizontal_top(|ui| {
+            // Reserve the rail exactly. Letting the rail's 28 px buttons
+            // overflow a narrower remainder made the resizable panel request
+            // a few extra pixels every pass, so it crept wider on each frame.
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let rail_width = 36.0;
+            let content_width = (ui.available_width() - rail_width).max(220.0);
+            ui.allocate_ui_with_layout(
+                vec2(content_width, ui.available_height()),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("inspector-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.show_task_meta(ui, tokens, &task);
+                            ui.add_space(SPACE_2);
+                            self.show_title(ui, tokens);
 
-                widgets::divider(ui, tokens);
+                            ui.add_space(SPACE_5);
+                            self.show_status(ui, tokens, engine, toast);
+                            ui.add_space(6.0);
+                            self.show_assignees(ui, tokens);
+                            ui.add_space(6.0);
+                            self.show_due_date(ui, tokens, engine, toast);
+                            ui.add_space(6.0);
+                            self.show_priority(ui, tokens, engine, toast);
+                            ui.add_space(6.0);
+                            self.show_estimate(ui, tokens);
+                            ui.add_space(6.0);
+                            self.show_track_time(ui, tokens, toast);
+                            ui.add_space(6.0);
+                            self.show_tags(ui, tokens, engine, toast);
+                            self.show_custom_fields(ui, tokens, engine, toast);
 
-                self.show_notes(ui, tokens);
-                ui.add_space(SPACE_3);
-            });
-    }
+                            widgets::divider(ui, tokens);
 
-    fn show_header(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &mut Engine) {
-        ui.horizontal(|ui| {
-            widgets::section_label(ui, tokens, "Task");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_button(ui, tokens, Icon::Close, "Close inspector", false).clicked()
-                {
-                    let _ = engine.execute(Command::SelectTask { key: None });
-                }
-            });
+                            self.show_notes(ui, tokens);
+                            ui.add_space(SPACE_3);
+                        });
+                },
+            );
+            ui.allocate_ui_with_layout(
+                vec2(rail_width, ui.available_height()),
+                Layout::top_down(Align::Center),
+                |ui| {
+                    self.show_tools_rail(ui, tokens, toast);
+                },
+            );
         });
     }
 
-    fn show_title(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        let response = ui.add(
-            TextEdit::singleline(&mut self.title)
-                .font(fonts::semibold(22.0))
-                .text_color(tokens.text)
-                .hint_text("Untitled task")
-                .frame(Frame::NONE)
-                .margin(Margin::ZERO)
-                .desired_width(f32::INFINITY)
-                .id_salt("editor-title"),
+    fn show_tools_rail(&mut self, ui: &mut Ui, tokens: &Tokens, toast: &mut ToastState) {
+        let tools = [
+            (Icon::Sliders, "Properties", true),
+            (Icon::Doc, "Comments", false),
+            (Icon::Chart, "Activity", false),
+            (Icon::Grid, "Apps", false),
+        ];
+        for (icon, tip, active) in tools {
+            let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+            response
+                .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, tip));
+            if active || response.hovered() {
+                ui.painter().rect_filled(
+                    rect,
+                    CornerRadius::same(6),
+                    if active {
+                        tokens.panel_alt
+                    } else {
+                        tokens.panel_hover
+                    },
+                );
+            }
+            widgets::paint_icon(
+                ui.painter(),
+                rect.shrink(7.0),
+                icon,
+                if active {
+                    tokens.text
+                } else {
+                    tokens.text_muted
+                },
+                Color32::TRANSPARENT,
+            );
+            if response.on_hover_text(tip).clicked() {
+                match tip {
+                    "Comments" => toast.info("Comments aren't part of Maham yet"),
+                    "Activity" => toast.info("Activity isn't part of Maham yet"),
+                    "Apps" => toast.info("Apps aren't part of Maham yet"),
+                    _ => {}
+                }
+            }
+            ui.add_space(4.0);
+        }
+    }
+
+    fn show_header(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+        task: &Task,
+    ) {
+        let list = task.list.clone().unwrap_or_else(|| "Inbox".to_owned());
+        let width = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(vec2(width, 48.0), Sense::hover());
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            Stroke::new(1.0, tokens.border),
         );
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(rect)
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.add_space(2.0);
+                let (mark, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(mark, CornerRadius::same(3), tokens.accent);
+                ui.painter().text(
+                    mark.center(),
+                    Align2::CENTER_CENTER,
+                    "M",
+                    fonts::semibold(9.0),
+                    tokens.on_accent,
+                );
+                ui.label(
+                    RichText::new("/")
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_faint),
+                );
+                let (folder, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                widgets::paint_icon(
+                    ui.painter(),
+                    folder,
+                    Icon::Folder,
+                    tokens.text_faint,
+                    Color32::TRANSPARENT,
+                );
+                let mut chosen: Option<Option<String>> = None;
+                ui.menu_button(
+                    RichText::new(&list)
+                        .font(fonts::semibold(13.0))
+                        .color(tokens.text),
+                    |ui| {
+                        if ui.button("Inbox").clicked() {
+                            chosen = Some(None);
+                            ui.close();
+                        }
+                        for name in engine.lists().to_vec() {
+                            if ui.button(&name).clicked() {
+                                chosen = Some(Some(name.clone()));
+                                ui.close();
+                            }
+                        }
+                    },
+                );
+                if let Some(list) = chosen {
+                    self.move_to_list(engine, toast, list);
+                }
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(ui, tokens, Icon::Close, "Close task panel", false)
+                        .clicked()
+                    {
+                        let _ = engine.execute(Command::SelectTask { key: None });
+                    }
+                    ui.menu_button(
+                        RichText::new("...")
+                            .font(fonts::medium(13.0))
+                            .color(tokens.text_muted),
+                        |ui| {
+                            if ui.button("Delete task").clicked() {
+                                self.request_delete();
+                                ui.close();
+                            }
+                            if ui.button("Close").clicked() {
+                                let _ = engine.execute(Command::SelectTask { key: None });
+                                ui.close();
+                            }
+                        },
+                    );
+                });
+            },
+        );
+    }
+
+    fn show_task_meta(&mut self, ui: &mut Ui, tokens: &Tokens, task: &Task) {
+        ui.horizontal(|ui| {
+            let (pill, response) = ui.allocate_exact_size(vec2(76.0, 28.0), Sense::click());
+            ui.painter().rect(
+                pill,
+                CornerRadius::same(6),
+                tokens.card,
+                Stroke::new(1.0, tokens.border),
+                StrokeKind::Inside,
+            );
+            let dot = pos2(pill.left() + 12.0, pill.center().y);
+            ui.painter()
+                .circle_stroke(dot, 4.0, Stroke::new(1.2, tokens.text_muted));
+            ui.painter().text(
+                pos2(pill.left() + 22.0, pill.center().y),
+                Align2::LEFT_CENTER,
+                "Task",
+                fonts::medium(12.0),
+                tokens.text,
+            );
+            let chevron = Rect::from_center_size(
+                pos2(pill.right() - 11.0, pill.center().y),
+                vec2(11.0, 11.0),
+            );
+            widgets::paint_icon(
+                ui.painter(),
+                chevron,
+                Icon::ChevronDown,
+                tokens.text_faint,
+                Color32::TRANSPARENT,
+            );
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Task type"));
+            response.on_hover_text("Task type");
+
+            ui.add_space(10.0);
+            let (code_icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            widgets::paint_icon(
+                ui.painter(),
+                code_icon,
+                Icon::Tag,
+                tokens.text_faint,
+                Color32::TRANSPARENT,
+            );
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!("MAHAM-{:04}", short_code(task.key().as_str())))
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                )
+                .selectable(false),
+            )
+            .on_hover_text(task.relative_file_path());
+        });
+    }
+
+    /// Opens the delete confirmation for the selected task. Used by the menu.
+    pub fn request_delete(&mut self) {
+        self.confirm_delete = true;
+    }
+
+    fn show_title(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let response = ui
+            .add(
+                TextEdit::singleline(&mut self.title)
+                    .font(fonts::semibold(28.0))
+                    .text_color(tokens.text)
+                    .hint_text("Untitled task")
+                    .frame(Frame::NONE)
+                    .margin(Margin::ZERO)
+                    .desired_width(f32::INFINITY)
+                    .id_salt("editor-title"),
+            )
+            .accessible_name("Task title");
         if response.changed() {
             self.mark_edited();
         }
@@ -306,24 +517,29 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        let selected = self
+        let current = self
             .base
             .as_ref()
-            .and_then(|task| Status::ALL.iter().position(|status| *status == task.status));
-        let options: Vec<(&str, Option<egui::Color32>)> = Status::ALL
-            .iter()
-            .map(|status| (status.label(), Some(tokens.status_color(*status))))
-            .collect();
+            .map(|task| task.status)
+            .unwrap_or(Status::Todo);
         let mut next = None;
         property_row(ui, tokens, Icon::Circle, "Status", |ui| {
-            next = widgets::segmented(ui, tokens, "status", &options, selected);
+            let response = value_pill(ui, tokens, current.label(), tokens.status_color(current));
+            egui::Popup::menu(&response).show(|ui| {
+                for status in Status::ALL {
+                    if ui.button(status.label()).clicked() {
+                        next = Some(status);
+                        ui.close();
+                    }
+                }
+            });
         });
-        if let Some(index) = next {
+        if let Some(status) = next {
             self.dispatch_meta_patch(
                 engine,
                 toast,
                 TaskPatch {
-                    status: Some(Status::ALL[index]),
+                    status: Some(status),
                     ..Default::default()
                 },
             );
@@ -337,68 +553,83 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        let selected = self.base.as_ref().and_then(|task| {
-            Priority::ALL
-                .iter()
-                .position(|priority| *priority == task.priority)
-        });
-        let options: Vec<(&str, Option<egui::Color32>)> = Priority::ALL
-            .iter()
-            .map(|priority| (priority.label(), Some(tokens.priority_color(*priority))))
-            .collect();
+        let current = self
+            .base
+            .as_ref()
+            .map(|task| task.priority)
+            .unwrap_or(Priority::Medium);
         let mut next = None;
         property_row(ui, tokens, Icon::Flag, "Priority", |ui| {
-            next = widgets::segmented(ui, tokens, "priority", &options, selected);
+            let response = value_pill(ui, tokens, current.label(), tokens.priority_color(current));
+            egui::Popup::menu(&response).show(|ui| {
+                for priority in Priority::ALL {
+                    if ui.button(priority.label()).clicked() {
+                        next = Some(priority);
+                        ui.close();
+                    }
+                }
+            });
         });
-        if let Some(index) = next {
+        if let Some(priority) = next {
             self.dispatch_meta_patch(
                 engine,
                 toast,
                 TaskPatch {
-                    priority: Some(Priority::ALL[index]),
+                    priority: Some(priority),
                     ..Default::default()
                 },
             );
         }
     }
 
-    fn show_list(
-        &mut self,
-        ui: &mut Ui,
-        tokens: &Tokens,
-        engine: &mut Engine,
-        toast: &mut ToastState,
-    ) {
-        let current = self.base.as_ref().and_then(|task| task.list.clone());
-        let lists = engine.lists().to_vec();
-        let mut chosen: Option<Option<String>> = None;
-        property_row(ui, tokens, Icon::Folder, "List", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if widgets::selectable_pill(
-                    ui,
-                    tokens,
-                    "Inbox",
-                    current.is_none(),
-                    tokens.text_faint,
-                )
-                .clicked()
-                    && current.is_some()
-                {
-                    chosen = Some(None);
-                }
-                for name in &lists {
-                    let selected = current.as_deref() == Some(name.as_str());
-                    if widgets::selectable_pill(ui, tokens, name, selected, tokens.accent).clicked()
-                        && !selected
-                    {
-                        chosen = Some(Some(name.clone()));
-                    }
-                }
-            });
+    fn show_assignees(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        property_row(ui, tokens, Icon::Users, "Assignees", |ui| {
+            ui.add_space(7.0);
+            ui.label(
+                RichText::new("Empty")
+                    .font(fonts::regular(13.0))
+                    .color(tokens.text_faint),
+            );
         });
-        if let Some(list) = chosen {
-            self.move_to_list(engine, toast, list);
-        }
+    }
+
+    fn show_estimate(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        property_row(ui, tokens, Icon::Clock, "Time estimate", |ui| {
+            ui.add_space(7.0);
+            ui.label(
+                RichText::new("Empty")
+                    .font(fonts::regular(13.0))
+                    .color(tokens.text_faint),
+            );
+        });
+    }
+
+    fn show_track_time(&mut self, ui: &mut Ui, tokens: &Tokens, toast: &mut ToastState) {
+        property_row(ui, tokens, Icon::Clock, "Track time", |ui| {
+            let (rect, response) = ui.allocate_exact_size(vec2(74.0, 28.0), Sense::click());
+            ui.painter().rect(
+                rect,
+                CornerRadius::same(6),
+                tokens.panel_alt,
+                Stroke::NONE,
+                StrokeKind::Inside,
+            );
+            ui.painter().circle_filled(
+                pos2(rect.left() + 13.0, rect.center().y),
+                4.0,
+                tokens.text_muted,
+            );
+            ui.painter().text(
+                pos2(rect.left() + 24.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                "Start",
+                fonts::regular(12.5),
+                tokens.text_muted,
+            );
+            if response.clicked() {
+                toast.info("Time tracking isn't part of Maham yet");
+            }
+        });
     }
 
     fn move_to_list(
@@ -434,7 +665,7 @@ impl EditorState {
         toast: &mut ToastState,
     ) {
         let invalid = self.due_invalid;
-        property_row(ui, tokens, Icon::Calendar, "Due date", |ui| {
+        property_row(ui, tokens, Icon::Calendar, "Dates", |ui| {
             let clear = !self.due_text.is_empty();
             let frame = if invalid {
                 widgets::input_frame(tokens).stroke(Stroke::new(1.0, tokens.danger))
@@ -461,17 +692,19 @@ impl EditorState {
 
                     let clear_width = if clear { 24.0 } else { 0.0 };
                     let field_width = (ui.available_width() - clear_width - 8.0).max(56.0);
-                    let response = ui.add_sized(
-                        [field_width, 18.0],
-                        TextEdit::singleline(&mut self.due_text)
-                            .font(fonts::regular(12.5))
-                            .text_color(tokens.text)
-                            .hint_text("YYYY-MM-DD")
-                            .frame(Frame::NONE)
-                            .margin(Margin::ZERO)
-                            .desired_width(field_width)
-                            .id_salt("editor-due"),
-                    );
+                    let response = ui
+                        .add_sized(
+                            [field_width, 18.0],
+                            TextEdit::singleline(&mut self.due_text)
+                                .font(fonts::regular(12.5))
+                                .text_color(tokens.text)
+                                .hint_text("YYYY-MM-DD")
+                                .frame(Frame::NONE)
+                                .margin(Margin::ZERO)
+                                .desired_width(field_width)
+                                .id_salt("editor-due"),
+                        )
+                        .accessible_name("Due date");
                     if response.changed() {
                         self.apply_due_text(engine, toast);
                     }
@@ -571,16 +804,18 @@ impl EditorState {
                         tokens.text_faint,
                         tokens.panel_alt,
                     );
-                    let response = ui.add(
-                        TextEdit::singleline(&mut self.tag_input)
-                            .font(fonts::regular(12.5))
-                            .text_color(tokens.text)
-                            .hint_text("Add a tag and press Enter")
-                            .frame(Frame::NONE)
-                            .margin(Margin::ZERO)
-                            .desired_width(f32::INFINITY)
-                            .id_salt("editor-tag-input"),
-                    );
+                    let response = ui
+                        .add(
+                            TextEdit::singleline(&mut self.tag_input)
+                                .font(fonts::regular(12.5))
+                                .text_color(tokens.text)
+                                .hint_text("Add a tag and press Enter")
+                                .frame(Frame::NONE)
+                                .margin(Margin::ZERO)
+                                .desired_width(f32::INFINITY)
+                                .id_salt("editor-tag-input"),
+                        )
+                        .accessible_name("Add a tag");
                     let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
                     if enter && (response.has_focus() || response.lost_focus()) {
                         self.add_tag(engine, toast);
@@ -801,57 +1036,31 @@ impl EditorState {
     }
 
     fn show_notes(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Notes")
-                    .font(fonts::semibold(13.5))
-                    .color(tokens.text),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(
-                    RichText::new("Markdown")
-                        .font(fonts::medium(10.5))
-                        .color(tokens.text_faint),
-                );
-            });
-        });
+        ui.label(
+            RichText::new("Description")
+                .font(fonts::semibold(13.5))
+                .color(tokens.text),
+        );
         ui.add_space(SPACE_2);
 
-        let frame = Frame::NONE
-            .fill(tokens.panel_alt)
-            .stroke(Stroke::new(1.0, tokens.border))
-            .corner_radius(CornerRadius::same(RADIUS_SM))
-            .inner_margin(Margin::same(10));
-        let inner = frame.show(ui, |ui| {
+        let inner = Frame::NONE.show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.add(
                 TextEdit::multiline(&mut self.body)
-                    .font(fonts::mono(12.5))
+                    .font(fonts::regular(13.5))
                     .text_color(tokens.text)
-                    .hint_text("Notes, links, or a checklist…")
+                    .hint_text("Add description…")
                     .frame(Frame::NONE)
                     .margin(Margin::ZERO)
                     .desired_width(f32::INFINITY)
-                    .desired_rows(4)
+                    .desired_rows(5)
                     .id_salt("editor-body"),
             )
+            .accessible_name("Description")
         });
-        if inner.inner.has_focus() {
-            widgets::paint_focus_ring(ui, tokens, inner.response.rect);
-        }
         if inner.inner.changed() {
             self.mark_edited();
         }
-        let words = self.body.split_whitespace().count();
-        ui.add_space(SPACE_2);
-        ui.label(
-            RichText::new(format!(
-                "{words} {} · Markdown",
-                if words == 1 { "word" } else { "words" }
-            ))
-            .font(fonts::regular(10.5))
-            .color(tokens.text_faint),
-        );
     }
 
     fn show_save_state(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &Engine) {
@@ -944,16 +1153,16 @@ impl EditorState {
 
 /// A row with a fixed label column and a control column, used by the inspector.
 fn property_row(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, add: impl FnOnce(&mut Ui)) {
-    const LABEL_WIDTH: f32 = 82.0;
-    const GAP: f32 = 12.0;
+    const LABEL_WIDTH: f32 = 132.0;
+    const GAP: f32 = 16.0;
     let control_width = (ui.available_width() - LABEL_WIDTH - GAP).max(120.0);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let (label_rect, _) =
             ui.allocate_exact_size(vec2(LABEL_WIDTH, CONTROL_HEIGHT), Sense::hover());
         let icon_rect = Rect::from_center_size(
-            pos2(label_rect.left() + 7.0, label_rect.center().y),
-            vec2(13.0, 13.0),
+            pos2(label_rect.left() + 8.0, label_rect.center().y),
+            vec2(14.0, 14.0),
         );
         widgets::paint_icon(
             ui.painter(),
@@ -963,10 +1172,10 @@ fn property_row(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, add: impl
             tokens.panel,
         );
         ui.painter().text(
-            pos2(label_rect.left() + 22.0, label_rect.center().y),
+            pos2(label_rect.left() + 27.0, label_rect.center().y),
             Align2::LEFT_CENTER,
             label,
-            fonts::medium(11.5),
+            fonts::regular(13.0),
             tokens.text_muted,
         );
         ui.add_space(GAP);
@@ -975,6 +1184,50 @@ fn property_row(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, add: impl
             add(ui);
         });
     });
+}
+
+fn value_pill(ui: &mut Ui, tokens: &Tokens, label: &str, color: Color32) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), fonts::medium(12.0), tokens.text);
+    let width = (galley.size().x + 48.0).max(96.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let fill = if response.hovered() {
+        tokens.panel_hover
+    } else {
+        tokens.panel_alt
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    ui.painter().circle_stroke(
+        pos2(rect.left() + 13.0, rect.center().y),
+        4.5,
+        Stroke::new(1.2, color),
+    );
+    ui.painter().galley(
+        pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        tokens.text,
+    );
+    let chevron =
+        Rect::from_center_size(pos2(rect.right() - 12.0, rect.center().y), vec2(10.0, 10.0));
+    widgets::paint_icon(
+        ui.painter(),
+        chevron,
+        Icon::ChevronDown,
+        tokens.text_faint,
+        Color32::TRANSPARENT,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn short_code(key: &str) -> u32 {
+    let mut hash: u32 = 2_166_136_261;
+    for byte in key.bytes() {
+        hash ^= byte as u32;
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    hash % 10_000
 }
 
 /// A `#tag` pill with a separate remove affordance.

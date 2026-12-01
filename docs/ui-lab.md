@@ -1,0 +1,120 @@
+# UI lab
+
+`ui_lab` renders the real `MahamApp` in an offscreen egui harness. There is no
+window and no operating-system cursor: widgets are located through the AccessKit
+tree (the same tree a screen reader uses) and clicked by name. That makes visual
+review scriptable, reproducible, and safe to run while someone else is using the
+computer.
+
+The lab lives in `crates/ui-egui/examples/ui_lab.rs` and is compiled only when
+the `ui-lab` feature is enabled, so it never ships in a release build.
+
+## Running it
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace "C:\path\to\workspace" \
+    --script target/ui-lab/review.txt \
+    --out target/ui-lab/review
+```
+
+Without `--workspace` the lab opens the same demo data as the browser build.
+Without `--script` it renders one screenshot.
+
+| Flag | Meaning |
+| --- | --- |
+| `--workspace DIR` | Open a real workspace (also `MAHAM_UI_WORKSPACE`) |
+| `--script FILE` | Run a step script instead of a single screenshot |
+| `--out DIR` | Screenshot directory (default `target/ui-lab`) |
+| `--shot FILE` | Exact path for the single screenshot |
+| `--size WIDTHxHEIGHT` | Window size in points (default `1920x1080`) |
+| `--scale FACTOR` | Pixels per point (default `1.0`; use `2` for crisp images) |
+| `--dump` | Print the AccessKit widget tree before running the script |
+| `--cursor` | Draw a marker where the last synthetic click landed |
+
+The lab reads the installed app's preferences from
+`%APPDATA%\Maham\preferences.json`, so screenshots use the same theme, accent,
+and scale as the desktop app. It never writes preferences back.
+
+### GPU backend
+
+On this machine wgpu's DX12 backend crashes when rendering offscreen without a
+window (`0xC0000005`). The lab therefore defaults to Vulkan. Override it with
+the usual wgpu variable:
+
+```sh
+$env:WGPU_BACKEND = "dx12"   # or "gl"
+```
+
+## Scripts
+
+One step per line. Blank lines and `#` comments are ignored. Arguments in double
+quotes may contain `\"`, `\\`, `\n`, and `\t`.
+
+```text
+# Open a task, rename it, and verify the save toast.
+click "Buy groceries"
+click "Task title"
+hotkey ctrl+a
+type "Buy oat milk"
+hotkey ctrl+s
+shot renamed
+
+# Create a task from the palette.
+hotkey ctrl+k
+type "new task"
+key Enter
+type "Plan the winter sprint"
+click "Create task"
+shot created
+```
+
+| Step | What it does |
+| --- | --- |
+| `click "Label"` | Click the first widget with that exact accessible name |
+| `click_nth "Label" N` | Click the N-th match (0-based) |
+| `click_contains "Text"` | Click the first widget whose name contains the text |
+| `click_at X Y` | Click a raw position, for unlabelled custom painting |
+| `hover "Label"` | Move the synthetic pointer over a widget |
+| `focus "Label"` | Focus a widget through AccessKit |
+| `type "Text"` | Send text to the focused field |
+| `key Enter` | Press a key (`Enter`, `Escape`, `Tab`, arrows, `a`-`z`, …) |
+| `hotkey ctrl+s` | Press a shortcut (`ctrl`, `shift`, `alt`, `cmd` + a key) |
+| `resize 1440x900` | Resize the harness |
+| `shot NAME` | Render `NAME.png` into `--out` |
+| `dump` | Print the current widget tree |
+
+Before clicking, the lab scrolls the target into view. This matters inside
+modals and long lists: a click at the centre of a widget that is scrolled out of
+its container would otherwise hit whatever covers it.
+
+## Naming widgets
+
+egui only exposes widgets that publish accessible metadata. Built-in widgets
+(buttons, text edits, checkboxes) do this automatically. Maham's custom-painted
+widgets do it in `crates/ui-egui/src/widgets.rs` and `table.rs`:
+
+```rust
+response.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+```
+
+Task rows are named after their task title; other cells use
+`"Status · Task title"`, `"Priority · Task title"`, and so on. Text fields use
+`Response::accessible_name` (for example `"Task title"`, `"New task title"`,
+`"Quick add task"`).
+
+When a control cannot be found by name, prefer adding `widget_info` or
+`accessible_name` over hard-coding coordinates. It makes the lab more reliable
+and improves screen-reader support at the same time.
+
+## Limitations
+
+- The lab renders offscreen; it is not a screenshot of the live window. Native
+  dialogs (folder picker, installer UI) never appear.
+- The window chrome, OS text rendering, and monitor DPI are simulated by egui.
+  Layout and pixels match the app's own renderer, not the operating system's
+  window decorations.
+- Git operations run on the engine's worker thread; use `shot` after a short
+  pause in the script or check `git status` separately.
+- `--workspace` writes real files. Point it at a scratch folder when a script
+  creates or deletes tasks.

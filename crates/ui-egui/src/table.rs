@@ -7,8 +7,8 @@
 
 use chrono::Local;
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Rect, Response, Sense, Stroke,
-    StrokeKind, Ui,
+    pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, Ui, WidgetInfo,
 };
 use maham_engine::{
     FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig, COL_CREATED_AT,
@@ -19,9 +19,9 @@ use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM};
 use crate::widgets::{self, Icon};
 
-pub const HEADER_HEIGHT: f32 = 34.0;
+pub const HEADER_HEIGHT: f32 = 40.0;
 pub const ROW_HEIGHT: f32 = 36.0;
-pub const GROUP_HEIGHT: f32 = 34.0;
+pub const GROUP_HEIGHT: f32 = 50.0;
 const CHECKBOX_WIDTH: f32 = 34.0;
 const ADD_COLUMN_WIDTH: f32 = 30.0;
 const CELL_PAD: f32 = 10.0;
@@ -107,7 +107,6 @@ pub fn header(
     let painter = ui.painter().clone();
     let mut response = HeaderResponse::default();
 
-    painter.rect_filled(rect, CornerRadius::ZERO, tokens.panel_alt);
     painter.hline(
         rect.x_range(),
         rect.bottom() - 0.5,
@@ -121,6 +120,12 @@ pub fn header(
         );
         let id = ui.scope_id().with(("table-header", &slot.id));
         let cell_response = ui.interact(cell, id, Sense::click());
+        let sorted = config
+            .sort
+            .as_ref()
+            .is_some_and(|sort| sort.column == slot.id);
+        cell_response
+            .widget_info(|| WidgetInfo::selected(Role::Button, true, sorted, column_label(slot)));
         let hovered = cell_response.hovered();
 
         if hovered {
@@ -135,13 +140,13 @@ pub fn header(
         let text_color = if hovered {
             tokens.text
         } else {
-            tokens.text_muted
+            tokens.text_faint
         };
         painter.text(
             pos2(cell.left() + CELL_PAD, cell.center().y),
             Align2::LEFT_CENTER,
             &label,
-            fonts::medium(11.5),
+            fonts::regular(12.0),
             text_color,
         );
 
@@ -258,34 +263,8 @@ pub fn header(
         }
     }
 
-    let add = Rect::from_min_size(
-        pos2(rect.left() + layout.add_column_x, rect.top()),
-        vec2(ADD_COLUMN_WIDTH, HEADER_HEIGHT),
-    );
-    let add_response = ui.interact(add, ui.scope_id().with("table-add-column"), Sense::click());
-    if add_response.hovered() {
-        painter.rect_filled(
-            add.shrink2(vec2(2.0, 6.0)),
-            CornerRadius::same(RADIUS_SM),
-            tokens.panel_hover,
-        );
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    widgets::paint_icon(
-        &painter,
-        Rect::from_center_size(add.center(), vec2(14.0, 14.0)),
-        Icon::Plus,
-        if add_response.hovered() {
-            tokens.text
-        } else {
-            tokens.text_faint
-        },
-        Color32::TRANSPARENT,
-    );
-    if add_response.clicked() {
-        response.open_columns = true;
-    }
-
+    // ClickUp keeps the header clean; columns are managed from the `...` menu.
+    let _ = layout.add_column_x;
     response
 }
 
@@ -313,26 +292,14 @@ pub fn group_header(
     collapsed: bool,
 ) -> GroupResponse {
     let (rect, response) = ui.allocate_exact_size(vec2(width, GROUP_HEIGHT), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{label} ({count})")));
     let painter = ui.painter().clone();
     let mut result = GroupResponse::default();
     // Keep the group label pinned to the viewport when the table is scrolled
     // horizontally; the row background still spans the full table width.
     let left = rect.left().max(ui.clip_rect().left());
 
-    if response.hovered() {
-        painter.rect_filled(
-            rect.shrink2(vec2(2.0, 2.0)),
-            CornerRadius::same(RADIUS_SM),
-            tokens.panel_alt,
-        );
-    }
-    painter.hline(
-        rect.x_range(),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, tokens.border),
-    );
-
-    let chevron = Rect::from_center_size(pos2(left + 16.0, rect.center().y), vec2(14.0, 14.0));
+    let chevron = Rect::from_center_size(pos2(left + 13.0, rect.center().y), vec2(12.0, 12.0));
     widgets::paint_icon(
         &painter,
         chevron,
@@ -344,55 +311,61 @@ pub fn group_header(
         tokens.text_faint,
         Color32::TRANSPARENT,
     );
-    painter.circle_filled(pos2(left + 34.0, rect.center().y), 3.5, color);
-    painter.text(
-        pos2(left + 44.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        label,
-        fonts::semibold(12.5),
-        tokens.text,
+
+    let chip_text = color_on(color);
+    let galley = painter.layout_no_wrap(label.to_owned(), fonts::medium(13.0), chip_text);
+    let chip = Rect::from_min_size(
+        pos2(left + 26.0, rect.center().y - 12.0),
+        vec2(galley.size().x + 20.0, 24.0),
     );
-    let label_width = label_width(&painter, label);
+    painter.rect_filled(chip, CornerRadius::same(4), color);
+    painter.galley(
+        pos2(chip.left() + 10.0, chip.center().y - galley.size().y / 2.0),
+        galley,
+        chip_text,
+    );
+
     let count = count.to_string();
     let count_width = painter
-        .layout_no_wrap(count.clone(), fonts::regular(11.0), tokens.text_faint)
+        .layout_no_wrap(count.clone(), fonts::regular(12.0), tokens.text_faint)
         .size()
         .x;
     painter.text(
-        pos2(left + 48.0 + label_width, rect.center().y),
+        pos2(chip.right() + 10.0, rect.center().y),
         Align2::LEFT_CENTER,
         &count,
-        fonts::regular(11.0),
+        fonts::regular(12.0),
         tokens.text_faint,
     );
 
     let add = Rect::from_center_size(
-        pos2(
-            left + 48.0 + label_width + count_width + 16.0,
-            rect.center().y,
-        ),
-        vec2(20.0, 20.0),
+        pos2(chip.right() + 10.0 + count_width + 16.0, rect.center().y),
+        vec2(18.0, 18.0),
     );
     let add_response = ui.interact(
         add,
         ui.scope_id().with(("group-add", label)),
         Sense::click(),
     );
-    if add_response.hovered() {
-        painter.rect_filled(add, CornerRadius::same(RADIUS_SM), tokens.panel_hover);
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    widgets::paint_icon(
-        &painter,
-        add.shrink(4.0),
-        Icon::Plus,
+    add_response
+        .widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Add task to {label}")));
+    if response.hovered() || add_response.hovered() {
         if add_response.hovered() {
-            tokens.text
-        } else {
-            tokens.text_faint
-        },
-        Color32::TRANSPARENT,
-    );
+            painter.rect_filled(add, CornerRadius::same(RADIUS_SM), tokens.panel_hover);
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        widgets::paint_icon(
+            &painter,
+            add.shrink(4.0),
+            Icon::Plus,
+            if add_response.hovered() {
+                tokens.text
+            } else {
+                tokens.text_faint
+            },
+            Color32::TRANSPARENT,
+        );
+    }
 
     if response.clicked() && !add_response.clicked() {
         result.toggle = true;
@@ -438,59 +411,59 @@ pub fn row(
 
     if selected || hovered {
         painter.rect_filled(
-            rect.shrink2(vec2(4.0, 1.0)),
-            CornerRadius::same(RADIUS_SM),
+            rect,
+            CornerRadius::ZERO,
             if selected {
-                tokens.accent_soft
-            } else {
                 tokens.panel_alt
+            } else {
+                Color32::from_rgb(20, 20, 20)
             },
         );
     }
     if selected {
         painter.rect_filled(
-            Rect::from_center_size(pos2(rect.left() + 4.0, rect.center().y), vec2(2.0, 18.0)),
+            Rect::from_center_size(pos2(rect.left() + 2.0, rect.center().y), vec2(2.0, 18.0)),
             CornerRadius::same(1),
             tokens.accent,
         );
     }
-    painter.hline(
-        rect.x_range(),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, tokens.border),
-    );
 
-    // Completion checkbox.
+    // Completion checkbox. ClickUp keeps it out of the way until hover.
     let check_rect =
-        Rect::from_center_size(pos2(rect.left() + 17.0, rect.center().y), vec2(16.0, 16.0));
+        Rect::from_center_size(pos2(rect.left() + 17.0, rect.center().y), vec2(14.0, 14.0));
     let check_response = ui.interact(
         check_rect,
         ui.scope_id().with(("task-check", task.key())),
         Sense::click(),
     );
     let done = task.is_done();
-    painter.rect(
-        check_rect,
-        CornerRadius::same(3),
-        if done {
-            tokens.accent
-        } else {
-            Color32::TRANSPARENT
-        },
-        Stroke::new(
-            1.0,
+    check_response.widget_info(|| {
+        WidgetInfo::selected(Role::CheckBox, true, done, format!("Toggle {}", task.title))
+    });
+    if done || hovered || selected || check_response.hovered() {
+        painter.rect(
+            check_rect,
+            CornerRadius::same(3),
             if done {
                 tokens.accent
             } else {
-                tokens.border_strong
+                Color32::TRANSPARENT
             },
-        ),
-        StrokeKind::Inside,
-    );
+            Stroke::new(
+                1.0,
+                if done {
+                    tokens.accent
+                } else {
+                    tokens.border_strong
+                },
+            ),
+            StrokeKind::Inside,
+        );
+    }
     if done {
         widgets::paint_icon(
             &painter,
-            check_rect.shrink(3.0),
+            check_rect.shrink(2.5),
             Icon::Check,
             tokens.on_accent,
             Color32::TRANSPARENT,
@@ -510,6 +483,17 @@ pub fn row(
             ui.scope_id().with(("task-cell", task.key(), &slot.id)),
             Sense::click(),
         );
+        if slot.id == COL_TITLE {
+            // The title cell is the "task row" for scripts and screen readers:
+            // clicking its centre selects the task without hitting an editor.
+            cell_response
+                .widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &task.title));
+        } else {
+            let column = column_label(slot);
+            cell_response.widget_info(|| {
+                WidgetInfo::labeled(Role::Button, true, format!("{column} · {}", task.title))
+            });
+        }
         if cell_response.hovered() && slot.id != COL_TITLE {
             painter.rect_filled(
                 cell.shrink2(vec2(2.0, 5.0)),
@@ -529,7 +513,7 @@ pub fn row(
                 } else {
                     tokens.text
                 };
-                let galley = clip.layout_no_wrap(task.title.clone(), fonts::medium(12.5), color);
+                let galley = clip.layout_no_wrap(task.title.clone(), fonts::regular(13.0), color);
                 let text_pos = pos2(inner.left(), cell.center().y - galley.size().y / 2.0);
                 let width = galley.size().x;
                 clip.galley(text_pos, galley, color);
@@ -649,17 +633,17 @@ pub fn row(
 fn draw_status_chip(painter: &egui::Painter, tokens: &Tokens, inner: Rect, status: Status) {
     let color = tokens.status_color(status);
     let label = status.label();
-    let galley = painter.layout_no_wrap(label.to_owned(), fonts::medium(10.5), tokens.text);
+    let galley = painter.layout_no_wrap(label.to_owned(), fonts::medium(11.5), color);
     let pill = Rect::from_min_size(
-        pos2(inner.left(), inner.center().y - 10.0),
-        vec2(galley.size().x + 22.0, 20.0),
+        pos2(inner.left(), inner.center().y - 11.0),
+        vec2(galley.size().x + 24.0, 22.0),
     );
-    painter.rect_filled(pill, CornerRadius::same(4), Tokens::with_alpha(color, 26));
-    painter.circle_filled(pos2(pill.left() + 9.0, pill.center().y), 3.0, color);
+    painter.rect_filled(pill, CornerRadius::same(4), Tokens::with_alpha(color, 28));
+    painter.circle_filled(pos2(pill.left() + 10.0, pill.center().y), 3.0, color);
     painter.galley(
-        pos2(pill.left() + 16.0, pill.center().y - galley.size().y / 2.0),
+        pos2(pill.left() + 18.0, pill.center().y - galley.size().y / 2.0),
         galley,
-        tokens.text,
+        color,
     );
 }
 
@@ -676,7 +660,7 @@ fn draw_priority(painter: &egui::Painter, tokens: &Tokens, inner: Rect, priority
         pos2(inner.left() + 18.0, inner.center().y),
         Align2::LEFT_CENTER,
         priority.label(),
-        fonts::regular(11.5),
+        fonts::regular(12.0),
         tokens.text_muted,
     );
 }
@@ -703,7 +687,7 @@ fn draw_due(
                     pos2(inner.left(), inner.center().y),
                     Align2::LEFT_CENTER,
                     "—",
-                    fonts::regular(11.5),
+                    fonts::regular(12.0),
                     tokens.text_faint,
                 );
                 return;
@@ -724,7 +708,7 @@ fn draw_due(
         pos2(inner.left(), inner.center().y),
         Align2::LEFT_CENTER,
         label,
-        fonts::regular(11.5),
+        fonts::regular(12.0),
         color,
     );
 }
@@ -908,7 +892,7 @@ fn column_label(slot: &ColumnSlot) -> String {
 
 pub fn column_title(id: &str, field: Option<&FieldDef>) -> String {
     match id {
-        COL_TITLE => "Task".to_owned(),
+        COL_TITLE => "Name".to_owned(),
         COL_STATUS => "Status".to_owned(),
         COL_PRIORITY => "Priority".to_owned(),
         COL_DUE_DATE => "Due date".to_owned(),
@@ -929,6 +913,16 @@ fn format_number(value: f64) -> String {
     }
 }
 
+fn color_on(color: Color32) -> Color32 {
+    let luminance = 0.299 * color.r() as f32 + 0.587 * color.g() as f32 + 0.114 * color.b() as f32;
+    if luminance > 150.0 {
+        Color32::from_rgb(17, 17, 17)
+    } else {
+        Color32::WHITE
+    }
+}
+
+#[allow(dead_code)]
 fn label_width(painter: &egui::Painter, text: &str) -> f32 {
     painter
         .layout_no_wrap(

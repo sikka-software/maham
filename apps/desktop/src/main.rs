@@ -104,6 +104,8 @@ fn main() -> eframe::Result<()> {
             .with_icon(app_icon())
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([960.0, 600.0])
+            // The app paints the ClickUp-style title and menu bars itself.
+            .with_decorations(false)
             .with_app_id("com.maham.tasks"),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()

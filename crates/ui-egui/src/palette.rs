@@ -481,16 +481,18 @@ impl NewTaskState {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     let field = field_frame(tokens).show(ui, |ui| {
-                        let response = ui.add(
-                            TextEdit::singleline(&mut self.title)
-                                .font(fonts::regular(14.0))
-                                .text_color(tokens.text)
-                                .hint_text("What needs doing?")
-                                .frame(Frame::NONE)
-                                .margin(Margin::ZERO)
-                                .desired_width(f32::INFINITY)
-                                .id_salt("new-task-title"),
-                        );
+                        let response = ui
+                            .add(
+                                TextEdit::singleline(&mut self.title)
+                                    .font(fonts::regular(14.0))
+                                    .text_color(tokens.text)
+                                    .hint_text("What needs doing?")
+                                    .frame(Frame::NONE)
+                                    .margin(Margin::ZERO)
+                                    .desired_width(f32::INFINITY)
+                                    .id_salt("new-task-title"),
+                            )
+                            .accessible_name("New task title");
                         if self.focus {
                             response.request_focus();
                             self.focus = false;
@@ -616,17 +618,19 @@ impl NewTaskState {
                             );
                             let clear_width = if self.due_text.is_empty() { 0.0 } else { 24.0 };
                             let field_width = (ui.available_width() - clear_width - 8.0).max(80.0);
-                            let response = ui.add_sized(
-                                [field_width, 18.0],
-                                TextEdit::singleline(&mut self.due_text)
-                                    .font(fonts::regular(12.5))
-                                    .text_color(tokens.text)
-                                    .hint_text("YYYY-MM-DD")
-                                    .frame(Frame::NONE)
-                                    .margin(Margin::ZERO)
-                                    .desired_width(field_width)
-                                    .id_salt("new-task-due"),
-                            );
+                            let response = ui
+                                .add_sized(
+                                    [field_width, 18.0],
+                                    TextEdit::singleline(&mut self.due_text)
+                                        .font(fonts::regular(12.5))
+                                        .text_color(tokens.text)
+                                        .hint_text("YYYY-MM-DD")
+                                        .frame(Frame::NONE)
+                                        .margin(Margin::ZERO)
+                                        .desired_width(field_width)
+                                        .id_salt("new-task-due"),
+                                )
+                                .accessible_name("New task due date");
                             if response.changed() {
                                 self.due_invalid = false;
                             }
@@ -694,7 +698,8 @@ impl NewTaskState {
                                     .margin(Margin::ZERO)
                                     .desired_width(f32::INFINITY)
                                     .id_salt("new-task-tags"),
-                            );
+                            )
+                            .accessible_name("New task tags");
                         });
                     });
 
@@ -713,7 +718,8 @@ impl NewTaskState {
                                 .desired_width(f32::INFINITY)
                                 .desired_rows(3)
                                 .id_salt("new-task-notes"),
-                        );
+                        )
+                        .accessible_name("New task notes");
                     });
                 });
 
@@ -894,16 +900,18 @@ impl ListEditorState {
             ui.add_space(SPACE_4);
 
             let field = field_frame(tokens).show(ui, |ui| {
-                let response = ui.add(
-                    TextEdit::singleline(&mut self.name)
-                        .font(fonts::regular(14.0))
-                        .text_color(tokens.text)
-                        .hint_text("List name")
-                        .frame(Frame::NONE)
-                        .margin(Margin::ZERO)
-                        .desired_width(f32::INFINITY)
-                        .id_salt("list-editor-name"),
-                );
+                let response = ui
+                    .add(
+                        TextEdit::singleline(&mut self.name)
+                            .font(fonts::regular(14.0))
+                            .text_color(tokens.text)
+                            .hint_text("List name")
+                            .frame(Frame::NONE)
+                            .margin(Margin::ZERO)
+                            .desired_width(f32::INFINITY)
+                            .id_salt("list-editor-name"),
+                    )
+                    .accessible_name("List name");
                 if self.focus {
                     response.request_focus();
                     self.focus = false;

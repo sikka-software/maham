@@ -52,6 +52,15 @@ apps/web        wasm-bindgen/eframe web entry point, Trunk, in-memory demo store
 - The agent-facing CLI (`apps/cli`) must route all mutations through
   `Engine::execute`; never write task files directly. In `--json` mode stdout
   carries only JSON and errors go to stderr.
+- Visual UI work goes through the headless UI lab, never the user's mouse:
+  `cargo run -p maham-ui --features ui-lab --example ui_lab -- --script <file>`.
+  It renders the real app offscreen and clicks widgets by accessible name. See
+  `docs/ui-lab.md`. New custom-painted controls must expose a name with
+  `Response::widget_info` or `Response::accessible_name` so the lab and screen
+  readers can reach them.
+- ClickUp parity work follows `docs/clickup-parity.md`. Match layout, density,
+  colour, and interaction patterns, but never copy ClickUp's binaries, fonts,
+  or icon artwork into this repository.
 - Domain errors are typed (`EngineError`); UI converts them into a transient toast.
 - Autosave is debounced in the UI, but the actual write happens inside the engine
   when `UpdateTask` is executed. Save failures must not silently disappear.

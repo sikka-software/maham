@@ -511,7 +511,7 @@ fn toggle_row(ui: &mut Ui, tokens: &Tokens, title: &str, description: &str, valu
             );
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            widgets::switch(ui, tokens, value);
+            widgets::switch(ui, tokens, title, value);
         });
     });
 }

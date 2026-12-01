@@ -23,10 +23,17 @@ pub const SPACE_5: f32 = 20.0;
 pub const SPACE_6: f32 = 24.0;
 
 // Shared component sizes.
-pub const ROW_HEIGHT: f32 = 34.0;
 pub const CONTROL_HEIGHT: f32 = 32.0;
 pub const ICON_BUTTON_SIZE: f32 = 28.0;
-pub const TOP_BAR_HEIGHT: f32 = 48.0;
+
+// ClickUp desktop shell measurements.
+pub const TITLE_BAR_HEIGHT: f32 = 22.0;
+pub const MENU_BAR_HEIGHT: f32 = 24.0;
+pub const WORKSPACE_BAR_HEIGHT: f32 = 50.0;
+pub const RAIL_WIDTH: f32 = 70.0;
+pub const SIDEBAR_WIDTH: f32 = 270.0;
+pub const SIDEBAR_ROW_HEIGHT: f32 = 30.0;
+pub const INSPECTOR_WIDTH: f32 = 600.0;
 
 pub const RADIUS_SM: u8 = 4;
 pub const RADIUS_MD: u8 = 6;
@@ -107,6 +114,12 @@ pub struct Tokens {
     pub dark: bool,
     /// The application canvas.
     pub bg: Color32,
+    /// The custom title bar above the menu.
+    pub chrome_title: Color32,
+    /// The menu strip under the title bar.
+    pub chrome_menu: Color32,
+    /// Notification badges on the icon rail.
+    pub badge: Color32,
     /// Sidebar and inspector chrome.
     pub panel: Color32,
     /// Raised cards, task rows, inputs on a muted surface.
@@ -150,6 +163,9 @@ impl Tokens {
         Self {
             dark: true,
             bg: Color32::from_rgb(17, 17, 17),
+            chrome_title: Color32::from_rgb(43, 43, 43),
+            chrome_menu: Color32::from_rgb(31, 31, 31),
+            badge: Color32::from_rgb(233, 61, 130),
             panel: Color32::from_rgb(25, 25, 25),
             card: Color32::from_rgb(25, 25, 25),
             panel_alt: Color32::from_rgb(31, 31, 31),
@@ -183,6 +199,9 @@ impl Tokens {
         Self {
             dark: false,
             bg: Color32::WHITE,
+            chrome_title: Color32::from_rgb(243, 243, 243),
+            chrome_menu: Color32::WHITE,
+            badge: Color32::from_rgb(233, 61, 130),
             panel: Color32::from_rgb(247, 247, 247),
             card: Color32::WHITE,
             panel_alt: Color32::from_rgb(240, 240, 240),
@@ -228,7 +247,7 @@ impl Tokens {
 
     pub fn status_color(&self, status: Status) -> Color32 {
         match status {
-            Status::Todo => self.text_muted,
+            Status::Todo => Color32::from_rgb(138, 138, 138),
             Status::InProgress => self.info,
             Status::Done => self.success,
         }

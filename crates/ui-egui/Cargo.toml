@@ -13,5 +13,17 @@ chrono.workspace = true
 eframe.workspace = true
 egui.workspace = true
 egui_extras.workspace = true
+lucide-icons = "1.84"
 serde.workspace = true
 serde_json.workspace = true
+
+# Dev-only: the headless UI lab in `examples/ui_lab.rs` drives the real app
+# through AccessKit and renders screenshots offscreen. Never part of a release.
+egui_kittest = { version = "0.37", features = ["eframe", "wgpu"], optional = true }
+
+[features]
+ui-lab = ["dep:egui_kittest"]
+
+[[example]]
+name = "ui_lab"
+required-features = ["ui-lab"]
