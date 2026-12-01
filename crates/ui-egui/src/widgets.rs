@@ -278,6 +278,13 @@ pub enum Icon {
     Download,
     Help,
     Star,
+    Hash,
+    Sheet,
+    CalendarDays,
+    Form,
+    ArrowLeft,
+    ArrowRight,
+    Gift,
 }
 
 pub fn icon_button(
@@ -355,14 +362,6 @@ pub fn list_pill(ui: &mut Ui, tokens: &Tokens, list: &str) {
         pos2(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0),
         galley,
         tokens.text_muted,
-    );
-}
-
-pub fn section_label(ui: &mut Ui, tokens: &Tokens, text: &str) {
-    ui.label(
-        RichText::new(text)
-            .font(fonts::medium(11.0))
-            .color(tokens.text_faint),
     );
 }
 
@@ -1166,6 +1165,13 @@ impl Icon {
             Icon::Download => L::Download,
             Icon::Help => L::CircleHelp,
             Icon::Star => L::Star,
+            Icon::Hash => L::Hash,
+            Icon::Sheet => L::FileSpreadsheet,
+            Icon::CalendarDays => L::CalendarDays,
+            Icon::Form => L::SquarePen,
+            Icon::ArrowLeft => L::ArrowLeft,
+            Icon::ArrowRight => L::ArrowRight,
+            Icon::Gift => L::Gift,
         }
     }
 }

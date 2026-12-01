@@ -104,6 +104,9 @@ fn main() -> eframe::Result<()> {
             .with_icon(app_icon())
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size([960.0, 600.0])
+            // ClickUp opens maximized; the reference capture is the 1920x1040
+            // client area of a maximized window.
+            .with_maximized(true)
             // The app paints the ClickUp-style title and menu bars itself.
             .with_decorations(false)
             .with_app_id("com.maham.tasks"),

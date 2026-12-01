@@ -26,13 +26,13 @@ pub const SPACE_6: f32 = 24.0;
 pub const CONTROL_HEIGHT: f32 = 32.0;
 pub const ICON_BUTTON_SIZE: f32 = 28.0;
 
-// ClickUp desktop shell measurements.
-pub const TITLE_BAR_HEIGHT: f32 = 22.0;
-pub const MENU_BAR_HEIGHT: f32 = 24.0;
-pub const WORKSPACE_BAR_HEIGHT: f32 = 50.0;
-pub const RAIL_WIDTH: f32 = 70.0;
-pub const SIDEBAR_WIDTH: f32 = 270.0;
-pub const SIDEBAR_ROW_HEIGHT: f32 = 30.0;
+// ClickUp desktop shell measurements, read from the 1920x1040 client area.
+pub const TITLE_BAR_HEIGHT: f32 = 23.0;
+pub const MENU_BAR_HEIGHT: f32 = 26.0;
+pub const WORKSPACE_BAR_HEIGHT: f32 = 42.0;
+pub const RAIL_WIDTH: f32 = 64.0;
+pub const SIDEBAR_WIDTH: f32 = 256.0;
+pub const SIDEBAR_ROW_HEIGHT: f32 = 26.0;
 pub const INSPECTOR_WIDTH: f32 = 600.0;
 
 pub const RADIUS_SM: u8 = 4;

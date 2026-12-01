@@ -13,9 +13,7 @@ use maham_engine::{
 };
 
 use crate::fonts;
-use crate::theme::{
-    Tokens, CONTROL_HEIGHT, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
-};
+use crate::theme::{Tokens, CONTROL_HEIGHT, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(650);
@@ -230,8 +228,9 @@ impl EditorState {
                 self.show_footer(ui, tokens, engine, toast);
             });
 
+        ui.add_space(26.0);
         self.show_header(ui, tokens, engine, toast, &task);
-        ui.add_space(8.0);
+        ui.add_space(18.0);
 
         ui.horizontal_top(|ui| {
             // Reserve the rail exactly. Letting the rail's 28 px buttons
@@ -249,10 +248,10 @@ impl EditorState {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             self.show_task_meta(ui, tokens, &task);
-                            ui.add_space(SPACE_2);
+                            ui.add_space(4.0);
                             self.show_title(ui, tokens);
 
-                            ui.add_space(SPACE_5);
+                            ui.add_space(8.0);
                             self.show_status(ui, tokens, engine, toast);
                             ui.add_space(6.0);
                             self.show_assignees(ui, tokens);
@@ -340,7 +339,7 @@ impl EditorState {
     ) {
         let list = task.list.clone().unwrap_or_else(|| "Inbox".to_owned());
         let width = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(vec2(width, 48.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(width, 52.0), Sense::hover());
         ui.painter().hline(
             rect.x_range(),
             rect.bottom() - 0.5,
@@ -488,7 +487,7 @@ impl EditorState {
         let response = ui
             .add(
                 TextEdit::singleline(&mut self.title)
-                    .font(fonts::semibold(28.0))
+                    .font(fonts::semibold(26.0))
                     .text_color(tokens.text)
                     .hint_text("Untitled task")
                     .frame(Frame::NONE)
@@ -843,8 +842,22 @@ impl EditorState {
         }
 
         ui.add_space(SPACE_4);
-        widgets::section_label(ui, tokens, "Fields");
-        ui.add_space(SPACE_2);
+        ui.horizontal(|ui| {
+            let (chevron, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            widgets::paint_icon(
+                ui.painter(),
+                chevron,
+                Icon::ChevronDown,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            ui.label(
+                RichText::new("Fields")
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+        });
+        ui.add_space(SPACE_1);
 
         for field in fields {
             let icon = match field.kind {
@@ -896,29 +909,33 @@ impl EditorState {
                         .and_then(FieldValue::as_text)
                         .map(str::to_owned);
                     let mut chosen: Option<Option<String>> = None;
-                    ui.horizontal_wrapped(|ui| {
+                    let response = if let Some(text) = &current {
+                        value_pill(ui, tokens, text, crate::table::option_color(text))
+                    } else {
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(90.0, 30.0), Sense::click());
+                        ui.painter().text(
+                            pos2(rect.left(), rect.center().y),
+                            Align2::LEFT_CENTER,
+                            "—",
+                            fonts::regular(13.0),
+                            tokens.text_faint,
+                        );
+                        response
+                    };
+                    egui::Popup::menu(&response).show(|ui| {
                         for option in &field.options {
-                            let selected = current.as_deref() == Some(option.as_str());
-                            if widgets::selectable_pill(ui, tokens, option, selected, tokens.accent)
-                                .clicked()
-                                && !selected
-                            {
+                            if ui.button(option).clicked() {
                                 chosen = Some(Some(option.clone()));
+                                ui.close();
                             }
                         }
-                        if current.is_some()
-                            && ui
-                                .add(
-                                    egui::Label::new(
-                                        RichText::new("Clear")
-                                            .font(fonts::regular(10.0))
-                                            .color(tokens.text_faint),
-                                    )
-                                    .sense(Sense::click()),
-                                )
-                                .clicked()
-                        {
-                            chosen = Some(None);
+                        if current.is_some() {
+                            ui.separator();
+                            if ui.button("Clear").clicked() {
+                                chosen = Some(None);
+                                ui.close();
+                            }
                         }
                     });
                     if let Some(value) = chosen {

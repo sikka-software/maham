@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::slugify;
 
 pub const COL_TITLE: &str = "title";
+pub const COL_COMMENTS: &str = "comments";
+pub const COL_ASSIGNEE: &str = "assignee";
 pub const COL_STATUS: &str = "status";
 pub const COL_PRIORITY: &str = "priority";
 pub const COL_DUE_DATE: &str = "due_date";
@@ -144,6 +146,23 @@ impl Default for WorkspaceConfig {
             sort: None,
         }
     }
+}
+
+/// ClickUp's default "Category" select field, used to group the list view.
+/// Users can rename or remove it; task values stay plain YAML.
+pub fn default_category_field() -> FieldDef {
+    let mut field = FieldDef::new("group", "Category", FieldKind::Select);
+    field.options = vec![
+        "Development".to_owned(),
+        "Serves".to_owned(),
+        "Administration".to_owned(),
+        "Design".to_owned(),
+        "Marketing".to_owned(),
+        "Finance".to_owned(),
+        "Legal".to_owned(),
+        "R&D".to_owned(),
+    ];
+    field
 }
 
 impl WorkspaceConfig {
@@ -282,7 +301,15 @@ pub fn field_id_from_column(column_id: &str) -> Option<&str> {
 pub fn is_builtin_column(id: &str) -> bool {
     matches!(
         id,
-        COL_TITLE | COL_STATUS | COL_PRIORITY | COL_DUE_DATE | COL_TAGS | COL_LIST | COL_CREATED_AT
+        COL_TITLE
+            | COL_COMMENTS
+            | COL_ASSIGNEE
+            | COL_STATUS
+            | COL_PRIORITY
+            | COL_DUE_DATE
+            | COL_TAGS
+            | COL_LIST
+            | COL_CREATED_AT
     )
 }
 
@@ -297,9 +324,11 @@ fn default_column_width() -> f32 {
 fn default_columns() -> Vec<ColumnConfig> {
     vec![
         ColumnConfig::new(COL_TITLE, true, 340.0),
-        ColumnConfig::new(COL_STATUS, true, 132.0),
-        ColumnConfig::new(COL_PRIORITY, true, 112.0),
-        ColumnConfig::new(COL_DUE_DATE, true, 132.0),
+        ColumnConfig::new(COL_COMMENTS, true, 100.0),
+        ColumnConfig::new(COL_ASSIGNEE, true, 140.0),
+        ColumnConfig::new(COL_STATUS, false, 132.0),
+        ColumnConfig::new(COL_PRIORITY, false, 112.0),
+        ColumnConfig::new(COL_DUE_DATE, false, 132.0),
         ColumnConfig::new(COL_TAGS, false, 160.0),
         ColumnConfig::new(COL_LIST, false, 130.0),
         ColumnConfig::new(COL_CREATED_AT, false, 132.0),
@@ -314,9 +343,15 @@ mod tests {
     fn default_config_has_all_builtin_columns() {
         let config = WorkspaceConfig::default();
         assert_eq!(config.version, 1);
-        assert_eq!(config.columns.len(), 7);
+        assert_eq!(config.columns.len(), 9);
         assert!(config
             .column(COL_TITLE)
+            .is_some_and(|column| column.visible));
+        assert!(config
+            .column(COL_COMMENTS)
+            .is_some_and(|column| column.visible));
+        assert!(config
+            .column(COL_ASSIGNEE)
             .is_some_and(|column| column.visible));
         assert!(config
             .column(COL_CREATED_AT)

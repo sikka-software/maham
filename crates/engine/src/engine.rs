@@ -126,6 +126,15 @@ impl Engine {
             watch_rx: None,
             watch_pending: None,
         };
+        // The demo mirrors ClickUp's default "Category" grouping.
+        engine
+            .config
+            .fields
+            .push(crate::view::default_category_field());
+        engine.config.columns.insert(
+            2,
+            ColumnConfig::new(crate::view::column_id_for_field("group"), true, 130.0),
+        );
         engine.selected_key = engine.first_open_task_key();
         engine
     }

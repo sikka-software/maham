@@ -11,21 +11,22 @@ use egui::{
     StrokeKind, Ui, WidgetInfo,
 };
 use maham_engine::{
-    FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig, COL_CREATED_AT,
-    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TITLE,
+    FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig, COL_ASSIGNEE,
+    COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
+    COL_TITLE,
 };
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM};
 use crate::widgets::{self, Icon};
 
-pub const HEADER_HEIGHT: f32 = 40.0;
+pub const HEADER_HEIGHT: f32 = 39.0;
 pub const ROW_HEIGHT: f32 = 36.0;
 pub const GROUP_HEIGHT: f32 = 50.0;
-const CHECKBOX_WIDTH: f32 = 34.0;
+const CHECKBOX_WIDTH: f32 = 27.0;
 const ADD_COLUMN_WIDTH: f32 = 30.0;
 const CELL_PAD: f32 = 10.0;
-const TITLE_MIN: f32 = 240.0;
+const TITLE_MIN: f32 = 676.0;
 
 #[derive(Debug, Clone)]
 pub struct ColumnSlot {
@@ -299,7 +300,8 @@ pub fn group_header(
     // horizontally; the row background still spans the full table width.
     let left = rect.left().max(ui.clip_rect().left());
 
-    let chevron = Rect::from_center_size(pos2(left + 13.0, rect.center().y), vec2(12.0, 12.0));
+    let content_y = rect.center().y - 8.0;
+    let chevron = Rect::from_center_size(pos2(left + 32.0, content_y), vec2(12.0, 12.0));
     widgets::paint_icon(
         &painter,
         chevron,
@@ -312,18 +314,38 @@ pub fn group_header(
         Color32::TRANSPARENT,
     );
 
-    let chip_text = color_on(color);
-    let galley = painter.layout_no_wrap(label.to_owned(), fonts::medium(13.0), chip_text);
+    let chip_text = if color.a() == 0 {
+        tokens.text
+    } else {
+        color_on(color)
+    };
+    let font = if color.a() == 0 {
+        fonts::semibold(13.0)
+    } else {
+        fonts::medium(13.0)
+    };
+    let galley = painter.layout_no_wrap(label.to_owned(), font, chip_text);
     let chip = Rect::from_min_size(
-        pos2(left + 26.0, rect.center().y - 12.0),
-        vec2(galley.size().x + 20.0, 24.0),
+        pos2(left + 45.0, content_y - 12.0),
+        vec2(
+            galley.size().x + if color.a() == 0 { 0.0 } else { 20.0 },
+            24.0,
+        ),
     );
-    painter.rect_filled(chip, CornerRadius::same(4), color);
-    painter.galley(
-        pos2(chip.left() + 10.0, chip.center().y - galley.size().y / 2.0),
-        galley,
-        chip_text,
-    );
+    if color.a() != 0 {
+        painter.rect_filled(chip, CornerRadius::same(4), color);
+        painter.galley(
+            pos2(chip.left() + 10.0, chip.center().y - galley.size().y / 2.0),
+            galley,
+            chip_text,
+        );
+    } else {
+        painter.galley(
+            pos2(chip.left(), chip.center().y - galley.size().y / 2.0),
+            galley,
+            chip_text,
+        );
+    }
 
     let count = count.to_string();
     let count_width = painter
@@ -331,7 +353,7 @@ pub fn group_header(
         .size()
         .x;
     painter.text(
-        pos2(chip.right() + 10.0, rect.center().y),
+        pos2(chip.right() + 10.0, content_y),
         Align2::LEFT_CENTER,
         &count,
         fonts::regular(12.0),
@@ -339,7 +361,7 @@ pub fn group_header(
     );
 
     let add = Rect::from_center_size(
-        pos2(chip.right() + 10.0 + count_width + 16.0, rect.center().y),
+        pos2(chip.right() + 10.0 + count_width + 16.0, content_y),
         vec2(18.0, 18.0),
     );
     let add_response = ui.interact(
@@ -430,7 +452,7 @@ pub fn row(
 
     // Completion checkbox. ClickUp keeps it out of the way until hover.
     let check_rect =
-        Rect::from_center_size(pos2(rect.left() + 17.0, rect.center().y), vec2(14.0, 14.0));
+        Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), vec2(14.0, 14.0));
     let check_response = ui.interact(
         check_rect,
         ui.scope_id().with(("task-check", task.key())),
@@ -529,6 +551,24 @@ pub fn row(
                 if cell_response.clicked() {
                     result.select = true;
                 }
+            }
+            COL_COMMENTS => {
+                clip.text(
+                    pos2(inner.left(), cell.center().y),
+                    Align2::LEFT_CENTER,
+                    "—",
+                    fonts::regular(12.0),
+                    tokens.text_faint,
+                );
+            }
+            COL_ASSIGNEE => {
+                clip.text(
+                    pos2(inner.left(), cell.center().y),
+                    Align2::LEFT_CENTER,
+                    "—",
+                    fonts::regular(12.0),
+                    tokens.text_faint,
+                );
             }
             COL_STATUS => {
                 draw_status_chip(&clip, tokens, inner, task.status);
@@ -828,19 +868,20 @@ fn draw_field(
         }
         FieldKind::Select => {
             if let Some(text) = value.and_then(FieldValue::as_text) {
+                let color = option_color(text);
                 let galley =
-                    painter.layout_no_wrap(text.to_owned(), fonts::regular(10.5), tokens.text);
+                    painter.layout_no_wrap(text.to_owned(), fonts::regular(10.5), color_on(color));
                 let pill = Rect::from_min_size(
                     pos2(inner.left(), inner.center().y - 9.0),
                     vec2(galley.size().x + 16.0, 18.0),
                 );
-                painter.rect_filled(pill, CornerRadius::same(3), tokens.accent_soft);
+                painter.rect_filled(pill, CornerRadius::same(3), color);
                 painter.text(
                     pos2(pill.left() + 8.0, pill.center().y),
                     Align2::LEFT_CENTER,
                     text,
                     fonts::regular(10.5),
-                    tokens.text,
+                    color_on(color),
                 );
             } else {
                 painter.text(
@@ -893,6 +934,8 @@ fn column_label(slot: &ColumnSlot) -> String {
 pub fn column_title(id: &str, field: Option<&FieldDef>) -> String {
     match id {
         COL_TITLE => "Name".to_owned(),
+        COL_COMMENTS => "Comments".to_owned(),
+        COL_ASSIGNEE => "Assignee".to_owned(),
         COL_STATUS => "Status".to_owned(),
         COL_PRIORITY => "Priority".to_owned(),
         COL_DUE_DATE => "Due date".to_owned(),
@@ -910,6 +953,36 @@ fn format_number(value: f64) -> String {
         format!("{}", value as i64)
     } else {
         value.to_string()
+    }
+}
+
+/// ClickUp's category palette, keyed by option name. Unknown options get a
+/// stable accent from the same family.
+pub fn option_color(name: &str) -> Color32 {
+    match name {
+        "Development" => Color32::from_rgb(249, 217, 0),
+        "Serves" => Color32::from_rgb(255, 250, 144),
+        "Administration" => Color32::from_rgb(255, 158, 73),
+        "Design" => Color32::from_rgb(123, 156, 255),
+        "Marketing" => Color32::from_rgb(230, 81, 0),
+        "Finance" | "Finances" => Color32::from_rgb(27, 188, 156),
+        "Legal" => Color32::from_rgb(137, 137, 137),
+        "R&D" => Color32::from_rgb(61, 143, 128),
+        _ => {
+            const PALETTE: [Color32; 6] = [
+                Color32::from_rgb(249, 217, 0),
+                Color32::from_rgb(255, 158, 73),
+                Color32::from_rgb(123, 156, 255),
+                Color32::from_rgb(27, 188, 156),
+                Color32::from_rgb(230, 81, 0),
+                Color32::from_rgb(137, 137, 137),
+            ];
+            let mut hash = 0u32;
+            for byte in name.bytes() {
+                hash = hash.wrapping_mul(31).wrapping_add(byte as u32);
+            }
+            PALETTE[(hash as usize) % PALETTE.len()]
+        }
     }
 }
 

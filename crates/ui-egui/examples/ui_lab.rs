@@ -73,7 +73,7 @@ impl Args {
             script: None,
             out_dir: PathBuf::from("target/ui-lab"),
             shot: None,
-            size: egui::vec2(1920.0, 1080.0),
+            size: egui::vec2(1920.0, 1040.0),
             scale: 1.0,
             dump: false,
             cursor: false,

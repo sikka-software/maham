@@ -37,6 +37,10 @@ impl MemoryTaskStore {
         welcome.priority = crate::model::Priority::Medium;
         welcome.tags = vec!["maham".to_owned(), "guide".to_owned()];
         welcome.due_date = Some(today);
+        welcome.fields.insert(
+            "group".to_owned(),
+            crate::model::FieldValue::Text("Design".to_owned()),
+        );
         welcome.body = "Maham keeps every task as a plain Markdown file.\n\n- [x] Open the demo workspace\n- [x] Look around\n- [ ] Press Ctrl/Cmd + K to open the command palette\n- [ ] Create your first task from the sidebar".to_owned();
 
         let mut roadmap = Task::new(
@@ -49,6 +53,10 @@ impl MemoryTaskStore {
         roadmap.priority = crate::model::Priority::High;
         roadmap.tags = vec!["work".to_owned(), "planning".to_owned()];
         roadmap.due_date = Some(today);
+        roadmap.fields.insert(
+            "group".to_owned(),
+            crate::model::FieldValue::Text("Marketing".to_owned()),
+        );
         roadmap.body = "A tight, one-page narrative beats a slide deck.\n\n- [x] Gather team input\n- [ ] Write the one-page brief\n- [ ] Share with leads".to_owned();
 
         let mut groceries = Task::new(
@@ -60,6 +68,10 @@ impl MemoryTaskStore {
         groceries.priority = crate::model::Priority::Low;
         groceries.tags = vec!["personal".to_owned()];
         groceries.due_date = Some(today + Duration::days(1));
+        groceries.fields.insert(
+            "group".to_owned(),
+            crate::model::FieldValue::Text("Administration".to_owned()),
+        );
         groceries.body = "- [ ] Oat milk\n- [ ] Coffee beans\n- [ ] Sourdough".to_owned();
 
         let mut store = Self::new();

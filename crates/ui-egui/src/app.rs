@@ -75,7 +75,8 @@ pub struct MahamApp {
     focus_search: bool,
     quick_add: String,
     quick_add_focus: bool,
-    collapsed_groups: HashSet<Status>,
+    group_by_category: bool,
+    collapsed_groups: HashSet<String>,
     last_git_status: GitStatus,
 }
 
@@ -125,6 +126,7 @@ impl MahamApp {
             focus_search: false,
             quick_add: String::new(),
             quick_add_focus: false,
+            group_by_category: true,
             collapsed_groups: HashSet::new(),
             last_git_status,
         };
@@ -303,7 +305,7 @@ impl MahamApp {
             return;
         }
         match self.engine.execute(Command::GitSync) {
-            Ok(_) => self.toast.info("Syncing with Gitâ€¦"),
+            Ok(_) => self.toast.info("Syncing with Git…"),
             Err(err) => self.toast.error(err.to_string()),
         }
     }
@@ -506,6 +508,103 @@ impl MahamApp {
         }
     }
 
+    fn show_workspace_tabs(&mut self, ctx: &egui::Context) {
+        let tokens = self.tokens;
+        let top = TITLE_BAR_HEIGHT + MENU_BAR_HEIGHT + WORKSPACE_BAR_HEIGHT;
+        let current = self.engine.list_filter().clone();
+        let second = match &current {
+            ListFilter::List(name) => name.clone(),
+            ListFilter::Inbox => "Inbox".to_owned(),
+            ListFilter::Any => "Today".to_owned(),
+        };
+        let first_active =
+            matches!(current, ListFilter::Any) && self.engine.filter() == Filter::All;
+        let tabs: [(&str, Icon, bool); 2] = [
+            ("All tasks", Icon::Grid, first_active),
+            (second.as_str(), Icon::List, !first_active),
+        ];
+        let mut chosen: Option<usize> = None;
+        egui::Area::new(egui::Id::unique("workspace-tabs"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(0.0, top))
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(406.0, 35.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::ZERO, tokens.bg);
+                for (index, (label, icon, active)) in tabs.iter().enumerate() {
+                    let tab = Rect::from_min_size(
+                        rect.min + egui::vec2(8.0 + index as f32 * 196.0, 5.0),
+                        egui::vec2(188.0, 30.0),
+                    );
+                    let response = ui.interact(
+                        tab,
+                        ui.scope_id().with(("workspace-tab", index)),
+                        Sense::click(),
+                    );
+                    if *active {
+                        ui.painter()
+                            .rect_filled(tab, CornerRadius::same(6), tokens.panel_alt);
+                    } else if response.hovered() {
+                        ui.painter()
+                            .rect_filled(tab, CornerRadius::same(6), tokens.panel_hover);
+                    }
+                    let color = if *active {
+                        tokens.text
+                    } else {
+                        tokens.text_muted
+                    };
+                    widgets::paint_icon(
+                        ui.painter(),
+                        Rect::from_center_size(
+                            egui::pos2(tab.left() + 17.0, tab.center().y),
+                            egui::vec2(14.0, 14.0),
+                        ),
+                        *icon,
+                        color,
+                        Color32::TRANSPARENT,
+                    );
+                    let galley = ui.painter().layout_no_wrap(
+                        (*label).to_owned(),
+                        fonts::medium(12.5),
+                        color,
+                    );
+                    ui.painter().galley(
+                        egui::pos2(tab.left() + 30.0, tab.center().y - galley.size().y / 2.0),
+                        galley,
+                        color,
+                    );
+                    if response.clicked() {
+                        chosen = Some(index);
+                    }
+                }
+            });
+        match chosen {
+            Some(0) => {
+                let _ = self.engine.execute(Command::SetFilter {
+                    filter: Filter::All,
+                });
+                let _ = self.engine.execute(Command::SetListFilter {
+                    list: ListFilter::Any,
+                });
+                self.prefs.board_view = false;
+            }
+            Some(1) => {
+                let list = match &current {
+                    ListFilter::Any => {
+                        let _ = self.engine.execute(Command::SetFilter {
+                            filter: Filter::Today,
+                        });
+                        ListFilter::Any
+                    }
+                    other => other.clone(),
+                };
+                let _ = self.engine.execute(Command::SetListFilter { list });
+                self.prefs.board_view = false;
+            }
+            _ => {}
+        }
+    }
+
     fn workspace_label(&self) -> String {
         self.engine
             .workspace()
@@ -699,7 +798,7 @@ impl MahamApp {
                             ui.close();
                         }
                         ui.separator();
-                        if ui.button("Open folderâ€¦").clicked() {
+                        if ui.button("Open folder…").clicked() {
                             action = Some(ChromeAction::OpenWorkspace);
                             ui.close();
                         }
@@ -748,7 +847,7 @@ impl MahamApp {
                         }
                         ui.separator();
                         let grouped = if self.prefs.group_completed {
-                            "âœ“ Group by status"
+                            "✓ Group by status"
                         } else {
                             "Group by status"
                         };
@@ -889,10 +988,10 @@ impl MahamApp {
             }
             Some(ChromeAction::Shortcuts) => self
                 .toast
-                .info("Ctrl K commands Â· Ctrl N new task Â· Ctrl F search Â· Ctrl , settings"),
+                .info("Ctrl K commands · Ctrl N new task · Ctrl F search · Ctrl , settings"),
             Some(ChromeAction::About) => self
                 .toast
-                .info("Maham â€” local-first Markdown tasks, one file per task"),
+                .info("Maham — local-first Markdown tasks, one file per task"),
             None => {}
         }
     }
@@ -904,10 +1003,10 @@ impl MahamApp {
             .frame(Frame::NONE.fill(tokens.bg).inner_margin(Margin::ZERO))
             .show(ui, |ui| {
                 let rect = ui.max_rect();
-                let center_width = (rect.width() * 0.28).clamp(280.0, 420.0);
+                let center_width = (rect.width() * 0.185).clamp(260.0, 350.0);
                 let center = Rect::from_center_size(
                     egui::pos2(rect.center().x, rect.center().y),
-                    egui::vec2(center_width, 32.0),
+                    egui::vec2(center_width, 30.0),
                 );
 
                 let left_rect = Rect::from_min_max(
@@ -968,6 +1067,32 @@ impl MahamApp {
                             tokens.text_faint,
                             Color32::TRANSPARENT,
                         );
+                        ui.add_space(8.0);
+                        if widgets::icon_button(ui, &tokens, Icon::Gift, "What's new", false)
+                            .clicked()
+                        {
+                            self.toast.info("Nothing new right now");
+                        }
+                    },
+                );
+
+                let arrows = Rect::from_min_max(
+                    egui::pos2(center.left() - 76.0, rect.top()),
+                    egui::pos2(center.left() - 8.0, rect.bottom()),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(arrows)
+                        .layout(Layout::left_to_right(Align::Center)),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (icon, tip) in
+                            [(Icon::ArrowLeft, "Back"), (Icon::ArrowRight, "Forward")]
+                        {
+                            if widgets::icon_button(ui, &tokens, icon, tip, false).clicked() {
+                                self.toast.info("View history isn't part of Maham yet");
+                            }
+                        }
                     },
                 );
 
@@ -1105,11 +1230,11 @@ impl MahamApp {
             &mut self.search_draft,
             widgets::SearchInput {
                 width,
-                height: 32.0,
+                height: 30.0,
                 text_size: 13.0,
-                icon_size: 15.0,
+                icon_size: 14.0,
                 placeholder: "Search",
-                hint: Some(if clear_hint { "Ã—" } else { "Ctrl J" }),
+                hint: Some(if clear_hint { "×" } else { "Ctrl J" }),
                 hint_tooltip: Some(if clear_hint {
                     "Clear search"
                 } else {
@@ -1157,9 +1282,12 @@ impl MahamApp {
             .resizable(false)
             .frame(Frame::NONE.fill(tokens.panel))
             .show(ui, |ui| {
+                let (top_bg, _) =
+                    ui.allocate_exact_size(egui::vec2(ui.available_width(), 35.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(top_bg, CornerRadius::ZERO, tokens.bg);
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                 ui.vertical_centered(|ui| {
-                    ui.add_space(8.0);
                     if rail_item(
                         ui,
                         &tokens,
@@ -1202,7 +1330,7 @@ impl MahamApp {
                     if rail_item(ui, &tokens, Icon::Chart, "Dashboard", false, None).clicked() {
                         let counts = self.engine.counts();
                         self.toast.info(format!(
-                            "{} open Â· {} in progress Â· {} done",
+                            "{} open · {} in progress · {} done",
                             counts.open(),
                             counts.in_progress,
                             counts.done
@@ -1225,7 +1353,7 @@ impl MahamApp {
                     }
                 });
 
-                let remaining = (ui.available_height() - 168.0).max(0.0);
+                let remaining = (ui.available_height() - 160.0).max(0.0);
                 ui.add_space(remaining);
                 ui.vertical_centered(|ui| {
                     if rail_item(ui, &tokens, Icon::Flask, "Labs", false, None).clicked() {
@@ -1249,7 +1377,7 @@ impl MahamApp {
                     }
                     if rail_item(ui, &tokens, Icon::Help, "Help", false, None).clicked() {
                         self.toast
-                            .info("Ctrl K commands Â· Ctrl N new task Â· Ctrl F search");
+                            .info("Ctrl K commands · Ctrl N new task · Ctrl F search");
                     }
                 });
             });
@@ -1272,9 +1400,18 @@ impl MahamApp {
                 Frame::NONE
                     .fill(tokens.panel)
                     .stroke(Stroke::new(1.0, tokens.border))
-                    .inner_margin(Margin::symmetric(12, 12)),
+                    .inner_margin(Margin {
+                        left: 1,
+                        right: 12,
+                        top: 0,
+                        bottom: 4,
+                    }),
             )
             .show(ui, |ui| {
+                let (top_bg, _) =
+                    ui.allocate_exact_size(egui::vec2(ui.available_width(), 35.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(top_bg, CornerRadius::ZERO, tokens.bg);
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Home")
@@ -1305,7 +1442,9 @@ impl MahamApp {
                         });
                     });
                 });
-                ui.add_space(SPACE_3);
+                ui.add_space(4.0);
+                sidebar_row_icon(ui, &tokens, Icon::Inbox, "Unread messages", 0, false, None);
+                ui.add_space(4.0);
 
                 let scroll_height = (ui.available_height() - SIDEBAR_FOOTER_HEIGHT).max(140.0);
                 egui::ScrollArea::vertical()
@@ -1450,6 +1589,19 @@ impl MahamApp {
                         }
 
                         ui.add_space(SPACE_4);
+                        sidebar_section(ui, &tokens, "People", false);
+                        ui.add_space(1.0);
+                        sidebar_row_icon(
+                            ui,
+                            &tokens,
+                            Icon::Users,
+                            "You",
+                            0,
+                            false,
+                            Some(tokens.accent),
+                        );
+
+                        ui.add_space(SPACE_4);
                         sidebar_section(ui, &tokens, "Statuses", false);
                         ui.add_space(1.0);
                         for filter in [Filter::Todo, Filter::InProgress, Filter::Done] {
@@ -1588,15 +1740,15 @@ impl MahamApp {
     fn show_central(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
         CentralPanel::default()
-            .frame(
-                Frame::NONE
-                    .fill(tokens.bg)
-                    .inner_margin(Margin::symmetric(16, 12)),
-            )
+            .frame(Frame::NONE.fill(tokens.bg).inner_margin(Margin {
+                left: 17,
+                right: 8,
+                top: 0,
+                bottom: 0,
+            }))
             .show(ui, |ui| {
                 let visible: Vec<Task> = self.engine.visible_tasks().into_iter().cloned().collect();
                 self.central_header(ui, &tokens, visible.len());
-                ui.add_space(SPACE_2);
 
                 if visible.is_empty() {
                     self.central_empty(ui, &tokens);
@@ -1634,33 +1786,81 @@ impl MahamApp {
 
                 let group_width = layout.total_width.max(ui.available_width());
                 if grouped {
-                    for status in Status::ALL {
-                        let tasks: Vec<&Task> = visible
+                    let category = if self.group_by_category {
+                        self.engine
+                            .config()
+                            .fields
                             .iter()
-                            .filter(|task| task.status == status)
+                            .find(|field| field.name.eq_ignore_ascii_case("Category"))
+                            .cloned()
+                    } else {
+                        None
+                    };
+                    let mut groups: Vec<(String, Vec<&Task>, Color32, Option<Status>)> = Vec::new();
+                    if let Some(field) = &category {
+                        for option in &field.options {
+                            let tasks: Vec<&Task> = visible
+                                .iter()
+                                .filter(|task| {
+                                    task.field(&field.id)
+                                        .and_then(FieldValue::as_text)
+                                        .is_some_and(|value| value == option)
+                                })
+                                .collect();
+                            groups.push((option.clone(), tasks, table::option_color(option), None));
+                        }
+                        let empty: Vec<&Task> = visible
+                            .iter()
+                            .filter(|task| {
+                                task.field(&field.id)
+                                    .and_then(FieldValue::as_text)
+                                    .is_none()
+                            })
                             .collect();
+                        if !empty.is_empty() {
+                            groups.push(("Empty".to_owned(), empty, Color32::TRANSPARENT, None));
+                        }
+                    } else {
+                        for status in Status::ALL {
+                            let tasks: Vec<&Task> = visible
+                                .iter()
+                                .filter(|task| task.status == status)
+                                .collect();
+                            groups.push((
+                                status.label().to_owned(),
+                                tasks,
+                                tokens.status_color(status),
+                                Some(status),
+                            ));
+                        }
+                    }
+                    for (label, tasks, color, status) in groups {
                         if tasks.is_empty() {
                             continue;
                         }
-                        let collapsed = self.collapsed_groups.contains(&status);
+                        let collapsed = self.collapsed_groups.contains(&label);
                         let group = table::group_header(
                             ui,
                             tokens,
                             group_width,
-                            status.label(),
+                            &label,
                             tasks.len(),
-                            tokens.status_color(status),
+                            color,
                             collapsed,
                         );
                         if group.toggle {
                             if collapsed {
-                                self.collapsed_groups.remove(&status);
+                                self.collapsed_groups.remove(&label);
                             } else {
-                                self.collapsed_groups.insert(status);
+                                self.collapsed_groups.insert(label.clone());
                             }
                         }
                         if group.add {
-                            self.new_task.open_with_status(self.default_list(), status);
+                            if let Some(status) = status {
+                                self.new_task.open_with_status(self.default_list(), status);
+                            } else {
+                                self.open_new_task();
+                            }
                         }
                         if !collapsed {
                             for task in tasks {
@@ -1837,7 +2037,7 @@ impl MahamApp {
                     edit_rect,
                     egui::TextEdit::singleline(&mut self.quick_add)
                         .frame(Frame::NONE)
-                        .hint_text("Add a taskâ€¦")
+                        .hint_text("Add a task…")
                         .font(fonts::regular(13.0)),
                 )
                 .accessible_name("Quick add task");
@@ -2021,6 +2221,7 @@ impl MahamApp {
     }
 
     fn central_header(&mut self, ui: &mut Ui, tokens: &Tokens, _visible: usize) {
+        ui.spacing_mut().item_spacing.y = 0.0;
         let list_label = match self.engine.list_filter() {
             ListFilter::Any => "All tasks".to_owned(),
             ListFilter::Inbox => "Inbox".to_owned(),
@@ -2032,54 +2233,59 @@ impl MahamApp {
             ListFilter::List(name) => (Icon::Folder, list_color(name)),
         };
 
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(self.workspace_label())
-                    .font(fonts::regular(13.0))
-                    .color(tokens.text_muted),
-            );
-            ui.label(
-                RichText::new("/")
-                    .font(fonts::regular(13.0))
-                    .color(tokens.text_faint),
-            );
+        ui.add_space(32.0);
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 37.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.label(
+                    RichText::new(self.workspace_label())
+                        .font(fonts::regular(13.0))
+                        .color(tokens.text_muted),
+                );
+                ui.label(
+                    RichText::new("/")
+                        .font(fonts::regular(13.0))
+                        .color(tokens.text_faint),
+                );
 
-            let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
-            ui.painter()
-                .rect_filled(icon_rect, CornerRadius::same(4), list_color);
-            widgets::paint_icon(
-                ui.painter(),
-                icon_rect.shrink(3.5),
-                list_icon,
-                Color32::WHITE,
-                list_color,
-            );
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new(&list_label)
-                    .font(fonts::semibold(15.0))
-                    .color(tokens.text),
-            );
-            let (star_rect, star) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
-            widgets::paint_icon(
-                ui.painter(),
-                star_rect.shrink(3.0),
-                Icon::Star,
-                if star.hovered() {
-                    tokens.warning
-                } else {
-                    tokens.text_faint
-                },
-                Color32::TRANSPARENT,
-            );
-            if star.on_hover_text("Favorite").clicked() {
-                self.toast.info("Favorites aren't part of Maham yet");
-            }
+                let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(icon_rect, CornerRadius::same(4), list_color);
+                widgets::paint_icon(
+                    ui.painter(),
+                    icon_rect.shrink(3.5),
+                    list_icon,
+                    Color32::WHITE,
+                    list_color,
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(&list_label)
+                        .font(fonts::semibold(15.0))
+                        .color(tokens.text),
+                );
+                let (star_rect, star) =
+                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
+                widgets::paint_icon(
+                    ui.painter(),
+                    star_rect.shrink(3.0),
+                    Icon::Star,
+                    if star.hovered() {
+                        tokens.warning
+                    } else {
+                        tokens.text_faint
+                    },
+                    Color32::TRANSPARENT,
+                );
+                if star.on_hover_text("Favorite").clicked() {
+                    self.toast.info("Favorites aren't part of Maham yet");
+                }
 
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_button(ui, tokens, Icon::Plus, "Add task", false).clicked() {
-                    self.open_new_task();
+                let remaining = ui.available_width();
+                if remaining > 64.0 {
+                    ui.add_space(remaining - 64.0);
                 }
                 let (more_rect, more_response) =
                     ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
@@ -2122,7 +2328,7 @@ impl MahamApp {
                     }
                     for (id, label) in columns {
                         let active = self.engine.sort().is_some_and(|sort| sort.column == id);
-                        let marker = if active { " âœ“" } else { "" };
+                        let marker = if active { " ✓" } else { "" };
                         if ui.button(format!("Sort by {label}{marker}")).clicked() {
                             let descending = self
                                 .engine
@@ -2136,25 +2342,54 @@ impl MahamApp {
                         }
                     }
                 });
-            });
-        });
-
-        ui.add_space(10.0);
+                if widgets::icon_button(ui, tokens, Icon::Plus, "Add task", false).clicked() {
+                    self.open_new_task();
+                }
+            },
+        );
 
         let grouped = self.prefs.group_completed && !self.prefs.board_view;
         let width = ui.available_width();
         let tabs = ui.allocate_ui_with_layout(
-            egui::vec2(width, 40.0),
+            egui::vec2(width, 33.0),
             Layout::left_to_right(Align::Center),
             |ui| {
-                if view_tab(ui, tokens, Icon::Grid, "By Status", grouped).clicked() {
+                if view_tab(ui, tokens, Icon::Hash, None, "Channel", false).clicked() {
+                    self.toast.info("Channel isn't part of Maham yet");
+                }
+                if view_tab(
+                    ui,
+                    tokens,
+                    Icon::Grid,
+                    None,
+                    "By Department",
+                    grouped && self.group_by_category,
+                )
+                .clicked()
+                {
                     self.prefs.group_completed = true;
+                    self.group_by_category = true;
                     self.prefs.board_view = false;
                 }
                 if view_tab(
                     ui,
                     tokens,
                     Icon::Grid,
+                    None,
+                    "By Status",
+                    grouped && !self.group_by_category,
+                )
+                .clicked()
+                {
+                    self.prefs.group_completed = true;
+                    self.group_by_category = false;
+                    self.prefs.board_view = false;
+                }
+                if view_tab(
+                    ui,
+                    tokens,
+                    Icon::Grid,
+                    None,
                     "All",
                     !grouped && !self.prefs.board_view,
                 )
@@ -2163,7 +2398,53 @@ impl MahamApp {
                     self.prefs.group_completed = false;
                     self.prefs.board_view = false;
                 }
-                if view_tab(ui, tokens, Icon::Board, "Board", self.prefs.board_view).clicked() {
+                if view_tab(
+                    ui,
+                    tokens,
+                    Icon::Form,
+                    Some(Color32::from_rgb(177, 140, 255)),
+                    "Form",
+                    false,
+                )
+                .clicked()
+                {
+                    self.toast.info("Forms aren't part of Maham yet");
+                }
+                if view_tab(
+                    ui,
+                    tokens,
+                    Icon::Sheet,
+                    Some(Color32::from_rgb(46, 204, 113)),
+                    "Google Sheets",
+                    false,
+                )
+                .clicked()
+                {
+                    self.toast
+                        .info("Google Sheets export isn't part of Maham yet");
+                }
+                if view_tab(
+                    ui,
+                    tokens,
+                    Icon::CalendarDays,
+                    Some(Color32::from_rgb(255, 158, 73)),
+                    "Calendar",
+                    false,
+                )
+                .clicked()
+                {
+                    self.toast.info("Calendar isn't part of Maham yet");
+                }
+                if view_tab(
+                    ui,
+                    tokens,
+                    Icon::Board,
+                    Some(Color32::from_rgb(74, 158, 255)),
+                    "Board",
+                    self.prefs.board_view,
+                )
+                .clicked()
+                {
                     self.prefs.board_view = true;
                     self.column_manager.close();
                 }
@@ -2190,18 +2471,36 @@ impl MahamApp {
             tabs.response.rect.bottom(),
             Stroke::new(1.0, tokens.border),
         );
-
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            let chip_response = filter_chip(ui, tokens, "Status");
+            let chip_response = filter_chip(
+                ui,
+                tokens,
+                if self.group_by_category {
+                    "Category"
+                } else {
+                    "Status"
+                },
+            );
             egui::Popup::menu(&chip_response).show(|ui| {
-                let label = if self.prefs.group_completed {
-                    "âœ“ Group by status"
+                let category = if self.group_by_category && self.prefs.group_completed {
+                    "✓ Group by category"
+                } else {
+                    "Group by category"
+                };
+                if ui.button(category).clicked() {
+                    self.prefs.group_completed = true;
+                    self.group_by_category = true;
+                    ui.close();
+                }
+                let status = if !self.group_by_category && self.prefs.group_completed {
+                    "✓ Group by status"
                 } else {
                     "Group by status"
                 };
-                if ui.button(label).clicked() {
-                    self.prefs.group_completed = !self.prefs.group_completed;
+                if ui.button(status).clicked() {
+                    self.prefs.group_completed = true;
+                    self.group_by_category = false;
                     ui.close();
                 }
                 if ui.button("Group by none").clicked() {
@@ -2229,7 +2528,7 @@ impl MahamApp {
             egui::Popup::menu(&filter_response).show(|ui| {
                 for filter in Filter::ALL {
                     let label = if self.engine.filter() == filter {
-                        format!("âœ“ {}", filter.label())
+                        format!("✓ {}", filter.label())
                     } else {
                         filter.label().to_owned()
                     };
@@ -2265,7 +2564,6 @@ impl MahamApp {
                 }
             }
         });
-        ui.add_space(4.0);
     }
 
     fn header_copy(&self, visible: usize) -> (String, String) {
@@ -2281,27 +2579,27 @@ impl MahamApp {
                     (ListFilter::Any, filter) => filter.label().to_owned(),
                     (ListFilter::Inbox, Filter::All) => "Inbox".to_owned(),
                     (ListFilter::List(name), Filter::All) => name.clone(),
-                    (scope, filter) => format!("{} Â· {}", scope.label(), filter.label()),
+                    (scope, filter) => format!("{} · {}", scope.label(), filter.label()),
                 }
             }
         };
         let noun = if visible == 1 { "task" } else { "tasks" };
         let subtitle = if !query.is_empty() {
-            format!("{visible} {noun} matching â€œ{query}â€")
+            format!("{visible} {noun} matching “{query}”")
         } else if tag.is_some() {
-            format!("{visible} {noun} Â· {} open", counts.open())
+            format!("{visible} {noun} · {} open", counts.open())
         } else {
             match self.engine.filter() {
                 Filter::All => format!(
-                    "{visible} {noun} Â· {} open Â· {} completed",
+                    "{visible} {noun} · {} open · {} completed",
                     counts.open(),
                     counts.done
                 ),
                 Filter::Today => format!(
-                    "{visible} due or overdue Â· {} high priority",
+                    "{visible} due or overdue · {} high priority",
                     high_priority_count(&self.engine)
                 ),
-                Filter::Todo => format!("{visible} to do Â· {} in progress", counts.in_progress),
+                Filter::Todo => format!("{visible} to do · {} in progress", counts.in_progress),
                 Filter::InProgress => format!("{visible} {noun} in progress"),
                 Filter::Done => format!("{visible} completed {noun}"),
             }
@@ -2398,7 +2696,12 @@ impl MahamApp {
                 Frame::NONE
                     .fill(tokens.bg)
                     .stroke(Stroke::new(1.0, tokens.border))
-                    .inner_margin(Margin::symmetric(24, 0)),
+                    .inner_margin(Margin {
+                        left: 46,
+                        right: 12,
+                        top: 0,
+                        bottom: 0,
+                    }),
             )
             .show(ui, |ui| {
                 self.editor
@@ -2439,7 +2742,7 @@ impl MahamApp {
                             ui.add_space(SPACE_2);
                             ui.label(
                                 RichText::new(
-                                    "A local-first Markdown task manager. Every task is a plain file on your disk â€” no account, no lock-in.",
+                                    "A local-first Markdown task manager. Every task is a plain file on your disk — no account, no lock-in.",
                                 )
                                 .font(fonts::regular(13.5))
                                 .color(tokens.text_muted),
@@ -2454,7 +2757,7 @@ impl MahamApp {
                                         if widgets::button(
                                             ui,
                                             &tokens,
-                                            "Open a folderâ€¦",
+                                            "Open a folder…",
                                             ButtonStyle::Primary,
                                             true,
                                         )
@@ -2722,6 +3025,7 @@ impl eframe::App for MahamApp {
         self.editor.sync(&mut self.engine, &mut self.toast);
 
         self.show_chrome(ui);
+        self.show_workspace_tabs(&ctx);
         if self.settings.is_open() {
             self.show_settings(ui);
         } else if self.engine.has_workspace() {
@@ -2766,10 +3070,10 @@ fn rail_item(
     badge: Option<usize>,
 ) -> egui::Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 54.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 50.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     let hovered = ui.rect_contains_pointer(rect);
-    let icon_center = egui::pos2(rect.center().x, rect.top() + 18.0);
+    let icon_center = egui::pos2(rect.center().x, rect.top() + 17.0);
     let color = rail_color(label);
     if active {
         ui.painter()
@@ -2975,7 +3279,7 @@ fn add_view_tab(ui: &mut Ui, tokens: &Tokens) -> egui::Response {
         ui.painter()
             .layout_no_wrap("View".to_owned(), fonts::medium(12.5), tokens.text_muted);
     let width = galley.size().x + 44.0;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 40.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "+ View"));
     let hovered = ui.rect_contains_pointer(rect);
     if hovered {
@@ -3053,7 +3357,7 @@ fn filter_chip(ui: &mut Ui, tokens: &Tokens, label: &str) -> egui::Response {
 }
 
 fn filter_token(ui: &mut Ui, tokens: &Tokens, label: &str) -> egui::Response {
-    let text = format!("{label}  Ã—");
+    let text = format!("{label}  ×");
     let galley = ui
         .painter()
         .layout_no_wrap(text, fonts::regular(11.5), tokens.text_muted);
@@ -3075,12 +3379,19 @@ fn filter_token(ui: &mut Ui, tokens: &Tokens, label: &str) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn view_tab(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, active: bool) -> egui::Response {
+fn view_tab(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    icon_color: Option<Color32>,
+    label: &str,
+    active: bool,
+) -> egui::Response {
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), fonts::medium(12.5), tokens.text);
     let width = galley.size().x + 42.0;
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 40.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     let hovered = ui.rect_contains_pointer(rect);
     if hovered && !active {
@@ -3097,11 +3408,11 @@ fn view_tab(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, active: bool)
             egui::vec2(15.0, 15.0),
         ),
         icon,
-        if active {
+        icon_color.unwrap_or(if active {
             tokens.text
         } else {
             tokens.text_faint
-        },
+        }),
         Color32::TRANSPARENT,
     );
     ui.painter().text(

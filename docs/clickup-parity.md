@@ -55,21 +55,42 @@ Sampled from the reference screenshot (dark theme):
 | notification badge | `#E93D82` |
 | category chips | `#F9D900`, `#FFFA90`, `#FF9E49`, `#7B9CFF`, `#E65100`, `#1BBC9C`, `#898989` |
 
-Reference measurements at 100% scale:
+Reference measurements at 100% scale, in the 1920×1040 client area (the
+PrintWindow capture has an 8 px black border; crop it before comparing):
 
 | Region | Size |
 | --- | --- |
-| title bar | 22 px |
-| menu bar | 24 px |
-| workspace bar | 50 px |
-| icon rail | 70 px |
-| sidebar | 270 px |
+| title bar | 23 px |
+| menu bar | 26 px |
+| workspace bar | 42 px |
+| icon rail | 64 px |
+| sidebar | 256 px |
 | task panel | 600 px |
-| view tabs | 40 px |
-| table header | 40 px |
+| main content starts | y = 91 |
+| breadcrumb block | 32 px top pad + 37 px row |
+| view tabs | 33 px |
+| filter row | 32 px (8 px gap above) |
+| table header | 39 px |
 | group header | 50 px |
 | task row | 36 px |
-| sidebar row | 30 px |
+| sidebar row | 26 px |
+
+Measured anchors from the reference: workspace search 63–74, breadcrumb text
+135–148, tab text 166–183, tab underline 192–193, filter text 208–221, table
+header labels 248–256 (Name at x = 374–404), group text 278–297, panel header
+134–149, panel title 247–273, Status row 299–318.
+
+Current alignment: the table header, Name column, group chevron/chip, tabs and
+filter row are within 1–2 px of these anchors. The workspace tab strip
+(`All tasks | Today`) now occupies y = 91–126 and the rail/sidebar start at
+y = 126, matching ClickUp. The task panel body starts at x = 1370 and its Status
+row starts at y = 299, both matching. The sidebar section rhythm and the panel
+title baseline still differ by a few pixels; those are the next targets.
+
+The reference and current top 320 px are stacked in
+`target/ui-lab/clickup/parity-compare.png`, with a 50 % overlay in
+`parity-blend.png`. Regenerate both with `target/clickup/panel_drift.py`-style
+Pillow scripts after any layout change.
 
 Typeface: ClickUp uses the platform UI stack (`Segoe UI Variable Text` /
 `Segoe UI` on Windows). Maham now loads Segoe UI regular + semibold from
@@ -108,6 +129,16 @@ Icons: Lucide, embedded as a TTF and tinted per state. Attribution is in
   generated `MAHAM-xxxx` id, 28 px title, property rows (Status, Assignees,
   Dates, Priority, Time estimate, Track time, Tags), compact value pills with
   popup menus, Description, custom fields, and the right-hand tool rail.
+
+## Data and state parity
+
+Pixel-identical screenshots also require identical data and state. The reference
+capture shows 13 spaces, 9 category groups with 103 tasks, members, and every
+group collapsed. Maham's demo shows 3 lists, 3 category groups, and expanded
+groups. Those cells cannot match pixel-for-pixel without the same content.
+When comparing, either point the lab at a workspace seeded with the same data
+(`--workspace`), or compare the chrome regions (title/menu/workspace bars,
+rail, sidebar frame, view tabs, table header, panel frame).
 
 ## Next
 
