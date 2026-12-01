@@ -32,7 +32,7 @@ pub const MENU_BAR_HEIGHT: f32 = 26.0;
 pub const WORKSPACE_BAR_HEIGHT: f32 = 42.0;
 pub const RAIL_WIDTH: f32 = 64.0;
 pub const SIDEBAR_WIDTH: f32 = 256.0;
-pub const SIDEBAR_ROW_HEIGHT: f32 = 26.0;
+pub const SIDEBAR_ROW_HEIGHT: f32 = 30.0;
 pub const INSPECTOR_WIDTH: f32 = 600.0;
 
 pub const RADIUS_SM: u8 = 4;

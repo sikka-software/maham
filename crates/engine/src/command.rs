@@ -87,6 +87,16 @@ pub enum Command {
         field: String,
         value: Option<FieldValue>,
     },
+    /// Appends a local comment to the task's frontmatter.
+    AddComment {
+        key: TaskKey,
+        body: String,
+    },
+    /// Removes one comment by id.
+    DeleteComment {
+        key: TaskKey,
+        comment: String,
+    },
     /// Sorts the list by a column, or restores the default ordering.
     SetSort {
         column: Option<String>,

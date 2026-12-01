@@ -441,6 +441,8 @@ impl Engine {
             } => self.update_field(&id, name, kind, options),
             Command::DeleteField { id } => self.delete_field(&id),
             Command::SetTaskField { key, field, value } => self.set_task_field(&key, &field, value),
+            Command::AddComment { key, body } => self.add_comment(&key, &body),
+            Command::DeleteComment { key, comment } => self.delete_comment(&key, &comment),
             Command::SetSort { column, descending } => self.set_sort(column, descending),
             Command::OpenWorkspace { path } => self.open_workspace(path),
             Command::Refresh => self.refresh(),
@@ -533,6 +535,48 @@ impl Engine {
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
         Ok(Outcome::updated(key))
+    }
+
+    fn add_comment(&mut self, key: &str, body: &str) -> Result<Outcome, EngineError> {
+        let body = body.trim();
+        if body.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A comment cannot be empty".to_owned(),
+            ));
+        }
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        task.comments.push(crate::model::Comment::new(body));
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
+    }
+
+    fn delete_comment(&mut self, key: &str, comment_id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let before = task.comments.len();
+        task.comments.retain(|comment| comment.id != comment_id);
+        if task.comments.len() == before {
+            return Err(EngineError::InvalidTask(
+                "That comment no longer exists".to_owned(),
+            ));
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
     }
 
     fn toggle_status(&mut self, key: &str) -> Result<Outcome, EngineError> {
@@ -1645,6 +1689,30 @@ mod tests {
             engine.task(&key).unwrap().field(&field_id),
             Some(&FieldValue::Number(5.0))
         );
+    }
+
+    #[test]
+    fn adds_and_deletes_comments() {
+        let mut engine = Engine::sample();
+        let key = engine.tasks()[0].key();
+        engine
+            .execute(Command::AddComment {
+                key: key.clone(),
+                body: "Looks good to me".to_owned(),
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.comments.len(), 1);
+        let comment = task.comments[0].id.clone();
+        assert_eq!(task.comments[0].author, "You");
+
+        engine
+            .execute(Command::DeleteComment {
+                key: key.clone(),
+                comment,
+            })
+            .unwrap();
+        assert!(engine.task(&key).unwrap().comments.is_empty());
     }
 
     #[test]

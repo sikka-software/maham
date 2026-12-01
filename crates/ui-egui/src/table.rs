@@ -22,7 +22,7 @@ use crate::widgets::{self, Icon};
 
 pub const HEADER_HEIGHT: f32 = 39.0;
 pub const ROW_HEIGHT: f32 = 36.0;
-pub const GROUP_HEIGHT: f32 = 50.0;
+pub const GROUP_HEIGHT: f32 = 36.0;
 const CHECKBOX_WIDTH: f32 = 27.0;
 const ADD_COLUMN_WIDTH: f32 = 30.0;
 const CELL_PAD: f32 = 10.0;
@@ -300,7 +300,7 @@ pub fn group_header(
     // horizontally; the row background still spans the full table width.
     let left = rect.left().max(ui.clip_rect().left());
 
-    let content_y = rect.center().y - 8.0;
+    let content_y = rect.center().y;
     let chevron = Rect::from_center_size(pos2(left + 32.0, content_y), vec2(12.0, 12.0));
     widgets::paint_icon(
         &painter,
@@ -408,6 +408,7 @@ pub struct CellEditRequest {
 #[derive(Debug, Default)]
 pub struct RowResponse {
     pub select: bool,
+    pub open_comments: bool,
     pub toggle: bool,
     pub toggle_field: Option<(String, bool)>,
     pub edit: Option<CellEditRequest>,
@@ -553,13 +554,37 @@ pub fn row(
                 }
             }
             COL_COMMENTS => {
-                clip.text(
-                    pos2(inner.left(), cell.center().y),
-                    Align2::LEFT_CENTER,
-                    "—",
-                    fonts::regular(12.0),
-                    tokens.text_faint,
-                );
+                if task.comments.is_empty() {
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        "—",
+                        fonts::regular(12.0),
+                        tokens.text_faint,
+                    );
+                } else {
+                    widgets::paint_icon(
+                        &clip,
+                        Rect::from_center_size(
+                            pos2(inner.left() + 7.0, cell.center().y),
+                            vec2(14.0, 14.0),
+                        ),
+                        Icon::Comment,
+                        tokens.text_muted,
+                        Color32::TRANSPARENT,
+                    );
+                    clip.text(
+                        pos2(inner.left() + 16.0, cell.center().y),
+                        Align2::LEFT_CENTER,
+                        task.comments.len().to_string(),
+                        fonts::regular(12.0),
+                        tokens.text_muted,
+                    );
+                }
+                if cell_response.clicked() {
+                    result.select = true;
+                    result.open_comments = true;
+                }
             }
             COL_ASSIGNEE => {
                 clip.text(

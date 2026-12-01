@@ -67,25 +67,46 @@ PrintWindow capture has an 8 px black border; crop it before comparing):
 | sidebar | 256 px |
 | task panel | 600 px |
 | main content starts | y = 91 |
+| task panel top | y = 119 (below the sidebar breadcrumb row) |
+| task panel header | 45 px tall; content 134–149, bottom rule 164 |
 | breadcrumb block | 32 px top pad + 37 px row |
 | view tabs | 33 px |
-| filter row | 32 px (8 px gap above) |
+| filter row | 32 px (4 px gap above) |
 | table header | 39 px |
-| group header | 50 px |
+| group header | 36 px |
 | task row | 36 px |
-| sidebar row | 26 px |
+| sidebar row | 30 px |
+| rail item | 62 px |
+| rail icon | 18 px |
+| panel property row | 35 px |
+| panel icon | 14 px |
+| panel label offset | 28 px from body edge; control column at 172 px |
+| panel body inset | 42 px (properties), 17 px (comments) |
+| panel tool rail top | y = 177 |
+| comments header | 49 px to its rule |
+| comment composer | 114 px outer, 23 px tabs, 79 px input, rule 16 px below |
+| comment input width | full panel width minus 16 px either side |
 
 Measured anchors from the reference: workspace search 63–74, breadcrumb text
 135–148, tab text 166–183, tab underline 192–193, filter text 208–221, table
 header labels 248–256 (Name at x = 374–404), group text 278–297, panel header
-134–149, panel title 247–273, Status row 299–318.
+134–149, panel title 247–273, Status row 296–314, Assignees 333–346,
+Dates 369–381, Priority 405–415, Tags 441–452, divider 493, description 512.
 
-Current alignment: the table header, Name column, group chevron/chip, tabs and
-filter row are within 1–2 px of these anchors. The workspace tab strip
-(`All tasks | Today`) now occupies y = 91–126 and the rail/sidebar start at
-y = 126, matching ClickUp. The task panel body starts at x = 1370 and its Status
-row starts at y = 299, both matching. The sidebar section rhythm and the panel
-title baseline still differ by a few pixels; those are the next targets.
+Current alignment against the latest ClickUp list capture
+(`target/clickup/ref-list-client.png`): breadcrumb, tabs, filter, table header,
+group header and 36 px rows are within 2–3 px; the task panel header, task-type
+row, title, Status, Assignees, Dates, Priority, Tags and the section divider are
+within 1–2 px. Property rows are a constant 35 px, values are inline chips/text
+rather than boxed inputs, icons are 14 px, and the task panel has no footer. The
+right-hand tool rail starts at y = 177 with 28 px buttons. Rail items are 62 px
+with 18 px icons; sidebar rows are 30 px; group headers are 36 px. The Comments
+tab matches the live capture's header rule (y = 213), feed date rule (y = 790),
+composer rule (y = 996), and 901–980 px input box within 1 px.
+
+The remaining visual differences are content/state (different lists, spaces,
+members, categories, collapsed groups), ClickUp's custom 3D rail artwork, and
+Segoe UI Variable vs Segoe UI glyph metrics.
 
 The reference and current top 320 px are stacked in
 `target/ui-lab/clickup/parity-compare.png`, with a 50 % overlay in
@@ -97,8 +118,10 @@ Typeface: ClickUp uses the platform UI stack (`Segoe UI Variable Text` /
 `C:/Windows/Fonts` at runtime and falls back to IBM Plex on other platforms.
 Symbols fall back to Segoe UI Symbol and Segoe UI Emoji.
 
-Icons: Lucide, embedded as a TTF and tinted per state. Attribution is in
-`docs/credits.md`; no ClickUp icon files are used.
+Icons: Lucide, embedded as a TTF and tinted per state. Icons are drawn at the
+same optical sizes as the live capture: 14 px property, comment-header, and
+composer icons; 18 px left-rail icons; 14 px tool-rail icons; and a 12 px close
+glyph. Attribution is in `docs/credits.md`; no ClickUp icon files are used.
 
 ## Implemented
 
@@ -112,9 +135,12 @@ Icons: Lucide, embedded as a TTF and tinted per state. Attribution is in
 - 70 px icon rail with labels, colored icons, active glow, and open-task badge:
   Home, Spaces, Planner, Teams, Docs, Dashboard, Forms, Goals, More, Labs,
   Install, Settings, Help.
-- 270 px sidebar: 20 px "Home" heading, split new-list control, Favorites,
-  Spaces tree with colored squares, Statuses, and Tags. Rows are 30 px and
-  follow ClickUp hover/selection styling.
+- Sidebar: ClickUp's Home structure at 30 px rows — Home heading, New, Inbox,
+  Replies, Assigned Comments, Posts, All Spaces, All Tasks, My Tasks, Assigned
+  to me, Today & Overdue, Personal List, More, then Energy, Favorites, Spaces,
+  and People. Replies/Assigned Comments/Posts/Assigned to me are real rows that
+  explain they are not part of Maham yet; everything else is wired to the
+  engine.
 - List header: breadcrumb with list icon and star, `...` actions, add task.
 - View tabs: By Status, All, Board, and a `+ View` popup with the white active
   underline and a bottom rule.
@@ -124,11 +150,31 @@ Icons: Lucide, embedded as a TTF and tinted per state. Attribution is in
   with colored 24 px chips and hover-only add buttons, borderless 36 px rows,
   hover-only checkboxes, tinted status pills, priority flags, colored due dates,
   and a quiet quick-add row.
+- Task comments: stored in each task's YAML frontmatter (`comments:`), in a
+  separate **Comments** tab of the task panel (right-rail tab switch), exactly
+  like ClickUp. The tab has a `Comments / Created …` header with the same
+  14 px search/notification/filter icons, a 17 px body inset, a date separator
+  and activity row above the composer, and ClickUp's 114 px composer: 23 px
+  `Comment / Post` pills, a 79 px rounded input with the add/emoji/attach/GIF/
+  mention/@/card toolbar, microphone, and split send button at the bottom.
+  Clicking the list's comment count opens that tab. Add/delete are engine
+  commands; no account or database.
+  Reference: `target/clickup/comments-tab3.png` (real ClickUp) and
+  `target/ui-lab/clickup/comments-tab/00-comments-tab.png` (Maham).
+- Removed at the user's request: Teams and Forms rail sections, the Form and
+  Google Sheets views, and the task Activity tool.
+- Task panel header: 45 px tall, floating 28 px below the workspace chrome —
+  previous/next task chevrons, workspace mark, list switcher, new task, open in
+  a new window, Share, Integrate, external link, timer, more, expand, and close
+  actions in the ClickUp order (features Maham does not have explain themselves
+  with a toast).
 - Task panel: up to 600 px wide (half of the space left of the rail/sidebar,
   minimum 360), ClickUp header with list switcher, task-type pill,
-  generated `MAHAM-xxxx` id, 28 px title, property rows (Status, Assignees,
-  Dates, Priority, Time estimate, Track time, Tags), compact value pills with
-  popup menus, Description, custom fields, and the right-hand tool rail.
+  generated `MAHAM-xxxx` id, 24 px title, five 35 px property rows (Status,
+  Assignees, Dates, Priority, Tags) with inline values and popup menus,
+  Description, custom fields, and the right-hand tool rail. There is no
+  autosave/created/delete footer; Delete lives in the `...` menu and only shows
+  a bottom confirmation bar when invoked.
 
 ## Data and state parity
 
@@ -151,10 +197,10 @@ rail, sidebar frame, view tabs, table header, panel frame).
    `tasks/.maham.yaml`, not just UI.
 3. **Spaces/folders.** ClickUp nests spaces → folders → lists with per-space
    icons and members. Maham lists are flat folders. Consider a folder tree.
-4. **Task panel completeness.** Comments, activity, assignees, dependencies,
-   subtasks, checklists, attachments, time tracking, and watchers are not in the
-   Markdown model. Add frontmatter fields and UI only where the local-first
-   promise still holds.
+4. **Task panel completeness.** Assignees, dependencies, subtasks, attachments,
+   and watchers are not in the Markdown model. Comments are implemented;
+   activity was removed at the user's request. Add frontmatter fields and UI
+   only where the local-first promise still holds.
 5. **Row and cell interactions.** Inline status/priority/due editing from the
    table, multi-select, drag handles, column resize affordances, and ClickUp's
    exact context menus.

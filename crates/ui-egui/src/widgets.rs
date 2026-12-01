@@ -261,6 +261,7 @@ pub enum Icon {
     Home,
     Grid,
     Board,
+    ChevronUp,
     ChevronDown,
     ChevronRight,
     Sliders,
@@ -271,7 +272,6 @@ pub enum Icon {
     Users,
     Doc,
     Chart,
-    Clipboard,
     Trophy,
     More,
     Flask,
@@ -279,12 +279,21 @@ pub enum Icon {
     Help,
     Star,
     Hash,
-    Sheet,
     CalendarDays,
-    Form,
     ArrowLeft,
     ArrowRight,
     Gift,
+    Comment,
+    Bell,
+    Send,
+    Plug,
+    Panel,
+    Ellipsis,
+    ExternalLink,
+    Smile,
+    Paperclip,
+    Mic,
+    AtSign,
 }
 
 pub fn icon_button(
@@ -325,7 +334,14 @@ pub fn icon_button(
     } else {
         bg
     };
-    paint_icon(ui.painter(), rect.shrink(8.0), icon, color, backdrop);
+    // The X glyph has more internal padding than the other Lucide icons, so
+    // it needs a larger rectangle to read at the same optical size.
+    let glyph = if icon == Icon::Close {
+        rect.shrink(4.0)
+    } else {
+        rect.shrink(7.0)
+    };
+    paint_icon(ui.painter(), glyph, icon, color, backdrop);
     if enabled {
         response = response.on_hover_cursor(CursorIcon::PointingHand);
     }
@@ -551,7 +567,7 @@ pub fn divider(ui: &mut Ui, tokens: &Tokens) {
     let rect = ui.available_rect_before_wrap();
     ui.painter()
         .hline(rect.x_range(), rect.top(), Stroke::new(1.0, tokens.border));
-    ui.add_space(SPACE_4);
+    ui.add_space(13.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -985,63 +1001,6 @@ pub fn tag_pill(ui: &mut Ui, tokens: &Tokens, tag: &str) {
 }
 
 /// A compact tag filter chip for the sidebar.
-pub fn tag_chip(ui: &mut Ui, tokens: &Tokens, tag: &str, count: usize, selected: bool) -> Response {
-    let label = format!("#{tag}");
-    let label_galley =
-        ui.painter()
-            .layout_no_wrap(label.clone(), fonts::medium(11.0), Color32::PLACEHOLDER);
-    let count_galley = ui.painter().layout_no_wrap(
-        count.to_string(),
-        fonts::regular(10.0),
-        Color32::PLACEHOLDER,
-    );
-    let width = label_galley.size().x + 8.0 + count_galley.size().x + 16.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &label));
-    let hovered = response.hovered();
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(RADIUS_SM),
-        if selected {
-            tokens.accent_soft
-        } else if hovered {
-            tokens.panel_hover
-        } else {
-            tokens.panel_alt
-        },
-        Stroke::new(
-            1.0,
-            if selected {
-                tokens.accent_border
-            } else {
-                tokens.border
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    ui.painter().galley(
-        pos2(
-            rect.left() + 8.0,
-            rect.center().y - label_galley.size().y / 2.0,
-        ),
-        label_galley,
-        if selected {
-            tokens.accent
-        } else {
-            tokens.text_muted
-        },
-    );
-    ui.painter().galley(
-        pos2(
-            rect.right() - 8.0 - count_galley.size().x,
-            rect.center().y - count_galley.size().y / 2.0,
-        ),
-        count_galley,
-        tokens.text_faint,
-    );
-    response.on_hover_cursor(CursorIcon::PointingHand)
-}
-
 pub fn due_chip(ui: &mut Ui, label: &str, color: Color32) {
     let galley =
         ui.painter()
@@ -1118,7 +1077,7 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, _bg
         rect.center(),
         Align2::CENTER_CENTER,
         char::from(icon.lucide()),
-        crate::fonts::icon(size * 1.18),
+        crate::fonts::icon(size),
         color,
     );
 }
@@ -1141,6 +1100,7 @@ impl Icon {
             Icon::Inbox => L::Inbox,
             Icon::Circle => L::Circle,
             Icon::Clock => L::Clock,
+
             Icon::CheckCircle => L::CircleCheck,
             Icon::Tag => L::Tag,
             Icon::Flag => L::Flag,
@@ -1148,6 +1108,7 @@ impl Icon {
             Icon::Home => L::House,
             Icon::Grid => L::LayoutGrid,
             Icon::Board => L::SquareKanban,
+            Icon::ChevronUp => L::ChevronUp,
             Icon::ChevronDown => L::ChevronDown,
             Icon::ChevronRight => L::ChevronRight,
             Icon::Sliders => L::SlidersHorizontal,
@@ -1158,7 +1119,6 @@ impl Icon {
             Icon::Users => L::Users,
             Icon::Doc => L::FileText,
             Icon::Chart => L::ChartColumn,
-            Icon::Clipboard => L::ClipboardList,
             Icon::Trophy => L::Trophy,
             Icon::More => L::Grip,
             Icon::Flask => L::FlaskConical,
@@ -1166,12 +1126,21 @@ impl Icon {
             Icon::Help => L::CircleHelp,
             Icon::Star => L::Star,
             Icon::Hash => L::Hash,
-            Icon::Sheet => L::FileSpreadsheet,
             Icon::CalendarDays => L::CalendarDays,
-            Icon::Form => L::SquarePen,
             Icon::ArrowLeft => L::ArrowLeft,
             Icon::ArrowRight => L::ArrowRight,
             Icon::Gift => L::Gift,
+            Icon::Comment => L::MessageSquare,
+            Icon::Bell => L::Bell,
+            Icon::Send => L::Send,
+            Icon::Plug => L::Plug,
+            Icon::Panel => L::PanelRight,
+            Icon::Ellipsis => L::Ellipsis,
+            Icon::ExternalLink => L::SquareArrowOutUpRight,
+            Icon::Smile => L::Smile,
+            Icon::Paperclip => L::Paperclip,
+            Icon::Mic => L::Mic,
+            Icon::AtSign => L::AtSign,
         }
     }
 }

@@ -1321,9 +1321,6 @@ impl MahamApp {
                         });
                         self.prefs.board_view = false;
                     }
-                    if rail_item(ui, &tokens, Icon::Users, "Teams", false, None).clicked() {
-                        self.toast.info("Teams aren't part of Maham yet");
-                    }
                     if rail_item(ui, &tokens, Icon::Doc, "Docs", false, None).clicked() {
                         self.toast.info("Docs aren't part of Maham yet");
                     }
@@ -1335,9 +1332,6 @@ impl MahamApp {
                             counts.in_progress,
                             counts.done
                         ));
-                    }
-                    if rail_item(ui, &tokens, Icon::Clipboard, "Forms", false, None).clicked() {
-                        self.toast.info("Forms aren't part of Maham yet");
                     }
                     if rail_item(ui, &tokens, Icon::Trophy, "Goals", done_active, None).clicked() {
                         let _ = self.engine.execute(Command::SetFilter {
@@ -1390,6 +1384,14 @@ impl MahamApp {
         let mut pending_rename: Option<String> = None;
         let mut pending_delete: Option<String> = None;
         let workspace_label = self.workspace_label();
+        let counts = self.engine.counts();
+        let active_filter = self.engine.filter();
+        let active_list = self.engine.list_filter().clone();
+        let personal = self
+            .engine
+            .list_summaries()
+            .into_iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("Personal"));
 
         Panel::left("sidebar")
             .resizable(true)
@@ -1412,6 +1414,7 @@ impl MahamApp {
                     ui.allocate_exact_size(egui::vec2(ui.available_width(), 35.0), Sense::hover());
                 ui.painter()
                     .rect_filled(top_bg, CornerRadius::ZERO, tokens.bg);
+                ui.spacing_mut().item_spacing.y = 0.0;
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Home")
@@ -1443,8 +1446,6 @@ impl MahamApp {
                     });
                 });
                 ui.add_space(4.0);
-                sidebar_row_icon(ui, &tokens, Icon::Inbox, "Unread messages", 0, false, None);
-                ui.add_space(4.0);
 
                 let scroll_height = (ui.available_height() - SIDEBAR_FOOTER_HEIGHT).max(140.0);
                 egui::ScrollArea::vertical()
@@ -1452,20 +1453,56 @@ impl MahamApp {
                     .max_height(scroll_height)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        // Favorites
-                        sidebar_section(ui, &tokens, "Favorites", false);
-                        ui.add_space(1.0);
-                        let counts = self.engine.counts();
-                        let active_filter = self.engine.filter();
+                        let all_selected = !self.prefs.board_view
+                            && active_filter == Filter::All
+                            && matches!(active_list, ListFilter::Any);
+                        if sidebar_row_icon(ui, &tokens, Icon::Plus, "New", 0, false, None)
+                            .clicked()
+                        {
+                            create_task = true;
+                        }
+                        let inbox_selected =
+                            !self.prefs.board_view && matches!(active_list, ListFilter::Inbox);
+                        if sidebar_row_icon(
+                            ui,
+                            &tokens,
+                            Icon::Inbox,
+                            "Inbox",
+                            self.engine.inbox_count(),
+                            inbox_selected,
+                            None,
+                        )
+                        .clicked()
+                        {
+                            let _ = self.engine.execute(Command::SetFilter {
+                                filter: Filter::All,
+                            });
+                            let _ = self.engine.execute(Command::SetListFilter {
+                                list: ListFilter::Inbox,
+                            });
+                            self.prefs.board_view = false;
+                        }
+                        for (icon, label, tip) in [
+                            (Icon::Comment, "Replies", "Replies aren't part of Maham yet"),
+                            (
+                                Icon::Comment,
+                                "Assigned Comments",
+                                "Assigned comments aren't part of Maham yet",
+                            ),
+                            (Icon::Doc, "Posts", "Posts aren't part of Maham yet"),
+                        ] {
+                            if sidebar_row_icon(ui, &tokens, icon, label, 0, false, None).clicked()
+                            {
+                                self.toast.info(tip);
+                            }
+                        }
                         if sidebar_row_icon(
                             ui,
                             &tokens,
                             Icon::Grid,
-                            "All tasks",
-                            counts.for_filter(Filter::All),
-                            !self.prefs.board_view
-                                && active_filter == Filter::All
-                                && matches!(self.engine.list_filter(), ListFilter::Any),
+                            "All Spaces",
+                            0,
+                            all_selected,
                             None,
                         )
                         .clicked()
@@ -1481,8 +1518,59 @@ impl MahamApp {
                         if sidebar_row_icon(
                             ui,
                             &tokens,
+                            Icon::List,
+                            "All Tasks",
+                            self.engine.tasks().len(),
+                            all_selected,
+                            None,
+                        )
+                        .clicked()
+                        {
+                            let _ = self.engine.execute(Command::SetFilter {
+                                filter: Filter::All,
+                            });
+                            let _ = self.engine.execute(Command::SetListFilter {
+                                list: ListFilter::Any,
+                            });
+                            self.prefs.board_view = false;
+                        }
+                        if sidebar_row_icon(
+                            ui,
+                            &tokens,
+                            Icon::CheckCircle,
+                            "My Tasks",
+                            counts.for_filter(Filter::All),
+                            false,
+                            None,
+                        )
+                        .clicked()
+                        {
+                            let _ = self.engine.execute(Command::SetFilter {
+                                filter: Filter::All,
+                            });
+                            let _ = self.engine.execute(Command::SetListFilter {
+                                list: ListFilter::Any,
+                            });
+                            self.prefs.board_view = false;
+                        }
+                        if sidebar_row_icon(
+                            ui,
+                            &tokens,
+                            Icon::Users,
+                            "Assigned to me",
+                            0,
+                            false,
+                            None,
+                        )
+                        .clicked()
+                        {
+                            self.toast.info("Assigned to me isn't part of Maham yet");
+                        }
+                        if sidebar_row_icon(
+                            ui,
+                            &tokens,
                             Icon::Calendar,
-                            "Today",
+                            "Today & Overdue",
                             counts.for_filter(Filter::Today),
                             !self.prefs.board_view && active_filter == Filter::Today,
                             None,
@@ -1497,62 +1585,41 @@ impl MahamApp {
                             });
                             self.prefs.board_view = false;
                         }
-
-                        ui.add_space(SPACE_4);
-                        if sidebar_section(ui, &tokens, "Spaces", true) {
-                            create_list = true;
-                        }
-                        ui.add_space(1.0);
-
-                        let workspace_selected =
-                            matches!(self.engine.list_filter(), ListFilter::Any)
-                                && !self.prefs.board_view;
+                        let personal_selected = personal
+                            .as_ref()
+                            .is_some_and(|(name, _)| active_list == ListFilter::List(name.clone()));
                         if sidebar_row_icon(
                             ui,
                             &tokens,
-                            Icon::Grid,
-                            &workspace_label,
-                            self.engine.tasks().len(),
-                            workspace_selected,
-                            Some(tokens.accent),
-                        )
-                        .clicked()
-                        {
-                            let _ = self.engine.execute(Command::SetFilter {
-                                filter: Filter::All,
-                            });
-                            let _ = self.engine.execute(Command::SetListFilter {
-                                list: ListFilter::Any,
-                            });
-                            self.prefs.board_view = false;
-                        }
-
-                        let active_list = self.engine.list_filter().clone();
-                        let inbox_selected = matches!(active_list, ListFilter::Inbox);
-                        if sidebar_row_icon(
-                            ui,
-                            &tokens,
-                            Icon::Inbox,
-                            "Inbox",
-                            self.engine.inbox_count(),
-                            inbox_selected,
+                            Icon::List,
+                            "Personal List",
+                            personal.as_ref().map(|(_, count)| *count).unwrap_or(0),
+                            personal_selected,
                             None,
                         )
-                        .on_hover_text("Tasks that are not in a list")
                         .clicked()
                         {
-                            let next = if inbox_selected {
-                                ListFilter::Any
+                            if let Some((name, _)) = &personal {
+                                let _ = self.engine.execute(Command::SetFilter {
+                                    filter: Filter::All,
+                                });
+                                let _ = self.engine.execute(Command::SetListFilter {
+                                    list: ListFilter::List(name.clone()),
+                                });
+                                self.prefs.board_view = false;
                             } else {
-                                ListFilter::Inbox
-                            };
-                            let _ = self.engine.execute(Command::SetFilter {
-                                filter: Filter::All,
-                            });
-                            let _ = self.engine.execute(Command::SetListFilter { list: next });
-                            self.prefs.board_view = false;
+                                self.toast.info("No Personal list yet");
+                            }
+                        }
+                        if sidebar_row_icon(ui, &tokens, Icon::More, "More", 0, false, None)
+                            .clicked()
+                        {
+                            self.palette.open();
                         }
 
+                        ui.add_space(SPACE_4);
+                        sidebar_section(ui, &tokens, "Energy", false);
+                        ui.add_space(1.0);
                         for (name, count) in self.engine.list_summaries() {
                             let selected = active_list == ListFilter::List(name.clone());
                             let response = sidebar_row_icon(
@@ -1589,6 +1656,58 @@ impl MahamApp {
                         }
 
                         ui.add_space(SPACE_4);
+                        sidebar_section(ui, &tokens, "Favorites", false);
+                        ui.add_space(1.0);
+                        let workspace_selected =
+                            matches!(active_list, ListFilter::Any) && !self.prefs.board_view;
+                        if sidebar_row_icon(
+                            ui,
+                            &tokens,
+                            Icon::Grid,
+                            &workspace_label,
+                            self.engine.tasks().len(),
+                            workspace_selected,
+                            Some(tokens.accent),
+                        )
+                        .clicked()
+                        {
+                            let _ = self.engine.execute(Command::SetFilter {
+                                filter: Filter::All,
+                            });
+                            let _ = self.engine.execute(Command::SetListFilter {
+                                list: ListFilter::Any,
+                            });
+                            self.prefs.board_view = false;
+                        }
+
+                        ui.add_space(SPACE_4);
+                        if sidebar_section(ui, &tokens, "Spaces", true) {
+                            create_list = true;
+                        }
+                        ui.add_space(1.0);
+                        let inbox_selected =
+                            matches!(active_list, ListFilter::Inbox) && !self.prefs.board_view;
+                        if sidebar_row_icon(
+                            ui,
+                            &tokens,
+                            Icon::Inbox,
+                            "Inbox",
+                            self.engine.inbox_count(),
+                            inbox_selected,
+                            None,
+                        )
+                        .clicked()
+                        {
+                            let _ = self.engine.execute(Command::SetFilter {
+                                filter: Filter::All,
+                            });
+                            let _ = self.engine.execute(Command::SetListFilter {
+                                list: ListFilter::Inbox,
+                            });
+                            self.prefs.board_view = false;
+                        }
+
+                        ui.add_space(SPACE_4);
                         sidebar_section(ui, &tokens, "People", false);
                         ui.add_space(1.0);
                         sidebar_row_icon(
@@ -1600,92 +1719,6 @@ impl MahamApp {
                             false,
                             Some(tokens.accent),
                         );
-
-                        ui.add_space(SPACE_4);
-                        sidebar_section(ui, &tokens, "Statuses", false);
-                        ui.add_space(1.0);
-                        for filter in [Filter::Todo, Filter::InProgress, Filter::Done] {
-                            let icon = match filter {
-                                Filter::Todo => Icon::Circle,
-                                Filter::InProgress => Icon::Clock,
-                                Filter::Done => Icon::CheckCircle,
-                                _ => Icon::Circle,
-                            };
-                            if sidebar_row_icon(
-                                ui,
-                                &tokens,
-                                icon,
-                                filter.label(),
-                                counts.for_filter(filter),
-                                !self.prefs.board_view && active_filter == filter,
-                                Some(tokens.status_color(match filter {
-                                    Filter::Todo => Status::Todo,
-                                    Filter::InProgress => Status::InProgress,
-                                    _ => Status::Done,
-                                })),
-                            )
-                            .clicked()
-                            {
-                                let _ = self.engine.execute(Command::SetFilter { filter });
-                                let _ = self.engine.execute(Command::SetListFilter {
-                                    list: ListFilter::Any,
-                                });
-                                self.prefs.board_view = false;
-                            }
-                        }
-
-                        ui.add_space(SPACE_4);
-                        let tag_filter = self.engine.tag_filter().map(str::to_owned);
-                        ui.horizontal(|ui| {
-                            sidebar_section(ui, &tokens, "Tags", false);
-                            if tag_filter.is_some() {
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Label::new(
-                                                RichText::new("Clear")
-                                                    .font(fonts::medium(10.5))
-                                                    .color(tokens.text_faint),
-                                            )
-                                            .sense(Sense::click()),
-                                        )
-                                        .clicked()
-                                    {
-                                        let _ = self
-                                            .engine
-                                            .execute(Command::SetTagFilter { tag: None });
-                                    }
-                                });
-                            }
-                        });
-                        ui.add_space(SPACE_1);
-                        let tags = self.engine.tag_counts();
-                        if tags.is_empty() {
-                            ui.horizontal(|ui| {
-                                ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new("Tags appear here as you add them.")
-                                        .font(fonts::regular(11.0))
-                                        .color(tokens.text_faint),
-                                );
-                            });
-                        } else {
-                            ui.horizontal_wrapped(|ui| {
-                                for (tag, count) in tags {
-                                    let selected = tag_filter
-                                        .as_deref()
-                                        .is_some_and(|active| active.eq_ignore_ascii_case(&tag));
-                                    if widgets::tag_chip(ui, &tokens, &tag, count, selected)
-                                        .clicked()
-                                    {
-                                        let next = if selected { None } else { Some(tag.clone()) };
-                                        let _ = self
-                                            .engine
-                                            .execute(Command::SetTagFilter { tag: next });
-                                    }
-                                }
-                            });
-                        }
                         ui.add_space(SPACE_2);
                     });
 
@@ -1964,6 +1997,9 @@ impl MahamApp {
             let _ = self.engine.execute(Command::SelectTask {
                 key: Some(task.key()),
             });
+        }
+        if response.open_comments {
+            self.editor.open_comments();
         }
 
         if let Some(row_response) = response.response {
@@ -2348,6 +2384,7 @@ impl MahamApp {
             },
         );
 
+        ui.add_space(10.0);
         let grouped = self.prefs.group_completed && !self.prefs.board_view;
         let width = ui.available_width();
         let tabs = ui.allocate_ui_with_layout(
@@ -2401,31 +2438,6 @@ impl MahamApp {
                 if view_tab(
                     ui,
                     tokens,
-                    Icon::Form,
-                    Some(Color32::from_rgb(177, 140, 255)),
-                    "Form",
-                    false,
-                )
-                .clicked()
-                {
-                    self.toast.info("Forms aren't part of Maham yet");
-                }
-                if view_tab(
-                    ui,
-                    tokens,
-                    Icon::Sheet,
-                    Some(Color32::from_rgb(46, 204, 113)),
-                    "Google Sheets",
-                    false,
-                )
-                .clicked()
-                {
-                    self.toast
-                        .info("Google Sheets export isn't part of Maham yet");
-                }
-                if view_tab(
-                    ui,
-                    tokens,
                     Icon::CalendarDays,
                     Some(Color32::from_rgb(255, 158, 73)),
                     "Calendar",
@@ -2471,7 +2483,7 @@ impl MahamApp {
             tabs.response.rect.bottom(),
             Stroke::new(1.0, tokens.border),
         );
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
             let chip_response = filter_chip(
                 ui,
@@ -2692,20 +2704,32 @@ impl MahamApp {
             .default_size(inspector_width)
             .min_size(360.0)
             .max_size(760.0)
-            .frame(
-                Frame::NONE
-                    .fill(tokens.bg)
-                    .stroke(Stroke::new(1.0, tokens.border))
-                    .inner_margin(Margin {
-                        left: 46,
-                        right: 12,
-                        top: 0,
-                        bottom: 0,
-                    }),
-            )
+            .frame(Frame::NONE.fill(tokens.bg).inner_margin(Margin {
+                left: 0,
+                right: 12,
+                top: 0,
+                bottom: 0,
+            }))
             .show(ui, |ui| {
+                // ClickUp floats the task panel below the sidebar breadcrumb
+                // row, so the top 28 px stay chrome and the panel border only
+                // starts below it.
+                let panel = ui.max_rect();
+                let top = panel.top() + 28.0;
+                ui.painter()
+                    .hline(panel.x_range(), top, Stroke::new(1.0, tokens.border));
+                ui.painter().vline(
+                    panel.left(),
+                    top..=panel.bottom(),
+                    Stroke::new(1.0, tokens.border),
+                );
                 self.editor
                     .show(ui, &tokens, &mut self.engine, &mut self.toast);
+                ui.painter().hline(
+                    panel.x_range(),
+                    panel.bottom() - 7.0,
+                    Stroke::new(1.0, tokens.border),
+                );
             });
     }
 
@@ -3070,10 +3094,10 @@ fn rail_item(
     badge: Option<usize>,
 ) -> egui::Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 50.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 62.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     let hovered = ui.rect_contains_pointer(rect);
-    let icon_center = egui::pos2(rect.center().x, rect.top() + 17.0);
+    let icon_center = egui::pos2(rect.center().x, rect.top() + 20.0);
     let color = rail_color(label);
     if active {
         ui.painter()
@@ -3086,7 +3110,7 @@ fn rail_item(
     }
     widgets::paint_icon(
         ui.painter(),
-        Rect::from_center_size(icon_center, egui::vec2(20.0, 20.0)),
+        Rect::from_center_size(icon_center, egui::vec2(18.0, 18.0)),
         icon,
         if active {
             Color32::WHITE
@@ -3098,7 +3122,7 @@ fn rail_item(
         Color32::TRANSPARENT,
     );
     ui.painter().text(
-        egui::pos2(rect.center().x, rect.bottom() - 9.0),
+        egui::pos2(rect.center().x, rect.bottom() - 13.0),
         Align2::CENTER_CENTER,
         label,
         fonts::regular(9.0),
@@ -3135,10 +3159,8 @@ fn rail_color(label: &str) -> Color32 {
         "Home" => Color32::from_rgb(228, 91, 255),
         "Spaces" => Color32::from_rgb(110, 155, 255),
         "Planner" => Color32::from_rgb(176, 124, 255),
-        "Teams" => Color32::from_rgb(95, 200, 255),
         "Docs" => Color32::from_rgb(242, 201, 76),
         "Dashboard" => Color32::from_rgb(76, 209, 160),
-        "Forms" => Color32::from_rgb(255, 122, 89),
         "Goals" => Color32::from_rgb(249, 217, 0),
         "Labs" => Color32::from_rgb(76, 209, 160),
         "Install" => Color32::from_rgb(110, 155, 255),

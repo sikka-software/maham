@@ -168,6 +168,44 @@ pub struct Task {
     /// Values for workspace-defined custom fields, keyed by field id.
     #[serde(default)]
     pub fields: BTreeMap<String, FieldValue>,
+    /// Local comments, stored in the task's YAML frontmatter.
+    #[serde(default)]
+    pub comments: Vec<Comment>,
+}
+
+/// A comment on a task. Author and timestamp stay in the Markdown frontmatter
+/// so comments survive moves between tools without an account or database.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Comment {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "default_author")]
+    pub author: String,
+    #[serde(default = "Utc::now")]
+    pub created_at: DateTime<Utc>,
+    pub body: String,
+}
+
+fn default_author() -> String {
+    "You".to_owned()
+}
+
+impl Comment {
+    pub fn new(body: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        let now = Utc::now();
+        Self {
+            id: format!(
+                "c{}-{}",
+                now.timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            author: default_author(),
+            created_at: now,
+            body: body.into().trim().to_owned(),
+        }
+    }
 }
 
 impl Task {
@@ -183,6 +221,7 @@ impl Task {
             created_at,
             body: String::new(),
             fields: BTreeMap::new(),
+            comments: Vec::new(),
         }
     }
 

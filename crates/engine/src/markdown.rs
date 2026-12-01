@@ -37,6 +37,8 @@ struct Frontmatter {
     created_at: Option<DateTime<Utc>>,
     #[serde(default)]
     fields: BTreeMap<String, FieldValue>,
+    #[serde(default)]
+    comments: Vec<crate::model::Comment>,
 }
 
 fn deserialize_due_date<'de, D>(deserializer: D) -> Result<Option<NaiveDate>, D::Error>
@@ -143,6 +145,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
         body,
         fields: frontmatter.fields,
+        comments: frontmatter.comments,
     })
 }
 
@@ -183,6 +186,23 @@ pub fn serialize_task(task: &Task) -> String {
         out.push_str("fields:\n");
         for (key, value) in &task.fields {
             let _ = writeln!(out, "  {}: {}", yaml_key(key), yaml_field_value(value));
+        }
+    }
+    if !task.comments.is_empty() {
+        out.push_str("comments:\n");
+        for comment in &task.comments {
+            let _ = writeln!(out, "  - id: {}", yaml_string(&comment.id));
+            let _ = writeln!(out, "    author: {}", yaml_string(&comment.author));
+            let _ = writeln!(
+                out,
+                "    created_at: {}",
+                yaml_string(
+                    &comment
+                        .created_at
+                        .to_rfc3339_opts(SecondsFormat::AutoSi, true)
+                )
+            );
+            let _ = writeln!(out, "    body: {}", yaml_string(&comment.body));
         }
     }
     out.push_str("---\n");
@@ -337,6 +357,21 @@ mod tests {
 
         let parsed = parse_task(&text, &task.id).unwrap();
         assert_eq!(parsed.fields, task.fields);
+    }
+
+    #[test]
+    fn round_trips_comments() {
+        let mut task = sample();
+        task.comments
+            .push(crate::model::Comment::new("First pass looks good."));
+        let text = serialize_task(&task);
+        assert!(text.contains("comments:\n"));
+        assert!(text.contains("body: \"First pass looks good.\""));
+
+        let parsed = parse_task(&text, &task.id).unwrap();
+        assert_eq!(parsed.comments.len(), 1);
+        assert_eq!(parsed.comments[0].author, "You");
+        assert_eq!(parsed.comments[0].body, "First pass looks good.");
     }
 
     #[test]
