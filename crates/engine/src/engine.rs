@@ -14,11 +14,16 @@ use crate::filter::{compare_tasks, Counts, Filter, ListFilter};
 use crate::git::{GitRepoInfo, GitService, GitStatus};
 use crate::markdown::serialize_task;
 use crate::model::{
-    is_valid_list_name, split_task_key, task_id_for, task_key, Task, TaskKey, TaskPatch,
+    is_valid_list_name, split_task_key, task_id_for, task_key, FieldValue, Task, TaskKey, TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
+use crate::view::{
+    column_id_for_field, next_field_id, ColumnConfig, FieldDef, FieldKind, SortSpec,
+    WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
+    COL_TITLE,
+};
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
 const MAX_TITLE_CHARS: usize = 300;
@@ -57,6 +62,8 @@ pub struct Engine {
     tag_filter: Option<String>,
     query: String,
     selected_key: Option<TaskKey>,
+    config: WorkspaceConfig,
+    config_error: Option<String>,
     theme: Theme,
     git: GitService,
     watch_rx: Option<Receiver<()>>,
@@ -82,6 +89,8 @@ impl Engine {
             tag_filter: None,
             query: String::new(),
             selected_key: None,
+            config: WorkspaceConfig::default(),
+            config_error: None,
             theme: Theme::Dark,
             git: GitService::new(),
             watch_rx: None,
@@ -110,6 +119,8 @@ impl Engine {
             tag_filter: None,
             query: String::new(),
             selected_key: None,
+            config: WorkspaceConfig::default(),
+            config_error: None,
             theme: Theme::Dark,
             git: GitService::new(),
             watch_rx: None,
@@ -133,6 +144,29 @@ impl Engine {
 
     pub fn lists(&self) -> &[String] {
         &self.lists
+    }
+
+    /// Workspace-defined fields, columns, and sorting.
+    pub fn config(&self) -> &WorkspaceConfig {
+        &self.config
+    }
+
+    pub fn fields(&self) -> &[FieldDef] {
+        &self.config.fields
+    }
+
+    pub fn columns(&self) -> &[ColumnConfig] {
+        &self.config.columns
+    }
+
+    pub fn sort(&self) -> Option<&SortSpec> {
+        self.config.sort.as_ref()
+    }
+
+    /// A parse error from `tasks/.maham.yaml`, if the last load fell back to
+    /// the default column layout.
+    pub fn config_error(&self) -> Option<&str> {
+        self.config_error.as_deref()
     }
 
     /// Task counts per list, in the same order as [`Engine::lists`].
@@ -243,7 +277,10 @@ impl Engine {
             })
             .filter(|task| task.matches_query(&self.query))
             .collect();
-        tasks.sort_by(|a, b| compare_tasks(a, b));
+        match &self.config.sort {
+            Some(sort) => tasks.sort_by(|a, b| compare_by_column(a, b, sort, &self.config)),
+            None => tasks.sort_by(|a, b| compare_tasks(a, b)),
+        }
         tasks
     }
 
@@ -297,6 +334,11 @@ impl Engine {
             let mut store = FsTaskStore::open(path)?;
             let mut tasks = store.list_tasks()?;
             let mut lists = store.list_lists()?;
+            let (mut config, config_error) = match store.load_config() {
+                Ok(config) => (config, None),
+                Err(err) => (WorkspaceConfig::default(), Some(err.to_string())),
+            };
+            config.normalize();
             let watch_rx = store.take_watch_events();
             let root = store.root();
             let workspace = WorkspaceInfo {
@@ -313,6 +355,8 @@ impl Engine {
             self.workspace = Some(workspace);
             self.tasks = tasks;
             self.lists = lists;
+            self.config = config;
+            self.config_error = config_error;
             self.filter = Filter::All;
             self.list_filter = ListFilter::Any;
             self.tag_filter = None;
@@ -374,6 +418,21 @@ impl Engine {
                 self.tag_filter = tag;
                 Ok(Outcome::none())
             }
+            Command::SetColumns { columns } => self.set_columns(columns),
+            Command::AddField {
+                name,
+                kind,
+                options,
+            } => self.add_field(name, kind, options),
+            Command::UpdateField {
+                id,
+                name,
+                kind,
+                options,
+            } => self.update_field(&id, name, kind, options),
+            Command::DeleteField { id } => self.delete_field(&id),
+            Command::SetTaskField { key, field, value } => self.set_task_field(&key, &field, value),
+            Command::SetSort { column, descending } => self.set_sort(column, descending),
             Command::OpenWorkspace { path } => self.open_workspace(path),
             Command::Refresh => self.refresh(),
             Command::GitSync => self.git_sync(),
@@ -649,6 +708,150 @@ impl Engine {
         Ok(Outcome::none())
     }
 
+    fn save_config(&mut self) -> Result<(), EngineError> {
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.save_config(&self.config)?;
+        Ok(())
+    }
+
+    fn replace_config(&mut self, next: WorkspaceConfig) -> Result<(), EngineError> {
+        let previous = std::mem::replace(&mut self.config, next);
+        self.config.normalize();
+        if let Err(err) = self.save_config() {
+            self.config = previous;
+            return Err(err);
+        }
+        self.config_error = None;
+        Ok(())
+    }
+
+    fn set_columns(&mut self, columns: Vec<ColumnConfig>) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        next.columns = columns;
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn add_field(
+        &mut self,
+        name: String,
+        kind: FieldKind,
+        options: Vec<String>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_field_name(name)?;
+        let id = next_field_id(&self.config.fields, &name);
+        let mut field = FieldDef::new(id.clone(), name.clone(), kind);
+        field.options = normalize_field_options(kind, options);
+
+        let mut next = self.config.clone();
+        next.fields.push(field);
+        next.columns.push(ColumnConfig::new(
+            column_id_for_field(&id),
+            true,
+            kind.default_width(),
+        ));
+        self.replace_config(next)?;
+        Ok(Outcome::notice(format!("Column '{name}' added")))
+    }
+
+    fn update_field(
+        &mut self,
+        id: &str,
+        name: String,
+        kind: FieldKind,
+        options: Vec<String>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_field_name(name)?;
+        let mut next = self.config.clone();
+        let field = next
+            .fields
+            .iter_mut()
+            .find(|field| field.id == id)
+            .ok_or_else(|| EngineError::InvalidField(format!("Field '{id}' was not found")))?;
+        field.name = name;
+        field.kind = kind;
+        field.options = normalize_field_options(kind, options);
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Column updated"))
+    }
+
+    fn delete_field(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        if !self.config.fields.iter().any(|field| field.id == id) {
+            return Err(EngineError::InvalidField(format!(
+                "Field '{id}' was not found"
+            )));
+        }
+
+        let mut next = self.config.clone();
+        next.fields.retain(|field| field.id != id);
+        next.columns
+            .retain(|column| crate::view::field_id_from_column(&column.id) != Some(id));
+        self.replace_config(next)?;
+
+        let updates: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| task.fields.contains_key(id))
+            .map(|task| {
+                let mut task = task.clone();
+                task.fields.remove(id);
+                task
+            })
+            .collect();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        for task in &updates {
+            store.write_task(task)?;
+        }
+        for task in &mut self.tasks {
+            task.fields.remove(id);
+        }
+
+        Ok(Outcome::notice("Column removed"))
+    }
+
+    fn set_task_field(
+        &mut self,
+        key: &str,
+        field_id: &str,
+        value: Option<FieldValue>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let field = self.config.field(field_id).cloned().ok_or_else(|| {
+            EngineError::InvalidField(format!("Field '{field_id}' was not found"))
+        })?;
+        let value = normalize_field_value(&field, value)?;
+
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        task.set_field(field_id, value);
+        let key = task.key();
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key))
+    }
+
+    fn set_sort(
+        &mut self,
+        column: Option<String>,
+        descending: bool,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        next.sort = column.map(|column| SortSpec::new(column, descending));
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
     fn refresh(&mut self) -> Result<Outcome, EngineError> {
         self.reload_from_store(true)?;
         Ok(Outcome::notice("Refreshed from disk"))
@@ -676,16 +879,32 @@ impl Engine {
     }
 
     fn reload_from_store(&mut self, select_fallback: bool) -> Result<(), EngineError> {
-        let (mut tasks, mut lists) = {
+        let (mut tasks, mut lists, config) = {
             let Some(store) = self.store.as_ref() else {
                 return Ok(());
             };
-            (store.list_tasks()?, store.list_lists()?)
+            (
+                store.list_tasks()?,
+                store.list_lists()?,
+                store.load_config().ok(),
+            )
         };
         tasks.sort_by(compare_tasks);
         sort_lists(&mut lists);
         self.tasks = tasks;
         self.lists = lists;
+        match config {
+            Some(mut config) => {
+                config.normalize();
+                self.config = config;
+                self.config_error = None;
+            }
+            None => {
+                self.config_error = Some(
+                    "tasks/.maham.yaml could not be read; showing the default columns".to_owned(),
+                );
+            }
+        }
 
         if let ListFilter::List(name) = &self.list_filter {
             if !self.lists.iter().any(|list| list == name) {
@@ -752,6 +971,241 @@ fn validate_title(title: &str) -> Result<(), EngineError> {
         )));
     }
     Ok(())
+}
+
+fn validate_field_name(name: String) -> Result<String, EngineError> {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err(EngineError::InvalidField("A field needs a name".to_owned()));
+    }
+    if name.chars().count() > 60 {
+        return Err(EngineError::InvalidField(
+            "Field names are limited to 60 characters".to_owned(),
+        ));
+    }
+    Ok(name)
+}
+
+fn normalize_field_options(kind: FieldKind, options: Vec<String>) -> Vec<String> {
+    if kind != FieldKind::Select {
+        return Vec::new();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    options
+        .into_iter()
+        .map(|option| option.trim().to_owned())
+        .filter(|option| !option.is_empty() && seen.insert(option.to_lowercase()))
+        .collect()
+}
+
+fn number_text(value: f64) -> String {
+    if value.fract() == 0.0 && value.abs() < 1e15 {
+        format!("{}", value as i64)
+    } else {
+        value.to_string()
+    }
+}
+
+fn normalize_field_value(
+    field: &FieldDef,
+    value: Option<FieldValue>,
+) -> Result<Option<FieldValue>, EngineError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+
+    let normalized = match (field.kind, &value) {
+        (FieldKind::Text, FieldValue::Text(text)) => {
+            let text = text.trim().to_owned();
+            (!text.is_empty()).then_some(FieldValue::Text(text))
+        }
+        (FieldKind::Text, FieldValue::Number(number)) => {
+            Some(FieldValue::Text(number_text(*number)))
+        }
+        (FieldKind::Text, FieldValue::Bool(boolean)) => Some(FieldValue::Text(boolean.to_string())),
+        (FieldKind::Number, FieldValue::Number(number)) if number.is_finite() => {
+            Some(FieldValue::Number(*number))
+        }
+        (FieldKind::Number, FieldValue::Text(text)) => {
+            let text = text.trim();
+            if text.is_empty() {
+                None
+            } else {
+                let number = text
+                    .parse::<f64>()
+                    .map_err(|_| invalid_field_value(field, &value))?;
+                if !number.is_finite() {
+                    return Err(invalid_field_value(field, &value));
+                }
+                Some(FieldValue::Number(number))
+            }
+        }
+        (FieldKind::Date, FieldValue::Text(text)) => {
+            let text = text.trim();
+            if text.is_empty() {
+                None
+            } else {
+                NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                    .map_err(|_| invalid_field_value(field, &value))?;
+                Some(FieldValue::Text(text.to_owned()))
+            }
+        }
+        (FieldKind::Select, FieldValue::Text(text)) => {
+            let text = text.trim().to_owned();
+            if text.is_empty() {
+                None
+            } else if !field.options.is_empty()
+                && !field
+                    .options
+                    .iter()
+                    .any(|option| option.eq_ignore_ascii_case(&text))
+            {
+                return Err(invalid_field_value(field, &value));
+            } else {
+                Some(FieldValue::Text(text))
+            }
+        }
+        (FieldKind::Checkbox, FieldValue::Bool(boolean)) => Some(FieldValue::Bool(*boolean)),
+        (FieldKind::Checkbox, FieldValue::Text(text)) => {
+            match text.trim().to_lowercase().as_str() {
+                "" => None,
+                "true" | "1" | "yes" => Some(FieldValue::Bool(true)),
+                "false" | "0" | "no" => Some(FieldValue::Bool(false)),
+                _ => return Err(invalid_field_value(field, &value)),
+            }
+        }
+        _ => return Err(invalid_field_value(field, &value)),
+    };
+
+    Ok(normalized)
+}
+
+fn invalid_field_value(field: &FieldDef, value: &FieldValue) -> EngineError {
+    let rendered = match value {
+        FieldValue::Text(text) => text.clone(),
+        FieldValue::Number(number) => number_text(*number),
+        FieldValue::Bool(boolean) => boolean.to_string(),
+    };
+    EngineError::InvalidField(format!(
+        "'{rendered}' is not a valid {} value for '{}'",
+        field.kind.label(),
+        field.name
+    ))
+}
+
+fn compare_by_column(
+    a: &Task,
+    b: &Task,
+    sort: &SortSpec,
+    config: &WorkspaceConfig,
+) -> std::cmp::Ordering {
+    let descending = sort.descending;
+
+    // Optional values (dates and custom fields) keep missing entries last in
+    // both directions, so they handle their own direction.
+    if sort.column == COL_DUE_DATE {
+        return compare_optional(
+            a.due_date.as_ref(),
+            b.due_date.as_ref(),
+            |a, b| a.cmp(b),
+            descending,
+        )
+        .then_with(|| compare_tasks(a, b));
+    }
+    if let Some(field) =
+        crate::view::field_id_from_column(&sort.column).and_then(|id| config.field(id))
+    {
+        return compare_optional(
+            a.field(&field.id),
+            b.field(&field.id),
+            |a, b| compare_field_value(field.kind, a, b),
+            descending,
+        )
+        .then_with(|| compare_tasks(a, b));
+    }
+
+    let ordering = match sort.column.as_str() {
+        COL_TITLE => Some(a.title.to_lowercase().cmp(&b.title.to_lowercase())),
+        COL_STATUS => Some(status_rank(a.status).cmp(&status_rank(b.status))),
+        COL_PRIORITY => Some(a.priority.rank().cmp(&b.priority.rank())),
+        COL_TAGS => Some(
+            a.tags
+                .join(", ")
+                .to_lowercase()
+                .cmp(&b.tags.join(", ").to_lowercase()),
+        ),
+        COL_LIST => Some(
+            a.list
+                .as_deref()
+                .unwrap_or("")
+                .to_lowercase()
+                .cmp(&b.list.as_deref().unwrap_or("").to_lowercase()),
+        ),
+        COL_CREATED_AT => Some(a.created_at.cmp(&b.created_at)),
+        _ => None,
+    };
+
+    match ordering {
+        Some(ordering) => {
+            let ordering = if descending {
+                ordering.reverse()
+            } else {
+                ordering
+            };
+            ordering.then_with(|| compare_tasks(a, b))
+        }
+        None => compare_tasks(a, b),
+    }
+}
+
+fn status_rank(status: crate::model::Status) -> u8 {
+    match status {
+        crate::model::Status::Todo => 0,
+        crate::model::Status::InProgress => 1,
+        crate::model::Status::Done => 2,
+    }
+}
+
+fn compare_optional<T>(
+    a: Option<&T>,
+    b: Option<&T>,
+    compare: impl Fn(&T, &T) -> std::cmp::Ordering,
+    descending: bool,
+) -> std::cmp::Ordering {
+    match (a, b) {
+        (None, None) => std::cmp::Ordering::Equal,
+        // Missing values always sort last, in both directions.
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (Some(a), Some(b)) => {
+            let ordering = compare(a, b);
+            if descending {
+                ordering.reverse()
+            } else {
+                ordering
+            }
+        }
+    }
+}
+
+fn compare_field_value(kind: FieldKind, a: &FieldValue, b: &FieldValue) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+
+    match kind {
+        FieldKind::Number => match (a.as_number(), b.as_number()) {
+            (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+            _ => Ordering::Equal,
+        },
+        FieldKind::Checkbox => a
+            .as_bool()
+            .unwrap_or(false)
+            .cmp(&b.as_bool().unwrap_or(false)),
+        FieldKind::Text | FieldKind::Date | FieldKind::Select => a
+            .as_text()
+            .unwrap_or("")
+            .to_lowercase()
+            .cmp(&b.as_text().unwrap_or("").to_lowercase()),
+    }
 }
 
 #[cfg(test)]
@@ -1138,5 +1592,171 @@ mod tests {
             }),
             Err(EngineError::TaskNotFound(_))
         ));
+    }
+
+    #[test]
+    fn custom_fields_persist_in_config_and_task_files() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Ship the release".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+
+        engine
+            .execute(Command::AddField {
+                name: "Estimate".to_owned(),
+                kind: FieldKind::Number,
+                options: Vec::new(),
+            })
+            .unwrap();
+        let field_id = engine.fields()[0].id.clone();
+        engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: field_id.clone(),
+                value: Some(FieldValue::Number(5.0)),
+            })
+            .unwrap();
+
+        let config = std::fs::read_to_string(dir.path().join("tasks/.maham.yaml")).unwrap();
+        assert!(config.contains("estimate"));
+        assert!(config.contains("kind: number"));
+
+        let task_file =
+            std::fs::read_to_string(dir.path().join("tasks").join(format!("{key}.md"))).unwrap();
+        assert!(task_file.contains("fields:\n"));
+        assert!(task_file.contains("estimate: 5\n"));
+
+        engine.execute(Command::Refresh).unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().field(&field_id),
+            Some(&FieldValue::Number(5.0))
+        );
+    }
+
+    #[test]
+    fn sorts_by_custom_field_and_keeps_missing_values_last() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddField {
+                name: "Score".to_owned(),
+                kind: FieldKind::Number,
+                options: Vec::new(),
+            })
+            .unwrap();
+        let field_id = engine.fields()[0].id.clone();
+        let column = crate::view::column_id_for_field(&field_id);
+
+        let low = engine
+            .execute(Command::CreateTask {
+                title: "Low".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let high = engine
+            .execute(Command::CreateTask {
+                title: "High".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let missing = engine
+            .execute(Command::CreateTask {
+                title: "Missing".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+
+        for (key, score) in [(&low, 1.0), (&high, 9.0)] {
+            engine
+                .execute(Command::SetTaskField {
+                    key: key.clone(),
+                    field: field_id.clone(),
+                    value: Some(FieldValue::Number(score)),
+                })
+                .unwrap();
+        }
+
+        engine
+            .execute(Command::SetSort {
+                column: Some(column.clone()),
+                descending: false,
+            })
+            .unwrap();
+        let titles: Vec<String> = engine
+            .visible_tasks()
+            .iter()
+            .map(|task| task.title.clone())
+            .collect();
+        assert_eq!(titles, vec!["Low", "High", "Missing"]);
+
+        engine
+            .execute(Command::SetSort {
+                column: Some(column),
+                descending: true,
+            })
+            .unwrap();
+        let titles: Vec<String> = engine
+            .visible_tasks()
+            .iter()
+            .map(|task| task.title.clone())
+            .collect();
+        assert_eq!(titles, vec!["High", "Low", "Missing"]);
+        assert!(engine.task(&missing).is_some());
+    }
+
+    #[test]
+    fn deleting_a_field_clears_values_and_columns() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Clear me".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::AddField {
+                name: "Estimate".to_owned(),
+                kind: FieldKind::Number,
+                options: Vec::new(),
+            })
+            .unwrap();
+        let field_id = engine.fields()[0].id.clone();
+        engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: field_id.clone(),
+                value: Some(FieldValue::Number(3.0)),
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::DeleteField {
+                id: field_id.clone(),
+            })
+            .unwrap();
+        assert!(engine.fields().is_empty());
+        assert!(engine.task(&key).unwrap().field(&field_id).is_none());
+        assert!(engine
+            .config()
+            .column(&crate::view::column_id_for_field(&field_id))
+            .is_none());
+
+        let task_file =
+            std::fs::read_to_string(dir.path().join("tasks").join(format!("{key}.md"))).unwrap();
+        assert!(!task_file.contains("fields:\n"));
+        let config = std::fs::read_to_string(dir.path().join("tasks/.maham.yaml")).unwrap();
+        assert!(!config.contains("estimate"));
     }
 }

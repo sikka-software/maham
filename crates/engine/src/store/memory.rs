@@ -7,6 +7,7 @@ use std::sync::mpsc::Receiver;
 use chrono::{Duration, Local, Utc};
 
 use crate::model::{is_valid_list_name, Task, TaskKey};
+use crate::view::WorkspaceConfig;
 
 use super::{StoreError, StoreKind, TaskStore};
 
@@ -14,6 +15,7 @@ use super::{StoreError, StoreKind, TaskStore};
 pub struct MemoryTaskStore {
     tasks: BTreeMap<TaskKey, Task>,
     lists: BTreeSet<String>,
+    config: WorkspaceConfig,
 }
 
 impl MemoryTaskStore {
@@ -182,6 +184,15 @@ impl TaskStore for MemoryTaskStore {
             return Err(StoreError::ListNotEmpty(name.to_owned()));
         }
         self.lists.remove(name);
+        Ok(())
+    }
+
+    fn load_config(&self) -> Result<WorkspaceConfig, StoreError> {
+        Ok(self.config.clone())
+    }
+
+    fn save_config(&mut self, config: &WorkspaceConfig) -> Result<(), StoreError> {
+        self.config = config.clone();
         Ok(())
     }
 

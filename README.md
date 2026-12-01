@@ -47,6 +47,10 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
 - **Debounced autosave** — title and notes save automatically while you type.
 - **List and board views** — a dense grouped table with priority, due date, and
   status columns, or a kanban board grouped by status.
+- **Custom columns** — add text, number, date, select, and checkbox fields,
+  then show, hide, reorder, resize, and sort by them. Field values live under
+  `fields:` in each task's frontmatter; definitions live in
+  `tasks/.maham.yaml`.
 - **Three-pane workspace** — filters and tags on the left, tasks in the middle,
   the Markdown inspector on the right.
 - **Command palette** — `Ctrl/Cmd + K` searches tasks and runs commands.

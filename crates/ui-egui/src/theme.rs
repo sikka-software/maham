@@ -23,15 +23,15 @@ pub const SPACE_5: f32 = 20.0;
 pub const SPACE_6: f32 = 24.0;
 
 // Shared component sizes.
-pub const ROW_HEIGHT: f32 = 32.0;
-pub const CONTROL_HEIGHT: f32 = 34.0;
-pub const ICON_BUTTON_SIZE: f32 = 32.0;
-pub const TOP_BAR_HEIGHT: f32 = 56.0;
+pub const ROW_HEIGHT: f32 = 34.0;
+pub const CONTROL_HEIGHT: f32 = 32.0;
+pub const ICON_BUTTON_SIZE: f32 = 28.0;
+pub const TOP_BAR_HEIGHT: f32 = 48.0;
 
-pub const RADIUS_SM: u8 = 6;
-pub const RADIUS_MD: u8 = 8;
-pub const RADIUS_LG: u8 = 10;
-pub const RADIUS_XL: u8 = 12;
+pub const RADIUS_SM: u8 = 4;
+pub const RADIUS_MD: u8 = 6;
+pub const RADIUS_LG: u8 = 8;
+pub const RADIUS_XL: u8 = 10;
 
 /// The brand colour used for buttons, selections, and highlights.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -74,8 +74,8 @@ impl AccentScheme {
 
     fn colors(self, dark: bool) -> (Color32, Color32) {
         match (self, dark) {
-            (AccentScheme::Violet, true) => (rgb(139, 92, 246), rgb(159, 122, 234)),
-            (AccentScheme::Violet, false) => (rgb(124, 58, 237), rgb(109, 40, 217)),
+            (AccentScheme::Violet, true) => (rgb(123, 104, 238), rgb(140, 123, 255)),
+            (AccentScheme::Violet, false) => (rgb(123, 104, 238), rgb(101, 84, 224)),
             (AccentScheme::Blue, true) => (rgb(59, 130, 246), rgb(96, 165, 250)),
             (AccentScheme::Blue, false) => (rgb(37, 99, 235), rgb(29, 78, 216)),
             (AccentScheme::Teal, true) => (rgb(20, 184, 166), rgb(45, 212, 191)),
@@ -149,31 +149,31 @@ impl Tokens {
         let (accent, accent_hover) = scheme.colors(true);
         Self {
             dark: true,
-            bg: Color32::from_rgb(9, 9, 11),
-            panel: Color32::from_rgb(12, 12, 15),
-            card: Color32::from_rgb(17, 17, 20),
-            panel_alt: Color32::from_rgb(24, 24, 27),
-            panel_hover: Color32::from_rgb(31, 31, 35),
-            border: Color32::from_rgb(39, 39, 42),
-            border_strong: Color32::from_rgb(63, 63, 70),
-            text: Color32::from_rgb(250, 250, 250),
-            text_muted: Color32::from_rgb(161, 161, 170),
-            text_faint: Color32::from_rgb(113, 113, 122),
+            bg: Color32::from_rgb(17, 17, 17),
+            panel: Color32::from_rgb(25, 25, 25),
+            card: Color32::from_rgb(25, 25, 25),
+            panel_alt: Color32::from_rgb(31, 31, 31),
+            panel_hover: Color32::from_rgb(38, 38, 38),
+            border: Color32::from_rgb(42, 42, 42),
+            border_strong: Color32::from_rgb(58, 58, 58),
+            text: Color32::from_rgb(238, 238, 238),
+            text_muted: Color32::from_rgb(180, 180, 180),
+            text_faint: Color32::from_rgb(123, 123, 123),
             accent,
             accent_hover,
             accent_soft: Self::with_alpha(accent, 30),
             accent_border: Self::with_alpha(accent, 96),
             on_accent: scheme.on_accent(true),
-            success: Color32::from_rgb(74, 222, 128),
-            warning: Color32::from_rgb(251, 191, 36),
-            warning_soft: Color32::from_rgba_unmultiplied(251, 191, 36, 26),
-            danger: Color32::from_rgb(248, 113, 113),
-            danger_soft: Color32::from_rgba_unmultiplied(248, 113, 113, 26),
-            danger_border: Color32::from_rgba_unmultiplied(248, 113, 113, 80),
-            info: Color32::from_rgb(96, 165, 250),
-            info_soft: Color32::from_rgba_unmultiplied(96, 165, 250, 26),
+            success: Color32::from_rgb(46, 204, 113),
+            warning: Color32::from_rgb(249, 214, 72),
+            warning_soft: Color32::from_rgba_unmultiplied(249, 214, 72, 26),
+            danger: Color32::from_rgb(255, 92, 92),
+            danger_soft: Color32::from_rgba_unmultiplied(255, 92, 92, 26),
+            danger_border: Color32::from_rgba_unmultiplied(255, 92, 92, 80),
+            info: Color32::from_rgb(95, 95, 255),
+            info_soft: Color32::from_rgba_unmultiplied(95, 95, 255, 26),
             overlay: Color32::from_black_alpha(176),
-            shadow: Color32::from_black_alpha(96),
+            shadow: Color32::from_black_alpha(120),
         }
     }
 
@@ -183,30 +183,30 @@ impl Tokens {
         Self {
             dark: false,
             bg: Color32::WHITE,
-            panel: Color32::from_rgb(250, 250, 250),
+            panel: Color32::from_rgb(247, 247, 247),
             card: Color32::WHITE,
-            panel_alt: Color32::from_rgb(244, 244, 245),
-            panel_hover: Color32::from_rgb(236, 236, 239),
-            border: Color32::from_rgb(228, 228, 231),
-            border_strong: Color32::from_rgb(212, 212, 216),
-            text: Color32::from_rgb(9, 9, 11),
-            text_muted: Color32::from_rgb(113, 113, 122),
-            text_faint: Color32::from_rgb(161, 161, 170),
+            panel_alt: Color32::from_rgb(240, 240, 240),
+            panel_hover: Color32::from_rgb(232, 232, 232),
+            border: Color32::from_rgb(228, 228, 228),
+            border_strong: Color32::from_rgb(212, 212, 212),
+            text: Color32::from_rgb(30, 30, 30),
+            text_muted: Color32::from_rgb(102, 102, 102),
+            text_faint: Color32::from_rgb(153, 153, 153),
             accent,
             accent_hover,
-            accent_soft: Self::with_alpha(accent, 18),
-            accent_border: Self::with_alpha(accent, 58),
+            accent_soft: Self::with_alpha(accent, 20),
+            accent_border: Self::with_alpha(accent, 64),
             on_accent: scheme.on_accent(false),
-            success: Color32::from_rgb(22, 163, 74),
-            warning: Color32::from_rgb(180, 83, 9),
-            warning_soft: Color32::from_rgba_unmultiplied(180, 83, 9, 16),
-            danger: Color32::from_rgb(220, 38, 38),
-            danger_soft: Color32::from_rgba_unmultiplied(220, 38, 38, 16),
-            danger_border: Color32::from_rgba_unmultiplied(220, 38, 38, 54),
-            info: Color32::from_rgb(37, 99, 235),
-            info_soft: Color32::from_rgba_unmultiplied(37, 99, 235, 16),
+            success: Color32::from_rgb(31, 157, 85),
+            warning: Color32::from_rgb(183, 121, 31),
+            warning_soft: Color32::from_rgba_unmultiplied(183, 121, 31, 16),
+            danger: Color32::from_rgb(214, 69, 69),
+            danger_soft: Color32::from_rgba_unmultiplied(214, 69, 69, 16),
+            danger_border: Color32::from_rgba_unmultiplied(214, 69, 69, 54),
+            info: Color32::from_rgb(79, 70, 229),
+            info_soft: Color32::from_rgba_unmultiplied(79, 70, 229, 16),
             overlay: Color32::from_black_alpha(88),
-            shadow: Color32::from_black_alpha(28),
+            shadow: Color32::from_black_alpha(36),
         }
     }
 
@@ -229,7 +229,7 @@ impl Tokens {
     pub fn status_color(&self, status: Status) -> Color32 {
         match status {
             Status::Todo => self.text_muted,
-            Status::InProgress => self.warning,
+            Status::InProgress => self.info,
             Status::Done => self.success,
         }
     }
@@ -332,11 +332,11 @@ fn configure_style(style: &mut Style, _t: &Tokens) {
     style.spacing.combo_width = 200.0;
     style.spacing.text_edit_width = 260.0;
     style.spacing.scroll.floating = true;
-    style.spacing.scroll.bar_width = 6.0;
-    style.spacing.scroll.floating_width = 4.0;
+    style.spacing.scroll.bar_width = 8.0;
+    style.spacing.scroll.floating_width = 6.0;
     style.spacing.scroll.floating_allocated_width = 0.0;
-    style.spacing.scroll.dormant_handle_opacity = 0.0;
-    style.spacing.scroll.active_handle_opacity = 0.45;
+    style.spacing.scroll.dormant_handle_opacity = 0.35;
+    style.spacing.scroll.active_handle_opacity = 0.65;
     style.spacing.scroll.interact_handle_opacity = 0.75;
 
     style

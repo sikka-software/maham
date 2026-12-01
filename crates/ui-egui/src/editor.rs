@@ -1,5 +1,6 @@
 //! The right-hand inspector / Markdown editor.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
@@ -7,7 +8,9 @@ use egui::{
     pos2, vec2, Align, Align2, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke,
     StrokeKind, TextEdit, Ui,
 };
-use maham_engine::{Command, Engine, Priority, Status, Task, TaskPatch};
+use maham_engine::{
+    Command, Engine, FieldDef, FieldKind, FieldValue, Priority, Status, Task, TaskPatch,
+};
 
 use crate::fonts;
 use crate::theme::{
@@ -32,6 +35,7 @@ pub struct EditorState {
     due_invalid: bool,
     title_error: bool,
     base: Option<Task>,
+    field_drafts: BTreeMap<String, String>,
 }
 
 impl EditorState {
@@ -56,6 +60,11 @@ impl EditorState {
         self.due_invalid = false;
         self.title_error = false;
         self.base = Some(task.clone());
+        self.field_drafts = task
+            .fields
+            .iter()
+            .map(|(id, value)| (id.clone(), field_value_text(value)))
+            .collect();
     }
 
     /// Keeps the inspector in step with engine selection and external edits.
@@ -245,6 +254,7 @@ impl EditorState {
                 self.show_due_date(ui, tokens, engine, toast);
                 ui.add_space(SPACE_4);
                 self.show_tags(ui, tokens, engine, toast);
+                self.show_custom_fields(ui, tokens, engine, toast);
 
                 widgets::divider(ui, tokens);
 
@@ -585,6 +595,155 @@ impl EditorState {
         });
     }
 
+    fn show_custom_fields(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let fields = engine.fields().to_vec();
+        if fields.is_empty() {
+            return;
+        }
+
+        ui.add_space(SPACE_4);
+        widgets::section_label(ui, tokens, "Fields");
+        ui.add_space(SPACE_2);
+
+        for field in fields {
+            let icon = match field.kind {
+                FieldKind::Text => Icon::List,
+                FieldKind::Number => Icon::Grid,
+                FieldKind::Date => Icon::Calendar,
+                FieldKind::Select => Icon::Tag,
+                FieldKind::Checkbox => Icon::CheckCircle,
+            };
+            property_row(ui, tokens, icon, &field.name, |ui| match field.kind {
+                FieldKind::Text | FieldKind::Number | FieldKind::Date => {
+                    let hint = match field.kind {
+                        FieldKind::Number => "Number",
+                        FieldKind::Date => "YYYY-MM-DD",
+                        _ => "Value",
+                    };
+                    let response = {
+                        let draft = self.field_drafts.entry(field.id.clone()).or_default();
+                        ui.add(
+                            TextEdit::singleline(draft)
+                                .font(fonts::regular(12.5))
+                                .hint_text(hint)
+                                .desired_width(f32::INFINITY)
+                                .id_salt(("editor-field", &field.id)),
+                        )
+                    };
+                    let commit = response.lost_focus()
+                        || (response.has_focus()
+                            && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+                    if commit {
+                        let raw = self
+                            .field_drafts
+                            .get(&field.id)
+                            .cloned()
+                            .unwrap_or_default();
+                        match parse_field_input(&field, &raw) {
+                            Ok(value) => {
+                                self.dispatch_field(engine, toast, &field.id, value);
+                            }
+                            Err(message) => toast.error(message),
+                        }
+                    }
+                }
+                FieldKind::Select => {
+                    let current = self
+                        .base
+                        .as_ref()
+                        .and_then(|task| task.field(&field.id))
+                        .and_then(FieldValue::as_text)
+                        .map(str::to_owned);
+                    let mut chosen: Option<Option<String>> = None;
+                    ui.horizontal_wrapped(|ui| {
+                        for option in &field.options {
+                            let selected = current.as_deref() == Some(option.as_str());
+                            if widgets::selectable_pill(ui, tokens, option, selected, tokens.accent)
+                                .clicked()
+                                && !selected
+                            {
+                                chosen = Some(Some(option.clone()));
+                            }
+                        }
+                        if current.is_some()
+                            && ui
+                                .add(
+                                    egui::Label::new(
+                                        RichText::new("Clear")
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.text_faint),
+                                    )
+                                    .sense(Sense::click()),
+                                )
+                                .clicked()
+                        {
+                            chosen = Some(None);
+                        }
+                    });
+                    if let Some(value) = chosen {
+                        self.dispatch_field(engine, toast, &field.id, value.map(FieldValue::Text));
+                    }
+                }
+                FieldKind::Checkbox => {
+                    let mut checked = self
+                        .base
+                        .as_ref()
+                        .and_then(|task| task.field(&field.id))
+                        .and_then(FieldValue::as_bool)
+                        .unwrap_or(false);
+                    if ui.checkbox(&mut checked, "Checked").changed() {
+                        self.dispatch_field(
+                            engine,
+                            toast,
+                            &field.id,
+                            Some(FieldValue::Bool(checked)),
+                        );
+                    }
+                }
+            });
+            ui.add_space(SPACE_3);
+        }
+    }
+
+    fn dispatch_field(
+        &mut self,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+        field_id: &str,
+        value: Option<FieldValue>,
+    ) -> bool {
+        let Some(key) = self.task_key.clone() else {
+            return false;
+        };
+        match engine.execute(Command::SetTaskField {
+            key: key.clone(),
+            field: field_id.to_owned(),
+            value,
+        }) {
+            Ok(_) => {
+                if let Some(task) = engine.task(&key) {
+                    self.base = Some(task.clone());
+                    self.field_drafts = task
+                        .fields
+                        .iter()
+                        .map(|(id, value)| (id.clone(), field_value_text(value)))
+                        .collect();
+                }
+                true
+            }
+            Err(err) => {
+                toast.error(format!("Could not update field: {err}"));
+                false
+            }
+        }
+    }
+
     fn apply_due_text(&mut self, engine: &mut Engine, toast: &mut ToastState) {
         let raw = self.due_text.trim();
         if raw.is_empty() {
@@ -869,4 +1028,43 @@ fn removable_tag(ui: &mut Ui, tokens: &Tokens, tag: &str) -> bool {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Remove tag")
         .clicked()
+}
+
+fn field_value_text(value: &FieldValue) -> String {
+    match value {
+        FieldValue::Text(value) => value.clone(),
+        FieldValue::Number(value) => {
+            if value.fract() == 0.0 && value.abs() < 1e15 {
+                format!("{}", *value as i64)
+            } else {
+                value.to_string()
+            }
+        }
+        FieldValue::Bool(value) => value.to_string(),
+    }
+}
+
+fn parse_field_input(field: &FieldDef, raw: &str) -> Result<Option<FieldValue>, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    match field.kind {
+        FieldKind::Text => Ok(Some(FieldValue::Text(raw.to_owned()))),
+        FieldKind::Number => {
+            let number = raw
+                .parse::<f64>()
+                .map_err(|_| format!("'{}' needs a number.", field.name))?;
+            if !number.is_finite() {
+                return Err(format!("'{}' needs a finite number.", field.name));
+            }
+            Ok(Some(FieldValue::Number(number)))
+        }
+        FieldKind::Date => {
+            NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+                .map_err(|_| format!("'{}' needs a date like 2026-12-01.", field.name))?;
+            Ok(Some(FieldValue::Text(raw.to_owned())))
+        }
+        FieldKind::Select | FieldKind::Checkbox => Ok(None),
+    }
 }

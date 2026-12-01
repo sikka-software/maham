@@ -12,6 +12,7 @@ pub mod git;
 pub mod markdown;
 pub mod model;
 pub mod store;
+pub mod view;
 
 #[cfg(test)]
 mod test_support;
@@ -24,8 +25,13 @@ pub use git::{GitRepoInfo, GitService, GitStatus, SyncReport};
 pub use markdown::{parse_task, serialize_task, MarkdownError};
 pub use model::{
     is_valid_list_name, is_valid_task_id, normalize_tags, slugify, split_task_key, task_id_for,
-    task_key, title_from_id, Priority, Status, Task, TaskId, TaskKey, TaskPatch,
+    task_key, title_from_id, FieldValue, Priority, Status, Task, TaskId, TaskKey, TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::FsTaskStore;
 pub use store::{MemoryTaskStore, StoreError, StoreKind, TaskStore};
+pub use view::{
+    column_id_for_field, field_id_from_column, is_builtin_column, next_field_id, ColumnConfig,
+    FieldDef, FieldKind, SortSpec, WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST,
+    COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TITLE,
+};

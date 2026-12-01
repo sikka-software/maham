@@ -1,0 +1,374 @@
+//! Workspace view configuration: custom fields, list columns, and sorting.
+//!
+//! The configuration is stored next to the tasks (`tasks/.maham.yaml`). Task
+//! values live in each task's YAML frontmatter under `fields`, so a workspace
+//! stays readable and portable without Maham.
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::slugify;
+
+pub const COL_TITLE: &str = "title";
+pub const COL_STATUS: &str = "status";
+pub const COL_PRIORITY: &str = "priority";
+pub const COL_DUE_DATE: &str = "due_date";
+pub const COL_TAGS: &str = "tags";
+pub const COL_LIST: &str = "list";
+pub const COL_CREATED_AT: &str = "created_at";
+
+const FIELD_PREFIX: &str = "field:";
+
+/// The type of a custom field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    #[default]
+    Text,
+    Number,
+    Date,
+    Select,
+    Checkbox,
+}
+
+impl FieldKind {
+    pub const ALL: [FieldKind; 5] = [
+        FieldKind::Text,
+        FieldKind::Number,
+        FieldKind::Date,
+        FieldKind::Select,
+        FieldKind::Checkbox,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FieldKind::Text => "Text",
+            FieldKind::Number => "Number",
+            FieldKind::Date => "Date",
+            FieldKind::Select => "Select",
+            FieldKind::Checkbox => "Checkbox",
+        }
+    }
+
+    pub fn default_width(self) -> f32 {
+        match self {
+            FieldKind::Text => 160.0,
+            FieldKind::Number => 110.0,
+            FieldKind::Date => 130.0,
+            FieldKind::Select => 140.0,
+            FieldKind::Checkbox => 100.0,
+        }
+    }
+}
+
+/// A workspace-defined custom field.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FieldDef {
+    /// Stable id used as the key in task frontmatter.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub kind: FieldKind,
+    /// Choices for [`FieldKind::Select`]; ignored for other kinds.
+    #[serde(default)]
+    pub options: Vec<String>,
+}
+
+impl FieldDef {
+    pub fn new(id: impl Into<String>, name: impl Into<String>, kind: FieldKind) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            kind,
+            options: Vec::new(),
+        }
+    }
+}
+
+/// Position, visibility, and width of one list-view column.
+///
+/// Built-in columns use the `COL_*` constants; custom fields use
+/// `field:<field id>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColumnConfig {
+    pub id: String,
+    #[serde(default = "default_visible")]
+    pub visible: bool,
+    #[serde(default = "default_column_width")]
+    pub width: f32,
+}
+
+impl ColumnConfig {
+    pub fn new(id: impl Into<String>, visible: bool, width: f32) -> Self {
+        Self {
+            id: id.into(),
+            visible,
+            width,
+        }
+    }
+}
+
+/// The active list sort.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SortSpec {
+    /// A column id (`title`, `due_date`, `field:<id>`, …).
+    pub column: String,
+    #[serde(default)]
+    pub descending: bool,
+}
+
+impl SortSpec {
+    pub fn new(column: impl Into<String>, descending: bool) -> Self {
+        Self {
+            column: column.into(),
+            descending,
+        }
+    }
+}
+
+/// Everything that describes how a workspace is presented and extended.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceConfig {
+    pub version: u32,
+    pub fields: Vec<FieldDef>,
+    pub columns: Vec<ColumnConfig>,
+    pub sort: Option<SortSpec>,
+}
+
+impl Default for WorkspaceConfig {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            fields: Vec::new(),
+            columns: default_columns(),
+            sort: None,
+        }
+    }
+}
+
+impl WorkspaceConfig {
+    /// Repairs a hand-edited config: removes duplicates, adds new built-in
+    /// columns, and drops references to deleted fields.
+    pub fn normalize(&mut self) {
+        self.version = 1;
+
+        let mut seen_fields = std::collections::BTreeSet::new();
+        self.fields.retain_mut(|field| {
+            field.id = field.id.trim().to_owned();
+            field.name = field.name.trim().to_owned();
+            if field.name.is_empty() || field.id.is_empty() || !seen_fields.insert(field.id.clone())
+            {
+                return false;
+            }
+            if field.kind == FieldKind::Select {
+                let mut seen_options = std::collections::BTreeSet::new();
+                field.options = field
+                    .options
+                    .iter()
+                    .map(|option| option.trim().to_owned())
+                    .filter(|option| !option.is_empty() && seen_options.insert(option.clone()))
+                    .collect();
+            } else {
+                field.options.clear();
+            }
+            true
+        });
+
+        let field_ids: std::collections::BTreeSet<String> =
+            self.fields.iter().map(|field| field.id.clone()).collect();
+
+        let mut seen_columns = std::collections::BTreeSet::new();
+        self.columns.retain_mut(|column| {
+            column.id = column.id.trim().to_owned();
+            if column.id.is_empty() || !seen_columns.insert(column.id.clone()) {
+                return false;
+            }
+            if let Some(field_id) = field_id_from_column(&column.id) {
+                if !field_ids.contains(field_id) {
+                    return false;
+                }
+            }
+            column.width = column.width.clamp(80.0, 640.0);
+            true
+        });
+
+        let mut initial = default_columns();
+        initial.retain(|column| !seen_columns.contains(&column.id));
+        self.columns.extend(initial);
+
+        for field in &self.fields {
+            let id = column_id_for_field(&field.id);
+            if !seen_columns.contains(&id) {
+                self.columns
+                    .push(ColumnConfig::new(id, true, field.kind.default_width()));
+            }
+        }
+
+        if let Some(index) = self
+            .columns
+            .iter()
+            .position(|column| column.id == COL_TITLE)
+        {
+            self.columns[index].visible = true;
+            if index != 0 {
+                let title = self.columns.remove(index);
+                self.columns.insert(0, title);
+            }
+        }
+
+        if let Some(sort) = &self.sort {
+            let column_exists = self
+                .columns
+                .iter()
+                .any(|column| column.id == sort.column && column.visible);
+            if !column_exists {
+                self.sort = None;
+            }
+        }
+    }
+
+    pub fn field(&self, id: &str) -> Option<&FieldDef> {
+        self.fields.iter().find(|field| field.id == id)
+    }
+
+    pub fn column(&self, id: &str) -> Option<&ColumnConfig> {
+        self.columns.iter().find(|column| column.id == id)
+    }
+
+    pub fn visible_columns(&self) -> impl Iterator<Item = &ColumnConfig> {
+        self.columns.iter().filter(|column| column.visible)
+    }
+
+    pub fn move_column(&mut self, id: &str, offset: isize) {
+        let Some(index) = self.columns.iter().position(|column| column.id == id) else {
+            return;
+        };
+        let target = (index as isize + offset)
+            .clamp(0, self.columns.len().saturating_sub(1) as isize) as usize;
+        if index != target {
+            let column = self.columns.remove(index);
+            self.columns.insert(target, column);
+        }
+    }
+
+    pub fn set_column_width(&mut self, id: &str, width: f32) {
+        if let Some(column) = self.columns.iter_mut().find(|column| column.id == id) {
+            column.width = width.clamp(80.0, 640.0);
+        }
+    }
+}
+
+/// Generates a field id that does not collide with an existing field.
+pub fn next_field_id(fields: &[FieldDef], name: &str) -> String {
+    let base = slugify(name);
+    let base = if base.is_empty() { "field" } else { &base };
+    let mut id = base.to_owned();
+    let mut suffix = 2;
+    while fields.iter().any(|field| field.id == id) {
+        id = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+    id
+}
+
+pub fn column_id_for_field(field_id: &str) -> String {
+    format!("{FIELD_PREFIX}{field_id}")
+}
+
+pub fn field_id_from_column(column_id: &str) -> Option<&str> {
+    column_id.strip_prefix(FIELD_PREFIX)
+}
+
+pub fn is_builtin_column(id: &str) -> bool {
+    matches!(
+        id,
+        COL_TITLE | COL_STATUS | COL_PRIORITY | COL_DUE_DATE | COL_TAGS | COL_LIST | COL_CREATED_AT
+    )
+}
+
+fn default_visible() -> bool {
+    true
+}
+
+fn default_column_width() -> f32 {
+    140.0
+}
+
+fn default_columns() -> Vec<ColumnConfig> {
+    vec![
+        ColumnConfig::new(COL_TITLE, true, 340.0),
+        ColumnConfig::new(COL_STATUS, true, 132.0),
+        ColumnConfig::new(COL_PRIORITY, true, 112.0),
+        ColumnConfig::new(COL_DUE_DATE, true, 132.0),
+        ColumnConfig::new(COL_TAGS, false, 160.0),
+        ColumnConfig::new(COL_LIST, false, 130.0),
+        ColumnConfig::new(COL_CREATED_AT, false, 132.0),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_has_all_builtin_columns() {
+        let config = WorkspaceConfig::default();
+        assert_eq!(config.version, 1);
+        assert_eq!(config.columns.len(), 7);
+        assert!(config
+            .column(COL_TITLE)
+            .is_some_and(|column| column.visible));
+        assert!(config
+            .column(COL_CREATED_AT)
+            .is_some_and(|column| !column.visible));
+    }
+
+    #[test]
+    fn normalize_adds_columns_for_new_fields() {
+        let mut config = WorkspaceConfig::default();
+        config
+            .fields
+            .push(FieldDef::new("estimate", "Estimate", FieldKind::Number));
+        config.normalize();
+
+        let column = config
+            .column(&column_id_for_field("estimate"))
+            .expect("field column should exist");
+        assert!(column.visible);
+        assert_eq!(column.width, FieldKind::Number.default_width());
+    }
+
+    #[test]
+    fn normalize_drops_columns_for_deleted_fields() {
+        let mut config = WorkspaceConfig::default();
+        config
+            .columns
+            .push(ColumnConfig::new(column_id_for_field("gone"), true, 140.0));
+        config.normalize();
+        assert!(config.column(&column_id_for_field("gone")).is_none());
+    }
+
+    #[test]
+    fn normalize_forces_title_visible_and_clears_invalid_sort() {
+        let mut config = WorkspaceConfig::default();
+        if let Some(title) = config.columns.first_mut() {
+            title.visible = false;
+        }
+        config.sort = Some(SortSpec::new("missing", false));
+        config.normalize();
+
+        assert!(config
+            .column(COL_TITLE)
+            .is_some_and(|column| column.visible));
+        assert!(config.sort.is_none());
+    }
+
+    #[test]
+    fn field_ids_are_unique() {
+        let fields = vec![
+            FieldDef::new("estimate", "Estimate", FieldKind::Number),
+            FieldDef::new("estimate-2", "Estimate", FieldKind::Number),
+        ];
+        assert_eq!(next_field_id(&fields, "Estimate"), "estimate-3");
+    }
+}

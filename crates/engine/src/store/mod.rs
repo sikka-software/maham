@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
 use crate::model::Task;
+use crate::view::WorkspaceConfig;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod fs;
@@ -87,6 +88,18 @@ pub trait TaskStore: Send {
     fn rename_list(&mut self, from: &str, to: &str) -> Result<(), StoreError>;
     /// Removes an empty list folder. Callers move tasks out first.
     fn delete_list(&mut self, name: &str) -> Result<(), StoreError>;
+
+    /// Loads the workspace's custom fields and list-view configuration.
+    ///
+    /// Stores without a persistent configuration return the defaults.
+    fn load_config(&self) -> Result<WorkspaceConfig, StoreError> {
+        Ok(WorkspaceConfig::default())
+    }
+
+    /// Persists the workspace's custom fields and list-view configuration.
+    fn save_config(&mut self, _config: &WorkspaceConfig) -> Result<(), StoreError> {
+        Ok(())
+    }
 
     /// Hands the engine a channel that fires when files change externally.
     /// Returns `None` for stores without an external change source.

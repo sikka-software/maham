@@ -12,6 +12,7 @@ use notify::{RecursiveMode, Watcher};
 
 use crate::markdown::parse_task;
 use crate::model::{is_valid_list_name, is_valid_task_id, split_task_key, Task};
+use crate::view::WorkspaceConfig;
 
 use super::{StoreError, StoreKind, TaskStore};
 
@@ -110,6 +111,10 @@ impl FsTaskStore {
             return Err(StoreError::InvalidList(name.to_owned()));
         }
         Ok(self.tasks_dir.join(name))
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.tasks_dir.join(".maham.yaml")
     }
 
     fn read_tasks_in_dir(
@@ -282,6 +287,29 @@ impl TaskStore for FsTaskStore {
         fs::remove_dir(&path).map_err(|err| StoreError::io(path.display().to_string(), err))
     }
 
+    fn load_config(&self) -> Result<WorkspaceConfig, StoreError> {
+        let path = self.config_path();
+        if !path.exists() {
+            return Ok(WorkspaceConfig::default());
+        }
+        let raw = fs::read_to_string(&path)
+            .map_err(|err| StoreError::io(path.display().to_string(), err))?;
+        let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+        serde_yaml_ng::from_str(raw).map_err(|err| StoreError::Parse {
+            path: path.display().to_string(),
+            message: err.to_string(),
+        })
+    }
+
+    fn save_config(&mut self, config: &WorkspaceConfig) -> Result<(), StoreError> {
+        let path = self.config_path();
+        let raw = serde_yaml_ng::to_string(config).map_err(|err| StoreError::Parse {
+            path: path.display().to_string(),
+            message: err.to_string(),
+        })?;
+        fs::write(&path, raw).map_err(|err| StoreError::io(path.display().to_string(), err))
+    }
+
     fn take_watch_events(&mut self) -> Option<Receiver<()>> {
         self.watch_rx.take()
     }
@@ -305,6 +333,7 @@ fn read_task_file(path: &Path, id: &str, list: Option<&str>) -> Result<Task, Sto
 mod tests {
     use super::*;
     use crate::model::{Priority, Status};
+    use crate::view::{column_id_for_field, FieldDef, FieldKind};
 
     fn sample(id: &str, title: &str) -> Task {
         Task::new(id, title, chrono::Utc::now())
@@ -407,6 +436,31 @@ mod tests {
             store.write_task(&listed),
             Err(StoreError::InvalidList(_))
         ));
+    }
+
+    #[test]
+    fn loads_config_with_utf8_bom() {
+        let dir = crate::test_support::tempdir();
+        let mut store = FsTaskStore::open(dir.path()).unwrap();
+        let mut config = WorkspaceConfig::default();
+        config
+            .fields
+            .push(FieldDef::new("estimate", "Estimate", FieldKind::Number));
+        config.columns.push(crate::view::ColumnConfig::new(
+            column_id_for_field("estimate"),
+            true,
+            90.0,
+        ));
+        store.save_config(&config).unwrap();
+
+        let path = dir.path().join("tasks/.maham.yaml");
+        let raw = fs::read_to_string(&path).unwrap();
+        fs::write(&path, format!("\u{feff}{raw}")).unwrap();
+
+        let loaded = store.load_config().unwrap();
+        assert_eq!(loaded.fields.len(), 1);
+        assert_eq!(loaded.fields[0].id, "estimate");
+        assert!(loaded.column(&column_id_for_field("estimate")).is_some());
     }
 
     #[test]

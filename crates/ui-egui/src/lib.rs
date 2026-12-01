@@ -4,11 +4,13 @@
 //! It never performs file or Git I/O itself.
 
 mod app;
+mod columns;
 mod editor;
 mod fonts;
 mod palette;
 mod platform;
 mod settings;
+mod table;
 mod theme;
 mod widgets;
 

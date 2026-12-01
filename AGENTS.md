@@ -19,9 +19,17 @@ and to WebAssembly. Read these rules before changing code.
   frontmatter inside `<workspace>/tasks/`. Keep the format interoperable with
   Obsidian and other Markdown tools. Lists are directories directly inside
   `tasks/`; a task's folder is its list, so list names never go in frontmatter.
+- Custom field definitions, list columns, and sorting live in
+  `tasks/.maham.yaml` (ignored by the task scanner). Per-task field values live
+  under the `fields:` map in each task's frontmatter; field ids are stable YAML
+  keys, so never rename an id when renaming a field.
+- UI state that belongs to the workspace (columns, custom fields, sort) goes
+  through `Engine::execute(Command::…)`; only transient presentation state
+  belongs in the UI crate.
 - Git operations live in the engine and always run on a background thread. Never
-  block the UI thread with `git`. Only task files under `tasks/` are staged, so a
-  user's unrelated workspace files are never committed.
+  block the UI thread with `git`. Only files under `tasks/` (task Markdown and
+  its `.maham.yaml` view config) are staged, so a user's unrelated workspace
+  files are never committed.
 - Both targets must compile:
   - `cargo check --workspace`
   - `cargo check --target wasm32-unknown-unknown -p web`

@@ -5,12 +5,15 @@
 //! tolerant of files produced by Obsidian or edited by hand (CRLF line endings,
 //! aliases for status values, unquoted tags, missing fields, no frontmatter).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Deserializer};
 
-use crate::model::{is_valid_task_id, normalize_tags, title_from_id, Priority, Status, Task};
+use crate::model::{
+    is_valid_task_id, normalize_tags, title_from_id, FieldValue, Priority, Status, Task,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MarkdownError {
@@ -32,6 +35,8 @@ struct Frontmatter {
     due_date: Option<NaiveDate>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
     created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    fields: BTreeMap<String, FieldValue>,
 }
 
 fn deserialize_due_date<'de, D>(deserializer: D) -> Result<Option<NaiveDate>, D::Error>
@@ -137,6 +142,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         due_date: frontmatter.due_date,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
         body,
+        fields: frontmatter.fields,
     })
 }
 
@@ -173,6 +179,12 @@ pub fn serialize_task(task: &Task) -> String {
         "created_at: {}",
         yaml_string(&task.created_at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
     );
+    if !task.fields.is_empty() {
+        out.push_str("fields:\n");
+        for (key, value) in &task.fields {
+            let _ = writeln!(out, "  {}: {}", yaml_key(key), yaml_field_value(value));
+        }
+    }
     out.push_str("---\n");
 
     let body = task.body.trim_start_matches('\n').trim_end_matches('\n');
@@ -202,6 +214,34 @@ fn yaml_string(raw: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// Writes a frontmatter key plainly when safe, otherwise as a quoted scalar.
+fn yaml_key(raw: &str) -> String {
+    if !raw.is_empty()
+        && raw
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_'))
+    {
+        raw.to_owned()
+    } else {
+        yaml_string(raw)
+    }
+}
+
+fn yaml_field_value(value: &FieldValue) -> String {
+    match value {
+        FieldValue::Text(value) => yaml_string(value),
+        FieldValue::Bool(value) => value.to_string(),
+        FieldValue::Number(value) if value.is_finite() => {
+            if value.fract() == 0.0 && value.abs() < 1e15 {
+                format!("{}", *value as i64)
+            } else {
+                value.to_string()
+            }
+        }
+        FieldValue::Number(value) => yaml_string(&value.to_string()),
+    }
 }
 
 /// Returns `(yaml, body)` only when the source starts with a complete,
@@ -279,6 +319,24 @@ mod tests {
         let original = sample();
         let parsed = parse_task(&serialize_task(&original), &original.id).unwrap();
         assert_eq!(parsed, original);
+    }
+
+    #[test]
+    fn round_trips_custom_fields() {
+        let mut task = sample();
+        task.fields
+            .insert("estimate".to_owned(), FieldValue::Number(3.0));
+        task.fields
+            .insert("client".to_owned(), FieldValue::Text("Acme".to_owned()));
+        task.fields
+            .insert("reviewed".to_owned(), FieldValue::Bool(true));
+
+        let text = serialize_task(&task);
+        assert!(text.contains("fields:\n"));
+        assert!(text.contains("estimate: 3\n"));
+
+        let parsed = parse_task(&text, &task.id).unwrap();
+        assert_eq!(parsed.fields, task.fields);
     }
 
     #[test]

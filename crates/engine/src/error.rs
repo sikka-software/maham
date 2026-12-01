@@ -10,6 +10,8 @@ pub enum EngineError {
     InvalidTask(String),
     #[error("{0}")]
     InvalidList(String),
+    #[error("{0}")]
+    InvalidField(String),
     #[error("List '{0}' was not found")]
     ListNotFound(String),
     #[error("A list named '{0}' already exists")]

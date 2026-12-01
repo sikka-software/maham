@@ -10,7 +10,7 @@ use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Painter,
     Rect, Response, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
 };
-use maham_engine::{Priority, Status, Task};
+use maham_engine::{Priority, Task};
 
 use crate::fonts;
 use crate::theme::{
@@ -256,6 +256,14 @@ pub enum Icon {
     Tag,
     Flag,
     Settings,
+    Home,
+    Grid,
+    Board,
+    ChevronDown,
+    ChevronRight,
+    Sliders,
+    SortAsc,
+    SortDesc,
 }
 
 pub fn icon_button(
@@ -488,7 +496,7 @@ pub fn list_pill(ui: &mut Ui, tokens: &Tokens, list: &str) {
 
 pub fn section_label(ui: &mut Ui, tokens: &Tokens, text: &str) {
     ui.label(
-        RichText::new(text.to_uppercase())
+        RichText::new(text)
             .font(fonts::medium(11.0))
             .color(tokens.text_faint),
     );
@@ -896,350 +904,13 @@ pub fn switch(ui: &mut Ui, tokens: &Tokens, value: &mut bool) -> Response {
 }
 
 // ---------------------------------------------------------------------------
-// Task rows
+// Board cards
 
 #[derive(Debug)]
 pub struct TaskRowResponse {
     pub select: bool,
     pub toggle: bool,
     pub response: Response,
-}
-
-const TABLE_HEADER_HEIGHT: f32 = 32.0;
-const TABLE_ROW_HEIGHT: f32 = 52.0;
-const TABLE_PAD: f32 = 12.0;
-const COL_PRIORITY: f32 = 76.0;
-const COL_DUE: f32 = 86.0;
-const COL_STATUS: f32 = 94.0;
-const COL_GAP: f32 = 8.0;
-
-fn table_columns(rect: Rect) -> (Rect, Rect, Rect, Rect) {
-    let right = rect.right() - TABLE_PAD;
-    let status = Rect::from_min_max(
-        pos2(right - COL_STATUS, rect.top()),
-        pos2(right, rect.bottom()),
-    );
-    let due_right = status.left() - COL_GAP;
-    let due = Rect::from_min_max(
-        pos2(due_right - COL_DUE, rect.top()),
-        pos2(due_right, rect.bottom()),
-    );
-    let priority_right = due.left() - COL_GAP;
-    let priority = Rect::from_min_max(
-        pos2(priority_right - COL_PRIORITY, rect.top()),
-        pos2(priority_right, rect.bottom()),
-    );
-    let task = Rect::from_min_max(
-        pos2(rect.left() + 44.0, rect.top()),
-        pos2(priority.left() - 12.0, rect.bottom()),
-    );
-    (task, priority, due, status)
-}
-
-pub fn table_header(ui: &mut Ui, tokens: &Tokens) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, TABLE_HEADER_HEIGHT), Sense::hover());
-    let (task, priority, due, status) = table_columns(rect);
-
-    ui.painter().rect_filled(
-        Rect::from_min_max(rect.left_top(), pos2(rect.right(), rect.bottom() - 1.0)),
-        CornerRadius {
-            nw: RADIUS_MD,
-            ne: RADIUS_MD,
-            sw: 0,
-            se: 0,
-        },
-        tokens.panel_alt,
-    );
-    ui.painter().hline(
-        egui::Rangef::new(rect.left(), rect.right()),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, tokens.border),
-    );
-
-    let font = fonts::medium(10.5);
-    let color = tokens.text_faint;
-    let y = rect.center().y;
-    ui.painter().text(
-        pos2(task.left(), y),
-        Align2::LEFT_CENTER,
-        "TASK",
-        font.clone(),
-        color,
-    );
-    ui.painter().text(
-        pos2(priority.left(), y),
-        Align2::LEFT_CENTER,
-        "PRIORITY",
-        font.clone(),
-        color,
-    );
-    ui.painter().text(
-        pos2(due.left(), y),
-        Align2::LEFT_CENTER,
-        "DUE DATE",
-        font.clone(),
-        color,
-    );
-    ui.painter().text(
-        pos2(status.right(), y),
-        Align2::RIGHT_CENTER,
-        "STATUS",
-        font,
-        color,
-    );
-}
-
-pub fn task_table_row(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    task: &Task,
-    today: NaiveDate,
-    selected: bool,
-    is_last: bool,
-) -> TaskRowResponse {
-    let (rect, row_response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), TABLE_ROW_HEIGHT), Sense::click());
-    let hovered = ui.rect_contains_pointer(rect);
-    let (task_col, priority_col, due_col, status_col) = table_columns(rect);
-
-    if selected || hovered {
-        let inset = Rect::from_min_max(
-            rect.left_top() + vec2(4.0, 1.0),
-            rect.right_bottom() - vec2(4.0, 1.0),
-        );
-        ui.painter().rect_filled(
-            inset,
-            CornerRadius::same(RADIUS_SM),
-            if selected {
-                tokens.accent_soft
-            } else {
-                tokens.panel_alt
-            },
-        );
-    }
-    if selected {
-        ui.painter().rect_filled(
-            Rect::from_center_size(pos2(rect.left() + 4.0, rect.center().y), vec2(2.0, 18.0)),
-            CornerRadius::same(1),
-            tokens.accent,
-        );
-    }
-    if !is_last {
-        ui.painter().hline(
-            egui::Rangef::new(rect.left() + 12.0, rect.right() - 12.0),
-            rect.bottom() - 0.5,
-            Stroke::new(1.0, tokens.border),
-        );
-    }
-
-    let check_rect =
-        Rect::from_center_size(pos2(rect.left() + 23.0, rect.center().y), vec2(18.0, 18.0));
-    let check_response = ui
-        .interact(
-            check_rect,
-            ui.scope_id().with(("table-check", task.key())),
-            Sense::click(),
-        )
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(if task.is_done() {
-            "Mark as to do"
-        } else {
-            "Mark as done"
-        });
-    paint_checkbox(
-        ui.painter(),
-        tokens,
-        check_rect,
-        task.status,
-        check_response.hovered(),
-    );
-
-    // Titles sit above the list/tag line when a task has metadata; without any
-    // metadata they are centred in the whole row instead of leaving an empty
-    // gap underneath.
-    let has_meta = task.list.is_some() || !task.tags.is_empty();
-    let title_rect = if has_meta {
-        Rect::from_min_max(
-            pos2(task_col.left(), rect.top() + 8.0),
-            pos2(task_col.right(), rect.top() + 28.0),
-        )
-    } else {
-        Rect::from_min_max(
-            pos2(task_col.left(), rect.top()),
-            pos2(task_col.right(), rect.bottom()),
-        )
-    };
-    let title_color = if task.is_done() {
-        tokens.text_faint
-    } else {
-        tokens.text
-    };
-    let title_painter = ui.painter().with_clip_rect(title_rect);
-    let title_galley =
-        title_painter.layout_no_wrap(task.title.clone(), fonts::medium(14.0), title_color);
-    let title_width = title_galley.size().x.min(title_rect.width());
-    title_painter.galley(
-        pos2(
-            title_rect.left(),
-            title_rect.center().y - title_galley.size().y / 2.0,
-        ),
-        title_galley,
-        title_color,
-    );
-    if task.is_done() {
-        title_painter.hline(
-            egui::Rangef::new(title_rect.left(), title_rect.left() + title_width),
-            title_rect.center().y,
-            Stroke::new(1.0, title_color),
-        );
-    }
-
-    let meta_y = rect.top() + 38.0;
-    let clip = Rect::from_min_max(
-        pos2(task_col.left(), meta_y - 8.0),
-        pos2(task_col.right(), meta_y + 8.0),
-    );
-    let painter = ui.painter().with_clip_rect(clip);
-    let mut x = task_col.left();
-    if let Some(list) = &task.list {
-        let icon_rect = Rect::from_center_size(pos2(x + 5.0, meta_y), vec2(10.0, 10.0));
-        paint_icon(
-            &painter,
-            icon_rect,
-            Icon::Folder,
-            tokens.text_faint,
-            tokens.card,
-        );
-        x += 14.0;
-        let galley = painter.layout_no_wrap(list.clone(), fonts::regular(11.0), tokens.text_muted);
-        let width = galley.size().x;
-        painter.galley(
-            pos2(x, meta_y - galley.size().y / 2.0),
-            galley,
-            tokens.text_muted,
-        );
-        x += width + 10.0;
-    }
-    for tag in task.tags.iter().take(3) {
-        let text = format!("#{tag}");
-        let galley = painter.layout_no_wrap(text, fonts::regular(11.0), tokens.text_faint);
-        let width = galley.size().x;
-        painter.galley(
-            pos2(x, meta_y - galley.size().y / 2.0),
-            galley,
-            tokens.text_faint,
-        );
-        x += width + 8.0;
-    }
-
-    let priority_color = tokens.priority_color(task.priority);
-    let flag_rect = Rect::from_center_size(
-        pos2(priority_col.left() + 6.0, rect.center().y),
-        vec2(12.0, 12.0),
-    );
-    paint_icon(
-        ui.painter(),
-        flag_rect,
-        Icon::Flag,
-        priority_color,
-        if selected {
-            tokens.accent_soft
-        } else {
-            tokens.card
-        },
-    );
-    ui.painter().text(
-        pos2(priority_col.left() + 18.0, rect.center().y),
-        Align2::LEFT_CENTER,
-        task.priority.label(),
-        fonts::medium(11.5),
-        priority_color,
-    );
-
-    if let Some(label) = task.due_label(today) {
-        let color = if task
-            .due_date
-            .is_some_and(|date| date < today && !task.is_done())
-        {
-            tokens.danger
-        } else if task.due_date == Some(today) {
-            tokens.warning
-        } else {
-            tokens.text_faint
-        };
-        let icon_rect = Rect::from_center_size(
-            pos2(due_col.left() + 6.0, rect.center().y),
-            vec2(12.0, 12.0),
-        );
-        paint_icon(
-            ui.painter(),
-            icon_rect,
-            Icon::Calendar,
-            color,
-            if selected {
-                tokens.accent_soft
-            } else {
-                tokens.card
-            },
-        );
-        ui.painter().text(
-            pos2(due_col.left() + 18.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            fonts::medium(11.5),
-            color,
-        );
-    }
-
-    let status = task.status;
-    let color = tokens.status_color(status);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(status.label().to_owned(), fonts::medium(11.0), color);
-    let pill_width = (galley.size().x + 24.0).min(status_col.width());
-    let pill_rect = Rect::from_min_max(
-        pos2(status_col.right() - pill_width, rect.center().y - 11.0),
-        pos2(status_col.right(), rect.center().y + 11.0),
-    );
-    let fill = match status {
-        Status::Todo => tokens.panel_alt,
-        Status::InProgress => tokens.warning_soft,
-        Status::Done => Tokens::with_alpha(tokens.success, 26),
-    };
-    ui.painter().rect(
-        pill_rect,
-        CornerRadius::same(RADIUS_SM),
-        fill,
-        Stroke::new(1.0, Tokens::with_alpha(color, 64)),
-        StrokeKind::Inside,
-    );
-    ui.painter().circle_filled(
-        pos2(pill_rect.left() + 10.0, pill_rect.center().y),
-        2.5,
-        color,
-    );
-    ui.painter().galley(
-        pos2(
-            pill_rect.left() + 17.0,
-            pill_rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        color,
-    );
-
-    if hovered {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    let pointer_over_check = ui
-        .input(|input| input.pointer.interact_pos())
-        .is_some_and(|pos| check_rect.contains(pos));
-
-    TaskRowResponse {
-        select: row_response.clicked() && !pointer_over_check,
-        toggle: check_response.clicked(),
-        response: row_response,
-    }
 }
 
 /// Payload carried between columns while a board card is being dragged.
@@ -1393,66 +1064,6 @@ fn paint_board_drag_ghost(ui: &Ui, tokens: &Tokens, task: &Task, response: &Resp
         fonts::regular(10.5),
         tokens.status_color(task.status),
     );
-}
-
-fn paint_checkbox(painter: &Painter, tokens: &Tokens, rect: Rect, status: Status, hovered: bool) {
-    let radius = CornerRadius::same(5);
-    match status {
-        Status::Done => {
-            painter.rect(
-                rect,
-                radius,
-                tokens.accent,
-                Stroke::new(1.0, tokens.accent),
-                StrokeKind::Inside,
-            );
-            let c = rect.center();
-            let size = rect.width();
-            let points = vec![
-                pos2(c.x - size * 0.22, c.y + size * 0.01),
-                pos2(c.x - size * 0.05, c.y + size * 0.18),
-                pos2(c.x + size * 0.24, c.y - size * 0.17),
-            ];
-            painter.add(Shape::line(points, Stroke::new(1.7, tokens.on_accent)));
-        }
-        Status::InProgress => {
-            painter.rect(
-                rect,
-                radius,
-                tokens.warning_soft,
-                Stroke::new(1.2, tokens.warning),
-                StrokeKind::Inside,
-            );
-            let y = rect.center().y;
-            painter.line_segment(
-                [
-                    pos2(rect.center().x - rect.width() * 0.20, y),
-                    pos2(rect.center().x + rect.width() * 0.20, y),
-                ],
-                Stroke::new(1.8, tokens.warning),
-            );
-        }
-        Status::Todo => {
-            painter.rect(
-                rect,
-                radius,
-                if hovered {
-                    tokens.panel_alt
-                } else {
-                    Color32::TRANSPARENT
-                },
-                Stroke::new(
-                    1.4,
-                    if hovered {
-                        tokens.accent
-                    } else {
-                        tokens.border_strong
-                    },
-                ),
-                StrokeKind::Inside,
-            );
-        }
-    }
 }
 
 pub fn priority_badge(ui: &mut Ui, tokens: &Tokens, priority: Priority) {
@@ -1829,6 +1440,94 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, bg:
                 let dir = Vec2::angled(angle);
                 painter.line_segment([c + dir * (s * 0.3), c + dir * (s * 0.4)], stroke);
             }
+        }
+        Icon::Home => {
+            painter.add(Shape::closed_line(
+                vec![
+                    pos2(c.x - s * 0.34, c.y - s * 0.02),
+                    pos2(c.x, c.y - s * 0.34),
+                    pos2(c.x + s * 0.34, c.y - s * 0.02),
+                ],
+                stroke,
+            ));
+            painter.add(Shape::closed_line(
+                vec![
+                    pos2(c.x - s * 0.24, c.y - s * 0.04),
+                    pos2(c.x - s * 0.24, c.y + s * 0.3),
+                    pos2(c.x + s * 0.24, c.y + s * 0.3),
+                    pos2(c.x + s * 0.24, c.y - s * 0.04),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Grid => {
+            let gap = s * 0.08;
+            let cell = s * 0.22;
+            for row in 0..2 {
+                for col in 0..2 {
+                    let x = c.x - cell - gap / 2.0 + col as f32 * (cell + gap);
+                    let y = c.y - cell - gap / 2.0 + row as f32 * (cell + gap);
+                    painter.rect_stroke(
+                        Rect::from_min_size(pos2(x, y), vec2(cell, cell)),
+                        CornerRadius::same(2),
+                        stroke,
+                        StrokeKind::Inside,
+                    );
+                }
+            }
+        }
+        Icon::Board => {
+            for i in 0..3 {
+                let x = rect.left() + s * (0.12 + i as f32 * 0.3);
+                painter.rect_stroke(
+                    Rect::from_min_size(pos2(x, rect.top() + s * 0.16), vec2(s * 0.2, s * 0.66)),
+                    CornerRadius::same(2),
+                    stroke,
+                    StrokeKind::Inside,
+                );
+            }
+        }
+        Icon::ChevronDown => {
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(-s * 0.2, -s * 0.1),
+                    c + vec2(0.0, s * 0.1),
+                    c + vec2(s * 0.2, -s * 0.1),
+                ],
+                stroke,
+            ));
+        }
+        Icon::ChevronRight => {
+            painter.add(Shape::line(
+                vec![
+                    c + vec2(-s * 0.1, -s * 0.2),
+                    c + vec2(s * 0.1, 0.0),
+                    c + vec2(-s * 0.1, s * 0.2),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Sliders => {
+            for (index, y) in [-0.22_f32, 0.0, 0.22].iter().enumerate() {
+                let y = c.y + y * s;
+                painter.line_segment([pos2(c.x - s * 0.3, y), pos2(c.x + s * 0.3, y)], stroke);
+                let knob_x = c.x + if index == 1 { s * 0.12 } else { -s * 0.12 };
+                painter.circle_filled(pos2(knob_x, y), s * 0.06, color);
+            }
+        }
+        Icon::SortAsc | Icon::SortDesc => {
+            let up = matches!(icon, Icon::SortAsc);
+            let dir = if up { -1.0 } else { 1.0 };
+            painter.line_segment(
+                [
+                    pos2(c.x, c.y - dir * s * 0.3),
+                    pos2(c.x, c.y + dir * s * 0.3),
+                ],
+                stroke,
+            );
+            let tip = pos2(c.x, c.y + dir * s * 0.3);
+            painter.line_segment([tip, tip + vec2(-s * 0.14, -dir * s * 0.14)], stroke);
+            painter.line_segment([tip, tip + vec2(s * 0.14, -dir * s * 0.14)], stroke);
         }
     }
 }

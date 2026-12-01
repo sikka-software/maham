@@ -2,6 +2,8 @@
 //!
 //! Everything in this module is platform agnostic and free of UI concerns.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -107,6 +109,41 @@ impl Priority {
     }
 }
 
+/// A typed value stored in a custom field.
+///
+/// Dates and selects are stored as text; the field definition decides how the
+/// value is presented and edited.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FieldValue {
+    Text(String),
+    Number(f64),
+    Bool(bool),
+}
+
+impl FieldValue {
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn as_number(&self) -> Option<f64> {
+        match self {
+            Self::Number(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+}
+
 /// A single Markdown-backed task.
 ///
 /// The `id` doubles as the file stem under `<workspace>/tasks/`, so it must
@@ -128,6 +165,9 @@ pub struct Task {
     pub created_at: DateTime<Utc>,
     /// Free-form Markdown notes, including checklists.
     pub body: String,
+    /// Values for workspace-defined custom fields, keyed by field id.
+    #[serde(default)]
+    pub fields: BTreeMap<String, FieldValue>,
 }
 
 impl Task {
@@ -142,11 +182,29 @@ impl Task {
             due_date: None,
             created_at,
             body: String::new(),
+            fields: BTreeMap::new(),
         }
     }
 
     pub fn is_done(&self) -> bool {
         self.status.is_done()
+    }
+
+    /// Value of a custom field, if the task has one.
+    pub fn field(&self, id: &str) -> Option<&FieldValue> {
+        self.fields.get(id)
+    }
+
+    /// Sets or clears a custom field value.
+    pub fn set_field(&mut self, id: &str, value: Option<FieldValue>) {
+        match value {
+            Some(value) => {
+                self.fields.insert(id.to_owned(), value);
+            }
+            None => {
+                self.fields.remove(id);
+            }
+        }
     }
 
     /// Unique identity across the workspace. Two lists may contain a file with

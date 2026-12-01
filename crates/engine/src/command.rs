@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
-use crate::model::{TaskKey, TaskPatch};
+use crate::model::{FieldValue, TaskKey, TaskPatch};
+use crate::view::{ColumnConfig, FieldKind};
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -58,6 +59,38 @@ pub enum Command {
     },
     SetTagFilter {
         tag: Option<String>,
+    },
+    /// Replaces the list-view column order, visibility, and widths.
+    SetColumns {
+        columns: Vec<ColumnConfig>,
+    },
+    /// Adds a workspace custom field and a visible list column for it.
+    AddField {
+        name: String,
+        kind: FieldKind,
+        options: Vec<String>,
+    },
+    /// Renames or reconfigures an existing custom field.
+    UpdateField {
+        id: String,
+        name: String,
+        kind: FieldKind,
+        options: Vec<String>,
+    },
+    /// Removes a custom field and clears its values from every task.
+    DeleteField {
+        id: String,
+    },
+    /// Sets or clears one custom field value on a task.
+    SetTaskField {
+        key: TaskKey,
+        field: String,
+        value: Option<FieldValue>,
+    },
+    /// Sorts the list by a column, or restores the default ordering.
+    SetSort {
+        column: Option<String>,
+        descending: bool,
     },
     OpenWorkspace {
         path: PathBuf,
