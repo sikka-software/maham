@@ -36,10 +36,12 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
 
 ## Features
 
-- **Plain Markdown files** — one file per task under `<workspace>/tasks/`.
-- **Lists are folders** — create lists in the sidebar and file tasks into them.
-  A task in the `Work` list lives at `tasks/Work/<task>.md`; unfiled tasks stay
-  in `tasks/`. Moving the file in Obsidian or Explorer moves the task.
+- **Plain Markdown files** — one file per task under
+  `<workspace>/tasks/<Space>/<List>/`.
+- **Spaces and lists are folders** — spaces contain lists, and lists contain
+  tasks. A task in the `Work / Projects` list lives at
+  `tasks/Work/Projects/<task>.md`; unfiled tasks stay in `tasks/`. Moving the
+  file in Obsidian or Explorer moves the task.
 - **Local-first** — no account, no server, no database. The folder is the source
   of truth.
 - **Live external edits** — a filesystem watcher picks up changes made in other
@@ -144,19 +146,24 @@ The header switches between two views:
 The inspector only takes space when a task is selected. Close it with `×` or
 `Esc`; the list expands to the full width.
 
-### Lists
+### Spaces and lists
 
-Lists are folders directly inside `tasks/`. Create one with the **+** button in
-the sidebar's **Lists** section, then pick a list in the inspector to file the
-task there. The new-task dialog also lets you choose a list up front.
+Spaces are folders directly inside `tasks/`; lists are folders inside a space.
+Create a space with the **+** on the sidebar's **Spaces** heading, then
+right-click the space (or use **New list**) to add a list. Pick a list in the
+inspector to file a task there; the new-task dialog also lets you choose one up
+front.
 
 - **Inbox** contains tasks that are not in any list.
 - Clicking a list shows only that list's tasks; clicking it again clears the
   filter.
-- Right-click a list to rename or delete it.
+- Right-click a space to add a list, rename it, or delete it. Right-click a list
+  to rename or delete it.
 - Deleting a list moves its tasks back to the inbox and removes the empty
   folder. Folders containing files Maham does not manage are left alone.
-- Creating a list creates a real folder, so empty lists still exist on disk.
+- Deleting a space requires it to be empty.
+- Creating a list creates a real `tasks/Space/List/` folder, so empty lists
+  still exist on disk.
 
 ### Shortcuts
 
@@ -216,8 +223,8 @@ Optional Markdown notes and checklist items for this task...
 - The file name is the storage identity; keep task files under `tasks/` with a
   `.md` extension.
 - A task's list is its folder, not a frontmatter field. A file at
-  `tasks/Work/brief.md` is in the `Work` list; a file at `tasks/brief.md` is in
-  the inbox.
+  `tasks/Work/Projects/brief.md` is in the `Work/Projects` list; a file at
+  `tasks/brief.md` is in the inbox.
 
 ## Architecture
 
@@ -242,9 +249,9 @@ crates. See [`AGENTS.md`](AGENTS.md) for the full architecture rules.
 
 ### Storage
 
-- `FsTaskStore` (native) — writes `.md` files, manages list folders, and watches
-  `tasks/` recursively for external changes with `notify`.
-- `MemoryTaskStore` (web/tests) — seeded demo workspace with lists.
+- `FsTaskStore` (native) - writes `.md` files, manages space/list folders, and
+  watches `tasks/` recursively for external changes with `notify`.
+- `MemoryTaskStore` (web/tests) - seeded demo workspace with spaces and lists.
 
 ## Development
 

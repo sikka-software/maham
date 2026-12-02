@@ -14,7 +14,8 @@ use crate::filter::{compare_tasks, Counts, Filter, ListFilter};
 use crate::git::{GitRepoInfo, GitService, GitStatus};
 use crate::markdown::serialize_task;
 use crate::model::{
-    is_valid_list_name, split_task_key, task_id_for, task_key, FieldValue, Task, TaskKey, TaskPatch,
+    is_valid_list_name, list_key, list_name, list_space, split_list_key, split_task_key,
+    task_id_for, task_key, FieldValue, Task, TaskKey, TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -57,6 +58,7 @@ pub struct Engine {
     workspace: Option<WorkspaceInfo>,
     tasks: Vec<Task>,
     lists: Vec<String>,
+    spaces: Vec<String>,
     filter: Filter,
     list_filter: ListFilter,
     tag_filter: Option<String>,
@@ -84,6 +86,7 @@ impl Engine {
             workspace: None,
             tasks: Vec::new(),
             lists: Vec::new(),
+            spaces: Vec::new(),
             filter: Filter::All,
             list_filter: ListFilter::Any,
             tag_filter: None,
@@ -105,6 +108,8 @@ impl Engine {
         tasks.sort_by(compare_tasks);
         let mut lists = store.list_lists().unwrap_or_default();
         sort_lists(&mut lists);
+        let mut spaces = store.list_spaces().unwrap_or_default();
+        spaces.sort_by_key(|name| name.to_lowercase());
         let mut engine = Self {
             store: Some(Box::new(store)),
             workspace: Some(WorkspaceInfo {
@@ -114,6 +119,7 @@ impl Engine {
             }),
             tasks,
             lists,
+            spaces,
             filter: Filter::All,
             list_filter: ListFilter::Any,
             tag_filter: None,
@@ -153,6 +159,10 @@ impl Engine {
 
     pub fn lists(&self) -> &[String] {
         &self.lists
+    }
+
+    pub fn spaces(&self) -> &[String] {
+        &self.spaces
     }
 
     /// Workspace-defined fields, columns, and sorting.
@@ -343,6 +353,7 @@ impl Engine {
             let mut store = FsTaskStore::open(path)?;
             let mut tasks = store.list_tasks()?;
             let mut lists = store.list_lists()?;
+            let mut spaces = store.list_spaces()?;
             let (mut config, config_error) = match store.load_config() {
                 Ok(config) => (config, None),
                 Err(err) => (WorkspaceConfig::default(), Some(err.to_string())),
@@ -359,11 +370,13 @@ impl Engine {
 
             tasks.sort_by(compare_tasks);
             sort_lists(&mut lists);
+            spaces.sort_by_key(|name| name.to_lowercase());
 
             self.store = Some(Box::new(store));
             self.workspace = Some(workspace);
             self.tasks = tasks;
             self.lists = lists;
+            self.spaces = spaces;
             self.config = config;
             self.config_error = config_error;
             self.filter = Filter::All;
@@ -407,9 +420,12 @@ impl Engine {
             Command::ToggleStatus { key } => self.toggle_status(&key),
             Command::DeleteTask { key } => self.delete_task(&key),
             Command::MoveTaskToList { key, list } => self.move_task_to_list(&key, list),
-            Command::CreateList { name } => self.create_list(name),
+            Command::CreateList { space, name } => self.create_list(space, name),
             Command::RenameList { from, to } => self.rename_list(from, to),
             Command::DeleteList { name } => self.delete_list(name),
+            Command::CreateSpace { name } => self.create_space(name),
+            Command::RenameSpace { from, to } => self.rename_space(from, to),
+            Command::DeleteSpace { name } => self.delete_space(name),
             Command::SelectTask { key } => self.select_task(key),
             Command::SetFilter { filter } => {
                 self.filter = filter;
@@ -471,14 +487,51 @@ impl Engine {
         let Some(raw) = list else {
             return Ok(None);
         };
-        let name = raw.trim().to_owned();
-        validate_list_name(&name)?;
-        self.lists
+        let raw = raw.trim().to_owned();
+        if raw.is_empty() {
+            return Err(EngineError::InvalidList("A list needs a name".to_owned()));
+        }
+        if raw.contains('/') {
+            let (space, name) = split_list_key(&raw).ok_or_else(|| {
+                EngineError::InvalidList(
+                    "Use a list name or a 'Space/List' identity without unsafe characters"
+                        .to_owned(),
+                )
+            })?;
+            if let Some(space) = space {
+                if !self
+                    .spaces
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(space))
+                {
+                    return Err(EngineError::ListNotFound(raw));
+                }
+            }
+            let identity = match space {
+                Some(space) => list_key(space, name),
+                None => name.to_owned(),
+            };
+            return self
+                .lists
+                .iter()
+                .find(|existing| existing.eq_ignore_ascii_case(&identity))
+                .cloned()
+                .map(Some)
+                .ok_or(EngineError::ListNotFound(raw));
+        }
+
+        let matches: Vec<&String> = self
+            .lists
             .iter()
-            .find(|existing| existing.eq_ignore_ascii_case(&name))
-            .cloned()
-            .map(Some)
-            .ok_or(EngineError::ListNotFound(name))
+            .filter(|existing| list_name(existing).eq_ignore_ascii_case(&raw))
+            .collect();
+        match matches.as_slice() {
+            [only] => Ok(Some((*only).clone())),
+            [] => Err(EngineError::ListNotFound(raw)),
+            _ => Err(EngineError::InvalidList(format!(
+                "List '{raw}' exists in more than one space; use Space/List"
+            ))),
+        }
     }
 
     fn create_task(&mut self, title: String, list: Option<String>) -> Result<Outcome, EngineError> {
@@ -514,7 +567,7 @@ impl Engine {
         self.query.clear();
         if let Some(list) = &list {
             self.list_filter = ListFilter::List(list.clone());
-        } else if self.list_filter.name().is_some() {
+        } else if self.list_filter.is_active() {
             self.list_filter = ListFilter::Inbox;
         }
         self.selected_key = Some(key.clone());
@@ -658,30 +711,38 @@ impl Engine {
             self.selected_key = Some(new_key.clone());
         }
 
-        let label = target.as_deref().unwrap_or("Inbox");
+        let label = target.as_deref().map(list_name).unwrap_or("Inbox");
         Ok(Outcome::updated_with_notice(
             new_key,
             format!("Moved to {label}"),
         ))
     }
 
-    fn create_list(&mut self, name: String) -> Result<Outcome, EngineError> {
+    fn create_list(&mut self, space: String, name: String) -> Result<Outcome, EngineError> {
         self.require_store()?;
+        let space = space.trim().to_owned();
         let name = name.trim().to_owned();
         validate_list_name(&name)?;
+        let canonical_space = self
+            .spaces
+            .iter()
+            .find(|existing| existing.eq_ignore_ascii_case(&space))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Space '{space}' was not found")))?;
+        let identity = list_key(&canonical_space, &name);
         if self
             .lists
             .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&name))
+            .any(|existing| existing.eq_ignore_ascii_case(&identity))
         {
-            return Err(EngineError::ListExists(name));
+            return Err(EngineError::ListExists(identity));
         }
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
-        store.create_list(&name)?;
-        self.lists.push(name.clone());
+        store.create_list(&identity)?;
+        self.lists.push(identity.clone());
         sort_lists(&mut self.lists);
-        self.list_filter = ListFilter::List(name.clone());
+        self.list_filter = ListFilter::List(identity.clone());
         Ok(Outcome::notice(format!("List '{name}' created")))
     }
 
@@ -690,24 +751,30 @@ impl Engine {
         let from = from.trim().to_owned();
         let to = to.trim().to_owned();
         validate_list_name(&to)?;
+        let (space, _) =
+            split_list_key(&from).ok_or_else(|| EngineError::InvalidList(from.clone()))?;
+        let target = match space {
+            Some(space) => list_key(space, &to),
+            None => to.clone(),
+        };
         if !self.lists.iter().any(|list| list == &from) {
             return Err(EngineError::ListNotFound(from));
         }
         if self
             .lists
             .iter()
-            .any(|list| list != &from && list.eq_ignore_ascii_case(&to))
+            .any(|list| list != &from && list.eq_ignore_ascii_case(&target))
         {
-            return Err(EngineError::ListExists(to));
+            return Err(EngineError::ListExists(target));
         }
 
         let remapped_selection = self.selected_key.as_deref().and_then(|key| {
-            let (list, id) = split_task_key(key)?;
-            (list == Some(from.as_str())).then(|| task_key(Some(&to), id))
+            let (_, list, id) = split_task_key(key)?;
+            (list == Some(from.as_str())).then(|| task_key(Some(&target), id))
         });
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
-        store.rename_list(&from, &to)?;
+        store.rename_list(&from, &target)?;
 
         if let Some(key) = remapped_selection {
             self.selected_key = Some(key);
@@ -717,7 +784,7 @@ impl Engine {
             ListFilter::List(active) if active == &from
         );
         if active_from {
-            self.list_filter = ListFilter::List(to.clone());
+            self.list_filter = ListFilter::List(target.clone());
         }
         self.reload_from_store(true)?;
         Ok(Outcome::notice(format!("List renamed to '{to}'")))
@@ -753,6 +820,92 @@ impl Engine {
         Ok(Outcome::notice(format!(
             "List deleted · {moved} {noun} moved to Inbox"
         )))
+    }
+
+    fn create_space(&mut self, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim().to_owned();
+        validate_space_name(&name)?;
+        if self
+            .spaces
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&name))
+        {
+            return Err(EngineError::InvalidList(format!(
+                "A space named '{name}' already exists"
+            )));
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.create_space(&name)?;
+        self.spaces.push(name.clone());
+        self.spaces.sort_by_key(|name| name.to_lowercase());
+        Ok(Outcome::notice(format!("Space '{name}' created")))
+    }
+
+    fn rename_space(&mut self, from: String, to: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let from = from.trim().to_owned();
+        let to = to.trim().to_owned();
+        validate_space_name(&to)?;
+        if !self.spaces.iter().any(|space| space == &from) {
+            return Err(EngineError::InvalidList(format!(
+                "Space '{from}' was not found"
+            )));
+        }
+        if self
+            .spaces
+            .iter()
+            .any(|space| space != &from && space.eq_ignore_ascii_case(&to))
+        {
+            return Err(EngineError::InvalidList(format!(
+                "A space named '{to}' already exists"
+            )));
+        }
+
+        let remapped_selection = self.selected_key.as_deref().and_then(|key| {
+            let (space, list, id) = split_task_key(key)?;
+            if space != Some(from.as_str()) {
+                return None;
+            }
+            let list = list?;
+            Some(task_key(Some(&list_key(&to, list)), id))
+        });
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.rename_space(&from, &to)?;
+        self.spaces.retain(|space| space != &from);
+        self.spaces.push(to.clone());
+        self.spaces.sort_by_key(|name| name.to_lowercase());
+        if let Some(key) = remapped_selection {
+            self.selected_key = Some(key);
+        }
+
+        if let ListFilter::List(active) = self.list_filter.clone() {
+            if list_space(&active) == Some(from.as_str()) {
+                let name = list_name(&active).to_owned();
+                self.list_filter = ListFilter::List(list_key(&to, &name));
+            }
+        }
+        if matches!(&self.list_filter, ListFilter::Space(active) if active == &from) {
+            self.list_filter = ListFilter::Space(to.clone());
+        }
+        self.reload_from_store(true)?;
+        Ok(Outcome::notice(format!("Space renamed to '{to}'")))
+    }
+
+    fn delete_space(&mut self, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim().to_owned();
+        if !self.spaces.iter().any(|space| space == &name) {
+            return Err(EngineError::InvalidList(format!(
+                "Space '{name}' was not found"
+            )));
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.delete_space(&name)?;
+        self.spaces.retain(|space| space != &name);
+        self.reload_from_store(true)?;
+        Ok(Outcome::notice(format!("Space '{name}' deleted")))
     }
 
     fn select_task(&mut self, key: Option<TaskKey>) -> Result<Outcome, EngineError> {
@@ -1003,20 +1156,23 @@ impl Engine {
     }
 
     fn reload_from_store(&mut self, select_fallback: bool) -> Result<(), EngineError> {
-        let (mut tasks, mut lists, config) = {
+        let (mut tasks, mut lists, mut spaces, config) = {
             let Some(store) = self.store.as_ref() else {
                 return Ok(());
             };
             (
                 store.list_tasks()?,
                 store.list_lists()?,
+                store.list_spaces()?,
                 store.load_config().ok(),
             )
         };
         tasks.sort_by(compare_tasks);
         sort_lists(&mut lists);
+        spaces.sort_by_key(|name| name.to_lowercase());
         self.tasks = tasks;
         self.lists = lists;
+        self.spaces = spaces;
         match config {
             Some(mut config) => {
                 config.normalize();
@@ -1032,6 +1188,11 @@ impl Engine {
 
         if let ListFilter::List(name) = &self.list_filter {
             if !self.lists.iter().any(|list| list == name) {
+                self.list_filter = ListFilter::Any;
+            }
+        }
+        if let ListFilter::Space(space) = &self.list_filter {
+            if !self.spaces.iter().any(|name| name == space) {
                 self.list_filter = ListFilter::Any;
             }
         }
@@ -1072,6 +1233,19 @@ fn validate_list_name(name: &str) -> Result<(), EngineError> {
     if !is_valid_list_name(name) {
         return Err(EngineError::InvalidList(
             "Use a short name without / \\ : * ? \" < > | or reserved Windows names".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_space_name(name: &str) -> Result<(), EngineError> {
+    if name.is_empty() {
+        return Err(EngineError::InvalidList("A space needs a name".to_owned()));
+    }
+    if !is_valid_list_name(name) {
+        return Err(EngineError::InvalidList(
+            "Use a short space name without / \\ : * ? \" < > | or reserved Windows names"
+                .to_owned(),
         ));
     }
     Ok(())
@@ -1403,6 +1577,72 @@ mod tests {
     }
 
     #[test]
+    fn spaces_contain_lists_and_rename_remaps_keys() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Team".to_owned(),
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Brief".to_owned(),
+                list: Some("Team/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.spaces(), &["Team".to_owned()]);
+        assert!(dir.path().join("tasks/Team/Work").is_dir());
+        engine
+            .execute(Command::SetListFilter {
+                list: ListFilter::Space("Team".to_owned()),
+            })
+            .unwrap();
+
+        assert!(engine
+            .execute(Command::DeleteSpace {
+                name: "Team".to_owned(),
+            })
+            .is_err());
+
+        engine
+            .execute(Command::RenameSpace {
+                from: "Team".to_owned(),
+                to: "Crew".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(engine.spaces(), &["Crew".to_owned()]);
+        assert_eq!(engine.lists(), &["Crew/Work".to_owned()]);
+        assert_eq!(engine.list_filter(), &ListFilter::Space("Crew".to_owned()));
+        let selected = engine.selected_task().unwrap();
+        assert_eq!(selected.list.as_deref(), Some("Crew/Work"));
+        assert_eq!(engine.selected_key(), Some(selected.key().as_str()));
+        assert!(!key.starts_with("Crew/"));
+        assert!(dir.path().join("tasks/Crew/Work").is_dir());
+
+        engine
+            .execute(Command::DeleteList {
+                name: "Crew/Work".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::DeleteSpace {
+                name: "Crew".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.spaces().is_empty());
+        assert!(engine.lists().is_empty());
+        assert!(!dir.path().join("tasks/Crew").exists());
+    }
+
+    #[test]
     fn sample_engine_has_seeded_tasks_and_selection() {
         let engine = Engine::sample();
         assert_eq!(engine.tasks().len(), 3);
@@ -1410,11 +1650,14 @@ mod tests {
         assert!(engine.selected_task().is_some_and(|task| !task.is_done()));
         assert_eq!(engine.counts().all, 3);
         assert!(!engine.tag_counts().is_empty());
-        assert_eq!(engine.lists(), &["Personal".to_owned(), "Work".to_owned()]);
+        assert_eq!(
+            engine.lists(),
+            &["Personal/Errands".to_owned(), "Work/Projects".to_owned()]
+        );
         assert!(engine
             .tasks()
             .iter()
-            .any(|task| task.list.as_deref() == Some("Work")));
+            .any(|task| task.list.as_deref() == Some("Work/Projects")));
     }
 
     #[test]
@@ -1509,27 +1752,36 @@ mod tests {
     fn lists_are_folders_and_delete_moves_tasks_to_inbox() {
         let (mut engine, dir) = engine_with_temp_workspace();
         engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
+        engine
             .execute(Command::CreateList {
+                space: "Team".to_owned(),
                 name: "Work".to_owned(),
             })
             .unwrap();
-        assert_eq!(engine.lists(), &["Work".to_owned()]);
-        assert_eq!(engine.list_filter(), &ListFilter::List("Work".to_owned()));
+        assert_eq!(engine.lists(), &["Team/Work".to_owned()]);
+        assert_eq!(
+            engine.list_filter(),
+            &ListFilter::List("Team/Work".to_owned())
+        );
 
         let key = engine
             .execute(Command::CreateTask {
                 title: "Deep work".to_owned(),
-                list: Some("Work".to_owned()),
+                list: Some("Team/Work".to_owned()),
             })
             .unwrap()
             .created
             .unwrap();
         let task = engine.task(&key).unwrap();
-        assert_eq!(task.list.as_deref(), Some("Work"));
+        assert_eq!(task.list.as_deref(), Some("Team/Work"));
         assert_eq!(task.key(), key);
         let listed_path = dir
             .path()
-            .join("tasks/Work")
+            .join("tasks/Team/Work")
             .join(format!("{}.md", task.id));
         assert!(listed_path.exists());
 
@@ -1556,18 +1808,18 @@ mod tests {
         let kept_key = engine
             .execute(Command::CreateTask {
                 title: "Keep me".to_owned(),
-                list: Some("Work".to_owned()),
+                list: Some("Team/Work".to_owned()),
             })
             .unwrap()
             .created
             .unwrap();
         engine
             .execute(Command::DeleteList {
-                name: "Work".to_owned(),
+                name: "Team/Work".to_owned(),
             })
             .unwrap();
         assert!(engine.lists().is_empty());
-        assert!(!dir.path().join("tasks/Work").exists());
+        assert!(!dir.path().join("tasks/Team/Work").exists());
         assert!(engine.task(&kept_key).is_none());
         let kept = engine
             .tasks()
@@ -1581,9 +1833,15 @@ mod tests {
     #[test]
     fn same_file_stem_can_exist_in_two_lists() {
         let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
         for name in ["One", "Two"] {
             engine
                 .execute(Command::CreateList {
+                    space: "Team".to_owned(),
                     name: name.to_owned(),
                 })
                 .unwrap();
@@ -1591,7 +1849,7 @@ mod tests {
         let one = engine
             .execute(Command::CreateTask {
                 title: "Shared title".to_owned(),
-                list: Some("One".to_owned()),
+                list: Some("Team/One".to_owned()),
             })
             .unwrap()
             .created
@@ -1599,7 +1857,7 @@ mod tests {
         let two = engine
             .execute(Command::CreateTask {
                 title: "Shared title".to_owned(),
-                list: Some("Two".to_owned()),
+                list: Some("Team/Two".to_owned()),
             })
             .unwrap()
             .created
@@ -1614,14 +1872,20 @@ mod tests {
     fn renames_a_list_and_keeps_selection() {
         let (mut engine, dir) = engine_with_temp_workspace();
         engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
+        engine
             .execute(Command::CreateList {
+                space: "Team".to_owned(),
                 name: "Work".to_owned(),
             })
             .unwrap();
         let key = engine
             .execute(Command::CreateTask {
                 title: "Brief".to_owned(),
-                list: Some("Work".to_owned()),
+                list: Some("Team/Work".to_owned()),
             })
             .unwrap()
             .created
@@ -1629,26 +1893,35 @@ mod tests {
 
         engine
             .execute(Command::RenameList {
-                from: "Work".to_owned(),
+                from: "Team/Work".to_owned(),
                 to: "Job".to_owned(),
             })
             .unwrap();
-        assert_eq!(engine.lists(), &["Job".to_owned()]);
-        assert_eq!(engine.list_filter(), &ListFilter::List("Job".to_owned()));
+        assert_eq!(engine.lists(), &["Team/Job".to_owned()]);
+        assert_eq!(
+            engine.list_filter(),
+            &ListFilter::List("Team/Job".to_owned())
+        );
         let renamed = engine.selected_task().unwrap();
-        assert_eq!(renamed.list.as_deref(), Some("Job"));
+        assert_eq!(renamed.list.as_deref(), Some("Team/Job"));
         assert_eq!(engine.selected_key(), Some(renamed.key().as_str()));
-        assert!(renamed.key().starts_with("Job/"));
-        assert!(!key.starts_with("Job/"));
-        assert!(dir.path().join("tasks/Job").is_dir());
-        assert!(!dir.path().join("tasks/Work").exists());
+        assert!(renamed.key().starts_with("Team/Job/"));
+        assert!(!key.starts_with("Team/Job/"));
+        assert!(dir.path().join("tasks/Team/Job").is_dir());
+        assert!(!dir.path().join("tasks/Team/Work").exists());
     }
 
     #[test]
     fn rejects_invalid_lists() {
         let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
         assert!(matches!(
             engine.execute(Command::CreateList {
+                space: "Team".to_owned(),
                 name: "../escape".to_owned(),
             }),
             Err(EngineError::InvalidList(_))

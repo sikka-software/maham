@@ -149,16 +149,20 @@ pub fn print_notice(notice: &str, json_output: bool) -> Result<()> {
 }
 
 pub fn print_list_table(lists: &[(String, usize)], inbox: usize) {
+    let display = |key: &str| match key.split_once('/') {
+        Some((space, list)) => format!("{space} / {list}"),
+        None => key.to_owned(),
+    };
     let name_width = lists
         .iter()
-        .map(|(name, _)| name.len())
+        .map(|(key, _)| display(key).len())
         .chain(std::iter::once("Inbox".len()))
         .max()
         .unwrap_or(4)
-        .clamp(4, 40);
+        .clamp(4, 60);
     println!("{:<name_width$}  TASKS", "LIST");
-    for (name, count) in lists {
-        println!("{name:<name_width$}  {count}");
+    for (key, count) in lists {
+        println!("{:<name_width$}  {count}", display(key));
     }
     println!("{:<name_width$}  {inbox}", "Inbox");
 }

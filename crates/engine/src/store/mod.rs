@@ -37,6 +37,14 @@ pub enum StoreError {
     InvalidId(String),
     #[error("'{0}' is not a valid list name")]
     InvalidList(String),
+    #[error("'{0}' is not a valid space name")]
+    InvalidSpace(String),
+    #[error("space '{0}' was not found")]
+    SpaceNotFound(String),
+    #[error("a space named '{0}' already exists")]
+    SpaceExists(String),
+    #[error("space '{0}' still contains lists")]
+    SpaceNotEmpty(String),
     #[error("list '{0}' was not found")]
     ListNotFound(String),
     #[error("a list named '{0}' already exists")]
@@ -82,12 +90,20 @@ pub trait TaskStore: Send {
     /// non-colliding id.
     fn move_task(&mut self, from_key: &str, task: &Task) -> Result<(), StoreError>;
 
-    /// Names of the list folders directly inside `tasks/`, sorted for display.
+    /// Names of the spaces (top-level folders inside `tasks/`), sorted.
+    fn list_spaces(&self) -> Result<Vec<String>, StoreError>;
+    fn create_space(&mut self, name: &str) -> Result<(), StoreError>;
+    fn rename_space(&mut self, from: &str, to: &str) -> Result<(), StoreError>;
+    /// Removes an empty space folder. Callers delete or move its lists first.
+    fn delete_space(&mut self, name: &str) -> Result<(), StoreError>;
+
+    /// Identities of the list folders (`Space/List`), sorted for display.
     fn list_lists(&self) -> Result<Vec<String>, StoreError>;
-    fn create_list(&mut self, name: &str) -> Result<(), StoreError>;
+    /// Creates a list folder. `list` is a `Space/List` identity.
+    fn create_list(&mut self, list: &str) -> Result<(), StoreError>;
     fn rename_list(&mut self, from: &str, to: &str) -> Result<(), StoreError>;
     /// Removes an empty list folder. Callers move tasks out first.
-    fn delete_list(&mut self, name: &str) -> Result<(), StoreError>;
+    fn delete_list(&mut self, list: &str) -> Result<(), StoreError>;
 
     /// Loads the workspace's custom fields and list-view configuration.
     ///

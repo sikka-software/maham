@@ -3,7 +3,7 @@
 Goal: match the ClickUp 3.x desktop layout, density, and behaviour as closely as
 the local Markdown model allows. The exceptions are ClickUp's AI features,
 accounts, and its database/auth layer; tasks stay as Markdown files in
-`<workspace>/tasks/`.
+`<workspace>/tasks/<Space>/<List>/`.
 
 Reference: ClickUp 3.5.402 on Windows, dark theme, List view with the task panel
 open. The window is 1936×1056 at 100% scaling. Screenshots and crops used during
@@ -153,19 +153,25 @@ files are used.
   list, save, find, palette, theme, sync, and window actions still work.
 - Workspace bar: workspace pill that sizes to the workspace name (102×27 at the
   reference name length, 18 px avatar, 12 px chevron), 346×28 centered search
-  with the inline `Ctrl J` hint, ClickUp's six top-right actions in their order
-  (time tracking, voice notes, record, calendar, inbox, new task) on a 29 px
-  grid, and the avatar with its chevron.
+  with the inline `Ctrl J` hint, ClickUp's top-right actions in their order
+  (time tracking, calendar, inbox, new task) on a 29 px grid, and the avatar
+  with its chevron.
 - 28 px recent-item strip between the workspace bar and the content, with two
   chips that overlap the bar by 3 px. The rail, sidebar, central pane, and task
   panel all start at y = 119.
 - 64 px rail slot with a floating 52 px rail panel (6 px gutter), 62 px items,
-  18 px icons, active glow, and open-task badge: Home, Spaces, Planner, Docs,
-  Dashboard, Goals, More, then Labs, Install, Invite.
+  18 px icons, active glow, and open-task badge: Home, Spaces, Docs, Dashboard,
+  Goals, More, then Labs, Install, Invite.
 - Sidebar: ClickUp's Home structure at 30 px rows — Home heading, New, Inbox,
-  Posts, All Spaces, All Tasks, My Tasks, Today & Overdue, Personal List, More,
-  then Energy, Favorites, Spaces, and People. Posts is a placeholder row that
-  explains it is not part of Maham yet; everything else is wired to the engine.
+  All Spaces, All Tasks, My Tasks, Today & Overdue, Personal List, More, then
+  Favorites, the space/list tree, and People. Spaces are two-level groups:
+  a folder row per space with its lists indented below. Right-click a space for
+  New list / Rename / Delete, or a list for Rename / Delete.
+- Workspace storage: `tasks/<Space>/<List>/<task>.md`. Spaces are top-level
+  folders and lists live inside them. Legacy flat lists (`tasks/<List>/`) are
+  moved into `tasks/My Space/` on open; a hidden `.maham-space` marker keeps
+  empty spaces alive. The task panel breadcrumb and list switcher show
+  `Space / List`; the table and list rows show the list name.
 - List header: breadcrumb with list icon and star, `...` actions, add task.
 - View tabs: saved views from `views` in `tasks/.maham.yaml`. The default set is
   Board, Calendar, and List; `+ View` adds another List or Board view. Right
@@ -204,7 +210,8 @@ files are used.
 - Removed at the user's request: Teams and Forms rail sections, the Form and
   Google Sheets views, the Channel view, the Assignee table column, the gift
   action beside the workspace switcher, the Replies / Assigned Comments /
-  Assigned to me sidebar rows, the task panel's Share, Integrate, and timer
+  Assigned to me / Posts sidebar rows, the Planner rail item, the Record and
+  Voice notes top-bar actions, the task panel's Share, Integrate, and timer
   actions, and the separate task Activity view. The Activity and Apps tool-rail
   slots are gone; the Expand rail slot explains that the expanded task view is
   not part of Maham yet.
@@ -224,8 +231,8 @@ files are used.
 
 Pixel-identical screenshots also require identical data and state. The reference
 capture shows 13 spaces, 9 category groups with 103 tasks, members, and every
-group collapsed. Maham's demo shows 3 lists, 3 category groups, and expanded
-groups. Those cells cannot match pixel-for-pixel without the same content.
+group collapsed. Maham's demo shows 2 spaces with one list each, 3 category
+groups, and expanded groups. Those cells cannot match pixel-for-pixel without the same content.
 When comparing, either point the lab at a workspace seeded with the same data
 (`--workspace`), or compare the chrome regions (title/menu/workspace bars,
 rail, sidebar frame, view tabs, table header, panel frame).
@@ -239,8 +246,8 @@ rail, sidebar frame, view tabs, table header, panel frame).
 2. **Views.** Saved view tabs support adding, renaming, and deleting, but every
    List view still shares the same columns/grouping. Per-view filters and
    grouping need a larger view model in `tasks/.maham.yaml`.
-3. **Spaces/folders.** ClickUp nests spaces → folders → lists with per-space
-   icons and members. Maham lists are flat folders. Consider a folder tree.
+3. **Spaces/folders.** Spaces and nested lists now map to real folders.
+   Per-space icons, members, and drag-to-move between spaces are still open.
 4. **Task panel completeness.** Assignees, dependencies, subtasks, attachments,
    and watchers are not in the Markdown model. Comments are implemented;
    activity was removed at the user's request. Add frontmatter fields and UI

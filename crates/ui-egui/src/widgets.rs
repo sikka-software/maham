@@ -10,7 +10,7 @@ use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Painter,
     Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo,
 };
-use maham_engine::{Priority, Task};
+use maham_engine::{list_name, Priority, Task};
 
 use crate::fonts;
 use crate::theme::{
@@ -265,7 +265,6 @@ pub enum Icon {
     SortAsc,
     SortDesc,
     Planet,
-    Bag,
     Users,
     UserPlus,
     Doc,
@@ -287,7 +286,6 @@ pub enum Icon {
     SmilePlus,
     Paperclip,
     Mic,
-    Video,
     AtSign,
     Maximize,
 }
@@ -445,9 +443,9 @@ pub fn search_input(
     );
     child.spacing_mut().interact_size.y = 20.0;
 
-    let pad = 5.0;
+    let pad = 9.0;
     let hint_width = 20.0;
-    let icon_gap = 3.0;
+    let icon_gap = 10.0;
     let edit_left = outer.left() + pad + opts.icon_size + icon_gap;
     let edit_right = outer.right()
         - if !text.is_empty() && opts.hint.is_some() {
@@ -515,7 +513,7 @@ pub fn search_input(
         let (hint_rect, boxed) = match placeholder_rect {
             Some(placeholder) => (
                 Rect::from_min_size(
-                    pos2(placeholder.right() + 6.0, edit_rect.center().y - 10.0),
+                    pos2(placeholder.right() + 9.0, edit_rect.center().y - 10.0),
                     vec2(hint_width.max(28.0), 20.0),
                 ),
                 false,
@@ -868,7 +866,7 @@ pub fn board_card(
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     if let Some(list) = &task.list {
-                        list_pill(ui, tokens, list);
+                        list_pill(ui, tokens, list_name(list));
                     }
                     for tag in task.tags.iter().take(2) {
                         tag_pill(ui, tokens, tag);
@@ -1130,7 +1128,6 @@ impl Icon {
             Icon::SortAsc => L::ArrowUpNarrowWide,
             Icon::SortDesc => L::ArrowDownWideNarrow,
             Icon::Planet => L::Orbit,
-            Icon::Bag => L::Briefcase,
             Icon::Users => L::Users,
             Icon::UserPlus => L::UserPlus,
             Icon::Doc => L::FileText,
@@ -1152,7 +1149,6 @@ impl Icon {
             Icon::SmilePlus => L::SmilePlus,
             Icon::Paperclip => L::Paperclip,
             Icon::Mic => L::Mic,
-            Icon::Video => L::Video,
             Icon::AtSign => L::AtSign,
             Icon::Maximize => L::Maximize2,
         }

@@ -222,21 +222,24 @@ pub struct MoveTaskArgs {
 pub enum ListCommand {
     /// List list folders and their task counts.
     List,
-    /// Create a list folder.
+    /// Create a list folder inside a space.
     Create {
         /// List name.
         name: String,
+        /// Space to create it in. Defaults to the first space.
+        #[arg(long)]
+        space: Option<String>,
     },
     /// Rename a list folder and update its task keys.
     Rename {
-        /// Current list name.
+        /// Current list identity (`Space/List`) or unique name.
         from: String,
         /// New list name.
         to: String,
     },
     /// Delete a list, moving its tasks to the inbox first.
     Delete {
-        /// List name.
+        /// List identity (`Space/List`) or unique name.
         name: String,
         /// Confirm the deletion.
         #[arg(long)]

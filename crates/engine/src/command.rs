@@ -34,6 +34,7 @@ pub enum Command {
         list: Option<String>,
     },
     CreateList {
+        space: String,
         name: String,
     },
     RenameList {
@@ -43,6 +44,17 @@ pub enum Command {
     /// Deletes an empty list. Any tasks it contained are moved to the inbox
     /// first.
     DeleteList {
+        name: String,
+    },
+    CreateSpace {
+        name: String,
+    },
+    RenameSpace {
+        from: String,
+        to: String,
+    },
+    /// Deletes an empty space.
+    DeleteSpace {
         name: String,
     },
     SelectTask {

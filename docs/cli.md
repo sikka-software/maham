@@ -50,7 +50,7 @@ maham-cli tasks toggle <key> [--json]
 maham-cli tasks move <key> (--list NAME | --inbox) [--json]
 maham-cli tasks delete <key> --yes [--json]
 maham-cli lists list [--json]
-maham-cli lists create NAME [--json]
+maham-cli lists create NAME [--space SPACE] [--json]
 maham-cli lists rename FROM TO [--json]
 maham-cli lists delete NAME --yes [--json]
 maham-cli workspace [--json]
@@ -59,9 +59,10 @@ maham-cli sync-git [--json]
 maham-cli tools
 ```
 
-Task keys are `List/id` for filed tasks and `id` for inbox tasks. Commands that
-take a key also accept a bare id when it is unique across the workspace. Use
-`tasks list --json` to discover keys.
+Task keys are `Space/List/id` for filed tasks and `id` for inbox tasks. Commands
+that take a key also accept a bare id when it is unique across the workspace. List
+commands and `--list` accept either a unique list name or the full `Space/List`
+identity. Use `tasks list --json` to discover keys.
 
 Use `tasks move` to change a task's list. `tasks update` changes fields on the
 task in place.
@@ -70,7 +71,8 @@ task in place.
 equivalent to `--inbox`.
 
 Delete commands require `--yes`. List deletion moves the list's tasks to the
-inbox first; it does not delete the tasks.
+inbox first; it does not delete the tasks. `lists create` uses the first space
+when `--space` is omitted, creating `My Space` if the workspace has none.
 
 ## JSON output
 
@@ -109,7 +111,8 @@ A task summary looks like:
 `tasks list` wraps summaries in `{"ok":true,"tasks":[...],"count":N}`.
 `tasks get`, `tasks create`, `tasks update`, `tasks set-status`, `tasks toggle`,
 and `tasks move` also include `body` and `created_at`. List and summary commands
-return `lists` with per-list counts plus an `inbox` count.
+return `lists` with `space`, `list`, `key`, and per-list counts plus an `inbox`
+count.
 
 ## Tool definitions
 

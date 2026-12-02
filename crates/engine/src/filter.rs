@@ -57,6 +57,8 @@ pub enum ListFilter {
     Any,
     /// Only tasks that do not live in a list folder.
     Inbox,
+    /// Only tasks whose list lives inside the named space.
+    Space(String),
     /// Only tasks whose file lives in the named list folder.
     List(String),
 }
@@ -66,6 +68,11 @@ impl ListFilter {
         match self {
             ListFilter::Any => true,
             ListFilter::Inbox => task.list.is_none(),
+            ListFilter::Space(space) => task
+                .list
+                .as_deref()
+                .and_then(crate::model::list_space)
+                .is_some_and(|existing| existing.eq_ignore_ascii_case(space)),
             ListFilter::List(name) => task.list.as_deref() == Some(name.as_str()),
         }
     }
@@ -74,6 +81,7 @@ impl ListFilter {
         match self {
             ListFilter::Any => "All lists",
             ListFilter::Inbox => "Inbox",
+            ListFilter::Space(space) => space,
             ListFilter::List(name) => name,
         }
     }

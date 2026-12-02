@@ -433,18 +433,50 @@ pub fn task_key(list: Option<&str>, id: &str) -> TaskKey {
     }
 }
 
-/// Splits a storage key into `(list, id)`. Returns `None` when either part is
-/// unsafe for the filesystem.
-pub fn split_task_key(key: &str) -> Option<(Option<&str>, &str)> {
+/// Joins a space and list name into the list identity stored in `Task::list`.
+pub fn list_key(space: &str, name: &str) -> String {
+    format!("{space}/{name}")
+}
+
+/// Splits a list identity into `(space, name)`. A legacy list has no space.
+pub fn split_list_key(key: &str) -> Option<(Option<&str>, &str)> {
     match key.split_once('/') {
-        Some((list, id)) => {
-            if id.contains('/') || !is_valid_list_name(list) || !is_valid_task_id(id) {
-                None
-            } else {
-                Some((Some(list), id))
-            }
+        Some((space, name)) => {
+            (is_valid_list_name(space) && is_valid_list_name(name)).then_some((Some(space), name))
         }
-        None => is_valid_task_id(key).then_some((None, key)),
+        None => is_valid_list_name(key).then_some((None, key)),
+    }
+}
+
+/// Display name of a list identity, without its space.
+pub fn list_name(key: &str) -> &str {
+    key.rsplit_once('/').map_or(key, |(_, name)| name)
+}
+
+/// Space of a list identity, if it has one.
+pub fn list_space(key: &str) -> Option<&str> {
+    split_list_key(key).and_then(|(space, _)| space)
+}
+
+/// True when `key` is a safe list identity (legacy name or `Space/List`).
+pub fn is_valid_list_key(key: &str) -> bool {
+    split_list_key(key).is_some()
+}
+
+/// Splits a storage key into `(space, list, id)`. Returns `None` when any part
+/// is unsafe for the filesystem. Legacy keys have a list but no space.
+pub fn split_task_key(key: &str) -> Option<(Option<&str>, Option<&str>, &str)> {
+    let parts: Vec<&str> = key.split('/').collect();
+    match parts.as_slice() {
+        [id] => is_valid_task_id(id).then_some((None, None, *id)),
+        [list, id] => {
+            (is_valid_list_name(list) && is_valid_task_id(id)).then_some((None, Some(*list), *id))
+        }
+        [space, list, id] => {
+            (is_valid_list_name(space) && is_valid_list_name(list) && is_valid_task_id(id))
+                .then_some((Some(*space), Some(*list), *id))
+        }
+        _ => None,
     }
 }
 
@@ -537,14 +569,27 @@ mod tests {
         assert_eq!(key, "Work/2026-11-27-buy-groceries");
         assert_eq!(
             split_task_key(&key),
-            Some((Some("Work"), "2026-11-27-buy-groceries"))
+            Some((None, Some("Work"), "2026-11-27-buy-groceries"))
         );
+
+        let nested = task_key(Some("Team/Work"), "2026-11-27-buy-groceries");
+        assert_eq!(nested, "Team/Work/2026-11-27-buy-groceries");
+        assert_eq!(
+            split_task_key(&nested),
+            Some((Some("Team"), Some("Work"), "2026-11-27-buy-groceries"))
+        );
+        assert_eq!(list_key("Team", "Work"), "Team/Work");
+        assert_eq!(split_list_key("Team/Work"), Some((Some("Team"), "Work")));
+        assert_eq!(list_name("Team/Work"), "Work");
+        assert_eq!(list_space("Team/Work"), Some("Team"));
+        assert_eq!(list_space("Work"), None);
+
         assert_eq!(
             split_task_key("2026-11-27-buy-groceries"),
-            Some((None, "2026-11-27-buy-groceries"))
+            Some((None, None, "2026-11-27-buy-groceries"))
         );
         assert_eq!(split_task_key("Work/../escape"), None);
-        assert_eq!(split_task_key("Work/a/b"), None);
+        assert_eq!(split_task_key("Work/a/b/c"), None);
     }
 
     #[test]
@@ -555,6 +600,9 @@ mod tests {
         task.list = Some("Work".to_owned());
         assert_eq!(task.key(), "Work/same-id");
         assert_eq!(task.relative_file_path(), "Work/same-id.md");
+        task.list = Some("Team/Work".to_owned());
+        assert_eq!(task.key(), "Team/Work/same-id");
+        assert_eq!(task.relative_file_path(), "Team/Work/same-id.md");
     }
 
     #[test]

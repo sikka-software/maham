@@ -24,9 +24,9 @@ pub use filter::{Counts, Filter, ListFilter};
 pub use git::{GitRepoInfo, GitService, GitStatus, SyncReport};
 pub use markdown::{parse_task, serialize_task, MarkdownError};
 pub use model::{
-    is_valid_list_name, is_valid_task_id, normalize_tags, slugify, split_task_key, task_id_for,
-    task_key, title_from_id, Comment, FieldValue, Priority, Status, Task, TaskId, TaskKey,
-    TaskPatch,
+    is_valid_list_key, is_valid_list_name, is_valid_task_id, list_key, list_name, list_space,
+    normalize_tags, slugify, split_list_key, split_task_key, task_id_for, task_key, title_from_id,
+    Comment, FieldValue, Priority, Status, Task, TaskId, TaskKey, TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::FsTaskStore;

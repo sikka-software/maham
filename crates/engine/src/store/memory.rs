@@ -6,7 +6,9 @@ use std::sync::mpsc::Receiver;
 
 use chrono::{Duration, Local, Utc};
 
-use crate::model::{is_valid_list_name, Task, TaskKey};
+use crate::model::{
+    is_valid_list_key, is_valid_list_name, list_key, split_list_key, Task, TaskKey,
+};
 use crate::view::WorkspaceConfig;
 
 use super::{StoreError, StoreKind, TaskStore};
@@ -14,6 +16,7 @@ use super::{StoreError, StoreKind, TaskStore};
 #[derive(Debug, Default, Clone)]
 pub struct MemoryTaskStore {
     tasks: BTreeMap<TaskKey, Task>,
+    spaces: BTreeSet<String>,
     lists: BTreeSet<String>,
     config: WorkspaceConfig,
 }
@@ -48,7 +51,7 @@ impl MemoryTaskStore {
             "Draft the Q4 roadmap",
             now - Duration::hours(2),
         );
-        roadmap.list = Some("Work".to_owned());
+        roadmap.list = Some("Work/Projects".to_owned());
         roadmap.status = crate::model::Status::InProgress;
         roadmap.priority = crate::model::Priority::High;
         roadmap.tags = vec!["work".to_owned(), "planning".to_owned()];
@@ -64,7 +67,7 @@ impl MemoryTaskStore {
             "Buy groceries",
             now - Duration::hours(1),
         );
-        groceries.list = Some("Personal".to_owned());
+        groceries.list = Some("Personal/Errands".to_owned());
         groceries.priority = crate::model::Priority::Low;
         groceries.tags = vec!["personal".to_owned()];
         groceries.due_date = Some(today + Duration::days(1));
@@ -75,8 +78,10 @@ impl MemoryTaskStore {
         groceries.body = "- [ ] Oat milk\n- [ ] Coffee beans\n- [ ] Sourdough".to_owned();
 
         let mut store = Self::new();
-        store.lists.insert("Work".to_owned());
-        store.lists.insert("Personal".to_owned());
+        store.spaces.insert("Work".to_owned());
+        store.spaces.insert("Personal".to_owned());
+        store.lists.insert("Work/Projects".to_owned());
+        store.lists.insert("Personal/Errands".to_owned());
         store.insert(welcome);
         store.insert(roadmap);
         store.insert(groceries);
@@ -89,6 +94,12 @@ impl MemoryTaskStore {
 
     fn has_list(&self, name: &str) -> bool {
         self.lists
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(name))
+    }
+
+    fn has_space(&self, name: &str) -> bool {
+        self.spaces
             .iter()
             .any(|existing| existing.eq_ignore_ascii_case(name))
     }
@@ -138,25 +149,106 @@ impl TaskStore for MemoryTaskStore {
         Ok(())
     }
 
+    fn list_spaces(&self) -> Result<Vec<String>, StoreError> {
+        let mut spaces: Vec<String> = self.spaces.iter().cloned().collect();
+        spaces.sort_by_key(|name| name.to_lowercase());
+        Ok(spaces)
+    }
+
+    fn create_space(&mut self, name: &str) -> Result<(), StoreError> {
+        if !is_valid_list_name(name) {
+            return Err(StoreError::InvalidSpace(name.to_owned()));
+        }
+        if self.has_space(name) {
+            return Err(StoreError::SpaceExists(name.to_owned()));
+        }
+        self.spaces.insert(name.to_owned());
+        Ok(())
+    }
+
+    fn rename_space(&mut self, from: &str, to: &str) -> Result<(), StoreError> {
+        if !is_valid_list_name(to) {
+            return Err(StoreError::InvalidSpace(to.to_owned()));
+        }
+        if !self.spaces.contains(from) {
+            return Err(StoreError::SpaceNotFound(from.to_owned()));
+        }
+        if self.has_space(to) && !to.eq_ignore_ascii_case(from) {
+            return Err(StoreError::SpaceExists(to.to_owned()));
+        }
+        if !from.eq_ignore_ascii_case(to) {
+            self.spaces.remove(from);
+            self.spaces.insert(to.to_owned());
+            let old_lists: Vec<String> = self
+                .lists
+                .iter()
+                .filter(|key| split_list_key(key).and_then(|(space, _)| space) == Some(from))
+                .cloned()
+                .collect();
+            for old in old_lists {
+                if let Some((_, name)) = split_list_key(&old) {
+                    let new = list_key(to, name);
+                    self.lists.remove(&old);
+                    self.lists.insert(new.clone());
+                    let keys: Vec<TaskKey> = self
+                        .tasks
+                        .values()
+                        .filter(|task| task.list.as_deref() == Some(old.as_str()))
+                        .map(Task::key)
+                        .collect();
+                    for key in keys {
+                        if let Some(mut task) = self.tasks.remove(&key) {
+                            task.list = Some(new.clone());
+                            self.tasks.insert(task.key(), task);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_space(&mut self, name: &str) -> Result<(), StoreError> {
+        if !self.spaces.contains(name) {
+            return Err(StoreError::SpaceNotFound(name.to_owned()));
+        }
+        if self
+            .lists
+            .iter()
+            .any(|key| split_list_key(key).and_then(|(space, _)| space) == Some(name))
+        {
+            return Err(StoreError::SpaceNotEmpty(name.to_owned()));
+        }
+        self.spaces.remove(name);
+        Ok(())
+    }
+
     fn list_lists(&self) -> Result<Vec<String>, StoreError> {
         let mut lists: Vec<String> = self.lists.iter().cloned().collect();
         lists.sort_by_key(|name| name.to_lowercase());
         Ok(lists)
     }
 
-    fn create_list(&mut self, name: &str) -> Result<(), StoreError> {
-        if !is_valid_list_name(name) {
-            return Err(StoreError::InvalidList(name.to_owned()));
+    fn create_list(&mut self, list: &str) -> Result<(), StoreError> {
+        let (space, _) =
+            split_list_key(list).ok_or_else(|| StoreError::InvalidList(list.to_owned()))?;
+        let Some(space) = space else {
+            return Err(StoreError::InvalidList(
+                "A list must belong to a space".to_owned(),
+            ));
+        };
+        if !self.spaces.contains(space) {
+            return Err(StoreError::SpaceNotFound(space.to_owned()));
         }
-        if self.has_list(name) {
-            return Err(StoreError::ListExists(name.to_owned()));
+        if self.has_list(list) {
+            return Err(StoreError::ListExists(list.to_owned()));
         }
-        self.lists.insert(name.to_owned());
+        self.lists.insert(list.to_owned());
         Ok(())
     }
 
     fn rename_list(&mut self, from: &str, to: &str) -> Result<(), StoreError> {
-        if !is_valid_list_name(to) {
+        if !is_valid_list_key(to) {
             return Err(StoreError::InvalidList(to.to_owned()));
         }
         if !self.lists.contains(from) {
@@ -164,6 +256,13 @@ impl TaskStore for MemoryTaskStore {
         }
         if self.has_list(to) && !to.eq_ignore_ascii_case(from) {
             return Err(StoreError::ListExists(to.to_owned()));
+        }
+        if let Some((space, _)) = split_list_key(to) {
+            if let Some(space) = space {
+                if !self.spaces.contains(space) {
+                    return Err(StoreError::SpaceNotFound(space.to_owned()));
+                }
+            }
         }
 
         self.lists.remove(from);
@@ -184,18 +283,18 @@ impl TaskStore for MemoryTaskStore {
         Ok(())
     }
 
-    fn delete_list(&mut self, name: &str) -> Result<(), StoreError> {
-        if !self.lists.contains(name) {
-            return Err(StoreError::ListNotFound(name.to_owned()));
+    fn delete_list(&mut self, list: &str) -> Result<(), StoreError> {
+        if !self.lists.contains(list) {
+            return Err(StoreError::ListNotFound(list.to_owned()));
         }
         if self
             .tasks
             .values()
-            .any(|task| task.list.as_deref() == Some(name))
+            .any(|task| task.list.as_deref() == Some(list))
         {
-            return Err(StoreError::ListNotEmpty(name.to_owned()));
+            return Err(StoreError::ListNotEmpty(list.to_owned()));
         }
-        self.lists.remove(name);
+        self.lists.remove(list);
         Ok(())
     }
 

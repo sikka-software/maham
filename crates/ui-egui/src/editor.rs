@@ -9,7 +9,8 @@ use egui::{
     Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
 };
 use maham_engine::{
-    Command, Engine, FieldDef, FieldKind, FieldValue, Priority, Status, Task, TaskPatch,
+    list_name, list_space, Command, Engine, FieldDef, FieldKind, FieldValue, Priority, Status,
+    Task, TaskPatch,
 };
 
 use crate::fonts;
@@ -896,7 +897,14 @@ impl EditorState {
         toast: &mut ToastState,
         task: &Task,
     ) {
-        let list = task.list.clone().unwrap_or_else(|| "Inbox".to_owned());
+        let list = task.list.clone();
+        let list_display = match list.as_deref() {
+            Some(key) => match list_space(key) {
+                Some(space) => format!("{space} / {}", list_name(key)),
+                None => list_name(key).to_owned(),
+            },
+            None => "Inbox".to_owned(),
+        };
         let width = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
         ui.painter().hline(
@@ -948,7 +956,7 @@ impl EditorState {
                 let mut chosen: Option<Option<String>> = None;
                 let list_label = ui.add(
                     egui::Label::new(
-                        RichText::new(&list)
+                        RichText::new(&list_display)
                             .font(fonts::semibold(13.0))
                             .color(tokens.text),
                     )
@@ -964,7 +972,11 @@ impl EditorState {
                         ui.close();
                     }
                     for name in engine.lists().to_vec() {
-                        if ui.button(&name).clicked() {
+                        let label = match list_space(&name) {
+                            Some(space) => format!("{space} / {}", list_name(&name)),
+                            None => list_name(&name).to_owned(),
+                        };
+                        if ui.button(label).clicked() {
                             chosen = Some(Some(name.clone()));
                             ui.close();
                         }
@@ -982,22 +994,6 @@ impl EditorState {
                         Ok(_) => toast.success("Task created"),
                         Err(err) => toast.error(format!("Could not create task: {err}")),
                     }
-                }
-                ui.add_space(6.0);
-                let (divider, _) = ui.allocate_exact_size(vec2(1.0, 16.0), Sense::hover());
-                ui.painter()
-                    .rect_filled(divider, CornerRadius::ZERO, tokens.border);
-                ui.add_space(6.0);
-                if header_icon_button(
-                    ui,
-                    tokens,
-                    Icon::ExternalLink,
-                    "Open task in a new window",
-                    false,
-                )
-                .clicked()
-                {
-                    toast.info("Opening tasks in a separate window isn't part of Maham yet");
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1071,7 +1067,14 @@ impl EditorState {
 
     fn show_task_meta(&mut self, ui: &mut Ui, tokens: &Tokens, task: &Task) {
         ui.horizontal(|ui| {
-            let (pill, response) = ui.allocate_exact_size(vec2(78.0, 28.0), Sense::click());
+            let label =
+                ui.painter()
+                    .layout_no_wrap("Task".to_owned(), fonts::medium(12.0), tokens.text);
+            let label_width = label.size().x;
+            // Group the chevron with the label instead of pushing it to the
+            // far edge of the pill, leaving a 7 px gap and 9 px right padding.
+            let pill_width = label_width + 49.0;
+            let (pill, response) = ui.allocate_exact_size(vec2(pill_width, 28.0), Sense::click());
             ui.painter().rect(
                 pill,
                 CornerRadius::same(6),
@@ -1083,15 +1086,16 @@ impl EditorState {
             ui.painter()
                 .circle_stroke(dot, 4.0, Stroke::new(1.2, tokens.text_muted));
             ui.painter().circle_filled(dot, 1.5, tokens.text_muted);
-            ui.painter().text(
-                pos2(pill.left() + 22.0, pill.center().y),
-                Align2::LEFT_CENTER,
-                "Task",
-                fonts::medium(12.0),
+            ui.painter().galley(
+                pos2(pill.left() + 22.0, pill.center().y - label.size().y / 2.0),
+                label,
                 tokens.text,
             );
             let chevron = Rect::from_center_size(
-                pos2(pill.right() - 11.0, pill.center().y),
+                pos2(
+                    pill.left() + 22.0 + label_width + 7.0 + 5.5,
+                    pill.center().y,
+                ),
                 vec2(11.0, 11.0),
             );
             widgets::paint_icon(
@@ -1114,6 +1118,7 @@ impl EditorState {
                 tokens.text_faint,
                 Color32::TRANSPARENT,
             );
+            ui.add_space(3.0);
             ui.add(
                 egui::Label::new(
                     RichText::new(format!("MAHAM-{:04}", short_code(task.key().as_str())))
@@ -1876,7 +1881,7 @@ fn status_value_pill(ui: &mut Ui, tokens: &Tokens, status: Status) -> egui::Resp
         fonts::semibold(10.5),
         tokens.text,
     );
-    let width = (galley.size().x + 34.0).max(64.0);
+    let width = (galley.size().x + 50.0).max(78.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, status.label()));
     let fill = if response.hovered() {
@@ -1901,7 +1906,8 @@ fn status_value_pill(ui: &mut Ui, tokens: &Tokens, status: Status) -> egui::Resp
         galley,
         tokens.text,
     );
-    let chevron = Rect::from_center_size(pos2(rect.right() - 9.0, rect.center().y), vec2(9.0, 9.0));
+    let chevron =
+        Rect::from_center_size(pos2(rect.right() - 10.0, rect.center().y), vec2(9.0, 9.0));
     widgets::paint_icon(
         ui.painter(),
         chevron,
@@ -1948,7 +1954,7 @@ fn priority_value(ui: &mut Ui, tokens: &Tokens, priority: Priority) -> egui::Res
         fonts::regular(12.5),
         tokens.text,
     );
-    let width = galley.size().x + 44.0;
+    let width = galley.size().x + 54.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 22.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, priority.label()));
     if response.hovered() {
@@ -1971,7 +1977,8 @@ fn priority_value(ui: &mut Ui, tokens: &Tokens, priority: Priority) -> egui::Res
         galley,
         tokens.text,
     );
-    let chevron = Rect::from_center_size(pos2(rect.right() - 9.0, rect.center().y), vec2(9.0, 9.0));
+    let chevron =
+        Rect::from_center_size(pos2(rect.right() - 10.0, rect.center().y), vec2(9.0, 9.0));
     widgets::paint_icon(
         ui.painter(),
         chevron,

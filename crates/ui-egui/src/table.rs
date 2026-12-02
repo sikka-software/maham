@@ -469,9 +469,10 @@ pub fn row(
         );
     }
 
-    // Completion checkbox. ClickUp keeps it out of the way until hover.
+    // Completion checkbox. ClickUp keeps it out of the way until hover and
+    // leaves a wide, calm gap before the task title.
     let check_rect =
-        Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), vec2(14.0, 14.0));
+        Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0));
     let check_response = ui.interact(
         check_rect,
         ui.scope_id().with(("task-check", task.key())),
@@ -597,7 +598,7 @@ pub fn row(
                     Color32::TRANSPARENT,
                 );
                 clip.text(
-                    pos2(inner.left() + 16.0, cell.center().y),
+                    pos2(inner.left() + 19.0, cell.center().y),
                     Align2::LEFT_CENTER,
                     task.comments.len().to_string(),
                     fonts::regular(12.0),
@@ -649,7 +650,11 @@ pub fn row(
                 }
             }
             COL_LIST => {
-                let name = task.list.as_deref().unwrap_or("Inbox");
+                let name = task
+                    .list
+                    .as_deref()
+                    .map(maham_engine::list_name)
+                    .unwrap_or("Inbox");
                 widgets::paint_icon(
                     &clip,
                     Rect::from_center_size(

@@ -6,7 +6,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
-use maham_engine::{Command, Engine, Filter, GitStatus, ListFilter, StoreKind, Task, TaskPatch};
+use maham_engine::{
+    list_name, list_space, split_list_key, Command, Engine, Filter, GitStatus, ListFilter,
+    StoreKind, Task, TaskPatch,
+};
 use serde_json::{json, Value};
 
 use crate::args::{
@@ -241,7 +244,14 @@ fn run_lists(engine: &mut Engine, command: ListCommand, json_output: bool) -> Re
             if json_output {
                 let values: Vec<Value> = lists
                     .iter()
-                    .map(|(name, count)| json!({ "name": name, "count": count }))
+                    .map(|(key, count)| {
+                        json!({
+                            "space": list_space(key),
+                            "list": list_name(key),
+                            "key": key,
+                            "count": count,
+                        })
+                    })
                     .collect();
                 return output::print_json(&json!({
                     "ok": true,
@@ -252,14 +262,30 @@ fn run_lists(engine: &mut Engine, command: ListCommand, json_output: bool) -> Re
             output::print_list_table(&lists, inbox);
             Ok(())
         }
-        ListCommand::Create { name } => {
-            let outcome = engine.execute(Command::CreateList { name: name.clone() })?;
+        ListCommand::Create { name, space } => {
+            let space = match space {
+                Some(space) => space,
+                None => match engine.spaces().first() {
+                    Some(space) => space.clone(),
+                    None => {
+                        engine.execute(Command::CreateSpace {
+                            name: "My Space".to_owned(),
+                        })?;
+                        "My Space".to_owned()
+                    }
+                },
+            };
+            let outcome = engine.execute(Command::CreateList {
+                space: space.clone(),
+                name: name.clone(),
+            })?;
             let notice = outcome
                 .notice
                 .unwrap_or_else(|| format!("List '{name}' created"));
             if json_output {
                 return output::print_json(&json!({
                     "ok": true,
+                    "space": space,
                     "list": name,
                     "notice": notice,
                 }));
@@ -267,6 +293,7 @@ fn run_lists(engine: &mut Engine, command: ListCommand, json_output: bool) -> Re
             output::print_notice(&notice, false)
         }
         ListCommand::Rename { from, to } => {
+            let from = canonical_list(engine, &from)?;
             let outcome = engine.execute(Command::RenameList {
                 from: from.clone(),
                 to: to.clone(),
@@ -288,6 +315,7 @@ fn run_lists(engine: &mut Engine, command: ListCommand, json_output: bool) -> Re
             if !yes {
                 return Err(CliError::new("Refusing to delete a list without --yes."));
             }
+            let name = canonical_list(engine, &name)?;
             let outcome = engine.execute(Command::DeleteList { name: name.clone() })?;
             let notice = outcome
                 .notice
@@ -459,21 +487,45 @@ fn apply_task_filters(engine: &mut Engine, args: &TaskListArgs) -> Result<()> {
 }
 
 fn canonical_list(engine: &Engine, name: &str) -> Result<String> {
-    engine
+    if let Some((Some(_), _)) = split_list_key(name) {
+        return engine
+            .lists()
+            .iter()
+            .find(|list| list.eq_ignore_ascii_case(name))
+            .cloned()
+            .ok_or_else(|| {
+                CliError::new(format!(
+                    "List '{name}' was not found. Available lists: {}",
+                    engine.lists().join(", ")
+                ))
+            });
+    }
+    let matches: Vec<&String> = engine
         .lists()
         .iter()
-        .find(|list| list.eq_ignore_ascii_case(name))
-        .cloned()
-        .ok_or_else(|| {
+        .filter(|list| list_name(list).eq_ignore_ascii_case(name))
+        .collect();
+    match matches.as_slice() {
+        [only] => Ok((*only).clone()),
+        [] => {
             let available = if engine.lists().is_empty() {
                 "none".to_owned()
             } else {
                 engine.lists().join(", ")
             };
-            CliError::new(format!(
+            Err(CliError::new(format!(
                 "List '{name}' was not found. Available lists: {available}"
-            ))
-        })
+            )))
+        }
+        _ => Err(CliError::new(format!(
+            "List '{name}' is ambiguous. Use one of: {}",
+            matches
+                .iter()
+                .map(|list| list.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
 }
 
 fn list_target(engine: &Engine, name: Option<&str>) -> Result<Option<String>> {

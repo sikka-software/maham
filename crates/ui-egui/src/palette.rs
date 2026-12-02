@@ -3,13 +3,20 @@
 use chrono::NaiveDate;
 use egui::{
     epaint::Shadow, Align, Align2, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Modal,
-    Modifiers, RichText, Sense, Stroke, TextEdit,
+    Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
 };
-use maham_engine::{Engine, Filter, ListFilter, Priority, Status};
+use maham_engine::{list_name, list_space, Engine, Filter, ListFilter, Priority, Status};
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
 use crate::widgets::{self, ButtonStyle, Icon};
+
+fn display_list(key: &str) -> String {
+    match list_space(key) {
+        Some(space) => format!("{space} / {}", list_name(key)),
+        None => list_name(key).to_owned(),
+    }
+}
 
 fn modal_frame(tokens: &Tokens) -> Frame {
     Frame::NONE
@@ -323,7 +330,7 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
     let mut list_views = vec![ListFilter::Inbox];
     list_views.extend(engine.lists().iter().cloned().map(ListFilter::List));
     for list in list_views {
-        let label = format!("Go to {}", list.label());
+        let label = format!("Go to {}", display_list(list.label()));
         if matches(&label) {
             items.push(Item {
                 section: "Lists",
@@ -346,7 +353,7 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
             continue;
         }
         let hint = match &task.list {
-            Some(list) => format!("{} · {}", task.status.label(), list),
+            Some(list) => format!("{} · {}", task.status.label(), display_list(list)),
             None => task.status.label().to_owned(),
         };
         items.push(Item {
@@ -578,7 +585,7 @@ impl NewTaskState {
                                     if widgets::selectable_pill(
                                         ui,
                                         tokens,
-                                        name,
+                                        &display_list(name),
                                         selected,
                                         tokens.accent,
                                     )
@@ -818,7 +825,7 @@ pub enum ListEditMode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListEditAction {
-    Create(String),
+    Create { space: String, name: String },
     Rename { from: String, to: String },
 }
 
@@ -827,6 +834,8 @@ pub struct ListEditorState {
     open: bool,
     mode: ListEditMode,
     name: String,
+    spaces: Vec<String>,
+    space: String,
     focus: bool,
 }
 
@@ -835,10 +844,12 @@ impl ListEditorState {
         self.open
     }
 
-    pub fn open_create(&mut self) {
+    pub fn open_create(&mut self, spaces: Vec<String>, space: Option<String>) {
         self.open = true;
         self.mode = ListEditMode::Create;
         self.name.clear();
+        self.space = space.unwrap_or_else(|| spaces.first().cloned().unwrap_or_default());
+        self.spaces = spaces;
         self.focus = true;
     }
 
@@ -847,7 +858,9 @@ impl ListEditorState {
         self.mode = ListEditMode::Rename {
             from: from.to_owned(),
         };
-        self.name = from.to_owned();
+        self.name = list_name(from).to_owned();
+        self.space = list_space(from).unwrap_or_default().to_owned();
+        self.spaces.clear();
         self.focus = true;
     }
 
@@ -855,6 +868,8 @@ impl ListEditorState {
         self.open = false;
         self.mode = ListEditMode::Create;
         self.name.clear();
+        self.spaces.clear();
+        self.space.clear();
         self.focus = false;
     }
 
@@ -874,83 +889,207 @@ impl ListEditorState {
         let mut submitted = false;
         let mut close = false;
 
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_XL))
+            .inner_margin(Margin::ZERO)
+            .shadow(Shadow {
+                offset: [0, 18],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
         let modal = Modal::new(Id::unique("list-editor"))
             .backdrop_color(tokens.overlay)
-            .frame(modal_frame(tokens))
+            .frame(frame)
             .area(
                 Modal::default_area(Id::unique("list-editor"))
-                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, -40.0)),
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, -20.0)),
             );
 
         let response = modal.show(ctx, |ui| {
-            ui.set_width(400.0);
-            ui.label(
-                RichText::new(if renaming { "Rename list" } else { "New list" })
-                    .font(fonts::semibold(18.0))
-                    .color(tokens.text),
-            );
-            ui.add_space(SPACE_1);
-            ui.label(
-                RichText::new(
-                    "Lists are folders inside tasks/. Move tasks into them from the inspector.",
-                )
-                .font(fonts::regular(12.0))
-                .color(tokens.text_muted),
-            );
-            ui.add_space(SPACE_4);
+            ui.set_width(520.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
 
-            let field = field_frame(tokens).show(ui, |ui| {
-                let response = ui
-                    .add(
-                        TextEdit::singleline(&mut self.name)
-                            .font(fonts::regular(14.0))
-                            .text_color(tokens.text)
-                            .hint_text("List name")
-                            .frame(Frame::NONE)
-                            .margin(Margin::ZERO)
-                            .desired_width(f32::INFINITY)
-                            .id_salt("list-editor-name"),
-                    )
-                    .accessible_name("List name");
-                if self.focus {
-                    response.request_focus();
-                    self.focus = false;
-                }
-                if enter && !self.name.trim().is_empty() {
-                    submitted = true;
-                    close = true;
-                }
-                response
-            });
-            if field.inner.has_focus() {
-                widgets::paint_focus_ring(ui, tokens, field.response.rect);
-            }
-
-            ui.add_space(SPACE_4);
             ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                ui.label(
+                    RichText::new(if renaming { "Rename List" } else { "Create List" })
+                        .font(fonts::semibold(18.0))
+                        .color(tokens.text),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let confirm = if renaming {
-                        "Rename list"
-                    } else {
-                        "Create list"
-                    };
-                    if widgets::button(ui, tokens, confirm, ButtonStyle::Primary, false).clicked()
-                        && !self.name.trim().is_empty()
-                    {
-                        submitted = true;
-                        close = true;
-                    }
-                    if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                    ui.add_space(14.0);
+                    if widgets::icon_button(ui, tokens, Icon::Close, "Close", false).clicked() {
                         close = true;
                     }
                 });
             });
-            ui.add_space(SPACE_2);
-            ui.label(
-                RichText::new("Enter to save · Esc to close")
-                    .font(fonts::regular(10.5))
-                    .color(tokens.text_faint),
-            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                ui.label(
+                    RichText::new(if renaming {
+                        "Rename this list. Its tasks stay where they are."
+                    } else {
+                        "Lists are folders inside a space. Every task in the list is a Markdown file."
+                    })
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
+                );
+            });
+            ui.add_space(18.0);
+
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                ui.vertical(|ui| {
+                    ui.set_width(480.0);
+                    if !renaming {
+                        ui.label(
+                            RichText::new("Space")
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text_muted),
+                        );
+                        ui.add_space(6.0);
+                        let (field, response) =
+                            ui.allocate_exact_size(egui::vec2(480.0, 34.0), Sense::click());
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                true,
+                                format!("Space: {}", self.space),
+                            )
+                        });
+                        ui.painter().rect(
+                            field,
+                            CornerRadius::same(RADIUS_SM),
+                            tokens.panel_alt,
+                            Stroke::new(1.0, tokens.border),
+                            StrokeKind::Inside,
+                        );
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                egui::pos2(field.left() + 17.0, field.center().y),
+                                egui::vec2(14.0, 14.0),
+                            ),
+                            Icon::Folder,
+                            tokens.accent,
+                            Color32::TRANSPARENT,
+                        );
+                        ui.painter().text(
+                            egui::pos2(field.left() + 33.0, field.center().y),
+                            Align2::LEFT_CENTER,
+                            &self.space,
+                            fonts::regular(13.0),
+                            tokens.text,
+                        );
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                egui::pos2(field.right() - 16.0, field.center().y),
+                                egui::vec2(11.0, 11.0),
+                            ),
+                            Icon::ChevronDown,
+                            tokens.text_faint,
+                            Color32::TRANSPARENT,
+                        );
+                        egui::Popup::menu(&response).show(|ui| {
+                            for space in &self.spaces {
+                                let selected = *space == self.space;
+                                if ui.selectable_label(selected, space).clicked() {
+                                    self.space = space.clone();
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.add_space(14.0);
+                    }
+
+                    ui.label(
+                        RichText::new("List name")
+                            .font(fonts::medium(12.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let (tile, _) =
+                            ui.allocate_exact_size(egui::vec2(36.0, 36.0), Sense::hover());
+                        ui.painter()
+                            .rect_filled(tile, CornerRadius::same(6), tokens.accent_soft);
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(tile.center(), egui::vec2(16.0, 16.0)),
+                            Icon::List,
+                            tokens.accent,
+                            Color32::TRANSPARENT,
+                        );
+                        let field = Frame::NONE
+                            .fill(tokens.panel_alt)
+                            .stroke(Stroke::new(1.0, tokens.border))
+                            .corner_radius(CornerRadius::same(RADIUS_SM))
+                            .inner_margin(Margin::symmetric(10, 8))
+                            .show(ui, |ui| {
+                                ui.set_width(428.0);
+                                let response = ui
+                                    .add(
+                                        TextEdit::singleline(&mut self.name)
+                                            .font(fonts::regular(13.0))
+                                            .text_color(tokens.text)
+                                            .hint_text("e.g. Sprint 42, Campaigns, Content")
+                                            .frame(Frame::NONE)
+                                            .margin(Margin::ZERO)
+                                            .desired_width(f32::INFINITY)
+                                            .id_salt("list-editor-name"),
+                                    )
+                                    .accessible_name("List name");
+                                if self.focus {
+                                    response.request_focus();
+                                    self.focus = false;
+                                }
+                                if enter
+                                    && !self.name.trim().is_empty()
+                                    && (renaming || !self.space.is_empty())
+                                {
+                                    submitted = true;
+                                    close = true;
+                                }
+                                response
+                            });
+                        if field.inner.has_focus() {
+                            widgets::paint_focus_ring(ui, tokens, field.response.rect);
+                        }
+                    });
+                });
+            });
+            ui.add_space(28.0);
+
+            let (footer, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 60.0), Sense::hover());
+            ui.painter()
+                .hline(footer.x_range(), footer.top(), Stroke::new(1.0, tokens.border));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(footer), |ui| {
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(20.0);
+                    if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(20.0);
+                        let confirm = if renaming { "Rename list" } else { "Create list" };
+                        if widgets::button(ui, tokens, confirm, ButtonStyle::Primary, false).clicked()
+                            && !self.name.trim().is_empty()
+                            && (renaming || !self.space.is_empty())
+                        {
+                            submitted = true;
+                            close = true;
+                        }
+                    });
+                });
+            });
         });
 
         if response.backdrop_response.clicked() {
@@ -960,7 +1099,10 @@ impl ListEditorState {
         let action = submitted.then(|| {
             let name = self.name.trim().to_owned();
             match &self.mode {
-                ListEditMode::Create => ListEditAction::Create(name),
+                ListEditMode::Create => ListEditAction::Create {
+                    space: self.space.clone(),
+                    name,
+                },
                 ListEditMode::Rename { from } => ListEditAction::Rename {
                     from: from.clone(),
                     to: name,

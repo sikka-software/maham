@@ -9,8 +9,8 @@ use egui::{
     Panel, Rect, RichText, Sense, Stroke, Ui,
 };
 use maham_engine::{
-    ColumnConfig, Command, Engine, FieldValue, Filter, GitStatus, ListFilter, Status, Task,
-    TaskPatch, Theme, ViewKind, COL_TITLE,
+    list_name, list_space, ColumnConfig, Command, Engine, FieldValue, Filter, GitStatus,
+    ListFilter, Status, Task, TaskPatch, Theme, ViewKind, COL_TITLE,
 };
 
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
@@ -76,14 +76,23 @@ pub struct MahamApp {
     quick_add_focus: bool,
     group_by_category: bool,
     collapsed_groups: HashSet<String>,
+    collapsed_spaces: HashSet<String>,
     last_git_status: GitStatus,
     rename_view: Option<RenameViewState>,
     rename_view_focus: bool,
+    space_edit: Option<SpaceEditState>,
+    space_edit_focus: bool,
 }
 
 #[derive(Debug, Default)]
 struct RenameViewState {
     id: String,
+    name: String,
+}
+
+#[derive(Debug, Default)]
+struct SpaceEditState {
+    from: Option<String>,
     name: String,
 }
 
@@ -135,9 +144,12 @@ impl MahamApp {
             quick_add_focus: false,
             group_by_category: true,
             collapsed_groups: HashSet::new(),
+            collapsed_spaces: HashSet::new(),
             last_git_status,
             rename_view: None,
             rename_view_focus: false,
+            space_edit: None,
+            space_edit_focus: false,
         };
 
         if let Some(path) = last_workspace {
@@ -273,10 +285,32 @@ impl MahamApp {
         self.new_task.open(list);
     }
 
+    fn open_new_list(&mut self, space: Option<String>) {
+        let spaces = self.engine.spaces().to_vec();
+        if spaces.is_empty() {
+            self.open_new_space();
+            return;
+        }
+        self.list_editor.open_create(spaces, space);
+    }
+
+    fn open_new_space(&mut self) {
+        self.space_edit = Some(SpaceEditState::default());
+        self.space_edit_focus = true;
+    }
+
+    fn open_rename_space(&mut self, name: &str) {
+        self.space_edit = Some(SpaceEditState {
+            from: Some(name.to_owned()),
+            name: name.to_owned(),
+        });
+        self.space_edit_focus = true;
+    }
+
     fn run_list_action(&mut self, action: ListEditAction) {
         match action {
-            ListEditAction::Create(name) => {
-                match self.engine.execute(Command::CreateList { name }) {
+            ListEditAction::Create { space, name } => {
+                match self.engine.execute(Command::CreateList { space, name }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {
                             self.toast.info(notice);
@@ -308,6 +342,17 @@ impl MahamApp {
                 }
             }
             Err(err) => self.toast.error(format!("Could not delete list: {err}")),
+        }
+    }
+
+    fn delete_space(&mut self, name: String) {
+        match self.engine.execute(Command::DeleteSpace { name }) {
+            Ok(outcome) => {
+                if let Some(notice) = outcome.notice {
+                    self.toast.info(notice);
+                }
+            }
+            Err(err) => self.toast.error(format!("Could not delete space: {err}")),
         }
     }
 
@@ -432,7 +477,7 @@ impl MahamApp {
             }
             PaletteAction::NewList => {
                 if self.engine.has_workspace() {
-                    self.list_editor.open_create();
+                    self.open_new_list(None);
                 }
             }
             PaletteAction::OpenWorkspace => self.open_workspace_dialog(),
@@ -546,7 +591,8 @@ impl MahamApp {
                 let first_label = match &active {
                     ListFilter::Any => "All tasks".to_owned(),
                     ListFilter::Inbox => "Inbox".to_owned(),
-                    ListFilter::List(name) => name.clone(),
+                    ListFilter::Space(space) => space.clone(),
+                    ListFilter::List(name) => list_name(name).to_owned(),
                 };
                 let second = self
                     .engine
@@ -562,7 +608,7 @@ impl MahamApp {
                 )];
                 if let Some(name) = second {
                     chips.push((
-                        name.clone(),
+                        list_name(&name).to_owned(),
                         Icon::List,
                         tokens.text_muted,
                         ListFilter::List(name),
@@ -944,7 +990,7 @@ impl MahamApp {
 
         match action {
             Some(ChromeAction::NewTask) => self.open_new_task(),
-            Some(ChromeAction::NewList) => self.list_editor.open_create(),
+            Some(ChromeAction::NewList) => self.open_new_list(None),
             Some(ChromeAction::OpenWorkspace) => {
                 if self.platform.supports_folder_picking() {
                     self.open_workspace_dialog();
@@ -1029,7 +1075,7 @@ impl MahamApp {
                 let rect = ui.max_rect();
                 let center_width = 346.0;
                 let center = Rect::from_center_size(
-                    egui::pos2(rect.center().x - 3.5, rect.center().y - 0.5),
+                    egui::pos2(rect.center().x, rect.center().y - 0.5),
                     egui::vec2(center_width, 28.0),
                 );
 
@@ -1165,10 +1211,8 @@ impl MahamApp {
                     self.settings.open();
                 }
 
-                let top_actions: [(Icon, &str); 6] = [
+                let top_actions: [(Icon, &str); 4] = [
                     (Icon::Clock, "Time tracking"),
-                    (Icon::Mic, "Voice notes"),
-                    (Icon::Video, "Record"),
                     (Icon::Calendar, "Calendar"),
                     (Icon::Inbox, "Inbox"),
                     (Icon::CheckCircle, "New task"),
@@ -1271,7 +1315,6 @@ impl MahamApp {
         let list_filter = self.engine.list_filter().clone();
         let home_active =
             !board_active && filter == Filter::All && matches!(list_filter, ListFilter::Any);
-        let planner_active = !board_active && filter == Filter::Today;
         let done_active = !board_active && filter == Filter::Done;
         let open_count = self
             .engine
@@ -1325,16 +1368,6 @@ impl MahamApp {
                         let _ = self.engine.execute(Command::SetListFilter {
                             list: ListFilter::Any,
                         });
-                    }
-                    if rail_item(ui, &tokens, Icon::Bag, "Planner", planner_active, None).clicked()
-                    {
-                        let _ = self.engine.execute(Command::SetFilter {
-                            filter: Filter::Today,
-                        });
-                        let _ = self.engine.execute(Command::SetListFilter {
-                            list: ListFilter::Any,
-                        });
-                        self.prefs.board_view = false;
                     }
                     if rail_item(ui, &tokens, Icon::Doc, "Docs", false, None).clicked() {
                         self.toast.info("Docs aren't part of Maham yet");
@@ -1404,9 +1437,13 @@ impl MahamApp {
     fn show_sidebar(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
         let mut create_list = false;
+        let mut create_list_space: Option<String> = None;
         let mut create_task = false;
+        let mut create_space = false;
         let mut pending_rename: Option<String> = None;
         let mut pending_delete: Option<String> = None;
+        let mut pending_space_rename: Option<String> = None;
+        let mut pending_space_delete: Option<String> = None;
         let workspace_label = self.workspace_label();
         let counts = self.engine.counts();
         let active_filter = self.engine.filter();
@@ -1415,7 +1452,7 @@ impl MahamApp {
             .engine
             .list_summaries()
             .into_iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("Personal"));
+            .find(|(name, _)| list_name(name).eq_ignore_ascii_case("Personal"));
 
         Panel::left("sidebar")
             .resizable(true)
@@ -1531,11 +1568,6 @@ impl MahamApp {
                             });
                             self.prefs.board_view = false;
                         }
-                        if sidebar_row_icon(ui, &tokens, Icon::Doc, "Posts", 0, false, None)
-                            .clicked()
-                        {
-                            self.toast.info("Posts aren't part of Maham yet");
-                        }
                         if sidebar_row_icon(ui, &tokens, Icon::Grid, "All Spaces", 0, false, None)
                             .clicked()
                         {
@@ -1636,44 +1668,6 @@ impl MahamApp {
                             self.palette.open();
                         }
 
-                        ui.add_space(29.0);
-                        sidebar_section(ui, &tokens, "Energy", false);
-                        ui.add_space(1.0);
-                        for (name, count) in self.engine.list_summaries() {
-                            let selected = active_list == ListFilter::List(name.clone());
-                            let response = sidebar_row_icon(
-                                ui,
-                                &tokens,
-                                Icon::List,
-                                &name,
-                                count,
-                                selected,
-                                Some(list_color(&name)),
-                            );
-                            if response.clicked() {
-                                let next = if selected {
-                                    ListFilter::Any
-                                } else {
-                                    ListFilter::List(name.clone())
-                                };
-                                let _ = self.engine.execute(Command::SetFilter {
-                                    filter: Filter::All,
-                                });
-                                let _ = self.engine.execute(Command::SetListFilter { list: next });
-                                self.prefs.board_view = false;
-                            }
-                            response.context_menu(|ui| {
-                                if ui.button("Rename list").clicked() {
-                                    pending_rename = Some(name.clone());
-                                    ui.close();
-                                }
-                                if ui.button("Delete list").clicked() {
-                                    pending_delete = Some(name.clone());
-                                    ui.close();
-                                }
-                            });
-                        }
-
                         ui.add_space(SPACE_4);
                         sidebar_section(ui, &tokens, "Favorites", false);
                         ui.add_space(1.0);
@@ -1701,29 +1695,141 @@ impl MahamApp {
 
                         ui.add_space(SPACE_4);
                         if sidebar_section(ui, &tokens, "Spaces", true) {
-                            create_list = true;
+                            create_space = true;
                         }
                         ui.add_space(1.0);
-                        let inbox_selected =
-                            matches!(active_list, ListFilter::Inbox) && !self.prefs.board_view;
-                        if sidebar_row_icon(
-                            ui,
-                            &tokens,
-                            Icon::Inbox,
-                            "Inbox",
-                            self.engine.inbox_count(),
-                            inbox_selected,
-                            None,
-                        )
-                        .clicked()
-                        {
-                            let _ = self.engine.execute(Command::SetFilter {
-                                filter: Filter::All,
+
+                        let summaries = self.engine.list_summaries();
+                        let spaces = self.engine.spaces().to_vec();
+                        for space in &spaces {
+                            let space_lists: Vec<(String, usize)> = summaries
+                                .iter()
+                                .filter(|(key, _)| list_space(key) == Some(space.as_str()))
+                                .cloned()
+                                .collect();
+                            let space_selected = !self.prefs.board_view
+                                && active_list == ListFilter::Space(space.clone());
+                            let collapsed = self.collapsed_spaces.contains(space);
+                            let row =
+                                sidebar_space_row(ui, &tokens, space, space_selected, collapsed);
+                            if row.add.clicked() {
+                                create_list_space = Some(space.clone());
+                            } else if row.toggle.clicked() {
+                                if collapsed {
+                                    self.collapsed_spaces.remove(space);
+                                } else {
+                                    self.collapsed_spaces.insert(space.clone());
+                                }
+                            } else if row.response.clicked() {
+                                let _ = self.engine.execute(Command::SetFilter {
+                                    filter: Filter::All,
+                                });
+                                let _ = self.engine.execute(Command::SetListFilter {
+                                    list: ListFilter::Space(space.clone()),
+                                });
+                                self.prefs.board_view = false;
+                            }
+                            row.response.context_menu(|ui| {
+                                space_menu(
+                                    ui,
+                                    space,
+                                    &mut create_list_space,
+                                    &mut pending_space_rename,
+                                    &mut pending_space_delete,
+                                );
                             });
-                            let _ = self.engine.execute(Command::SetListFilter {
-                                list: ListFilter::Inbox,
+                            egui::Popup::menu(&row.more).show(|ui| {
+                                space_menu(
+                                    ui,
+                                    space,
+                                    &mut create_list_space,
+                                    &mut pending_space_rename,
+                                    &mut pending_space_delete,
+                                );
                             });
-                            self.prefs.board_view = false;
+
+                            if collapsed {
+                                continue;
+                            }
+                            for (key, count) in &space_lists {
+                                let name = list_name(key);
+                                let selected = active_list == ListFilter::List(key.clone());
+                                let response = sidebar_list_row(
+                                    ui,
+                                    &tokens,
+                                    name,
+                                    *count,
+                                    selected,
+                                    list_color(key),
+                                );
+                                if response.clicked() {
+                                    let next = if selected {
+                                        ListFilter::Any
+                                    } else {
+                                        ListFilter::List(key.clone())
+                                    };
+                                    let _ = self.engine.execute(Command::SetFilter {
+                                        filter: Filter::All,
+                                    });
+                                    let _ =
+                                        self.engine.execute(Command::SetListFilter { list: next });
+                                    self.prefs.board_view = false;
+                                }
+                                response.context_menu(|ui| {
+                                    list_menu(
+                                        ui,
+                                        key,
+                                        &mut pending_rename,
+                                        &mut pending_delete,
+                                    );
+                                });
+                            }
+                        }
+
+                        let legacy: Vec<(String, usize)> = summaries
+                            .into_iter()
+                            .filter(|(key, _)| list_space(key).is_none())
+                            .collect();
+                        if !legacy.is_empty() {
+                            ui.add_space(SPACE_2);
+                            sidebar_section(ui, &tokens, "Lists", false);
+                            for (key, count) in legacy {
+                                let name = list_name(&key);
+                                let selected = active_list == ListFilter::List(key.clone());
+                                let response = sidebar_list_row(
+                                    ui,
+                                    &tokens,
+                                    name,
+                                    count,
+                                    selected,
+                                    list_color(&key),
+                                );
+                                if response.clicked() {
+                                    let next = if selected {
+                                        ListFilter::Any
+                                    } else {
+                                        ListFilter::List(key.clone())
+                                    };
+                                    let _ = self.engine.execute(Command::SetFilter {
+                                        filter: Filter::All,
+                                    });
+                                    let _ =
+                                        self.engine.execute(Command::SetListFilter { list: next });
+                                    self.prefs.board_view = false;
+                                }
+                                response.context_menu(|ui| {
+                                    list_menu(
+                                        ui,
+                                        &key,
+                                        &mut pending_rename,
+                                        &mut pending_delete,
+                                    );
+                                });
+                            }
+                        }
+
+                        if sidebar_add_row(ui, &tokens, "New Space", Icon::Plus) {
+                            create_space = true;
                         }
 
                         ui.add_space(SPACE_4);
@@ -1777,8 +1883,12 @@ impl MahamApp {
                 }
             });
 
-        if create_list {
-            self.list_editor.open_create();
+        if create_space {
+            self.open_new_space();
+        } else if let Some(space) = create_list_space {
+            self.open_new_list(Some(space));
+        } else if create_list {
+            self.open_new_list(None);
         }
         if create_task {
             self.open_new_task();
@@ -1788,6 +1898,12 @@ impl MahamApp {
         }
         if let Some(name) = pending_delete {
             self.delete_list(name);
+        }
+        if let Some(name) = pending_space_rename {
+            self.open_rename_space(&name);
+        }
+        if let Some(name) = pending_space_delete {
+            self.delete_space(name);
         }
     }
 
@@ -2317,6 +2433,185 @@ impl MahamApp {
         }
     }
 
+    fn show_space_edit(&mut self, ctx: &egui::Context) {
+        let tokens = self.tokens;
+        let Some(state) = &mut self.space_edit else {
+            return;
+        };
+        let renaming = state.from.is_some();
+        let mut save = false;
+        let mut close = false;
+
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::ZERO)
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 18],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        let modal = egui::Modal::new(egui::Id::unique("space-editor"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .area(
+                egui::Modal::default_area(egui::Id::unique("space-editor"))
+                    .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO),
+            );
+        let response = modal.show(ctx, |ui| {
+            ui.set_width(560.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                ui.label(
+                    RichText::new(if renaming {
+                        "Rename Space"
+                    } else {
+                        "Create a Space"
+                    })
+                    .font(fonts::semibold(18.0))
+                    .color(tokens.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(14.0);
+                    if widgets::icon_button(ui, &tokens, Icon::Close, "Close", false).clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                ui.label(
+                    RichText::new(if renaming {
+                        "Rename this space and all of its lists."
+                    } else {
+                        "A Space represents teams, departments, or groups, each with its own Lists, workflows, and settings."
+                    })
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
+                );
+            });
+            ui.add_space(18.0);
+
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Icon & name")
+                            .font(fonts::medium(12.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let (tile, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), Sense::hover());
+                        ui.painter()
+                            .rect_filled(tile, CornerRadius::same(6), tokens.accent_soft);
+                        let letter = state
+                            .name
+                            .chars()
+                            .find(|ch| ch.is_alphanumeric())
+                            .unwrap_or('S')
+                            .to_uppercase()
+                            .to_string();
+                        ui.painter().text(
+                            tile.center(),
+                            Align2::CENTER_CENTER,
+                            letter,
+                            fonts::semibold(15.0),
+                            tokens.accent,
+                        );
+                        let field = Frame::NONE
+                            .fill(tokens.panel_alt)
+                            .stroke(Stroke::new(1.0, tokens.border))
+                            .corner_radius(CornerRadius::same(4))
+                            .inner_margin(Margin::symmetric(10, 8))
+                            .show(ui, |ui| {
+                                ui.set_width(468.0);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut state.name)
+                                        .font(fonts::regular(13.0))
+                                        .text_color(tokens.text)
+                                        .hint_text("e.g. Marketing, Engineering, HR")
+                                        .frame(Frame::NONE)
+                                        .margin(Margin::ZERO)
+                                        .desired_width(f32::INFINITY)
+                                        .id_salt("space-editor-name"),
+                                )
+                                .accessible_name("Space name")
+                            });
+                        if self.space_edit_focus {
+                            field.inner.request_focus();
+                            self.space_edit_focus = false;
+                        }
+                        if field.inner.has_focus()
+                            && ui.input(|input| input.key_pressed(Key::Enter))
+                            && !state.name.trim().is_empty()
+                        {
+                            save = true;
+                        }
+                    });
+                });
+            });
+            ui.add_space(28.0);
+
+            // Footer bar, like ClickUp's modal action row.
+            let (footer, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 60.0), Sense::hover());
+            ui.painter()
+                .hline(footer.x_range(), footer.top(), Stroke::new(1.0, tokens.border));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(footer), |ui| {
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(20.0);
+                    if widgets::button(ui, &tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(20.0);
+                        let label = if renaming { "Save" } else { "Create Space" };
+                        if widgets::button(ui, &tokens, label, ButtonStyle::Primary, false).clicked()
+                            && !state.name.trim().is_empty()
+                        {
+                            save = true;
+                        }
+                    });
+                });
+            });
+        });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+
+        if save {
+            let from = state.from.clone();
+            let name = state.name.trim().to_owned();
+            let result = match from {
+                Some(from) => self.engine.execute(Command::RenameSpace { from, to: name }),
+                None => self.engine.execute(Command::CreateSpace { name }),
+            };
+            match result {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.info(notice);
+                    }
+                    self.space_edit = None;
+                }
+                Err(err) => self.toast.error(format!("Could not save space: {err}")),
+            }
+        } else if close {
+            self.space_edit = None;
+        }
+    }
+
     fn show_view_rename(&mut self, ctx: &egui::Context) {
         let tokens = self.tokens;
         let Some(state) = &mut self.rename_view else {
@@ -2383,12 +2678,18 @@ impl MahamApp {
         let list_label = match self.engine.list_filter() {
             ListFilter::Any => "All tasks".to_owned(),
             ListFilter::Inbox => "Inbox".to_owned(),
-            ListFilter::List(name) => name.clone(),
+            ListFilter::Space(space) => space.clone(),
+            ListFilter::List(name) => list_name(name).to_owned(),
         };
         let (list_icon, list_color) = match self.engine.list_filter() {
             ListFilter::Any => (Icon::Grid, tokens.accent),
             ListFilter::Inbox => (Icon::Inbox, tokens.text_faint),
+            ListFilter::Space(_) => (Icon::Folder, tokens.accent),
             ListFilter::List(name) => (Icon::List, list_color(name)),
+        };
+        let scene_space = match self.engine.list_filter() {
+            ListFilter::List(name) => list_space(name).map(str::to_owned),
+            _ => None,
         };
 
         ui.add_space(4.0);
@@ -2424,6 +2725,18 @@ impl MahamApp {
                         .font(fonts::regular(13.0))
                         .color(tokens.text_faint),
                 );
+                if let Some(space) = &scene_space {
+                    ui.label(
+                        RichText::new(space)
+                            .font(fonts::regular(13.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.label(
+                        RichText::new("/")
+                            .font(fonts::regular(13.0))
+                            .color(tokens.text_faint),
+                    );
+                }
 
                 let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
                 widgets::paint_icon(
@@ -2727,7 +3040,8 @@ impl MahamApp {
                     (ListFilter::Any, Filter::All) => "All tasks".to_owned(),
                     (ListFilter::Any, filter) => filter.label().to_owned(),
                     (ListFilter::Inbox, Filter::All) => "Inbox".to_owned(),
-                    (ListFilter::List(name), Filter::All) => name.clone(),
+                    (ListFilter::Space(space), Filter::All) => space.clone(),
+                    (ListFilter::List(name), Filter::All) => list_name(name).to_owned(),
                     (scope, filter) => format!("{} · {}", scope.label(), filter.label()),
                 }
             }
@@ -2758,6 +3072,10 @@ impl MahamApp {
 
     fn central_empty(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let has_tasks = !self.engine.tasks().is_empty();
+        let clearable = self.engine.filter() != Filter::All
+            || !self.engine.query().trim().is_empty()
+            || self.engine.tag_filter().is_some();
+        let no_match = has_tasks && clearable;
         ui.add_space((ui.available_height() * 0.16).clamp(20.0, 120.0));
         ui.vertical_centered(|ui| {
             let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), Sense::hover());
@@ -2771,23 +3089,23 @@ impl MahamApp {
             widgets::paint_icon(
                 ui.painter(),
                 rect.shrink(14.0),
-                if has_tasks { Icon::Search } else { Icon::Check },
+                if no_match { Icon::Search } else { Icon::Check },
                 tokens.text_faint,
                 tokens.panel_alt,
             );
             ui.add_space(SPACE_4);
             ui.label(
-                RichText::new(if has_tasks {
+                RichText::new(if no_match {
                     "No tasks match"
                 } else {
-                    "Your workspace is ready"
+                    "No tasks yet"
                 })
                 .font(fonts::semibold(16.0))
                 .color(tokens.text),
             );
             ui.add_space(SPACE_1);
             ui.label(
-                RichText::new(if has_tasks {
+                RichText::new(if no_match {
                     "Try a different filter or clear your search."
                 } else {
                     "Create a task and Maham will write its Markdown file inside tasks/."
@@ -2797,11 +3115,7 @@ impl MahamApp {
             );
             ui.add_space(SPACE_4);
             ui.horizontal(|ui| {
-                if has_tasks
-                    && (self.engine.filter() != Filter::All
-                        || !self.engine.query().is_empty()
-                        || self.engine.tag_filter().is_some()
-                        || self.engine.list_filter().is_active())
+                if no_match
                     && widgets::button(ui, tokens, "Clear filters", ButtonStyle::Secondary, false)
                         .clicked()
                 {
@@ -3207,6 +3521,7 @@ impl eframe::App for MahamApp {
 
         self.show_modals(&ctx);
         self.show_view_rename(&ctx);
+        self.show_space_edit(&ctx);
         if let Some(action) = self
             .column_manager
             .show(&ctx, &self.tokens, self.engine.config())
@@ -3337,7 +3652,6 @@ fn rail_color(label: &str) -> Color32 {
     match label {
         "Home" => Color32::from_rgb(228, 91, 255),
         "Spaces" => Color32::from_rgb(110, 155, 255),
-        "Planner" => Color32::from_rgb(176, 124, 255),
         "Docs" => Color32::from_rgb(242, 201, 76),
         "Dashboard" => Color32::from_rgb(76, 209, 160),
         "Goals" => Color32::from_rgb(249, 217, 0),
@@ -3347,8 +3661,236 @@ fn rail_color(label: &str) -> Color32 {
     }
 }
 
-fn sidebar_section(ui: &mut Ui, tokens: &Tokens, label: &str, add: bool) -> bool {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::hover());
+struct SidebarSpaceRow {
+    response: egui::Response,
+    toggle: egui::Response,
+    more: egui::Response,
+    add: egui::Response,
+}
+
+/// A ClickUp-style space row: disclosure chevron, coloured folder glyph, and
+/// hover-only add / overflow actions on the right.
+fn sidebar_space_row(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    label: &str,
+    selected: bool,
+    collapsed: bool,
+) -> SidebarSpaceRow {
+    let width = ui.available_width();
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, SIDEBAR_ROW_HEIGHT), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
+    let hovered = ui.rect_contains_pointer(rect);
+    if selected || hovered {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(5),
+            if selected {
+                tokens.panel_alt
+            } else {
+                tokens.panel_hover
+            },
+        );
+    }
+
+    let toggle_rect = Rect::from_min_size(
+        egui::pos2(rect.left() + 2.0, rect.top()),
+        egui::vec2(20.0, SIDEBAR_ROW_HEIGHT),
+    );
+    let toggle = ui.interact(
+        toggle_rect,
+        ui.scope_id().with(("sidebar-space-toggle", label)),
+        Sense::click(),
+    );
+    toggle.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            true,
+            if collapsed {
+                format!("Expand {label}")
+            } else {
+                format!("Collapse {label}")
+            },
+        )
+    });
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(toggle_rect.center(), egui::vec2(12.0, 12.0)),
+        if collapsed {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronDown
+        },
+        if hovered { tokens.text_muted } else { tokens.text_faint },
+        Color32::TRANSPARENT,
+    );
+
+    let icon_center = egui::pos2(rect.left() + 30.0, rect.center().y);
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(icon_center, egui::vec2(14.0, 14.0)),
+        Icon::Folder,
+        if selected { tokens.text } else { tokens.accent },
+        Color32::TRANSPARENT,
+    );
+
+    let text_left = rect.left() + 44.0;
+    let text_right = rect.right() - if hovered { 56.0 } else { 8.0 };
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        if selected {
+            fonts::semibold(14.0)
+        } else {
+            fonts::regular(14.0)
+        },
+        if selected {
+            tokens.text
+        } else {
+            tokens.text_muted
+        },
+    );
+    ui.painter()
+        .with_clip_rect(Rect::from_min_max(
+            egui::pos2(text_left, rect.top()),
+            egui::pos2(text_right, rect.bottom()),
+        ))
+        .galley(
+            egui::pos2(text_left, rect.center().y - galley.size().y / 2.0),
+            galley,
+            tokens.text,
+        );
+
+    let action_size = 20.0;
+    let more_rect = Rect::from_center_size(
+        egui::pos2(rect.right() - 36.0, rect.center().y),
+        egui::vec2(action_size, action_size),
+    );
+    let add_rect = Rect::from_center_size(
+        egui::pos2(rect.right() - 14.0, rect.center().y),
+        egui::vec2(action_size, action_size),
+    );
+    let more = ui.interact(
+        more_rect,
+        ui.scope_id().with(("sidebar-space-more", label)),
+        Sense::click(),
+    );
+    more.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Space actions for {label}"))
+    });
+    let add = ui.interact(
+        add_rect,
+        ui.scope_id().with(("sidebar-space-add", label)),
+        Sense::click(),
+    );
+    add.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Add list to {label}"))
+    });
+    if hovered || selected {
+        let action_color = tokens.text_muted;
+        if more.hovered() {
+            ui.painter()
+                .rect_filled(more_rect, CornerRadius::same(4), tokens.panel_hover);
+        }
+        if add.hovered() {
+            ui.painter()
+                .rect_filled(add_rect, CornerRadius::same(4), tokens.panel_hover);
+        }
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(more_rect.center(), egui::vec2(14.0, 14.0)),
+            Icon::Ellipsis,
+            if more.hovered() { tokens.text } else { action_color },
+            Color32::TRANSPARENT,
+        );
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(add_rect.center(), egui::vec2(13.0, 13.0)),
+            Icon::Plus,
+            if add.hovered() { tokens.text } else { action_color },
+            Color32::TRANSPARENT,
+        );
+    }
+
+    SidebarSpaceRow {
+        response: response.on_hover_cursor(egui::CursorIcon::PointingHand),
+        toggle: toggle.on_hover_cursor(egui::CursorIcon::PointingHand),
+        more: more.on_hover_cursor(egui::CursorIcon::PointingHand),
+        add: add.on_hover_cursor(egui::CursorIcon::PointingHand),
+    }
+}
+
+/// A muted "＋ New Space"-style row used at the bottom of the space tree.
+fn sidebar_add_row(ui: &mut Ui, tokens: &Tokens, label: &str, icon: Icon) -> bool {
+    let width = ui.available_width();
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, SIDEBAR_ROW_HEIGHT), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let hovered = ui.rect_contains_pointer(rect);
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), tokens.panel_hover);
+    }
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(rect.left() + 17.0, rect.center().y),
+            egui::vec2(13.0, 13.0),
+        ),
+        icon,
+        if hovered { tokens.text } else { tokens.text_faint },
+        Color32::TRANSPARENT,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 42.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        fonts::regular(14.0),
+        if hovered { tokens.text } else { tokens.text_faint },
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+fn space_menu(
+    ui: &mut Ui,
+    space: &str,
+    create_list: &mut Option<String>,
+    rename: &mut Option<String>,
+    delete: &mut Option<String>,
+) {
+    if ui.button("New list").clicked() {
+        *create_list = Some(space.to_owned());
+        ui.close();
+    }
+    if ui.button("Rename space").clicked() {
+        *rename = Some(space.to_owned());
+        ui.close();
+    }
+    if ui.button("Delete space").clicked() {
+        *delete = Some(space.to_owned());
+        ui.close();
+    }
+}
+
+fn list_menu(
+    ui: &mut Ui,
+    key: &str,
+    rename: &mut Option<String>,
+    delete: &mut Option<String>,
+) {
+    if ui.button("Rename list").clicked() {
+        *rename = Some(key.to_owned());
+        ui.close();
+    }
+    if ui.button("Delete list").clicked() {
+        *delete = Some(key.to_owned());
+        ui.close();
+    }
+}
+
+fn sidebar_section(ui: &mut Ui, tokens: &Tokens, label: &str, add: bool) -> bool {    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), Sense::hover());
     ui.painter().text(
         egui::pos2(rect.left() + 17.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -3367,6 +3909,17 @@ fn sidebar_section(ui: &mut Ui, tokens: &Tokens, label: &str, add: bool) -> bool
             ui.scope_id().with(("sidebar-add", label)),
             Sense::click(),
         );
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                if label == "Spaces" {
+                    "Add space".to_owned()
+                } else {
+                    format!("Add {label}")
+                },
+            )
+        });
         if response.hovered() {
             ui.painter()
                 .rect_filled(plus, CornerRadius::same(4), tokens.panel_hover);
@@ -3385,6 +3938,39 @@ fn sidebar_section(ui: &mut Ui, tokens: &Tokens, label: &str, add: bool) -> bool
         clicked = response.clicked();
     }
     clicked
+}
+
+fn sidebar_list_row(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    label: &str,
+    count: usize,
+    selected: bool,
+    color: Color32,
+) -> egui::Response {
+    let mut response = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(16.0);
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, SIDEBAR_ROW_HEIGHT),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.set_width(width);
+                response = Some(sidebar_row_icon(
+                    ui,
+                    tokens,
+                    Icon::List,
+                    label,
+                    count,
+                    selected,
+                    Some(color),
+                ));
+            },
+        );
+    });
+    response.unwrap_or_else(|| ui.allocate_response(egui::Vec2::ZERO, Sense::hover()))
 }
 
 fn sidebar_row_icon(
@@ -3548,7 +4134,7 @@ fn filter_chip(ui: &mut Ui, tokens: &Tokens, label: &str) -> egui::Response {
     let galley =
         ui.painter()
             .layout_no_wrap(label.to_owned(), fonts::medium(12.0), tokens.on_accent);
-    let width = galley.size().x + 34.0;
+    let width = galley.size().x + 50.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::click());
     let chip = Rect::from_min_size(rect.min, egui::vec2(width, 24.0));
     response.widget_info(|| {
@@ -3576,6 +4162,16 @@ fn filter_chip(ui: &mut Ui, tokens: &Tokens, label: &str) -> egui::Response {
         egui::pos2(chip.left() + 24.0, chip.center().y - galley.size().y / 2.0),
         galley,
         tokens.on_accent,
+    );
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(chip.right() - 10.0, chip.center().y),
+            egui::vec2(10.0, 10.0),
+        ),
+        Icon::ChevronDown,
+        tokens.on_accent.gamma_multiply(0.85),
+        fill,
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

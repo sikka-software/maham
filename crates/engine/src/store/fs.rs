@@ -11,10 +11,16 @@ use std::sync::mpsc::{self, Receiver};
 use notify::{RecursiveMode, Watcher};
 
 use crate::markdown::parse_task;
-use crate::model::{is_valid_list_name, is_valid_task_id, split_task_key, Task};
+use crate::model::{
+    is_valid_list_name, is_valid_task_id, list_key, split_list_key, split_task_key, Task,
+};
 use crate::view::WorkspaceConfig;
 
 use super::{StoreError, StoreKind, TaskStore};
+
+/// Hidden marker written inside a space folder. It distinguishes a space from
+/// a legacy flat list folder and keeps empty spaces alive across restarts.
+const SPACE_MARKER: &str = ".maham-space";
 
 pub struct FsTaskStore {
     root: PathBuf,
@@ -38,6 +44,7 @@ impl FsTaskStore {
         let tasks_dir = root.join("tasks");
         fs::create_dir_all(&tasks_dir)
             .map_err(|err| StoreError::io(tasks_dir.display().to_string(), err))?;
+        migrate_legacy_lists(&tasks_dir);
 
         let (tx, watch_rx) = mpsc::channel();
         let mut watcher =
@@ -86,29 +93,42 @@ impl FsTaskStore {
     }
 
     fn task_path(&self, key: &str) -> Result<PathBuf, StoreError> {
-        let (list, id) =
+        let (space, list, id) =
             split_task_key(key).ok_or_else(|| StoreError::InvalidId(key.to_owned()))?;
-        self.task_path_for(list, id)
+        let identity = match (space, list) {
+            (Some(space), Some(list)) => Some(list_key(space, list)),
+            (None, Some(list)) => Some(list.to_owned()),
+            _ => None,
+        };
+        self.task_path_for(identity.as_deref(), id)
     }
 
     fn task_path_for(&self, list: Option<&str>, id: &str) -> Result<PathBuf, StoreError> {
         if !is_valid_task_id(id) {
             return Err(StoreError::InvalidId(id.to_owned()));
         }
-        let mut path = self.tasks_dir.clone();
-        if let Some(list) = list {
-            if !is_valid_list_name(list) {
-                return Err(StoreError::InvalidList(list.to_owned()));
-            }
-            path.push(list);
-        }
+        let mut path = match list {
+            Some(list) => self.list_dir(list)?,
+            None => self.tasks_dir.clone(),
+        };
         path.push(format!("{id}.md"));
         Ok(path)
     }
 
-    fn list_dir(&self, name: &str) -> Result<PathBuf, StoreError> {
+    fn list_dir(&self, list: &str) -> Result<PathBuf, StoreError> {
+        let (space, name) =
+            split_list_key(list).ok_or_else(|| StoreError::InvalidList(list.to_owned()))?;
+        let mut path = self.tasks_dir.clone();
+        if let Some(space) = space {
+            path.push(space);
+        }
+        path.push(name);
+        Ok(path)
+    }
+
+    fn space_dir(&self, name: &str) -> Result<PathBuf, StoreError> {
         if !is_valid_list_name(name) {
-            return Err(StoreError::InvalidList(name.to_owned()));
+            return Err(StoreError::InvalidSpace(name.to_owned()));
         }
         Ok(self.tasks_dir.join(name))
     }
@@ -182,20 +202,26 @@ impl TaskStore for FsTaskStore {
         let mut tasks = Vec::new();
         self.read_tasks_in_dir(&self.tasks_dir, None, &mut tasks, false)?;
         for list in self.list_lists()? {
-            self.read_tasks_in_dir(&self.tasks_dir.join(&list), Some(&list), &mut tasks, true)?;
+            let dir = self.list_dir(&list)?;
+            self.read_tasks_in_dir(&dir, Some(&list), &mut tasks, true)?;
         }
         tasks.sort_by_key(|task| task.key());
         Ok(tasks)
     }
 
     fn read_task(&self, key: &str) -> Result<Task, StoreError> {
-        let (list, id) =
+        let (space, list, id) =
             split_task_key(key).ok_or_else(|| StoreError::InvalidId(key.to_owned()))?;
-        let path = self.task_path_for(list, id)?;
+        let identity = match (space, list) {
+            (Some(space), Some(list)) => Some(list_key(space, list)),
+            (None, Some(list)) => Some(list.to_owned()),
+            _ => None,
+        };
+        let path = self.task_path_for(identity.as_deref(), id)?;
         if !path.exists() {
             return Err(StoreError::NotFound(key.to_owned()));
         }
-        read_task_file(&path, id, list)
+        read_task_file(&path, id, identity.as_deref())
     }
 
     fn write_task(&mut self, task: &Task) -> Result<(), StoreError> {
@@ -232,6 +258,76 @@ impl TaskStore for FsTaskStore {
         fs::rename(&from, &to).map_err(|err| StoreError::io(from.display().to_string(), err))
     }
 
+    fn list_spaces(&self) -> Result<Vec<String>, StoreError> {
+        let entries = fs::read_dir(&self.tasks_dir)
+            .map_err(|err| StoreError::io(self.tasks_dir.display().to_string(), err))?;
+        let mut spaces = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+            if !is_dir {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if !is_valid_list_name(name) || name.starts_with('.') {
+                continue;
+            }
+            let has_marker = path.join(SPACE_MARKER).exists();
+            let has_markdown = dir_has_markdown(&path);
+            // A legacy flat list has Markdown files directly in it. Everything
+            // else (a marker or child list folders) is a space.
+            if has_marker || !has_markdown {
+                spaces.push(name.to_owned());
+            }
+        }
+        spaces.sort_by_key(|name| name.to_lowercase());
+        Ok(spaces)
+    }
+
+    fn create_space(&mut self, name: &str) -> Result<(), StoreError> {
+        let path = self.space_dir(name)?;
+        if path.exists() {
+            return Err(StoreError::SpaceExists(name.to_owned()));
+        }
+        fs::create_dir(&path).map_err(|err| StoreError::io(path.display().to_string(), err))?;
+        let marker = path.join(SPACE_MARKER);
+        fs::write(&marker, "Maham space\n")
+            .map_err(|err| StoreError::io(marker.display().to_string(), err))
+    }
+
+    fn rename_space(&mut self, from: &str, to: &str) -> Result<(), StoreError> {
+        let source = self.space_dir(from)?;
+        let target = self.space_dir(to)?;
+        if !source.is_dir() || !is_space_dir(&source) {
+            return Err(StoreError::SpaceNotFound(from.to_owned()));
+        }
+        if target.exists() && !from.eq_ignore_ascii_case(to) {
+            return Err(StoreError::SpaceExists(to.to_owned()));
+        }
+        fs::rename(&source, &target)
+            .map_err(|err| StoreError::io(source.display().to_string(), err))
+    }
+
+    fn delete_space(&mut self, name: &str) -> Result<(), StoreError> {
+        let path = self.space_dir(name)?;
+        if !path.is_dir() || !is_space_dir(&path) {
+            return Err(StoreError::SpaceNotFound(name.to_owned()));
+        }
+        let mut entries =
+            fs::read_dir(&path).map_err(|err| StoreError::io(path.display().to_string(), err))?;
+        if entries.any(|entry| {
+            entry
+                .ok()
+                .and_then(|entry| entry.file_name().into_string().ok())
+                .is_some_and(|name| name != SPACE_MARKER)
+        }) {
+            return Err(StoreError::SpaceNotEmpty(name.to_owned()));
+        }
+        fs::remove_dir_all(&path).map_err(|err| StoreError::io(path.display().to_string(), err))
+    }
+
     fn list_lists(&self) -> Result<Vec<String>, StoreError> {
         let entries = fs::read_dir(&self.tasks_dir)
             .map_err(|err| StoreError::io(self.tasks_dir.display().to_string(), err))?;
@@ -245,18 +341,50 @@ impl TaskStore for FsTaskStore {
             let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if is_valid_list_name(name) {
+            if !is_valid_list_name(name) || name.starts_with('.') {
+                continue;
+            }
+            if dir_has_markdown(&path) {
+                // Legacy flat list.
                 lists.push(name.to_owned());
+                continue;
+            }
+            let Ok(children) = fs::read_dir(&path) else {
+                continue;
+            };
+            for child in children.flatten() {
+                let child_path = child.path();
+                let is_child_dir = child.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+                if !is_child_dir {
+                    continue;
+                }
+                let Some(child_name) = child_path.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                if is_valid_list_name(child_name) && !child_name.starts_with('.') {
+                    lists.push(list_key(name, child_name));
+                }
             }
         }
         lists.sort_by_key(|name| name.to_lowercase());
         Ok(lists)
     }
 
-    fn create_list(&mut self, name: &str) -> Result<(), StoreError> {
-        let path = self.list_dir(name)?;
+    fn create_list(&mut self, list: &str) -> Result<(), StoreError> {
+        let (space, name) =
+            split_list_key(list).ok_or_else(|| StoreError::InvalidList(list.to_owned()))?;
+        let Some(space) = space else {
+            return Err(StoreError::InvalidList(
+                "A list must belong to a space".to_owned(),
+            ));
+        };
+        let space_path = self.space_dir(space)?;
+        if !space_path.is_dir() {
+            return Err(StoreError::SpaceNotFound(space.to_owned()));
+        }
+        let path = space_path.join(name);
         if path.exists() {
-            return Err(StoreError::ListExists(name.to_owned()));
+            return Err(StoreError::ListExists(list.to_owned()));
         }
         fs::create_dir(&path).map_err(|err| StoreError::io(path.display().to_string(), err))
     }
@@ -270,19 +398,27 @@ impl TaskStore for FsTaskStore {
         if target.exists() && !from.eq_ignore_ascii_case(to) {
             return Err(StoreError::ListExists(to.to_owned()));
         }
+        if let Some((space, _)) = split_list_key(to) {
+            if let Some(space) = space {
+                let parent = self.space_dir(space)?;
+                if !parent.is_dir() {
+                    return Err(StoreError::SpaceNotFound(space.to_owned()));
+                }
+            }
+        }
         fs::rename(&source, &target)
             .map_err(|err| StoreError::io(source.display().to_string(), err))
     }
 
-    fn delete_list(&mut self, name: &str) -> Result<(), StoreError> {
-        let path = self.list_dir(name)?;
+    fn delete_list(&mut self, list: &str) -> Result<(), StoreError> {
+        let path = self.list_dir(list)?;
         if !path.is_dir() {
-            return Err(StoreError::ListNotFound(name.to_owned()));
+            return Err(StoreError::ListNotFound(list.to_owned()));
         }
         let mut entries =
             fs::read_dir(&path).map_err(|err| StoreError::io(path.display().to_string(), err))?;
         if entries.next().is_some() {
-            return Err(StoreError::ListNotEmpty(name.to_owned()));
+            return Err(StoreError::ListNotEmpty(list.to_owned()));
         }
         fs::remove_dir(&path).map_err(|err| StoreError::io(path.display().to_string(), err))
     }
@@ -312,6 +448,94 @@ impl TaskStore for FsTaskStore {
 
     fn take_watch_events(&mut self) -> Option<Receiver<()>> {
         self.watch_rx.take()
+    }
+}
+
+fn dir_has_markdown(path: &Path) -> bool {
+    fs::read_dir(path)
+        .map(|entries| {
+            entries.flatten().any(|entry| {
+                entry
+                    .path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            })
+        })
+        .unwrap_or(false)
+}
+
+fn is_space_dir(path: &Path) -> bool {
+    path.join(SPACE_MARKER).exists() || !dir_has_markdown(path)
+}
+
+/// One-time upgrade from `tasks/<List>/` to `tasks/<Space>/<List>/`.
+///
+/// Only runs when the workspace is still entirely flat: if any nested space or
+/// marker already exists, legacy lists stay in place and keep working.
+fn migrate_legacy_lists(tasks_dir: &Path) {
+    let Ok(entries) = fs::read_dir(tasks_dir) else {
+        return;
+    };
+    let mut candidates = Vec::new();
+    let mut has_spaces = false;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !is_valid_list_name(name) || name.starts_with('.') {
+            continue;
+        }
+        let has_marker = path.join(SPACE_MARKER).exists();
+        let has_markdown = dir_has_markdown(&path);
+        let has_children = fs::read_dir(&path)
+            .map(|children| {
+                children
+                    .flatten()
+                    .any(|child| child.file_type().map(|kind| kind.is_dir()).unwrap_or(false))
+            })
+            .unwrap_or(false);
+        if has_marker || has_children {
+            has_spaces = true;
+            break;
+        }
+        if has_markdown || !has_children {
+            candidates.push((name.to_owned(), path));
+        }
+    }
+    if has_spaces || candidates.is_empty() {
+        return;
+    }
+
+    let mut space = "My Space".to_owned();
+    let mut suffix = 2;
+    while candidates
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case(&space))
+    {
+        space = format!("My Space {suffix}");
+        suffix += 1;
+    }
+    let space_path = tasks_dir.join(&space);
+    if fs::create_dir(&space_path).is_err() {
+        return;
+    }
+    let marker = space_path.join(SPACE_MARKER);
+    if fs::write(&marker, "Maham space\n").is_err() {
+        return;
+    }
+    for (name, path) in candidates {
+        let target = space_path.join(&name);
+        if let Err(err) = fs::rename(&path, &target) {
+            eprintln!(
+                "maham: could not move list '{}' into '{}': {err}",
+                name, space
+            );
+        }
     }
 }
 
@@ -375,32 +599,34 @@ mod tests {
     fn lists_are_folders() {
         let dir = crate::test_support::tempdir();
         let mut store = FsTaskStore::open(dir.path()).unwrap();
-        store.create_list("Work").unwrap();
-        assert_eq!(store.list_lists().unwrap(), vec!["Work".to_owned()]);
+        store.create_space("Team").unwrap();
+        store.create_list("Team/Work").unwrap();
+        assert_eq!(store.list_lists().unwrap(), vec!["Team/Work".to_owned()]);
+        assert_eq!(store.list_spaces().unwrap(), vec!["Team".to_owned()]);
 
         let mut task = sample("2026-11-27-design-brief", "Design brief");
-        task.list = Some("Work".to_owned());
+        task.list = Some("Team/Work".to_owned());
         store.write_task(&task).unwrap();
         assert!(dir
             .path()
-            .join("tasks/Work/2026-11-27-design-brief.md")
+            .join("tasks/Team/Work/2026-11-27-design-brief.md")
             .exists());
 
         let loaded = store.list_tasks().unwrap();
         assert_eq!(loaded.len(), 1);
-        assert_eq!(loaded[0].list.as_deref(), Some("Work"));
-        assert_eq!(loaded[0].key(), "Work/2026-11-27-design-brief");
+        assert_eq!(loaded[0].list.as_deref(), Some("Team/Work"));
+        assert_eq!(loaded[0].key(), "Team/Work/2026-11-27-design-brief");
 
         let mut moved = loaded[0].clone();
         moved.list = None;
         store.move_task(&loaded[0].key(), &moved).unwrap();
         assert!(!dir
             .path()
-            .join("tasks/Work/2026-11-27-design-brief.md")
+            .join("tasks/Team/Work/2026-11-27-design-brief.md")
             .exists());
         assert!(dir.path().join("tasks/2026-11-27-design-brief.md").exists());
 
-        store.delete_list("Work").unwrap();
+        store.delete_list("Team/Work").unwrap();
         assert!(store.list_lists().unwrap().is_empty());
     }
 
@@ -408,10 +634,11 @@ mod tests {
     fn deleting_a_list_requires_it_to_be_empty() {
         let dir = crate::test_support::tempdir();
         let mut store = FsTaskStore::open(dir.path()).unwrap();
-        store.create_list("Work").unwrap();
-        fs::write(dir.path().join("tasks/Work/attachment.png"), "png").unwrap();
+        store.create_space("Team").unwrap();
+        store.create_list("Team/Work").unwrap();
+        fs::write(dir.path().join("tasks/Team/Work/attachment.png"), "png").unwrap();
         assert!(matches!(
-            store.delete_list("Work"),
+            store.delete_list("Team/Work"),
             Err(StoreError::ListNotEmpty(_))
         ));
     }
@@ -484,19 +711,43 @@ mod tests {
         assert_eq!(tasks.len(), 2);
         let listed = tasks
             .iter()
-            .find(|task| task.list.as_deref() == Some("Work"))
+            .find(|task| task.list.as_deref() == Some("My Space/Work"))
             .unwrap();
         assert_eq!(listed.title, "A listed note");
-        assert_eq!(listed.key(), "Work/2026-01-02-listed");
-        assert_eq!(store.list_lists().unwrap(), vec!["Work".to_owned()]);
+        assert_eq!(listed.key(), "My Space/Work/2026-01-02-listed");
+        assert_eq!(
+            store.list_lists().unwrap(),
+            vec!["My Space/Work".to_owned()]
+        );
+        assert_eq!(store.list_spaces().unwrap(), vec!["My Space".to_owned()]);
     }
 
     #[test]
     fn renames_lists() {
         let dir = crate::test_support::tempdir();
         let mut store = FsTaskStore::open(dir.path()).unwrap();
-        store.create_list("Work").unwrap();
-        store.rename_list("Work", "Job").unwrap();
-        assert_eq!(store.list_lists().unwrap(), vec!["Job".to_owned()]);
+        store.create_space("Team").unwrap();
+        store.create_list("Team/Work").unwrap();
+        store.rename_list("Team/Work", "Team/Job").unwrap();
+        assert_eq!(store.list_lists().unwrap(), vec!["Team/Job".to_owned()]);
+    }
+
+    #[test]
+    fn spaces_can_be_created_renamed_and_deleted() {
+        let dir = crate::test_support::tempdir();
+        let mut store = FsTaskStore::open(dir.path()).unwrap();
+        store.create_space("Team").unwrap();
+        assert!(dir.path().join("tasks/Team/.maham-space").exists());
+        store.rename_space("Team", "Crew").unwrap();
+        assert!(dir.path().join("tasks/Crew/.maham-space").exists());
+        assert_eq!(store.list_spaces().unwrap(), vec!["Crew".to_owned()]);
+        store.create_list("Crew/Work").unwrap();
+        assert!(matches!(
+            store.delete_space("Crew"),
+            Err(StoreError::SpaceNotEmpty(_))
+        ));
+        store.delete_list("Crew/Work").unwrap();
+        store.delete_space("Crew").unwrap();
+        assert!(store.list_spaces().unwrap().is_empty());
     }
 }
