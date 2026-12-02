@@ -84,8 +84,9 @@ PrintWindow capture has an 8 px black border; crop it before comparing):
 | panel body inset | 42 px (properties), 17 px (comments) |
 | panel tool rail top | y = 177 |
 | comments header | 49 px to its rule |
-| comment composer | 114 px outer, 23 px tabs, 79 px input, rule 16 px below |
-| comment input width | full panel width minus 16 px either side |
+| comment composer | 118 px outer fill, 23 px tabs, 80 px input, 3 px bottom pad |
+| comment input width | full panel width minus 18 px on the right |
+| rail divider | vertical rule at the content/tool-rail boundary |
 
 Measured anchors from the reference: workspace search 63–74, breadcrumb text
 135–148, tab text 166–183, tab underline 192–193, filter text 208–221, table
@@ -104,9 +105,16 @@ with 18 px icons; sidebar rows are 30 px; group headers are 36 px. The Comments
 tab matches the live capture's header rule (y = 213), feed date rule (y = 790),
 composer rule (y = 996), and 901–980 px input box within 1 px.
 
-The remaining visual differences are content/state (different lists, spaces,
-members, categories, collapsed groups), ClickUp's custom 3D rail artwork, and
-Segoe UI Variable vs Segoe UI glyph metrics.
+## Pixel diff
+
+For the task panel, compare equal panel crops, not the full windows: ClickUp
+`(1319, 96)–(1919, 1010)` and Maham `(1320, 119)–(1920, 1033)` are both
+600×914 and start at the panel's top-left border. The current diff is a mean
+of 2.3/255; 97.5% of pixels are within 10 levels. Both crops place the left
+panel border at x=0, the content/rail divider at x=542, and the right panel
+border at x=594. The remaining differences are text content, font
+rasterization (ClickUp's bundled variable Segoe vs the installed Segoe UI), and
+icon artwork rather than layout.
 
 The reference and current top 320 px are stacked in
 `target/ui-lab/clickup/parity-compare.png`, with a 50 % overlay in
@@ -154,15 +162,20 @@ glyph. Attribution is in `docs/credits.md`; no ClickUp icon files are used.
   separate **Comments** tab of the task panel (right-rail tab switch), exactly
   like ClickUp. The tab has a `Comments / Created …` header with the same
   14 px search/notification/filter icons, a 17 px body inset, a date separator
-  and activity row above the composer, and ClickUp's 114 px composer: 23 px
-  `Comment / Post` pills, a 79 px rounded input with the add/emoji/attach/GIF/
-  mention/@/card toolbar, microphone, and split send button at the bottom.
+  and activity row above the composer, and ClickUp's composer: 23 px
+  `Comment / Post` pills, an 80 px rounded input with the add/emoji/attach/
+  sticker/GIF/mention/@/card toolbar, microphone, and split send button at the
+  bottom, plus the five-slot tool rail (properties, comments, activity, expand,
+  apps).
   Clicking the list's comment count opens that tab. Add/delete are engine
   commands; no account or database.
   Reference: `target/clickup/comments-tab3.png` (real ClickUp) and
   `target/ui-lab/clickup/comments-tab/00-comments-tab.png` (Maham).
 - Removed at the user's request: Teams and Forms rail sections, the Form and
-  Google Sheets views, and the task Activity tool.
+  Google Sheets views, and the separate task Activity view. The Activity rail
+  slot remains and jumps to the activity shown in the Comments feed; the
+  Expand rail slot explains that the expanded task view is not part of Maham
+  yet.
 - Task panel header: 45 px tall, floating 28 px below the workspace chrome —
   previous/next task chevrons, workspace mark, list switcher, new task, open in
   a new window, Share, Integrate, external link, timer, more, expand, and close

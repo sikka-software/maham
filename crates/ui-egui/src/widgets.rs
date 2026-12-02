@@ -291,9 +291,12 @@ pub enum Icon {
     Ellipsis,
     ExternalLink,
     Smile,
+    SmilePlus,
     Paperclip,
     Mic,
     AtSign,
+    Activity,
+    Maximize,
 }
 
 pub fn icon_button(
@@ -1138,9 +1141,12 @@ impl Icon {
             Icon::Ellipsis => L::Ellipsis,
             Icon::ExternalLink => L::SquareArrowOutUpRight,
             Icon::Smile => L::Smile,
+            Icon::SmilePlus => L::SmilePlus,
             Icon::Paperclip => L::Paperclip,
             Icon::Mic => L::Mic,
             Icon::AtSign => L::AtSign,
+            Icon::Activity => L::Activity,
+            Icon::Maximize => L::Maximize2,
         }
     }
 }

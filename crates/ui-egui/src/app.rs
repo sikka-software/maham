@@ -147,6 +147,13 @@ impl MahamApp {
             message.push_str(
                 "\n\nWindows denied access. Choose a folder you can write to, or allow Maham through Windows Security > Virus & threat protection > Ransomware protection > Controlled folder access.",
             );
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Ok(executable) = std::env::current_exe() {
+                message.push_str(&format!(
+                    "\n\nAllow this exact file in Controlled folder access:\n{}",
+                    executable.display()
+                ));
+            }
         }
         self.toast.error(message);
     }
@@ -2701,6 +2708,7 @@ impl MahamApp {
         let inspector_width = (ui.available_width() * 0.5).clamp(360.0, INSPECTOR_WIDTH);
         Panel::right("inspector")
             .resizable(true)
+            .show_separator_line(false)
             .default_size(inspector_width)
             .min_size(360.0)
             .max_size(760.0)
@@ -2719,8 +2727,13 @@ impl MahamApp {
                 ui.painter()
                     .hline(panel.x_range(), top, Stroke::new(1.0, tokens.border));
                 ui.painter().vline(
-                    panel.left(),
+                    panel.left() + 0.5,
                     top..=panel.bottom(),
+                    Stroke::new(1.0, tokens.border),
+                );
+                ui.painter().vline(
+                    panel.right() + 6.0,
+                    top..=(panel.bottom() - 7.0),
                     Stroke::new(1.0, tokens.border),
                 );
                 self.editor

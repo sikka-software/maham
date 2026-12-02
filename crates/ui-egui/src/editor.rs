@@ -245,11 +245,13 @@ impl EditorState {
             // a few extra pixels every pass, so it crept wider on each frame.
             ui.spacing_mut().item_spacing.x = 0.0;
             let rail_width = 36.0;
+            let rail_gap = 9.0;
             let body_pad = match self.tab {
                 EditorTab::Properties => 42.0,
                 EditorTab::Comments => 17.0,
             };
-            let content_width = (ui.available_width() - rail_width - body_pad).max(220.0);
+            let content_width =
+                (ui.available_width() - rail_width - rail_gap - body_pad - 1.0).max(220.0);
             ui.add_space(body_pad);
             ui.allocate_ui_with_layout(
                 vec2(content_width, ui.available_height()),
@@ -261,6 +263,7 @@ impl EditorState {
                     EditorTab::Comments => self.show_comments_tab(ui, tokens, engine, toast, &task),
                 },
             );
+            ui.add_space(rail_gap);
             ui.allocate_ui_with_layout(
                 vec2(rail_width, ui.available_height()),
                 Layout::top_down(Align::Center),
@@ -269,6 +272,15 @@ impl EditorState {
                 },
             );
         });
+
+        // ClickUp divides the task content from the tool rail with a full
+        // vertical rule below the panel header.
+        let rail_x = ui.max_rect().right() - 46.0;
+        ui.painter().vline(
+            rail_x,
+            (ui.max_rect().top() + 45.0)..=(ui.max_rect().bottom() - 7.0),
+            Stroke::new(1.0, tokens.border),
+        );
     }
 
     fn show_properties_tab(
@@ -320,7 +332,7 @@ impl EditorState {
             .show_separator_line(false)
             .frame(Frame::NONE.fill(tokens.bg).inner_margin(Margin {
                 left: 0,
-                right: 26,
+                right: 17,
                 top: 0,
                 bottom: 0,
             }))
@@ -354,7 +366,7 @@ impl EditorState {
         let search = comment_header_icon(
             ui,
             tokens,
-            pos2(header.right() - 104.5, icon_y),
+            pos2(header.right() - 93.5, icon_y),
             Icon::Search,
             tokens.text_muted,
             "Search comments",
@@ -370,7 +382,7 @@ impl EditorState {
         let bell = comment_header_icon(
             ui,
             tokens,
-            pos2(header.right() - 77.5, icon_y),
+            pos2(header.right() - 66.5, icon_y),
             Icon::Bell,
             bell_color,
             "Comment notifications",
@@ -379,7 +391,7 @@ impl EditorState {
             toast.info("Comment notifications aren't part of Maham yet");
         }
         ui.painter().text(
-            pos2(header.right() - 59.0, icon_y),
+            pos2(header.right() - 50.0, icon_y),
             Align2::CENTER_CENTER,
             count.to_string(),
             fonts::medium(12.0),
@@ -392,7 +404,7 @@ impl EditorState {
         let filter = comment_header_icon(
             ui,
             tokens,
-            pos2(header.right() - 36.5, icon_y),
+            pos2(header.right() - 25.5, icon_y),
             Icon::Sliders,
             tokens.text_muted,
             "Filter comments",
@@ -480,11 +492,12 @@ impl EditorState {
 
         // Latest activity block, pinned above the composer like ClickUp.
         let block = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 90.0));
-        let activity_left = block.left() + 8.0;
-        let activity_right = block.left() + block.width() - 26.0;
+        let line_left = block.left() - 17.0;
+        let activity_left = block.left() + 11.0;
+        let activity_right = block.left() + block.width() - 17.0;
         let line_y = block.top() + 14.0;
         ui.painter().hline(
-            activity_left..=activity_right,
+            line_left..=activity_right,
             line_y,
             Stroke::new(1.0, tokens.border),
         );
@@ -492,9 +505,9 @@ impl EditorState {
         let date_label = long_date(created.date_naive());
         let chip_galley =
             ui.painter()
-                .layout_no_wrap(date_label, fonts::medium(11.5), tokens.text_muted);
+                .layout_no_wrap(date_label, fonts::semibold(11.5), tokens.text);
         let chip = Rect::from_center_size(
-            pos2((activity_left + activity_right) / 2.0, line_y),
+            pos2((line_left + activity_right) / 2.0, line_y),
             vec2(chip_galley.size().x + 34.0, 19.0),
         );
         ui.painter().rect(
@@ -510,29 +523,30 @@ impl EditorState {
                 chip.center().y - chip_galley.size().y / 2.0,
             ),
             chip_galley,
-            tokens.text_muted,
+            tokens.text,
         );
         widgets::paint_icon(
             ui.painter(),
             Rect::from_center_size(pos2(chip.right() - 11.0, chip.center().y), vec2(9.0, 9.0)),
             Icon::ChevronDown,
-            tokens.text_muted,
+            tokens.text,
             tokens.bg,
         );
         let activity_y = block.top() + 51.0;
+        let activity_color = tokens.text_faint.gamma_multiply(1.1);
         ui.painter().text(
             pos2(activity_left, activity_y),
             Align2::LEFT_CENTER,
             "You created this task",
             fonts::regular(12.0),
-            tokens.text_muted,
+            activity_color,
         );
         ui.painter().text(
             pos2(activity_right - 21.0, activity_y),
             Align2::RIGHT_CENTER,
             created.format("%-I:%M %p").to_string(),
             fonts::regular(11.0),
-            tokens.text_muted,
+            activity_color,
         );
         widgets::paint_icon(
             ui.painter(),
@@ -567,7 +581,7 @@ impl EditorState {
     ) {
         ui.spacing_mut().item_spacing.y = 0.0;
         let width = ui.available_width();
-        let outer = Rect::from_min_size(ui.cursor().min, vec2(width, 114.0));
+        let outer = Rect::from_min_size(ui.cursor().min, vec2(width, 118.0));
         ui.painter()
             .rect_filled(outer, CornerRadius::same(8), tokens.card);
         ui.add_space(5.0);
@@ -578,21 +592,21 @@ impl EditorState {
             ui.painter()
                 .layout_no_wrap("Comment".to_owned(), fonts::semibold(12.0), tokens.text);
         let pill = Rect::from_min_size(
-            tabs.min,
-            vec2(comment_galley.size().x + 16.0, tabs.height()),
+            pos2(tabs.left() + 4.0, tabs.top()),
+            vec2(comment_galley.size().x + 12.0, tabs.height()),
         );
         ui.painter()
             .rect_filled(pill, CornerRadius::same(6), tokens.panel_alt);
         ui.painter().galley(
             pos2(
-                pill.left() + 8.0,
+                pill.left() + 6.0,
                 pill.center().y - comment_galley.size().y / 2.0,
             ),
             comment_galley,
             tokens.text,
         );
         let post_rect = Rect::from_min_size(
-            pos2(pill.right() + 8.0, tabs.top()),
+            pos2(pill.right() + 6.0, tabs.top()),
             vec2(40.0, tabs.height()),
         );
         ui.painter().text(
@@ -615,11 +629,11 @@ impl EditorState {
 
         // The composer is one rounded box with the input above and the
         // toolbar below, matching ClickUp's comment composer.
-        let (rect, _) = ui.allocate_exact_size(vec2(width, 79.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(vec2(width, 80.0), Sense::hover());
         ui.painter().rect(
             rect,
             CornerRadius::same(8),
-            tokens.panel_alt,
+            tokens.panel_alt.gamma_multiply(1.06),
             Stroke::new(1.0, tokens.border_strong.gamma_multiply(0.85)),
             StrokeKind::Inside,
         );
@@ -677,14 +691,25 @@ impl EditorState {
         if attach.clicked() {
             toast.info("Attachments aren't part of Maham yet");
         }
-        let gif = gif_button(ui, tokens, pos2(rect.left() + 112.0, cy));
+        let sticker = composer_icon(
+            ui,
+            tokens,
+            pos2(rect.left() + 111.0, cy),
+            14.0,
+            Icon::SmilePlus,
+            "Add a sticker",
+        );
+        if sticker.clicked() {
+            toast.info("Stickers aren't part of Maham yet");
+        }
+        let gif = gif_button(ui, tokens, pos2(rect.left() + 141.0, cy));
         if gif.clicked() {
             toast.info("GIFs aren't part of Maham yet");
         }
         let mention = composer_icon(
             ui,
             tokens,
-            pos2(rect.left() + 141.0, cy),
+            pos2(rect.left() + 171.0, cy),
             14.0,
             Icon::Users,
             "Mention someone",
@@ -695,7 +720,7 @@ impl EditorState {
         let at = composer_icon(
             ui,
             tokens,
-            pos2(rect.left() + 171.0, cy),
+            pos2(rect.left() + 201.0, cy),
             14.0,
             Icon::AtSign,
             "Insert a field",
@@ -706,7 +731,7 @@ impl EditorState {
         let card = composer_icon(
             ui,
             tokens,
-            pos2(rect.left() + 201.0, cy),
+            pos2(rect.left() + 231.0, cy),
             16.0,
             Icon::Board,
             "Insert a card",
@@ -825,6 +850,8 @@ impl EditorState {
                 self.tab == EditorTab::Properties,
             ),
             (Icon::Comment, "Comments", self.tab == EditorTab::Comments),
+            (Icon::Activity, "Activity", false),
+            (Icon::Maximize, "Expand", false),
             (Icon::Grid, "Apps", false),
         ];
         for (icon, tip, active) in tools {
@@ -864,6 +891,12 @@ impl EditorState {
                     "Properties" => self.tab = EditorTab::Properties,
                     "Comments" => {
                         self.tab = EditorTab::Comments;
+                    }
+                    "Activity" => {
+                        self.tab = EditorTab::Comments;
+                    }
+                    "Expand" => {
+                        toast.info("The expanded task view isn't part of Maham yet");
                     }
                     "Apps" => toast.info("Apps aren't part of Maham yet"),
                     _ => {}
@@ -1022,8 +1055,8 @@ impl EditorState {
                     {
                         toast.info("Opening tasks in a separate window isn't part of Maham yet");
                     }
-                    if header_action(ui, tokens, Icon::Plug, "Connect").clicked() {
-                        toast.info("Connections aren't part of Maham yet");
+                    if header_action(ui, tokens, Icon::Plug, "Integrate").clicked() {
+                        toast.info("Integrations aren't part of Maham yet");
                     }
                     if header_action(ui, tokens, Icon::Users, "Share").clicked() {
                         toast.info("Sharing isn't part of Maham yet");
