@@ -37,6 +37,10 @@ pub struct Preferences {
     pub group_completed: bool,
     /// Pre-fill the new-task dialog with the list currently being viewed.
     pub new_tasks_in_current_list: bool,
+    /// Spaces the user has collapsed in the sidebar.
+    pub collapsed_spaces: Vec<String>,
+    /// Folders the user has collapsed in the sidebar.
+    pub collapsed_folders: Vec<String>,
 }
 
 impl Default for Preferences {
@@ -49,6 +53,8 @@ impl Default for Preferences {
             active_view: String::new(),
             group_completed: true,
             new_tasks_in_current_list: true,
+            collapsed_spaces: Vec::new(),
+            collapsed_folders: Vec::new(),
         }
     }
 }
@@ -530,8 +536,11 @@ mod tests {
             accent: AccentScheme::Teal,
             scale: 1.1,
             board_view: true,
+            active_view: "view-list".to_owned(),
             group_completed: false,
             new_tasks_in_current_list: false,
+            collapsed_spaces: vec!["Work".to_owned()],
+            collapsed_folders: vec!["Work/Website".to_owned()],
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));

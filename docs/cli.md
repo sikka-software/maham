@@ -50,19 +50,30 @@ maham-cli tasks toggle <key> [--json]
 maham-cli tasks move <key> (--list NAME | --inbox) [--json]
 maham-cli tasks delete <key> --yes [--json]
 maham-cli lists list [--json]
-maham-cli lists create NAME [--space SPACE] [--json]
+maham-cli lists create NAME [--space SPACE] [--folder FOLDER] [--json]
 maham-cli lists rename FROM TO [--json]
+maham-cli lists move FROM [--space SPACE] [--folder FOLDER] [--json]
 maham-cli lists delete NAME --yes [--json]
+maham-cli folders list [--json]
+maham-cli folders create NAME [--space SPACE] [--json]
+maham-cli folders rename FROM TO [--json]
+maham-cli folders delete NAME --yes [--json]
+maham-cli spaces list [--json]
+maham-cli spaces create NAME [--json]
+maham-cli spaces rename FROM TO [--json]
+maham-cli spaces delete NAME --yes [--json]
 maham-cli workspace [--json]
 maham-cli summary [--json]
 maham-cli sync-git [--json]
 maham-cli tools
 ```
 
-Task keys are `Space/List/id` for filed tasks and `id` for inbox tasks. Commands
-that take a key also accept a bare id when it is unique across the workspace. List
-commands and `--list` accept either a unique list name or the full `Space/List`
-identity. Use `tasks list --json` to discover keys.
+Task keys are `Space/List/id` or `Space/Folder/List/id` for filed tasks and `id`
+for inbox tasks. Commands that take a key also accept a bare id when it is unique
+across the workspace. List commands and `--list` accept either a unique list name
+or the full `Space/List` / `Space/Folder/List` identity. Folder commands accept a
+unique folder name or the full `Space/Folder` identity. Use `tasks list --json` to
+discover keys.
 
 Use `tasks move` to change a task's list. `tasks update` changes fields on the
 task in place.

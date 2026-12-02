@@ -7,14 +7,14 @@ use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use maham_engine::{
-    list_name, list_space, split_list_key, Command, Engine, Filter, GitStatus, ListFilter,
-    StoreKind, Task, TaskPatch,
+    list_folder, list_name, list_space, split_list_key, Command, Engine, Filter, GitStatus,
+    ListFilter, StoreKind, Task, TaskPatch,
 };
 use serde_json::{json, Value};
 
 use crate::args::{
-    Cli, Command as CliCommand, CreateTaskArgs, ListCommand, MoveTaskArgs, StatusArg, TaskCommand,
-    TaskListArgs, UpdateTaskArgs,
+    Cli, Command as CliCommand, CreateTaskArgs, FolderCommand, ListCommand, MoveTaskArgs,
+    SpaceCommand, StatusArg, TaskCommand, TaskListArgs, UpdateTaskArgs,
 };
 use crate::error::{CliError, Result};
 use crate::output;
@@ -39,6 +39,8 @@ pub fn run(cli: Cli) -> Result<()> {
     match command {
         CliCommand::Tasks { command } => run_tasks(&mut engine, command, json),
         CliCommand::Lists { command } => run_lists(&mut engine, command, json),
+        CliCommand::Folders { command } => run_folders(&mut engine, command, json),
+        CliCommand::Spaces { command } => run_spaces(&mut engine, command, json),
         CliCommand::Workspace => run_workspace(&engine, json),
         CliCommand::Summary => run_summary(&engine, json),
         CliCommand::SyncGit => run_sync_git(&mut engine, json),
@@ -247,6 +249,7 @@ fn run_lists(engine: &mut Engine, command: ListCommand, json_output: bool) -> Re
                     .map(|(key, count)| {
                         json!({
                             "space": list_space(key),
+                            "folder": list_folder(key),
                             "list": list_name(key),
                             "key": key,
                             "count": count,
@@ -262,7 +265,44 @@ fn run_lists(engine: &mut Engine, command: ListCommand, json_output: bool) -> Re
             output::print_list_table(&lists, inbox);
             Ok(())
         }
-        ListCommand::Create { name, space } => {
+        ListCommand::Move {
+            from,
+            space,
+            folder,
+        } => {
+            let from = canonical_list(engine, &from)?;
+            let space = space
+                .or_else(|| list_space(&from).map(str::to_owned))
+                .ok_or_else(|| {
+                    CliError::new("Pass --space to move an unfiled list into a space.")
+                })?;
+            let folder = folder
+                .map(|folder| folder.trim().to_owned())
+                .filter(|folder| !folder.is_empty());
+            let outcome = engine.execute(Command::MoveList {
+                from: from.clone(),
+                space: space.clone(),
+                folder: folder.clone(),
+            })?;
+            let notice = outcome
+                .notice
+                .unwrap_or_else(|| format!("List '{from}' moved"));
+            if json_output {
+                return output::print_json(&json!({
+                    "ok": true,
+                    "from": from,
+                    "space": space,
+                    "folder": folder,
+                    "notice": notice,
+                }));
+            }
+            output::print_notice(&notice, false)
+        }
+        ListCommand::Create {
+            name,
+            space,
+            folder,
+        } => {
             let space = match space {
                 Some(space) => space,
                 None => match engine.spaces().first() {
@@ -275,8 +315,12 @@ fn run_lists(engine: &mut Engine, command: ListCommand, json_output: bool) -> Re
                     }
                 },
             };
+            let folder = folder
+                .map(|folder| folder.trim().to_owned())
+                .filter(|folder| !folder.is_empty());
             let outcome = engine.execute(Command::CreateList {
                 space: space.clone(),
+                folder: folder.clone(),
                 name: name.clone(),
             })?;
             let notice = outcome
@@ -286,6 +330,7 @@ fn run_lists(engine: &mut Engine, command: ListCommand, json_output: bool) -> Re
                 return output::print_json(&json!({
                     "ok": true,
                     "space": space,
+                    "folder": folder,
                     "list": name,
                     "notice": notice,
                 }));
@@ -329,6 +374,284 @@ fn run_lists(engine: &mut Engine, command: ListCommand, json_output: bool) -> Re
             }
             output::print_notice(&notice, false)
         }
+    }
+}
+
+fn run_spaces(engine: &mut Engine, command: SpaceCommand, json_output: bool) -> Result<()> {
+    match command {
+        SpaceCommand::List => {
+            let spaces = engine.spaces().to_vec();
+            let folders = engine.folders().to_vec();
+            let lists = engine.list_summaries();
+            if json_output {
+                let values: Vec<Value> = spaces
+                    .iter()
+                    .map(|space| {
+                        let owned_folders: Vec<Value> = folders
+                            .iter()
+                            .filter(|folder| list_space(folder) == Some(space.as_str()))
+                            .map(|folder| {
+                                json!({
+                                    "folder": list_name(folder),
+                                    "key": folder,
+                                })
+                            })
+                            .collect();
+                        let owned_lists: Vec<Value> = lists
+                            .iter()
+                            .filter(|(list, _)| list_space(list) == Some(space.as_str()))
+                            .map(|(list, count)| {
+                                json!({
+                                    "folder": list_folder(list),
+                                    "list": list_name(list),
+                                    "key": list,
+                                    "count": count,
+                                })
+                            })
+                            .collect();
+                        json!({
+                            "space": space,
+                            "folders": owned_folders,
+                            "lists": owned_lists,
+                        })
+                    })
+                    .collect();
+                return output::print_json(&json!({
+                    "ok": true,
+                    "spaces": values,
+                }));
+            }
+            if spaces.is_empty() {
+                output::print_notice("No spaces yet.", false)?;
+            } else {
+                for space in &spaces {
+                    output::print_notice(space, false)?;
+                }
+            }
+            Ok(())
+        }
+        SpaceCommand::Create { name } => {
+            let outcome = engine.execute(Command::CreateSpace { name: name.clone() })?;
+            let notice = outcome
+                .notice
+                .unwrap_or_else(|| format!("Space '{name}' created"));
+            if json_output {
+                return output::print_json(&json!({
+                    "ok": true,
+                    "space": name,
+                    "notice": notice,
+                }));
+            }
+            output::print_notice(&notice, false)
+        }
+        SpaceCommand::Rename { from, to } => {
+            let from = canonical_space(engine, &from)?;
+            let outcome = engine.execute(Command::RenameSpace {
+                from: from.clone(),
+                to: to.clone(),
+            })?;
+            let notice = outcome
+                .notice
+                .unwrap_or_else(|| format!("Renamed space '{from}' to '{to}'"));
+            if json_output {
+                return output::print_json(&json!({
+                    "ok": true,
+                    "from": from,
+                    "to": to,
+                    "notice": notice,
+                }));
+            }
+            output::print_notice(&notice, false)
+        }
+        SpaceCommand::Delete { name, yes } => {
+            if !yes {
+                return Err(CliError::new("Refusing to delete a space without --yes."));
+            }
+            let name = canonical_space(engine, &name)?;
+            let outcome = engine.execute(Command::DeleteSpace { name: name.clone() })?;
+            let notice = outcome
+                .notice
+                .unwrap_or_else(|| format!("Space '{name}' deleted"));
+            if json_output {
+                return output::print_json(&json!({
+                    "ok": true,
+                    "deleted": name,
+                    "notice": notice,
+                }));
+            }
+            output::print_notice(&notice, false)
+        }
+    }
+}
+
+fn canonical_space(engine: &Engine, name: &str) -> Result<String> {
+    let name = list_name(name);
+    engine
+        .spaces()
+        .iter()
+        .find(|space| space.eq_ignore_ascii_case(name))
+        .cloned()
+        .ok_or_else(|| {
+            CliError::new(format!(
+                "Space '{name}' was not found. Available spaces: {}",
+                engine.spaces().join(", ")
+            ))
+        })
+}
+
+fn run_folders(engine: &mut Engine, command: FolderCommand, json_output: bool) -> Result<()> {
+    match command {
+        FolderCommand::List => {
+            let folders = engine.folders().to_vec();
+            let lists = engine.list_summaries();
+            if json_output {
+                let values: Vec<Value> = folders
+                    .iter()
+                    .map(|key| {
+                        let owned: Vec<Value> = lists
+                            .iter()
+                            .filter(|(list, _)| {
+                                list_space(list) == list_space(key)
+                                    && list_folder(list) == Some(list_name(key))
+                            })
+                            .map(|(list, count)| {
+                                json!({
+                                    "list": list_name(list),
+                                    "key": list,
+                                    "count": count,
+                                })
+                            })
+                            .collect();
+                        json!({
+                            "space": list_space(key),
+                            "folder": list_name(key),
+                            "key": key,
+                            "lists": owned,
+                        })
+                    })
+                    .collect();
+                return output::print_json(&json!({
+                    "ok": true,
+                    "folders": values,
+                }));
+            }
+            if folders.is_empty() {
+                output::print_notice("No folders yet.", false)?;
+            } else {
+                for folder in &folders {
+                    output::print_notice(folder, false)?;
+                }
+            }
+            Ok(())
+        }
+        FolderCommand::Create { name, space } => {
+            let space = match space {
+                Some(space) => space,
+                None => match engine.spaces().first() {
+                    Some(space) => space.clone(),
+                    None => {
+                        engine.execute(Command::CreateSpace {
+                            name: "My Space".to_owned(),
+                        })?;
+                        "My Space".to_owned()
+                    }
+                },
+            };
+            let outcome = engine.execute(Command::CreateFolder {
+                space: space.clone(),
+                name: name.clone(),
+            })?;
+            let notice = outcome
+                .notice
+                .unwrap_or_else(|| format!("Folder '{name}' created"));
+            if json_output {
+                return output::print_json(&json!({
+                    "ok": true,
+                    "space": space,
+                    "folder": name,
+                    "notice": notice,
+                }));
+            }
+            output::print_notice(&notice, false)
+        }
+        FolderCommand::Rename { from, to } => {
+            let from = canonical_folder(engine, &from)?;
+            let outcome = engine.execute(Command::RenameFolder {
+                from: from.clone(),
+                to: to.clone(),
+            })?;
+            let notice = outcome
+                .notice
+                .unwrap_or_else(|| format!("Renamed folder '{from}' to '{to}'"));
+            if json_output {
+                return output::print_json(&json!({
+                    "ok": true,
+                    "from": from,
+                    "to": to,
+                    "notice": notice,
+                }));
+            }
+            output::print_notice(&notice, false)
+        }
+        FolderCommand::Delete { name, yes } => {
+            if !yes {
+                return Err(CliError::new("Refusing to delete a folder without --yes."));
+            }
+            let name = canonical_folder(engine, &name)?;
+            let outcome = engine.execute(Command::DeleteFolder { name: name.clone() })?;
+            let notice = outcome
+                .notice
+                .unwrap_or_else(|| format!("Folder '{name}' deleted"));
+            if json_output {
+                return output::print_json(&json!({
+                    "ok": true,
+                    "deleted": name,
+                    "notice": notice,
+                }));
+            }
+            output::print_notice(&notice, false)
+        }
+    }
+}
+
+fn canonical_folder(engine: &Engine, name: &str) -> Result<String> {
+    if let Some((Some(_), rest)) = split_list_key(name) {
+        if rest.contains('/') {
+            return Err(CliError::new(format!(
+                "'{name}' is a list, not a folder. Pass Space/Folder."
+            )));
+        }
+        return engine
+            .folders()
+            .iter()
+            .find(|folder| folder.eq_ignore_ascii_case(name))
+            .cloned()
+            .ok_or_else(|| {
+                CliError::new(format!(
+                    "Folder '{name}' was not found. Available folders: {}",
+                    engine.folders().join(", ")
+                ))
+            });
+    }
+    let matches: Vec<&String> = engine
+        .folders()
+        .iter()
+        .filter(|folder| list_name(folder).eq_ignore_ascii_case(name))
+        .collect();
+    match matches.as_slice() {
+        [only] => Ok((*only).clone()),
+        [] => Err(CliError::new(format!(
+            "Folder '{name}' was not found. Available folders: {}",
+            engine.folders().join(", ")
+        ))),
+        _ => Err(CliError::new(format!(
+            "Folder name '{name}' is ambiguous. Use one of: {}",
+            matches
+                .iter()
+                .map(|folder| folder.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
     }
 }
 

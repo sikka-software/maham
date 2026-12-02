@@ -21,6 +21,9 @@ use super::{StoreError, StoreKind, TaskStore};
 /// Hidden marker written inside a space folder. It distinguishes a space from
 /// a legacy flat list folder and keeps empty spaces alive across restarts.
 const SPACE_MARKER: &str = ".maham-space";
+/// Hidden marker written inside a folder that groups lists. It distinguishes a
+/// folder from an empty list.
+const FOLDER_MARKER: &str = ".maham-folder";
 
 pub struct FsTaskStore {
     root: PathBuf,
@@ -116,14 +119,32 @@ impl FsTaskStore {
     }
 
     fn list_dir(&self, list: &str) -> Result<PathBuf, StoreError> {
-        let (space, name) =
+        let (space, rest) =
             split_list_key(list).ok_or_else(|| StoreError::InvalidList(list.to_owned()))?;
         let mut path = self.tasks_dir.clone();
         if let Some(space) = space {
             path.push(space);
         }
-        path.push(name);
+        for segment in rest.split('/') {
+            path.push(segment);
+        }
         Ok(path)
+    }
+
+    fn folder_dir(&self, folder: &str) -> Result<PathBuf, StoreError> {
+        let (space, rest) =
+            split_list_key(folder).ok_or_else(|| StoreError::InvalidList(folder.to_owned()))?;
+        let Some(space) = space else {
+            return Err(StoreError::InvalidList(
+                "A folder must belong to a space".to_owned(),
+            ));
+        };
+        if rest.contains('/') {
+            return Err(StoreError::InvalidList(
+                "Folders cannot be nested inside folders".to_owned(),
+            ));
+        }
+        Ok(self.tasks_dir.join(space).join(rest))
     }
 
     fn space_dir(&self, name: &str) -> Result<PathBuf, StoreError> {
@@ -361,7 +382,33 @@ impl TaskStore for FsTaskStore {
                 let Some(child_name) = child_path.file_name().and_then(|name| name.to_str()) else {
                     continue;
                 };
-                if is_valid_list_name(child_name) && !child_name.starts_with('.') {
+                if !is_valid_list_name(child_name) || child_name.starts_with('.') {
+                    continue;
+                }
+                if child_path.join(FOLDER_MARKER).exists() {
+                    // A folder groups lists one level deeper.
+                    let Ok(grandchildren) = fs::read_dir(&child_path) else {
+                        continue;
+                    };
+                    for grandchild in grandchildren.flatten() {
+                        let grandchild_path = grandchild.path();
+                        let is_list = grandchild
+                            .file_type()
+                            .map(|kind| kind.is_dir())
+                            .unwrap_or(false);
+                        if !is_list {
+                            continue;
+                        }
+                        let Some(list_name) =
+                            grandchild_path.file_name().and_then(|name| name.to_str())
+                        else {
+                            continue;
+                        };
+                        if is_valid_list_name(list_name) && !list_name.starts_with('.') {
+                            lists.push(list_key(name, &format!("{child_name}/{list_name}")));
+                        }
+                    }
+                } else {
                     lists.push(list_key(name, child_name));
                 }
             }
@@ -370,8 +417,107 @@ impl TaskStore for FsTaskStore {
         Ok(lists)
     }
 
+    fn list_folders(&self) -> Result<Vec<String>, StoreError> {
+        let entries = fs::read_dir(&self.tasks_dir)
+            .map_err(|err| StoreError::io(self.tasks_dir.display().to_string(), err))?;
+        let mut folders = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+            if !is_dir {
+                continue;
+            }
+            let Some(space) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if !is_valid_list_name(space) || space.starts_with('.') {
+                continue;
+            }
+            // Only spaces can hold folders. Legacy flat lists have Markdown
+            // directly inside them.
+            if dir_has_markdown(&path) {
+                continue;
+            }
+            let Ok(children) = fs::read_dir(&path) else {
+                continue;
+            };
+            for child in children.flatten() {
+                let child_path = child.path();
+                let is_child_dir = child.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+                if !is_child_dir || !child_path.join(FOLDER_MARKER).exists() {
+                    continue;
+                }
+                let Some(name) = child_path.file_name().and_then(|name| name.to_str()) else {
+                    continue;
+                };
+                if is_valid_list_name(name) && !name.starts_with('.') {
+                    folders.push(list_key(space, name));
+                }
+            }
+        }
+        folders.sort_by_key(|name| name.to_lowercase());
+        Ok(folders)
+    }
+
+    fn create_folder(&mut self, folder: &str) -> Result<(), StoreError> {
+        let path = self.folder_dir(folder)?;
+        let (space, _) =
+            split_list_key(folder).ok_or_else(|| StoreError::InvalidList(folder.to_owned()))?;
+        let Some(space) = space else {
+            return Err(StoreError::InvalidList(
+                "A folder must belong to a space".to_owned(),
+            ));
+        };
+        if !self.space_dir(space)?.is_dir() {
+            return Err(StoreError::SpaceNotFound(space.to_owned()));
+        }
+        if path.exists() {
+            return Err(StoreError::FolderExists(folder.to_owned()));
+        }
+        fs::create_dir(&path).map_err(|err| StoreError::io(path.display().to_string(), err))?;
+        let marker = path.join(FOLDER_MARKER);
+        fs::write(&marker, "Maham folder\n")
+            .map_err(|err| StoreError::io(marker.display().to_string(), err))
+    }
+
+    fn rename_folder(&mut self, from: &str, to: &str) -> Result<(), StoreError> {
+        let source = self.folder_dir(from)?;
+        let target = self.folder_dir(to)?;
+        if !source.is_dir() || !source.join(FOLDER_MARKER).exists() {
+            return Err(StoreError::FolderNotFound(from.to_owned()));
+        }
+        if target.exists() && !from.eq_ignore_ascii_case(to) {
+            return Err(StoreError::FolderExists(to.to_owned()));
+        }
+        if let Some((Some(space), _)) = split_list_key(to) {
+            if !self.space_dir(space)?.is_dir() {
+                return Err(StoreError::SpaceNotFound(space.to_owned()));
+            }
+        }
+        fs::rename(&source, &target)
+            .map_err(|err| StoreError::io(source.display().to_string(), err))
+    }
+
+    fn delete_folder(&mut self, folder: &str) -> Result<(), StoreError> {
+        let path = self.folder_dir(folder)?;
+        if !path.is_dir() || !path.join(FOLDER_MARKER).exists() {
+            return Err(StoreError::FolderNotFound(folder.to_owned()));
+        }
+        let mut entries =
+            fs::read_dir(&path).map_err(|err| StoreError::io(path.display().to_string(), err))?;
+        if entries.any(|entry| {
+            entry
+                .ok()
+                .and_then(|entry| entry.file_name().into_string().ok())
+                .is_some_and(|name| name != FOLDER_MARKER)
+        }) {
+            return Err(StoreError::FolderNotEmpty(folder.to_owned()));
+        }
+        fs::remove_dir_all(&path).map_err(|err| StoreError::io(path.display().to_string(), err))
+    }
+
     fn create_list(&mut self, list: &str) -> Result<(), StoreError> {
-        let (space, name) =
+        let (space, rest) =
             split_list_key(list).ok_or_else(|| StoreError::InvalidList(list.to_owned()))?;
         let Some(space) = space else {
             return Err(StoreError::InvalidList(
@@ -382,7 +528,22 @@ impl TaskStore for FsTaskStore {
         if !space_path.is_dir() {
             return Err(StoreError::SpaceNotFound(space.to_owned()));
         }
-        let path = space_path.join(name);
+        let mut path = space_path;
+        let mut segments = rest.split('/');
+        let first = segments
+            .next()
+            .ok_or_else(|| StoreError::InvalidList("A list needs a name".to_owned()))?;
+        if let Some(name) = segments.next() {
+            // `rest` is `Folder/List`; the folder has to exist.
+            let folder_path = path.join(first);
+            if !folder_path.join(FOLDER_MARKER).exists() {
+                return Err(StoreError::FolderNotFound(list_key(space, first)));
+            }
+            path = folder_path;
+            path.push(name);
+        } else {
+            path.push(first);
+        }
         if path.exists() {
             return Err(StoreError::ListExists(list.to_owned()));
         }
@@ -398,11 +559,15 @@ impl TaskStore for FsTaskStore {
         if target.exists() && !from.eq_ignore_ascii_case(to) {
             return Err(StoreError::ListExists(to.to_owned()));
         }
-        if let Some((space, _)) = split_list_key(to) {
-            if let Some(space) = space {
-                let parent = self.space_dir(space)?;
-                if !parent.is_dir() {
-                    return Err(StoreError::SpaceNotFound(space.to_owned()));
+        if let Some((Some(space), rest)) = split_list_key(to) {
+            let mut target_parent = self.space_dir(space)?;
+            if !target_parent.is_dir() {
+                return Err(StoreError::SpaceNotFound(space.to_owned()));
+            }
+            if let Some((folder, _)) = rest.split_once('/') {
+                target_parent = target_parent.join(folder);
+                if !target_parent.join(FOLDER_MARKER).exists() {
+                    return Err(StoreError::FolderNotFound(list_key(space, folder)));
                 }
             }
         }

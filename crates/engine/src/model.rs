@@ -438,17 +438,38 @@ pub fn list_key(space: &str, name: &str) -> String {
     format!("{space}/{name}")
 }
 
-/// Splits a list identity into `(space, name)`. A legacy list has no space.
-pub fn split_list_key(key: &str) -> Option<(Option<&str>, &str)> {
-    match key.split_once('/') {
-        Some((space, name)) => {
-            (is_valid_list_name(space) && is_valid_list_name(name)).then_some((Some(space), name))
-        }
-        None => is_valid_list_name(key).then_some((None, key)),
+/// Joins a space, optional folder, and list name into a list identity.
+pub fn list_key_in(space: &str, folder: Option<&str>, name: &str) -> String {
+    match folder {
+        Some(folder) => format!("{space}/{folder}/{name}"),
+        None => list_key(space, name),
     }
 }
 
-/// Display name of a list identity, without its space.
+/// Splits a list identity into `(space, rest)`. `rest` is the list name for a
+/// space-level list, or `Folder/List` for a list inside a folder. A legacy list
+/// has no space.
+pub fn split_list_key(key: &str) -> Option<(Option<&str>, &str)> {
+    let Some((space, rest)) = key.split_once('/') else {
+        return is_valid_list_name(key).then_some((None, key));
+    };
+    if !is_valid_list_name(space) {
+        return None;
+    }
+    let mut parts = rest.split('/');
+    let first = parts.next()?;
+    if !is_valid_list_name(first) {
+        return None;
+    }
+    match parts.next() {
+        None => Some((Some(space), rest)),
+        Some(name) => {
+            (is_valid_list_name(name) && parts.next().is_none()).then_some((Some(space), rest))
+        }
+    }
+}
+
+/// Display name of a list identity, without its space or folder.
 pub fn list_name(key: &str) -> &str {
     key.rsplit_once('/').map_or(key, |(_, name)| name)
 }
@@ -458,25 +479,47 @@ pub fn list_space(key: &str) -> Option<&str> {
     split_list_key(key).and_then(|(space, _)| space)
 }
 
-/// True when `key` is a safe list identity (legacy name or `Space/List`).
+/// Folder of a list identity, if it has one.
+pub fn list_folder(key: &str) -> Option<&str> {
+    split_list_key(key)
+        .and_then(|(_, rest)| rest.split_once('/'))
+        .map(|(folder, _)| folder)
+}
+
+/// True when `key` is a safe list identity (legacy name, `Space/List`, or
+/// `Space/Folder/List`).
 pub fn is_valid_list_key(key: &str) -> bool {
     split_list_key(key).is_some()
 }
 
-/// Splits a storage key into `(space, list, id)`. Returns `None` when any part
-/// is unsafe for the filesystem. Legacy keys have a list but no space.
+/// Splits a storage key into `(space, list, id)`. `list` is the list identity
+/// without the space and may contain a folder (`Folder/List`). Legacy keys have
+/// a list but no space.
 pub fn split_task_key(key: &str) -> Option<(Option<&str>, Option<&str>, &str)> {
-    let parts: Vec<&str> = key.split('/').collect();
-    match parts.as_slice() {
-        [id] => is_valid_task_id(id).then_some((None, None, *id)),
-        [list, id] => {
-            (is_valid_list_name(list) && is_valid_task_id(id)).then_some((None, Some(*list), *id))
-        }
-        [space, list, id] => {
-            (is_valid_list_name(space) && is_valid_list_name(list) && is_valid_task_id(id))
-                .then_some((Some(*space), Some(*list), *id))
-        }
-        _ => None,
+    let Some((rest, id)) = key.rsplit_once('/') else {
+        return is_valid_task_id(key).then_some((None, None, key));
+    };
+    if !is_valid_task_id(id) {
+        return None;
+    }
+    let Some((space, list_rest)) = rest.split_once('/') else {
+        return is_valid_list_name(rest).then_some((None, Some(rest), id));
+    };
+    if !is_valid_list_name(space) {
+        return None;
+    }
+    let mut parts = list_rest.split('/');
+    let first = parts.next()?;
+    if !is_valid_list_name(first) {
+        return None;
+    }
+    match parts.next() {
+        None => Some((Some(space), Some(list_rest), id)),
+        Some(name) => (is_valid_list_name(name) && parts.next().is_none()).then_some((
+            Some(space),
+            Some(list_rest),
+            id,
+        )),
     }
 }
 
@@ -578,18 +621,41 @@ mod tests {
             split_task_key(&nested),
             Some((Some("Team"), Some("Work"), "2026-11-27-buy-groceries"))
         );
+
+        let folded = task_key(Some("Team/Design/Work"), "2026-11-27-buy-groceries");
+        assert_eq!(folded, "Team/Design/Work/2026-11-27-buy-groceries");
+        assert_eq!(
+            split_task_key(&folded),
+            Some((
+                Some("Team"),
+                Some("Design/Work"),
+                "2026-11-27-buy-groceries"
+            ))
+        );
+
         assert_eq!(list_key("Team", "Work"), "Team/Work");
+        assert_eq!(
+            list_key_in("Team", Some("Design"), "Work"),
+            "Team/Design/Work"
+        );
         assert_eq!(split_list_key("Team/Work"), Some((Some("Team"), "Work")));
+        assert_eq!(
+            split_list_key("Team/Design/Work"),
+            Some((Some("Team"), "Design/Work"))
+        );
         assert_eq!(list_name("Team/Work"), "Work");
+        assert_eq!(list_name("Team/Design/Work"), "Work");
         assert_eq!(list_space("Team/Work"), Some("Team"));
         assert_eq!(list_space("Work"), None);
+        assert_eq!(list_folder("Team/Design/Work"), Some("Design"));
+        assert_eq!(list_folder("Team/Work"), None);
 
         assert_eq!(
             split_task_key("2026-11-27-buy-groceries"),
             Some((None, None, "2026-11-27-buy-groceries"))
         );
         assert_eq!(split_task_key("Work/../escape"), None);
-        assert_eq!(split_task_key("Work/a/b/c"), None);
+        assert_eq!(split_task_key("Work/a/b/c/d"), None);
     }
 
     #[test]

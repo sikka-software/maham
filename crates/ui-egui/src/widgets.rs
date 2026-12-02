@@ -8,7 +8,8 @@ use chrono::NaiveDate;
 use egui::{
     epaint::{Shadow, Shape},
     pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Painter,
-    Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo,
+    Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, UiBuilder,
+    WidgetInfo,
 };
 use maham_engine::{list_name, Priority, Task};
 
@@ -282,6 +283,8 @@ pub enum Icon {
     Panel,
     Ellipsis,
     ExternalLink,
+    Pencil,
+    Trash,
     Smile,
     SmilePlus,
     Paperclip,
@@ -513,7 +516,7 @@ pub fn search_input(
         let (hint_rect, boxed) = match placeholder_rect {
             Some(placeholder) => (
                 Rect::from_min_size(
-                    pos2(placeholder.right() + 9.0, edit_rect.center().y - 10.0),
+                    pos2(placeholder.right() + 6.0, edit_rect.center().y - 10.0),
                     vec2(hint_width.max(28.0), 20.0),
                 ),
                 false,
@@ -822,6 +825,12 @@ pub struct BoardDrag {
     pub key: String,
 }
 
+/// Payload carried while a sidebar list is dragged onto a space or folder.
+#[derive(Debug, Clone)]
+pub struct ListDrag {
+    pub key: String,
+}
+
 pub fn board_card(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -1098,6 +1107,82 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, _bg
     );
 }
 
+// ---------------------------------------------------------------------------
+// Menus
+
+/// ClickUp's menu metrics: comfortable rows, flat fills, rounded hover.
+///
+/// `egui`'s built-in menu style strips buttons down to two pixels of padding,
+/// which makes popups look like dense text lists. Call this first in every
+/// menu closure, then add items with [`menu_item`] or a regular button.
+pub fn menu_ui(ui: &mut Ui, tokens: &Tokens) {
+    ui.set_min_width(208.0);
+    let style = ui.style_mut();
+    style.spacing.button_padding = vec2(10.0, 7.0);
+    style.spacing.item_spacing = vec2(0.0, 2.0);
+    style
+        .text_styles
+        .insert(TextStyle::Button, fonts::regular(13.0));
+    style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+    style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+    style.visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
+    style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+    style.visuals.widgets.hovered.weak_bg_fill = tokens.panel_hover;
+    style.visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
+    style.visuals.widgets.active.bg_stroke = Stroke::NONE;
+    style.visuals.widgets.active.weak_bg_fill = tokens.panel_hover;
+    style.visuals.widgets.active.corner_radius = CornerRadius::same(6);
+    style.visuals.widgets.open = style.visuals.widgets.hovered;
+}
+
+/// A full-width menu row with a leading icon, matching ClickUp's popup items.
+pub fn menu_item(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, tint: Color32) -> Response {
+    let padding = ui.spacing().button_padding;
+    ui.spacing_mut().button_padding.x = 34.0;
+    let response = ui.add(
+        egui::Button::new(
+            RichText::new(label)
+                .font(fonts::regular(13.0))
+                .color(tokens.text),
+        )
+        .corner_radius(6),
+    );
+    ui.spacing_mut().button_padding = padding;
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            pos2(response.rect.left() + 19.0, response.rect.center().y),
+            vec2(14.0, 14.0),
+        ),
+        icon,
+        tint,
+        Color32::TRANSPARENT,
+    );
+    response
+}
+
+/// A quiet section label at the top of a menu, e.g. "Create in Work".
+pub fn menu_header(ui: &mut Ui, tokens: &Tokens, label: &str) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::hover());
+    ui.painter().text(
+        pos2(rect.left() + 10.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        fonts::regular(11.0),
+        tokens.text_faint,
+    );
+}
+
+/// A short inset rule between menu groups.
+pub fn menu_separator(ui: &mut Ui, tokens: &Tokens) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 9.0), Sense::hover());
+    ui.painter().hline(
+        (rect.left() + 8.0)..=(rect.right() - 8.0),
+        rect.center().y,
+        Stroke::new(1.0, tokens.border),
+    );
+}
+
 impl Icon {
     /// Maps Maham's semantic icon names onto the Lucide catalogue.
     pub fn lucide(self) -> lucide_icons::Icon {
@@ -1145,6 +1230,8 @@ impl Icon {
             Icon::Panel => L::PanelRight,
             Icon::Ellipsis => L::Ellipsis,
             Icon::ExternalLink => L::SquareArrowOutUpRight,
+            Icon::Pencil => L::Pencil,
+            Icon::Trash => L::Trash2,
             Icon::Smile => L::Smile,
             Icon::SmilePlus => L::SmilePlus,
             Icon::Paperclip => L::Paperclip,

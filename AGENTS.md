@@ -16,13 +16,16 @@ and to WebAssembly. Read these rules before changing code.
 - All mutations are commands. Add a `Command` variant and handle it in
   `crates/engine/src/engine.rs`; do not mutate engine internals from the UI.
 - Files are the source of truth. Every task is a standalone `.md` file with YAML
-  frontmatter inside `<workspace>/tasks/<Space>/<List>/`. Keep the format
-  interoperable with Obsidian and other Markdown tools. Spaces are directories
-  inside `tasks/`; lists are directories inside a space; a task's folder is its
-  list, so list and space names never go in frontmatter. Legacy flat list
-  folders (`tasks/<List>/`) are migrated into `tasks/My Space/<List>/` when the
-  workspace is opened. A list identity is `Space/List`; task keys are
-  `Space/List/<id>` (and bare `<id>` for inbox tasks).
+  frontmatter inside `<workspace>/tasks/<Space>/<List>/` or
+  `<workspace>/tasks/<Space>/<Folder>/<List>/`. Keep the format interoperable
+  with Obsidian and other Markdown tools. Spaces are directories inside
+  `tasks/`; folders group lists inside a space; a task's folder is its list, so
+  list, folder, and space names never go in frontmatter. Folders carry a hidden
+  `.maham-folder` marker, spaces carry `.maham-space`. Legacy flat list folders
+  (`tasks/<List>/`) are migrated into `tasks/My Space/<List>/` when the
+  workspace is opened. A list identity is `Space/List` or
+  `Space/Folder/List`; task keys are `Space/List/<id>`,
+  `Space/Folder/List/<id>`, or bare `<id>` for inbox tasks.
 - Custom field definitions, list columns, and sorting live in
   `tasks/.maham.yaml` (ignored by the task scanner). Per-task field values live
   under the `fields:` map in each task's frontmatter; field ids are stable YAML

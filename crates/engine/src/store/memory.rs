@@ -17,6 +17,7 @@ use super::{StoreError, StoreKind, TaskStore};
 pub struct MemoryTaskStore {
     tasks: BTreeMap<TaskKey, Task>,
     spaces: BTreeSet<String>,
+    folders: BTreeSet<String>,
     lists: BTreeSet<String>,
     config: WorkspaceConfig,
 }
@@ -26,7 +27,7 @@ impl MemoryTaskStore {
         Self::default()
     }
 
-    /// Three sample tasks so the browser build is useful immediately.
+    /// Four sample tasks so the browser build is useful immediately.
     pub fn seeded() -> Self {
         let now = Utc::now();
         let today = Local::now().date_naive();
@@ -77,14 +78,32 @@ impl MemoryTaskStore {
         );
         groceries.body = "- [ ] Oat milk\n- [ ] Coffee beans\n- [ ] Sourdough".to_owned();
 
+        let mut landing = Task::new(
+            format!("{}-polish-the-landing-page", today.format("%Y-%m-%d")),
+            "Polish the landing page",
+            now - Duration::minutes(30),
+        );
+        landing.list = Some("Work/Website/Design".to_owned());
+        landing.priority = crate::model::Priority::High;
+        landing.tags = vec!["work".to_owned(), "design".to_owned()];
+        landing.due_date = Some(today + Duration::days(2));
+        landing.fields.insert(
+            "group".to_owned(),
+            crate::model::FieldValue::Text("Design".to_owned()),
+        );
+        landing.body = "- [ ] Tighten the hero copy\n- [ ] Swap the screenshots".to_owned();
+
         let mut store = Self::new();
         store.spaces.insert("Work".to_owned());
         store.spaces.insert("Personal".to_owned());
+        store.folders.insert("Work/Website".to_owned());
         store.lists.insert("Work/Projects".to_owned());
+        store.lists.insert("Work/Website/Design".to_owned());
         store.lists.insert("Personal/Errands".to_owned());
         store.insert(welcome);
         store.insert(roadmap);
         store.insert(groceries);
+        store.insert(landing);
         store
     }
 
@@ -94,6 +113,12 @@ impl MemoryTaskStore {
 
     fn has_list(&self, name: &str) -> bool {
         self.lists
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(name))
+    }
+
+    fn has_folder(&self, name: &str) -> bool {
+        self.folders
             .iter()
             .any(|existing| existing.eq_ignore_ascii_case(name))
     }
@@ -179,6 +204,18 @@ impl TaskStore for MemoryTaskStore {
         if !from.eq_ignore_ascii_case(to) {
             self.spaces.remove(from);
             self.spaces.insert(to.to_owned());
+            let old_folders: Vec<String> = self
+                .folders
+                .iter()
+                .filter(|key| split_list_key(key).and_then(|(space, _)| space) == Some(from))
+                .cloned()
+                .collect();
+            for old in old_folders {
+                if let Some((_, name)) = split_list_key(&old) {
+                    self.folders.remove(&old);
+                    self.folders.insert(list_key(to, name));
+                }
+            }
             let old_lists: Vec<String> = self
                 .lists
                 .iter()
@@ -216,6 +253,10 @@ impl TaskStore for MemoryTaskStore {
             .lists
             .iter()
             .any(|key| split_list_key(key).and_then(|(space, _)| space) == Some(name))
+            || self
+                .folders
+                .iter()
+                .any(|key| split_list_key(key).and_then(|(space, _)| space) == Some(name))
         {
             return Err(StoreError::SpaceNotEmpty(name.to_owned()));
         }
@@ -230,7 +271,7 @@ impl TaskStore for MemoryTaskStore {
     }
 
     fn create_list(&mut self, list: &str) -> Result<(), StoreError> {
-        let (space, _) =
+        let (space, rest) =
             split_list_key(list).ok_or_else(|| StoreError::InvalidList(list.to_owned()))?;
         let Some(space) = space else {
             return Err(StoreError::InvalidList(
@@ -239,6 +280,11 @@ impl TaskStore for MemoryTaskStore {
         };
         if !self.spaces.contains(space) {
             return Err(StoreError::SpaceNotFound(space.to_owned()));
+        }
+        if let Some((folder, _)) = rest.split_once('/') {
+            if !self.has_folder(&list_key(space, folder)) {
+                return Err(StoreError::FolderNotFound(list_key(space, folder)));
+            }
         }
         if self.has_list(list) {
             return Err(StoreError::ListExists(list.to_owned()));
@@ -257,10 +303,13 @@ impl TaskStore for MemoryTaskStore {
         if self.has_list(to) && !to.eq_ignore_ascii_case(from) {
             return Err(StoreError::ListExists(to.to_owned()));
         }
-        if let Some((space, _)) = split_list_key(to) {
-            if let Some(space) = space {
-                if !self.spaces.contains(space) {
-                    return Err(StoreError::SpaceNotFound(space.to_owned()));
+        if let Some((Some(space), rest)) = split_list_key(to) {
+            if !self.spaces.contains(space) {
+                return Err(StoreError::SpaceNotFound(space.to_owned()));
+            }
+            if let Some((folder, _)) = rest.split_once('/') {
+                if !self.has_folder(&list_key(space, folder)) {
+                    return Err(StoreError::FolderNotFound(list_key(space, folder)));
                 }
             }
         }
@@ -295,6 +344,109 @@ impl TaskStore for MemoryTaskStore {
             return Err(StoreError::ListNotEmpty(list.to_owned()));
         }
         self.lists.remove(list);
+        Ok(())
+    }
+
+    fn list_folders(&self) -> Result<Vec<String>, StoreError> {
+        let mut folders: Vec<String> = self.folders.iter().cloned().collect();
+        folders.sort_by_key(|name| name.to_lowercase());
+        Ok(folders)
+    }
+
+    fn create_folder(&mut self, folder: &str) -> Result<(), StoreError> {
+        let (space, rest) =
+            split_list_key(folder).ok_or_else(|| StoreError::InvalidList(folder.to_owned()))?;
+        let Some(space) = space else {
+            return Err(StoreError::InvalidList(
+                "A folder must belong to a space".to_owned(),
+            ));
+        };
+        if rest.contains('/') {
+            return Err(StoreError::InvalidList(
+                "Folders cannot be nested inside folders".to_owned(),
+            ));
+        }
+        if !self.spaces.contains(space) {
+            return Err(StoreError::SpaceNotFound(space.to_owned()));
+        }
+        if self.has_folder(folder) || self.has_list(folder) {
+            return Err(StoreError::FolderExists(folder.to_owned()));
+        }
+        self.folders.insert(folder.to_owned());
+        Ok(())
+    }
+
+    fn rename_folder(&mut self, from: &str, to: &str) -> Result<(), StoreError> {
+        let (Some(_space), old_name) =
+            split_list_key(from).ok_or_else(|| StoreError::InvalidList(from.to_owned()))?
+        else {
+            return Err(StoreError::InvalidList(
+                "A folder must belong to a space".to_owned(),
+            ));
+        };
+        let (Some(target_space), new_name) =
+            split_list_key(to).ok_or_else(|| StoreError::InvalidList(to.to_owned()))?
+        else {
+            return Err(StoreError::InvalidList(
+                "A folder must belong to a space".to_owned(),
+            ));
+        };
+        if old_name.contains('/') || new_name.contains('/') {
+            return Err(StoreError::InvalidList(
+                "Folders cannot be nested inside folders".to_owned(),
+            ));
+        }
+        if !self.folders.contains(from) {
+            return Err(StoreError::FolderNotFound(from.to_owned()));
+        }
+        if !self.spaces.contains(target_space) {
+            return Err(StoreError::SpaceNotFound(target_space.to_owned()));
+        }
+        if self.has_folder(to) && !to.eq_ignore_ascii_case(from) {
+            return Err(StoreError::FolderExists(to.to_owned()));
+        }
+
+        self.folders.remove(from);
+        self.folders.insert(to.to_owned());
+
+        let old_list_prefix = format!("{from}/");
+        let old_lists: Vec<String> = self
+            .lists
+            .iter()
+            .filter(|list| list.starts_with(&old_list_prefix))
+            .cloned()
+            .collect();
+        for old in old_lists {
+            if let Some(name) = old.strip_prefix(&old_list_prefix) {
+                let new = list_key(target_space, &format!("{new_name}/{name}"));
+                self.lists.remove(&old);
+                self.lists.insert(new.clone());
+                let keys: Vec<TaskKey> = self
+                    .tasks
+                    .values()
+                    .filter(|task| task.list.as_deref() == Some(old.as_str()))
+                    .map(Task::key)
+                    .collect();
+                for key in keys {
+                    if let Some(mut task) = self.tasks.remove(&key) {
+                        task.list = Some(new.clone());
+                        self.tasks.insert(task.key(), task);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_folder(&mut self, folder: &str) -> Result<(), StoreError> {
+        if !self.folders.contains(folder) {
+            return Err(StoreError::FolderNotFound(folder.to_owned()));
+        }
+        let prefix = format!("{folder}/");
+        if self.lists.iter().any(|list| list.starts_with(&prefix)) {
+            return Err(StoreError::FolderNotEmpty(folder.to_owned()));
+        }
+        self.folders.remove(folder);
         Ok(())
     }
 

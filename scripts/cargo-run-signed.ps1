@@ -1,4 +1,7 @@
-# Cargo runner that signs the desktop binary before launching it.
+# Signs the desktop binary before launching it.
+#
+# Cargo uses cargo-run-signed.cmd, which forwards arguments without PowerShell
+# parameter binding. This script is kept for direct invocation.
 #
 # Enable it with:
 #   $env:MAHAM_SIGN_WINDOWS = "1"

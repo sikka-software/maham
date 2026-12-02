@@ -112,11 +112,12 @@ continues.
 #### Signing local development builds
 
 The Cargo runner in `.cargo/config.toml` calls
-`scripts/cargo-run-signed.ps1`, which signs `target\debug\maham.exe` before
-launching it. The runner resolves the repository root through Cargo's
+`scripts/cargo-run-signed.cmd`, which signs `target\debug\maham.exe` before
+launching it. The batch shim resolves the repository root through Cargo's
 `MAHAM_ROOT` environment variable, so it works whether cargo is invoked from
-the workspace root or from a member directory. Enable signing once the
-certificate environment is set:
+the workspace root or from a member directory. It forwards application
+arguments with `%*` so flags such as `--out` are not mistaken for PowerShell
+parameters. Enable signing once the certificate environment is set:
 
 ```powershell
 $env:MAHAM_SIGN_WINDOWS = "1"

@@ -899,9 +899,12 @@ impl EditorState {
     ) {
         let list = task.list.clone();
         let list_display = match list.as_deref() {
-            Some(key) => match list_space(key) {
-                Some(space) => format!("{space} / {}", list_name(key)),
-                None => list_name(key).to_owned(),
+            Some(key) => match (list_space(key), maham_engine::list_folder(key)) {
+                (Some(space), Some(folder)) => {
+                    format!("{space} / {folder} / {}", list_name(key))
+                }
+                (Some(space), None) => format!("{space} / {}", list_name(key)),
+                _ => list_name(key).to_owned(),
             },
             None => "Inbox".to_owned(),
         };
@@ -967,16 +970,42 @@ impl EditorState {
                 });
                 let list_label = list_label.on_hover_cursor(egui::CursorIcon::PointingHand);
                 egui::Popup::menu(&list_label).show(|ui| {
-                    if ui.button("Inbox").clicked() {
+                    widgets::menu_ui(ui, tokens);
+                    let in_inbox = task.list.is_none();
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        if in_inbox { Icon::Check } else { Icon::Inbox },
+                        "Inbox",
+                        if in_inbox {
+                            tokens.accent
+                        } else {
+                            tokens.text_muted
+                        },
+                    )
+                    .clicked()
+                    {
                         chosen = Some(None);
                         ui.close();
                     }
                     for name in engine.lists().to_vec() {
-                        let label = match list_space(&name) {
-                            Some(space) => format!("{space} / {}", list_name(&name)),
-                            None => list_name(&name).to_owned(),
+                        let label = match (list_space(&name), maham_engine::list_folder(&name)) {
+                            (Some(space), Some(folder)) => {
+                                format!("{space} / {folder} / {}", list_name(&name))
+                            }
+                            (Some(space), None) => format!("{space} / {}", list_name(&name)),
+                            _ => list_name(&name).to_owned(),
                         };
-                        if ui.button(label).clicked() {
+                        let selected = task.list.as_deref() == Some(name.as_str());
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            if selected { Icon::Check } else { Icon::List },
+                            &label,
+                            if selected { tokens.accent } else { tokens.info },
+                        )
+                        .clicked()
+                        {
                             chosen = Some(Some(name.clone()));
                             ui.close();
                         }
@@ -1019,11 +1048,16 @@ impl EditorState {
                     let more =
                         header_icon_button_sized(ui, tokens, Icon::Ellipsis, "More", false, 28.0);
                     egui::Popup::menu(&more).show(|ui| {
-                        if ui.button("Delete task").clicked() {
+                        widgets::menu_ui(ui, tokens);
+                        if widgets::menu_item(ui, tokens, Icon::Trash, "Delete task", tokens.danger)
+                            .clicked()
+                        {
                             self.request_delete();
                             ui.close();
                         }
-                        if ui.button("Close").clicked() {
+                        if widgets::menu_item(ui, tokens, Icon::Close, "Close", tokens.text_muted)
+                            .clicked()
+                        {
                             let _ = engine.execute(Command::SelectTask { key: None });
                             ui.close();
                         }
@@ -1193,8 +1227,22 @@ impl EditorState {
         property_row(ui, tokens, Icon::Circle, "Status", |ui| {
             let response = status_value_pill(ui, tokens, current);
             egui::Popup::menu(&response).show(|ui| {
+                widgets::menu_ui(ui, tokens);
                 for status in Status::ALL {
-                    if ui.button(status.label()).clicked() {
+                    let selected = status == current;
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        if selected {
+                            Icon::CheckCircle
+                        } else {
+                            Icon::Circle
+                        },
+                        status.label(),
+                        tokens.status_color(status),
+                    )
+                    .clicked()
+                    {
                         next = Some(status);
                         ui.close();
                     }
@@ -1237,8 +1285,17 @@ impl EditorState {
         property_row(ui, tokens, Icon::Flag, "Priority", |ui| {
             let response = priority_value(ui, tokens, current);
             egui::Popup::menu(&response).show(|ui| {
+                widgets::menu_ui(ui, tokens);
                 for priority in Priority::ALL {
-                    if ui.button(priority.label()).clicked() {
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Flag,
+                        priority.label(),
+                        tokens.priority_color(priority),
+                    )
+                    .clicked()
+                    {
                         next = Some(priority);
                         ui.close();
                     }
@@ -1504,15 +1561,33 @@ impl EditorState {
                         response
                     };
                     egui::Popup::menu(&response).show(|ui| {
+                        widgets::menu_ui(ui, tokens);
                         for option in &field.options {
-                            if ui.button(option).clicked() {
+                            let selected = current.as_deref() == Some(option.as_str());
+                            if widgets::menu_item(
+                                ui,
+                                tokens,
+                                if selected { Icon::Check } else { Icon::Circle },
+                                option,
+                                crate::table::option_color(option),
+                            )
+                            .clicked()
+                            {
                                 chosen = Some(Some(option.clone()));
                                 ui.close();
                             }
                         }
                         if current.is_some() {
-                            ui.separator();
-                            if ui.button("Clear").clicked() {
+                            widgets::menu_separator(ui, tokens);
+                            if widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::Close,
+                                "Clear",
+                                tokens.text_muted,
+                            )
+                            .clicked()
+                            {
                                 chosen = Some(None);
                                 ui.close();
                             }

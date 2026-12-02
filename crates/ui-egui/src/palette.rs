@@ -5,16 +5,21 @@ use egui::{
     epaint::Shadow, Align, Align2, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Modal,
     Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
 };
-use maham_engine::{list_name, list_space, Engine, Filter, ListFilter, Priority, Status};
+use maham_engine::{
+    list_folder, list_name, list_space, Engine, Filter, ListFilter, Priority, Status,
+};
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
 use crate::widgets::{self, ButtonStyle, Icon};
 
 fn display_list(key: &str) -> String {
-    match list_space(key) {
-        Some(space) => format!("{space} / {}", list_name(key)),
-        None => list_name(key).to_owned(),
+    match (list_space(key), list_folder(key)) {
+        (Some(space), Some(folder)) => {
+            format!("{space} / {folder} / {}", list_name(key))
+        }
+        (Some(space), None) => format!("{space} / {}", list_name(key)),
+        _ => list_name(key).to_owned(),
     }
 }
 
@@ -825,8 +830,15 @@ pub enum ListEditMode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListEditAction {
-    Create { space: String, name: String },
-    Rename { from: String, to: String },
+    Create {
+        space: String,
+        folder: Option<String>,
+        name: String,
+    },
+    Rename {
+        from: String,
+        to: String,
+    },
 }
 
 #[derive(Default)]
@@ -836,6 +848,8 @@ pub struct ListEditorState {
     name: String,
     spaces: Vec<String>,
     space: String,
+    folders: Vec<String>,
+    folder: Option<String>,
     focus: bool,
 }
 
@@ -844,12 +858,20 @@ impl ListEditorState {
         self.open
     }
 
-    pub fn open_create(&mut self, spaces: Vec<String>, space: Option<String>) {
+    pub fn open_create(
+        &mut self,
+        spaces: Vec<String>,
+        folders: Vec<String>,
+        space: Option<String>,
+        folder: Option<String>,
+    ) {
         self.open = true;
         self.mode = ListEditMode::Create;
         self.name.clear();
         self.space = space.unwrap_or_else(|| spaces.first().cloned().unwrap_or_default());
         self.spaces = spaces;
+        self.folders = folders;
+        self.folder = folder.map(|folder| list_name(&folder).to_owned());
         self.focus = true;
     }
 
@@ -860,7 +882,9 @@ impl ListEditorState {
         };
         self.name = list_name(from).to_owned();
         self.space = list_space(from).unwrap_or_default().to_owned();
+        self.folder = list_folder(from).map(str::to_owned);
         self.spaces.clear();
+        self.folders.clear();
         self.focus = true;
     }
 
@@ -870,6 +894,8 @@ impl ListEditorState {
         self.name.clear();
         self.spaces.clear();
         self.space.clear();
+        self.folders.clear();
+        self.folder = None;
         self.focus = false;
     }
 
@@ -996,10 +1022,123 @@ impl ListEditorState {
                             Color32::TRANSPARENT,
                         );
                         egui::Popup::menu(&response).show(|ui| {
+                            widgets::menu_ui(ui, &tokens);
                             for space in &self.spaces {
                                 let selected = *space == self.space;
-                                if ui.selectable_label(selected, space).clicked() {
+                                if widgets::menu_item(
+                                    ui,
+                                    &tokens,
+                                    if selected { Icon::Check } else { Icon::Folder },
+                                    space,
+                                    if selected { tokens.accent } else { tokens.info },
+                                )
+                                .clicked()
+                                {
                                     self.space = space.clone();
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.add_space(14.0);
+
+                        let mut folder_names: Vec<String> = self
+                            .folders
+                            .iter()
+                            .filter(|folder| list_space(folder) == Some(self.space.as_str()))
+                            .map(|folder| list_name(folder).to_owned())
+                            .collect();
+                        folder_names.sort_by_key(|name| name.to_lowercase());
+                        if let Some(folder) = &self.folder {
+                            if !folder_names.iter().any(|name| name == folder) {
+                                self.folder = None;
+                            }
+                        }
+                        ui.label(
+                            RichText::new("Folder (optional)")
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text_muted),
+                        );
+                        ui.add_space(6.0);
+                        let (folder_field, folder_response) =
+                            ui.allocate_exact_size(egui::vec2(480.0, 34.0), Sense::click());
+                        folder_response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                true,
+                                format!(
+                                    "Folder: {}",
+                                    self.folder.as_deref().unwrap_or("No folder")
+                                ),
+                            )
+                        });
+                        ui.painter().rect(
+                            folder_field,
+                            CornerRadius::same(RADIUS_SM),
+                            tokens.panel_alt,
+                            Stroke::new(1.0, tokens.border),
+                            StrokeKind::Inside,
+                        );
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                egui::pos2(folder_field.left() + 17.0, folder_field.center().y),
+                                egui::vec2(14.0, 14.0),
+                            ),
+                            Icon::Folder,
+                            tokens.text_muted,
+                            Color32::TRANSPARENT,
+                        );
+                        ui.painter().text(
+                            egui::pos2(folder_field.left() + 33.0, folder_field.center().y),
+                            Align2::LEFT_CENTER,
+                            self.folder.as_deref().unwrap_or("No folder"),
+                            fonts::regular(13.0),
+                            if self.folder.is_some() {
+                                tokens.text
+                            } else {
+                                tokens.text_faint
+                            },
+                        );
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                egui::pos2(folder_field.right() - 16.0, folder_field.center().y),
+                                egui::vec2(11.0, 11.0),
+                            ),
+                            Icon::ChevronDown,
+                            tokens.text_faint,
+                            Color32::TRANSPARENT,
+                        );
+                        egui::Popup::menu(&folder_response).show(|ui| {
+                            widgets::menu_ui(ui, &tokens);
+                            if widgets::menu_item(
+                                ui,
+                                &tokens,
+                                if self.folder.is_none() {
+                                    Icon::Check
+                                } else {
+                                    Icon::Inbox
+                                },
+                                "No folder",
+                                tokens.text_muted,
+                            )
+                            .clicked()
+                            {
+                                self.folder = None;
+                                ui.close();
+                            }
+                            for folder in &folder_names {
+                                let selected = self.folder.as_deref() == Some(folder.as_str());
+                                if widgets::menu_item(
+                                    ui,
+                                    &tokens,
+                                    if selected { Icon::Check } else { Icon::Folder },
+                                    folder,
+                                    if selected { tokens.accent } else { tokens.info },
+                                )
+                                .clicked()
+                                {
+                                    self.folder = Some(folder.clone());
                                     ui.close();
                                 }
                             }
@@ -1101,6 +1240,7 @@ impl ListEditorState {
             match &self.mode {
                 ListEditMode::Create => ListEditAction::Create {
                     space: self.space.clone(),
+                    folder: self.folder.clone(),
                     name,
                 },
                 ListEditMode::Rename { from } => ListEditAction::Rename {

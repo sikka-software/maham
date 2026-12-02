@@ -35,15 +35,39 @@ pub enum Command {
     },
     CreateList {
         space: String,
+        /// Optional folder inside the space.
+        folder: Option<String>,
         name: String,
     },
     RenameList {
         from: String,
         to: String,
     },
+    /// Moves a list to another space, or into a folder inside it. The list
+    /// keeps its name; task keys follow the new location.
+    MoveList {
+        from: String,
+        /// Destination space identity.
+        space: String,
+        /// Destination folder identity (`Space/Folder`) or folder name. `None`
+        /// places the list directly in the space.
+        folder: Option<String>,
+    },
     /// Deletes an empty list. Any tasks it contained are moved to the inbox
     /// first.
     DeleteList {
+        name: String,
+    },
+    CreateFolder {
+        space: String,
+        name: String,
+    },
+    RenameFolder {
+        from: String,
+        to: String,
+    },
+    /// Deletes an empty folder. Its lists must be removed or moved first.
+    DeleteFolder {
         name: String,
     },
     CreateSpace {

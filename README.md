@@ -37,11 +37,13 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
 ## Features
 
 - **Plain Markdown files** — one file per task under
-  `<workspace>/tasks/<Space>/<List>/`.
-- **Spaces and lists are folders** — spaces contain lists, and lists contain
-  tasks. A task in the `Work / Projects` list lives at
-  `tasks/Work/Projects/<task>.md`; unfiled tasks stay in `tasks/`. Moving the
-  file in Obsidian or Explorer moves the task.
+  `<workspace>/tasks/<Space>/<List>/` or
+  `<workspace>/tasks/<Space>/<Folder>/<List>/`.
+- **Spaces, folders, and lists are folders** — spaces contain folders and lists,
+  folders group lists, and lists contain tasks. A task in the
+  `Work / Website / Design` list lives at
+  `tasks/Work/Website/Design/<task>.md`; unfiled tasks stay in `tasks/`. Moving
+  the file in Obsidian or Explorer moves the task.
 - **Local-first** — no account, no server, no database. The folder is the source
   of truth.
 - **Live external edits** — a filesystem watcher picks up changes made in other
@@ -146,24 +148,27 @@ The header switches between two views:
 The inspector only takes space when a task is selected. Close it with `×` or
 `Esc`; the list expands to the full width.
 
-### Spaces and lists
+### Spaces, folders, and lists
 
-Spaces are folders directly inside `tasks/`; lists are folders inside a space.
-Create a space with the **+** on the sidebar's **Spaces** heading, then
-right-click the space (or use **New list**) to add a list. Pick a list in the
-inspector to file a task there; the new-task dialog also lets you choose one up
-front.
+Spaces are folders directly inside `tasks/`; folders group lists inside a space;
+lists are folders inside a space or folder. Create a space with the **+** on the
+sidebar's **Spaces** heading, then use **New folder** or **New list** on the
+space or folder row. Pick a list in the inspector to file a task there; the
+new-task dialog also lets you choose one up front.
 
 - **Inbox** contains tasks that are not in any list.
-- Clicking a list shows only that list's tasks; clicking it again clears the
-  filter.
-- Right-click a space to add a list, rename it, or delete it. Right-click a list
-  to rename or delete it.
+- Clicking a list shows only that list's tasks; clicking a folder shows every
+  task in its lists; clicking the same row again clears the filter.
+- Click the chevron on a space or folder to collapse it; the state persists
+  across restarts. Drag a list onto a space or folder to move it, or a task row
+  onto a list to file it there.
+- Right-click a space for New list / New folder / Rename / Delete, a folder for
+  New list / Rename / Delete, or a list for Rename / Delete.
 - Deleting a list moves its tasks back to the inbox and removes the empty
   folder. Folders containing files Maham does not manage are left alone.
-- Deleting a space requires it to be empty.
-- Creating a list creates a real `tasks/Space/List/` folder, so empty lists
-  still exist on disk.
+- Deleting a space or folder requires it to be empty.
+- Creating a list creates a real `tasks/Space/List/` (or
+  `tasks/Space/Folder/List/`) folder, so empty lists still exist on disk.
 
 ### Shortcuts
 

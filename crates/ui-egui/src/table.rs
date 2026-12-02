@@ -175,38 +175,69 @@ pub fn header(
 
         let mut action = None;
         cell_response.context_menu(|ui| {
+            widgets::menu_ui(ui, tokens);
             let sort = config.sort.as_ref().filter(|sort| sort.column == slot.id);
             let ascending = sort.is_some_and(|sort| !sort.descending);
-            if ui
-                .button(if ascending {
+            if widgets::menu_item(
+                ui,
+                tokens,
+                if ascending {
+                    Icon::SortDesc
+                } else {
+                    Icon::SortAsc
+                },
+                if ascending {
                     "Sort descending"
                 } else {
                     "Sort ascending"
-                })
-                .clicked()
+                },
+                if sort.is_some() {
+                    tokens.accent
+                } else {
+                    tokens.text_muted
+                },
+            )
+            .clicked()
             {
                 action = Some(HeaderAction::Sort(ascending));
                 ui.close();
             }
-            if slot.id != COL_TITLE && ui.button("Hide column").clicked() {
+            if slot.id != COL_TITLE
+                && widgets::menu_item(ui, tokens, Icon::Close, "Hide column", tokens.text_muted)
+                    .clicked()
+            {
                 action = Some(HeaderAction::Hide);
                 ui.close();
             }
-            if ui.button("Move left").clicked() {
+            if widgets::menu_item(ui, tokens, Icon::ArrowLeft, "Move left", tokens.text_muted)
+                .clicked()
+            {
                 action = Some(HeaderAction::Move(-1));
                 ui.close();
             }
-            if ui.button("Move right").clicked() {
+            if widgets::menu_item(
+                ui,
+                tokens,
+                Icon::ArrowRight,
+                "Move right",
+                tokens.text_muted,
+            )
+            .clicked()
+            {
                 action = Some(HeaderAction::Move(1));
                 ui.close();
             }
             if let Some(field) = &slot.field {
-                ui.separator();
-                if ui.button("Edit field").clicked() {
+                widgets::menu_separator(ui, tokens);
+                if widgets::menu_item(ui, tokens, Icon::Pencil, "Edit field", tokens.text_muted)
+                    .clicked()
+                {
                     action = Some(HeaderAction::EditField(field.id.clone()));
                     ui.close();
                 }
-                if ui.button("Delete field").clicked() {
+                if widgets::menu_item(ui, tokens, Icon::Trash, "Delete field", tokens.danger)
+                    .clicked()
+                {
                     action = Some(HeaderAction::DeleteField(field.id.clone()));
                     ui.close();
                 }
@@ -523,13 +554,22 @@ pub fn row(
         let cell_response = ui.interact(
             cell,
             ui.scope_id().with(("task-cell", task.key(), &slot.id)),
-            Sense::click(),
+            if slot.id == COL_TITLE {
+                Sense::click_and_drag()
+            } else {
+                Sense::click()
+            },
         );
         if slot.id == COL_TITLE {
             // The title cell is the "task row" for scripts and screen readers:
             // clicking its centre selects the task without hitting an editor.
             cell_response
                 .widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &task.title));
+            if cell_response.drag_started_by(egui::PointerButton::Primary) {
+                // Dropping the task on a sidebar list moves it there, matching
+                // ClickUp's drag-from-the-row interaction.
+                egui::DragAndDrop::set_payload(ui.ctx(), widgets::BoardDrag { key: task.key() });
+            }
         } else {
             let column = column_label(slot);
             cell_response.widget_info(|| {

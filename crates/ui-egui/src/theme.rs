@@ -303,8 +303,10 @@ fn visuals(t: &Tokens) -> Visuals {
     visuals.dark_mode = t.dark;
     visuals.override_text_color = Some(t.text);
     visuals.panel_fill = t.bg;
-    visuals.window_fill = t.card;
-    visuals.window_stroke = Stroke::new(1.0, t.border);
+    // Menus and tooltips float above the canvas, so they use the raised
+    // surface rather than the same near-black as the sidebar.
+    visuals.window_fill = t.panel_alt;
+    visuals.window_stroke = Stroke::new(1.0, t.border_strong);
     visuals.window_corner_radius = CornerRadius::same(RADIUS_LG);
     visuals.window_shadow = Shadow {
         offset: [0, 12],
@@ -312,7 +314,7 @@ fn visuals(t: &Tokens) -> Visuals {
         spread: 0,
         color: t.shadow,
     };
-    visuals.menu_corner_radius = CornerRadius::same(RADIUS_MD);
+    visuals.menu_corner_radius = CornerRadius::same(10);
     visuals.popup_shadow = Shadow {
         offset: [0, 8],
         blur: 24,

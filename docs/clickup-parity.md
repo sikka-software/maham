@@ -164,14 +164,28 @@ files are used.
   Goals, More, then Labs, Install, Invite.
 - Sidebar: ClickUp's Home structure at 30 px rows — Home heading, New, Inbox,
   All Spaces, All Tasks, My Tasks, Today & Overdue, Personal List, More, then
-  Favorites, the space/list tree, and People. Spaces are two-level groups:
-  a folder row per space with its lists indented below. Right-click a space for
-  New list / Rename / Delete, or a list for Rename / Delete.
-- Workspace storage: `tasks/<Space>/<List>/<task>.md`. Spaces are top-level
-  folders and lists live inside them. Legacy flat lists (`tasks/<List>/`) are
-  moved into `tasks/My Space/` on open; a hidden `.maham-space` marker keeps
-  empty spaces alive. The task panel breadcrumb and list switcher show
-  `Space / List`; the table and list rows show the list name.
+  Favorites, the space/folder/list tree, and People. Spaces and folders are
+  collapsible rows with disclosure chevrons; lists indent below their folder or
+  space. `All Tasks · <workspace>` sits at the top of the section, and `+` / `...`
+  hover actions open the ClickUp-style create menu and rename/delete menu.
+  Right-click a space for New list / New folder / Rename / Delete, a folder for
+  New list / Rename / Delete, or a list for Rename / Delete. `+ New Space` sits
+  under the tree. Drag a list onto a space or folder to move it there, and drag
+  a task row onto a list to file it there; both show an accent drop outline.
+- Creation dialogs match ClickUp's structure: `Create a Space`, `Create a
+  Folder`, and `Create List` are wide modal sheets with an icon tile, name
+  field, space/folder selector, and a right-aligned primary action in a divided
+  footer. The list row's `+` opens New task with that list preselected; the
+  space/folder `+` opens the create menu (New list / New folder where relevant /
+  New task / New doc).
+- Workspace storage: `tasks/<Space>/<List>/<task>.md` or
+  `tasks/<Space>/<Folder>/<List>/<task>.md`. Spaces are top-level directories,
+  folders group lists, and lists hold the task Markdown. Legacy flat lists
+  (`tasks/<List>/`) are moved into `tasks/My Space/` on open; hidden
+  `.maham-space` and `.maham-folder` markers keep empty containers alive. The
+  task panel breadcrumb and list switcher show `Space / Folder / List`; the
+  table and list rows show the list name. Clicking a folder shows every task in
+  its lists.
 - List header: breadcrumb with list icon and star, `...` actions, add task.
 - View tabs: saved views from `views` in `tasks/.maham.yaml`. The default set is
   Board, Calendar, and List; `+ View` adds another List or Board view. Right
@@ -231,7 +245,7 @@ files are used.
 
 Pixel-identical screenshots also require identical data and state. The reference
 capture shows 13 spaces, 9 category groups with 103 tasks, members, and every
-group collapsed. Maham's demo shows 2 spaces with one list each, 3 category
+group collapsed. Maham's demo shows 2 spaces, 1 folder, 3 lists, 3 category
 groups, and expanded groups. Those cells cannot match pixel-for-pixel without the same content.
 When comparing, either point the lab at a workspace seeded with the same data
 (`--workspace`), or compare the chrome regions (title/menu/workspace bars,
@@ -246,15 +260,15 @@ rail, sidebar frame, view tabs, table header, panel frame).
 2. **Views.** Saved view tabs support adding, renaming, and deleting, but every
    List view still shares the same columns/grouping. Per-view filters and
    grouping need a larger view model in `tasks/.maham.yaml`.
-3. **Spaces/folders.** Spaces and nested lists now map to real folders.
-   Per-space icons, members, and drag-to-move between spaces are still open.
+3. **Spaces/folders.** Spaces, optional folders, and nested lists map to real
+   directories. Lists and tasks can be dragged between spaces, folders, and
+   lists. Per-space icons, members, and folder colours are still open.
 4. **Task panel completeness.** Assignees, dependencies, subtasks, attachments,
    and watchers are not in the Markdown model. Comments are implemented;
    activity was removed at the user's request. Add frontmatter fields and UI
    only where the local-first promise still holds.
 5. **Row and cell interactions.** Inline status/priority/due editing from the
-   table, multi-select, drag handles, column resize affordances, and ClickUp's
-   exact context menus.
+   table, multi-select, drag handles, and ClickUp's exact context menus.
 6. **Board view.** Match ClickUp's lanes, card anatomy, add-card row, and drag
    ghost.
 7. **Command palette and settings.** Restyle to ClickUp's command bar and

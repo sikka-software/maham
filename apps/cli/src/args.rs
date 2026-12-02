@@ -44,6 +44,16 @@ pub enum Command {
         #[command(subcommand)]
         command: ListCommand,
     },
+    /// List, create, rename, and delete folders.
+    Folders {
+        #[command(subcommand)]
+        command: FolderCommand,
+    },
+    /// List, create, rename, and delete spaces.
+    Spaces {
+        #[command(subcommand)]
+        command: SpaceCommand,
+    },
     /// Show the current workspace and its task counts.
     Workspace,
     /// Show workspace-wide counts and per-list totals.
@@ -229,6 +239,9 @@ pub enum ListCommand {
         /// Space to create it in. Defaults to the first space.
         #[arg(long)]
         space: Option<String>,
+        /// Folder to create the list inside.
+        #[arg(long)]
+        folder: Option<String>,
     },
     /// Rename a list folder and update its task keys.
     Rename {
@@ -237,9 +250,75 @@ pub enum ListCommand {
         /// New list name.
         to: String,
     },
+    /// Move a list to another space or folder, keeping its name.
+    Move {
+        /// Current list identity (`Space/List` or `Space/Folder/List`) or unique name.
+        from: String,
+        /// Destination space. Defaults to the list's current space.
+        #[arg(long)]
+        space: Option<String>,
+        /// Destination folder inside the space.
+        #[arg(long)]
+        folder: Option<String>,
+    },
     /// Delete a list, moving its tasks to the inbox first.
     Delete {
         /// List identity (`Space/List`) or unique name.
+        name: String,
+        /// Confirm the deletion.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FolderCommand {
+    /// List folders and the lists they contain.
+    List,
+    /// Create a folder inside a space.
+    Create {
+        /// Folder name.
+        name: String,
+        /// Space to create it in. Defaults to the first space.
+        #[arg(long)]
+        space: Option<String>,
+    },
+    /// Rename a folder and update its lists and task keys.
+    Rename {
+        /// Current folder identity (`Space/Folder`) or unique name.
+        from: String,
+        /// New folder name.
+        to: String,
+    },
+    /// Delete an empty folder. Its lists must be removed first.
+    Delete {
+        /// Folder identity (`Space/Folder`) or unique name.
+        name: String,
+        /// Confirm the deletion.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SpaceCommand {
+    /// List spaces with their folders and lists.
+    List,
+    /// Create a space.
+    Create {
+        /// Space name.
+        name: String,
+    },
+    /// Rename a space and update its folders, lists, and task keys.
+    Rename {
+        /// Current space name.
+        from: String,
+        /// New space name.
+        to: String,
+    },
+    /// Delete an empty space. Its folders and lists must be removed first.
+    Delete {
+        /// Space name.
         name: String,
         /// Confirm the deletion.
         #[arg(long)]

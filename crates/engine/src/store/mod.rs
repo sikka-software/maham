@@ -51,6 +51,12 @@ pub enum StoreError {
     ListExists(String),
     #[error("list '{0}' still contains files that Maham does not manage")]
     ListNotEmpty(String),
+    #[error("folder '{0}' was not found")]
+    FolderNotFound(String),
+    #[error("a folder named '{0}' already exists")]
+    FolderExists(String),
+    #[error("folder '{0}' still contains lists")]
+    FolderNotEmpty(String),
     #[error("could not access {path}: {source}")]
     Io {
         path: String,
@@ -97,13 +103,23 @@ pub trait TaskStore: Send {
     /// Removes an empty space folder. Callers delete or move its lists first.
     fn delete_space(&mut self, name: &str) -> Result<(), StoreError>;
 
-    /// Identities of the list folders (`Space/List`), sorted for display.
+    /// Identities of the list folders (`Space/List` or `Space/Folder/List`),
+    /// sorted for display.
     fn list_lists(&self) -> Result<Vec<String>, StoreError>;
-    /// Creates a list folder. `list` is a `Space/List` identity.
+    /// Creates a list folder. `list` is a `Space/List` or
+    /// `Space/Folder/List` identity.
     fn create_list(&mut self, list: &str) -> Result<(), StoreError>;
     fn rename_list(&mut self, from: &str, to: &str) -> Result<(), StoreError>;
     /// Removes an empty list folder. Callers move tasks out first.
     fn delete_list(&mut self, list: &str) -> Result<(), StoreError>;
+
+    /// Identities of folders (`Space/Folder`), sorted for display.
+    fn list_folders(&self) -> Result<Vec<String>, StoreError>;
+    /// Creates a folder inside an existing space.
+    fn create_folder(&mut self, folder: &str) -> Result<(), StoreError>;
+    fn rename_folder(&mut self, from: &str, to: &str) -> Result<(), StoreError>;
+    /// Removes an empty folder. Callers delete or move its lists first.
+    fn delete_folder(&mut self, folder: &str) -> Result<(), StoreError>;
 
     /// Loads the workspace's custom fields and list-view configuration.
     ///
