@@ -32,7 +32,8 @@ pub use model::{
 pub use store::FsTaskStore;
 pub use store::{MemoryTaskStore, StoreError, StoreKind, TaskStore};
 pub use view::{
-    column_id_for_field, field_id_from_column, is_builtin_column, next_field_id, ColumnConfig,
-    FieldDef, FieldKind, SortSpec, WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT,
-    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TITLE,
+    column_id_for_field, default_views, field_id_from_column, is_builtin_column, next_field_id,
+    next_view_id, next_view_name, ColumnConfig, FieldDef, FieldKind, SortSpec, ViewConfig,
+    ViewKind, WorkspaceConfig, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY,
+    COL_STATUS, COL_TAGS, COL_TITLE,
 };

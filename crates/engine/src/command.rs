@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
 use crate::model::{FieldValue, TaskKey, TaskPatch};
-use crate::view::{ColumnConfig, FieldKind};
+use crate::view::{ColumnConfig, FieldKind, ViewKind};
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -63,6 +63,23 @@ pub enum Command {
     /// Replaces the list-view column order, visibility, and widths.
     SetColumns {
         columns: Vec<ColumnConfig>,
+    },
+    /// Sets the saved Name-column width, or `None` to fill the available space.
+    SetTitleWidth {
+        width: Option<f32>,
+    },
+    /// Adds a saved view of `kind` with a generated name and id.
+    AddView {
+        kind: ViewKind,
+    },
+    /// Renames a saved view.
+    RenameView {
+        id: String,
+        name: String,
+    },
+    /// Removes a saved view. At least one view always remains.
+    DeleteView {
+        id: String,
     },
     /// Adds a workspace custom field and a visible list column for it.
     AddField {
@@ -124,6 +141,8 @@ pub struct Outcome {
     /// This is the post-command key, which can differ from the input key when a
     /// task moves between lists or its file stem is de-duplicated.
     pub task: Option<TaskKey>,
+    /// Id of the saved view created by `AddView`.
+    pub view: Option<String>,
     pub notice: Option<String>,
 }
 
@@ -136,6 +155,7 @@ impl Outcome {
         Self {
             created: Some(key.clone()),
             task: Some(key),
+            view: None,
             notice: None,
         }
     }
@@ -144,6 +164,7 @@ impl Outcome {
         Self {
             created: None,
             task: Some(key),
+            view: None,
             notice: None,
         }
     }
@@ -152,6 +173,7 @@ impl Outcome {
         Self {
             created: None,
             task: Some(key),
+            view: None,
             notice: Some(message.into()),
         }
     }
@@ -160,6 +182,7 @@ impl Outcome {
         Self {
             created: None,
             task: None,
+            view: None,
             notice: Some(message.into()),
         }
     }

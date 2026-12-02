@@ -31,6 +31,8 @@ pub struct Preferences {
     pub scale: f32,
     /// Open the workspace in the board view.
     pub board_view: bool,
+    /// Id of the saved view tab the user last selected.
+    pub active_view: String,
     /// Show completed tasks under their own heading.
     pub group_completed: bool,
     /// Pre-fill the new-task dialog with the list currently being viewed.
@@ -44,6 +46,7 @@ impl Default for Preferences {
             accent: AccentScheme::Violet,
             scale: 1.0,
             board_view: false,
+            active_view: String::new(),
             group_completed: true,
             new_tasks_in_current_list: true,
         }

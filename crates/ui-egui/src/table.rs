@@ -11,9 +11,8 @@ use egui::{
     StrokeKind, Ui, WidgetInfo,
 };
 use maham_engine::{
-    FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig, COL_ASSIGNEE,
-    COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
-    COL_TITLE,
+    FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig, COL_COMMENTS,
+    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TITLE,
 };
 
 use crate::fonts;
@@ -26,7 +25,8 @@ pub const GROUP_HEIGHT: f32 = 36.0;
 const CHECKBOX_WIDTH: f32 = 27.0;
 const ADD_COLUMN_WIDTH: f32 = 30.0;
 const CELL_PAD: f32 = 10.0;
-const TITLE_MIN: f32 = 676.0;
+const TITLE_MIN: f32 = 240.0;
+const TITLE_MAX: f32 = 2400.0;
 
 #[derive(Debug, Clone)]
 pub struct ColumnSlot {
@@ -52,7 +52,10 @@ impl TableLayout {
             .map(|column| column.width)
             .sum();
         let available = (available_width - CHECKBOX_WIDTH - ADD_COLUMN_WIDTH).max(TITLE_MIN);
-        let title_width = (available - fixed).max(TITLE_MIN);
+        let fill_width = (available - fixed).max(TITLE_MIN);
+        let title_width = config
+            .title_width
+            .map_or(fill_width, |width| width.clamp(TITLE_MIN, TITLE_MAX));
 
         let mut x = CHECKBOX_WIDTH;
         let mut slots = Vec::with_capacity(visible.len());
@@ -110,7 +113,7 @@ pub fn header(
 
     painter.hline(
         rect.x_range(),
-        rect.bottom() - 0.5,
+        rect.top() + 4.0,
         Stroke::new(1.0, tokens.border),
     );
 
@@ -144,7 +147,7 @@ pub fn header(
             tokens.text_faint
         };
         painter.text(
-            pos2(cell.left() + CELL_PAD, cell.center().y),
+            pos2(cell.left() + CELL_PAD, cell.center().y - 2.0),
             Align2::LEFT_CENTER,
             &label,
             fonts::regular(12.0),
@@ -232,34 +235,49 @@ pub fn header(
         }
 
         // Column resize handle.
-        if slot.id != COL_TITLE {
-            let handle = Rect::from_min_max(
-                pos2(cell.right() - 3.0, cell.top()),
-                pos2(cell.right() + 3.0, cell.bottom()),
+        let handle = Rect::from_min_max(
+            pos2(cell.right() - 8.0, cell.top()),
+            pos2(cell.right(), cell.bottom()),
+        );
+        let handle_response = ui.interact(
+            handle,
+            ui.scope_id().with(("table-resize", &slot.id)),
+            Sense::drag(),
+        );
+        handle_response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                format!("Resize {}", column_label(slot)),
+            )
+        });
+        if handle_response.hovered() || handle_response.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+            painter.vline(
+                cell.right(),
+                cell.y_range().shrink(3.0),
+                Stroke::new(1.0, tokens.accent),
             );
-            let handle_response = ui.interact(
-                handle,
-                ui.scope_id().with(("table-resize", &slot.id)),
-                Sense::drag(),
-            );
-            if handle_response.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-                painter.vline(
-                    cell.right(),
-                    cell.y_range().shrink(3.0),
-                    Stroke::new(1.0, tokens.accent),
-                );
+        }
+        if handle_response.dragged() {
+            let x = handle_response
+                .interact_pointer_pos()
+                .map_or(cell.right(), |pos| pos.x);
+            painter.vline(x, cell.y_range(), Stroke::new(2.0, tokens.accent));
+        }
+        let drag_key = ui.scope_id().with(("table-resize-start", &slot.id));
+        if handle_response.drag_started() {
+            if let Some(pos) = handle_response.interact_pointer_pos() {
+                ui.data_mut(|data| data.insert_temp(drag_key, pos.x));
             }
-            if handle_response.dragged() {
-                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-                let x = handle_response
-                    .interact_pointer_pos()
-                    .map_or(cell.right(), |pos| pos.x);
-                painter.vline(x, cell.y_range(), Stroke::new(2.0, tokens.accent));
-            }
-            if handle_response.drag_stopped() {
-                response.resize =
-                    Some((slot.id.clone(), slot.width + handle_response.drag_delta().x));
+        }
+        if handle_response.drag_stopped() {
+            let start_x = ui.data_mut(|data| data.remove_temp::<f32>(drag_key));
+            if let (Some(start_x), Some(end_x)) = (
+                start_x,
+                ui.input(|input| input.pointer.latest_pos().map(|pos| pos.x)),
+            ) {
+                response.resize = Some((slot.id.clone(), slot.width + (end_x - start_x)));
             }
         }
     }
@@ -536,15 +554,25 @@ pub fn row(
                 } else {
                     tokens.text
                 };
-                let galley = clip.layout_no_wrap(task.title.clone(), fonts::regular(13.0), color);
+                let galley = clip.layout_no_wrap(task.title.clone(), fonts::regular(14.0), color);
                 let text_pos = pos2(inner.left(), cell.center().y - galley.size().y / 2.0);
                 let width = galley.size().x;
+                let strike_y = galley
+                    .rows
+                    .first()
+                    .and_then(|row| {
+                        row.row
+                            .glyphs
+                            .first()
+                            .map(|glyph| text_pos.y + row.pos.y + glyph.pos.y)
+                    })
+                    .map_or(cell.center().y, |baseline| baseline - 4.0);
                 clip.galley(text_pos, galley, color);
                 if task.is_done() {
                     clip.line_segment(
                         [
-                            pos2(inner.left(), cell.center().y),
-                            pos2(inner.left() + width, cell.center().y),
+                            pos2(inner.left(), strike_y),
+                            pos2(inner.left() + width, strike_y),
                         ],
                         Stroke::new(1.0, tokens.text_faint),
                     );
@@ -554,46 +582,35 @@ pub fn row(
                 }
             }
             COL_COMMENTS => {
-                if task.comments.is_empty() {
-                    clip.text(
-                        pos2(inner.left(), cell.center().y),
-                        Align2::LEFT_CENTER,
-                        "—",
-                        fonts::regular(12.0),
-                        tokens.text_faint,
-                    );
-                } else {
-                    widgets::paint_icon(
-                        &clip,
-                        Rect::from_center_size(
-                            pos2(inner.left() + 7.0, cell.center().y),
-                            vec2(14.0, 14.0),
-                        ),
-                        Icon::Comment,
-                        tokens.text_muted,
-                        Color32::TRANSPARENT,
-                    );
-                    clip.text(
-                        pos2(inner.left() + 16.0, cell.center().y),
-                        Align2::LEFT_CENTER,
-                        task.comments.len().to_string(),
-                        fonts::regular(12.0),
-                        tokens.text_muted,
-                    );
-                }
+                widgets::paint_icon(
+                    &clip,
+                    Rect::from_center_size(
+                        pos2(inner.left() + 7.0, cell.center().y),
+                        vec2(14.0, 14.0),
+                    ),
+                    Icon::Comment,
+                    if task.comments.is_empty() {
+                        tokens.text_faint
+                    } else {
+                        tokens.text_muted
+                    },
+                    Color32::TRANSPARENT,
+                );
+                clip.text(
+                    pos2(inner.left() + 16.0, cell.center().y),
+                    Align2::LEFT_CENTER,
+                    task.comments.len().to_string(),
+                    fonts::regular(12.0),
+                    if task.comments.is_empty() {
+                        tokens.text_faint
+                    } else {
+                        tokens.text_muted
+                    },
+                );
                 if cell_response.clicked() {
                     result.select = true;
                     result.open_comments = true;
                 }
-            }
-            COL_ASSIGNEE => {
-                clip.text(
-                    pos2(inner.left(), cell.center().y),
-                    Align2::LEFT_CENTER,
-                    "—",
-                    fonts::regular(12.0),
-                    tokens.text_faint,
-                );
             }
             COL_STATUS => {
                 draw_status_chip(&clip, tokens, inner, task.status);
@@ -692,6 +709,11 @@ pub fn row(
     if row_response.clicked() && result.edit.is_none() {
         result.select = true;
     }
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, tokens.border),
+    );
     result
 }
 
@@ -748,12 +770,15 @@ fn draw_due(
         match task.due_label(today) {
             Some(label) => label,
             None => {
-                painter.text(
-                    pos2(inner.left(), inner.center().y),
-                    Align2::LEFT_CENTER,
-                    "—",
-                    fonts::regular(12.0),
+                widgets::paint_icon(
+                    painter,
+                    Rect::from_center_size(
+                        pos2(inner.left() + 7.0, inner.center().y),
+                        vec2(14.0, 14.0),
+                    ),
+                    Icon::Calendar,
                     tokens.text_faint,
+                    Color32::TRANSPARENT,
                 );
                 return;
             }
@@ -960,7 +985,6 @@ pub fn column_title(id: &str, field: Option<&FieldDef>) -> String {
     match id {
         COL_TITLE => "Name".to_owned(),
         COL_COMMENTS => "Comments".to_owned(),
-        COL_ASSIGNEE => "Assignee".to_owned(),
         COL_STATUS => "Status".to_owned(),
         COL_PRIORITY => "Priority".to_owned(),
         COL_DUE_DATE => "Due date".to_owned(),

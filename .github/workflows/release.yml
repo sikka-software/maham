@@ -49,6 +49,9 @@ jobs:
 
       - name: Build and package (Windows)
         if: runner.os == 'Windows'
+        env:
+          MAHAM_SIGN_PFX_BASE64: ${{ secrets.MAHAM_SIGN_PFX_BASE64 }}
+          MAHAM_SIGN_PFX_PASSWORD: ${{ secrets.MAHAM_SIGN_PFX_PASSWORD }}
         run: powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1
 
       - name: Build and package (Linux)

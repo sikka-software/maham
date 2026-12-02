@@ -12,6 +12,8 @@ pub enum EngineError {
     InvalidList(String),
     #[error("{0}")]
     InvalidField(String),
+    #[error("{0}")]
+    InvalidView(String),
     #[error("List '{0}' was not found")]
     ListNotFound(String),
     #[error("A list named '{0}' already exists")]

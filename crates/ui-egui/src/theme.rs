@@ -30,6 +30,12 @@ pub const ICON_BUTTON_SIZE: f32 = 28.0;
 pub const TITLE_BAR_HEIGHT: f32 = 23.0;
 pub const MENU_BAR_HEIGHT: f32 = 26.0;
 pub const WORKSPACE_BAR_HEIGHT: f32 = 42.0;
+/// The strip between the workspace bar and the content panels. ClickUp keeps
+/// its recent-item chips there and starts the rail, sidebar, and task panel
+/// 28 px below the workspace bar.
+pub const RECENT_STRIP_HEIGHT: f32 = 28.0;
+/// Width of the icon rail panel, including the 6 px canvas gutter on each
+/// side. The painted rail is 52 px wide.
 pub const RAIL_WIDTH: f32 = 64.0;
 pub const SIDEBAR_WIDTH: f32 = 256.0;
 pub const SIDEBAR_ROW_HEIGHT: f32 = 30.0;
@@ -127,6 +133,11 @@ pub struct Tokens {
     /// Muted surface used for inputs, hovers, and secondary fills.
     pub panel_alt: Color32,
     pub panel_hover: Color32,
+    /// Search field fill.
+    pub input: Color32,
+    /// Workspace switcher pill and recent-item chips.
+    pub pill: Color32,
+    pub pill_border: Color32,
     pub border: Color32,
     pub border_strong: Color32,
     pub text: Color32,
@@ -163,13 +174,16 @@ impl Tokens {
         Self {
             dark: true,
             bg: Color32::from_rgb(17, 17, 17),
-            chrome_title: Color32::from_rgb(43, 43, 43),
+            chrome_title: Color32::BLACK,
             chrome_menu: Color32::from_rgb(31, 31, 31),
             badge: Color32::from_rgb(233, 61, 130),
             panel: Color32::from_rgb(25, 25, 25),
             card: Color32::from_rgb(25, 25, 25),
             panel_alt: Color32::from_rgb(31, 31, 31),
             panel_hover: Color32::from_rgb(38, 38, 38),
+            input: Color32::from_rgb(42, 42, 42),
+            pill: Color32::from_rgb(34, 34, 34),
+            pill_border: Color32::from_rgb(42, 42, 42),
             border: Color32::from_rgb(42, 42, 42),
             border_strong: Color32::from_rgb(58, 58, 58),
             text: Color32::from_rgb(238, 238, 238),
@@ -206,6 +220,9 @@ impl Tokens {
             card: Color32::WHITE,
             panel_alt: Color32::from_rgb(240, 240, 240),
             panel_hover: Color32::from_rgb(232, 232, 232),
+            input: Color32::from_rgb(240, 240, 240),
+            pill: Color32::from_rgb(235, 235, 235),
+            pill_border: Color32::from_rgb(212, 212, 212),
             border: Color32::from_rgb(228, 228, 228),
             border_strong: Color32::from_rgb(212, 212, 212),
             text: Color32::from_rgb(30, 30, 30),
@@ -354,7 +371,7 @@ fn configure_style(style: &mut Style, _t: &Tokens) {
     style.spacing.scroll.bar_width = 8.0;
     style.spacing.scroll.floating_width = 6.0;
     style.spacing.scroll.floating_allocated_width = 0.0;
-    style.spacing.scroll.dormant_handle_opacity = 0.35;
+    style.spacing.scroll.dormant_handle_opacity = 0.0;
     style.spacing.scroll.active_handle_opacity = 0.65;
     style.spacing.scroll.interact_handle_opacity = 0.75;
 

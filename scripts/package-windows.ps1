@@ -30,6 +30,10 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
 
+# Sign the executable before it goes into the portable zip and installer.
+# sign-windows.ps1 is a no-op with a warning when no certificate is configured.
+& (Join-Path $PSScriptRoot "sign-windows.ps1") (Join-Path $root "target\release\maham.exe")
+
 $metadataJson = & cargo metadata --no-deps --format-version 1
 if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed" }
 
@@ -62,6 +66,13 @@ if (-not $SkipInstaller) {
         Write-Host "Building NSIS installer..."
         & cargo packager --release --formats nsis --out-dir $dist
         if ($LASTEXITCODE -ne 0) { throw "cargo packager failed" }
+
+        $installer = Get-ChildItem $dist -Filter "maham_*_x64-setup.exe" |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        if ($installer) {
+            & (Join-Path $PSScriptRoot "sign-windows.ps1") $installer.FullName
+        }
     }
     finally {
         Pop-Location

@@ -73,6 +73,10 @@ shot created
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |
 | `click_nth "Label" N` | Click the N-th match (0-based) |
+| `right_click "Label"` | Secondary-click the first widget with that exact name |
+| `right_click_nth "Label" N` | Secondary-click the N-th match (0-based) |
+| `drag "Label" DX DY` | Press the widget centre and drag by DX/DY before releasing |
+| `drag_nth "Label" N DX DY` | Drag the N-th match (0-based) |
 | `click_contains "Text"` | Click the first widget whose name contains the text |
 | `click_at X Y` | Click a raw position, for unlabelled custom painting |
 | `hover "Label"` | Move the synthetic pointer over a widget |

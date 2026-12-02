@@ -87,22 +87,67 @@ Signing is optional and needs paid certificates. Do it once you have them.
 
 ### Windows
 
-Sign the binary before packaging and the installer afterwards:
+Windows SmartScreen warns about unsigned builds. Windows Defender **Controlled
+folder access** goes further and blocks unsigned apps from writing to protected
+folders (including the whole drive when `C:\` is in the protected folders list).
+A self-signed certificate is not enough — even after trusting it in the
+current user's `TrustedPublisher` and `Root` stores, Controlled folder access
+still rejects the writes. Use a certificate identity that Windows/Defender
+trusts: a CA-issued OV/EV certificate, Azure Trusted Signing, SignPath, or the
+Microsoft Store.
+
+`scripts/sign-windows.ps1` supports three certificate sources:
+
+| Variables | Source |
+| --- | --- |
+| `MAHAM_SIGN_PFX`, `MAHAM_SIGN_PFX_PASSWORD` | local `.pfx` file |
+| `MAHAM_SIGN_PFX_BASE64`, `MAHAM_SIGN_PFX_PASSWORD` | base64 `.pfx` for CI |
+| `MAHAM_SIGN_CERT_THUMBPRINT` | certificate in `Cert:\CurrentUser\My` |
+| `MAHAM_TRUSTED_SIGNING_DLIB`, `MAHAM_TRUSTED_SIGNING_METADATA` | Azure Trusted Signing |
+
+`scripts/package-windows.ps1` signs `maham.exe` before packaging and the NSIS
+installer afterwards. With no certificate configured it prints a warning and
+continues.
+
+#### Signing local development builds
+
+The Cargo runner in `.cargo/config.toml` calls
+`scripts/cargo-run-signed.ps1`, which signs `target\debug\maham.exe` before
+launching it. The runner resolves the repository root through Cargo's
+`MAHAM_ROOT` environment variable, so it works whether cargo is invoked from
+the workspace root or from a member directory. Enable signing once the
+certificate environment is set:
 
 ```powershell
-signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
-  /a target\release\maham.exe
-
-powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -SkipBuild
-
-signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 `
-  /a dist\maham_<version>_x64-setup.exe
+$env:MAHAM_SIGN_WINDOWS = "1"
+$env:MAHAM_SIGN_PFX = "C:\keys\maham-codesign.pfx"
+$env:MAHAM_SIGN_PFX_PASSWORD = "..."
+cargo run -p maham-desktop
 ```
 
-`signtool` is part of the Windows SDK. `cargo-packager` can also sign
-automatically through `[package.metadata.packager.windows]` (`signCommand` /
-`certificateThumbprint`), but a post-build `signtool` step is simpler for most
-certificate providers.
+For Azure Trusted Signing, install the Trusted Signing dlib and metadata file,
+sign in with `az login`, then:
+
+```powershell
+$env:MAHAM_SIGN_WINDOWS = "1"
+$env:MAHAM_TRUSTED_SIGNING_DLIB = "C:\tools\Azure.CodeSigning.Dlib.dll"
+$env:MAHAM_TRUSTED_SIGNING_METADATA = "C:\keys\maham-trusted-signing.json"
+cargo run -p maham-desktop
+```
+
+Without a trusted certificate, Controlled folder access remains a Windows
+policy that no application can legitimately override. The supported local
+workarounds are to allow the exact `maham.exe` in Controlled folder access, to
+remove the broad protected-folder entry, or to run a signed build.
+
+In GitHub Actions, add the PFX as repository secrets and expose them on the
+Windows package step:
+
+```yaml
+env:
+  MAHAM_SIGN_PFX_BASE64: ${{ secrets.MAHAM_SIGN_PFX_BASE64 }}
+  MAHAM_SIGN_PFX_PASSWORD: ${{ secrets.MAHAM_SIGN_PFX_PASSWORD }}
+```
 
 ### macOS
 

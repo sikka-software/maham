@@ -262,6 +262,42 @@ fn run_script(
                     .map_err(|_| "click_nth: bad index".to_owned())?;
                 run_node_action(harness, label, index, NodeAction::Click)
             }
+            "right_click" => {
+                let label = one_arg(rest, "right_click")?;
+                run_node_action(harness, &label, 0, NodeAction::RightClick)
+            }
+            "right_click_nth" => {
+                let [label, index] = rest else {
+                    return Err("right_click_nth expects LABEL INDEX".to_owned());
+                };
+                let index: usize = index
+                    .parse()
+                    .map_err(|_| "right_click_nth: bad index".to_owned())?;
+                run_node_action(harness, label, index, NodeAction::RightClick)
+            }
+            "drag" => {
+                let [label, dx, dy] = rest else {
+                    return Err("drag expects LABEL DX DY".to_owned());
+                };
+                let delta = egui::vec2(
+                    dx.parse().map_err(|_| "drag: bad dx".to_owned())?,
+                    dy.parse().map_err(|_| "drag: bad dy".to_owned())?,
+                );
+                drag_node(harness, label, 0, delta)
+            }
+            "drag_nth" => {
+                let [label, index, dx, dy] = rest else {
+                    return Err("drag_nth expects LABEL INDEX DX DY".to_owned());
+                };
+                let index: usize = index
+                    .parse()
+                    .map_err(|_| "drag_nth: bad index".to_owned())?;
+                let delta = egui::vec2(
+                    dx.parse().map_err(|_| "drag_nth: bad dx".to_owned())?,
+                    dy.parse().map_err(|_| "drag_nth: bad dy".to_owned())?,
+                );
+                drag_node(harness, label, index, delta)
+            }
             "click_contains" => {
                 let text = one_arg(rest, "click_contains")?;
                 harness.get_by_label_contains(&text).click();
@@ -363,6 +399,7 @@ fn run_script(
 
 enum NodeAction {
     Click,
+    RightClick,
     Hover,
     Focus,
 }
@@ -403,10 +440,64 @@ fn run_node_action(
             .ok_or_else(|| format!("only {total} widget(s) labelled {label:?}"))?;
         match action {
             NodeAction::Click => node.click(),
+            NodeAction::RightClick => node.click_secondary(),
             NodeAction::Hover => node.hover(),
             NodeAction::Focus => node.focus(),
         }
     }
+    harness.run();
+    Ok(())
+}
+
+fn drag_node(
+    harness: &mut Harness<'_, MahamApp>,
+    label: &str,
+    index: usize,
+    delta: egui::Vec2,
+) -> Result<(), String> {
+    {
+        let nodes: Vec<_> = harness.query_all_by_label(label).collect();
+        let total = nodes.len();
+        if total == 0 {
+            return Err(format!("no widget labelled {label:?}"));
+        }
+        if total > 1 {
+            println!("  {total} widgets labelled {label:?}, using #{index}");
+        }
+        if let Some(node) = nodes.get(index) {
+            node.scroll_to_me();
+        }
+    }
+    harness.run();
+
+    let center = {
+        let nodes: Vec<_> = harness.query_all_by_label(label).collect();
+        nodes
+            .into_iter()
+            .nth(index)
+            .map(|node| node.rect().center())
+            .ok_or_else(|| format!("no widget labelled {label:?}"))?
+    };
+    harness.event(egui::Event::PointerMoved(center));
+    harness.run();
+    harness.event(egui::Event::PointerButton {
+        pos: center,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+    for step in 1..=8 {
+        let pos = center + delta * (step as f32 / 8.0);
+        harness.event(egui::Event::PointerMoved(pos));
+        harness.run();
+    }
+    harness.event(egui::Event::PointerButton {
+        pos: center + delta,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
     harness.run();
     Ok(())
 }

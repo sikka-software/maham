@@ -20,9 +20,9 @@ use crate::model::{
 use crate::store::FsTaskStore;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
-    column_id_for_field, next_field_id, ColumnConfig, FieldDef, FieldKind, SortSpec,
-    WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
-    COL_TITLE,
+    column_id_for_field, next_field_id, next_view_id, next_view_name, ColumnConfig, FieldDef,
+    FieldKind, SortSpec, ViewConfig, ViewKind, WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE,
+    COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TITLE,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -133,7 +133,7 @@ impl Engine {
             .push(crate::view::default_category_field());
         engine.config.columns.insert(
             2,
-            ColumnConfig::new(crate::view::column_id_for_field("group"), true, 130.0),
+            ColumnConfig::new(crate::view::column_id_for_field("group"), true, 126.0),
         );
         engine.selected_key = engine.first_open_task_key();
         engine
@@ -428,6 +428,10 @@ impl Engine {
                 Ok(Outcome::none())
             }
             Command::SetColumns { columns } => self.set_columns(columns),
+            Command::SetTitleWidth { width } => self.set_title_width(width),
+            Command::AddView { kind } => self.add_view(kind),
+            Command::RenameView { id, name } => self.rename_view(&id, name),
+            Command::DeleteView { id } => self.delete_view(&id),
             Command::AddField {
                 name,
                 kind,
@@ -782,6 +786,73 @@ impl Engine {
         self.require_store()?;
         let mut next = self.config.clone();
         next.columns = columns;
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn set_title_width(&mut self, width: Option<f32>) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        next.title_width = width;
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn add_view(&mut self, kind: ViewKind) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let id = next_view_id(&self.config.views, kind);
+        let name = next_view_name(&self.config.views, kind);
+        let mut next = self.config.clone();
+        next.views.push(ViewConfig::new(&id, name, kind));
+        self.replace_config(next)?;
+        Ok(Outcome {
+            view: Some(id),
+            ..Default::default()
+        })
+    }
+
+    fn rename_view(&mut self, id: &str, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return Err(EngineError::InvalidView("A view needs a name".to_owned()));
+        }
+        if self
+            .config
+            .views
+            .iter()
+            .any(|view| view.id != id && view.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(EngineError::InvalidView(format!(
+                "A view named '{name}' already exists"
+            )));
+        }
+        let mut next = self.config.clone();
+        let view = next
+            .views
+            .iter_mut()
+            .find(|view| view.id == id)
+            .ok_or_else(|| EngineError::InvalidView("That view no longer exists".to_owned()))?;
+        view.name = name;
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn delete_view(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        if self.config.views.len() <= 1 {
+            return Err(EngineError::InvalidView(
+                "A workspace needs at least one view".to_owned(),
+            ));
+        }
+        let mut next = self.config.clone();
+        let before = next.views.len();
+        next.views.retain(|view| view.id != id);
+        if next.views.len() == before {
+            return Err(EngineError::InvalidView(
+                "That view no longer exists".to_owned(),
+            ));
+        }
         self.replace_config(next)?;
         Ok(Outcome::none())
     }
@@ -1271,6 +1342,64 @@ mod tests {
         let mut engine = Engine::new();
         engine.open_workspace(dir.path().to_path_buf()).unwrap();
         (engine, dir)
+    }
+
+    #[test]
+    fn views_can_be_added_renamed_and_deleted() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = engine
+            .execute(Command::AddView {
+                kind: ViewKind::Board,
+            })
+            .unwrap()
+            .view
+            .unwrap();
+        assert!(engine
+            .config()
+            .views
+            .iter()
+            .any(|view| view.id == id && view.name == "Board 2"));
+
+        engine
+            .execute(Command::RenameView {
+                id: id.clone(),
+                name: "Sprint".to_owned(),
+            })
+            .unwrap();
+        assert!(engine
+            .config()
+            .views
+            .iter()
+            .any(|view| view.id == id && view.name == "Sprint"));
+
+        engine
+            .execute(Command::DeleteView { id: id.clone() })
+            .unwrap();
+        assert!(!engine.config().views.iter().any(|view| view.id == id));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(!reopened.config().views.iter().any(|view| view.id == id));
+        assert_eq!(reopened.config().views.len(), 3);
+    }
+
+    #[test]
+    fn refuses_to_delete_the_last_view() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let views = engine.config().views.clone();
+        for view in views.iter().skip(1) {
+            engine
+                .execute(Command::DeleteView {
+                    id: view.id.clone(),
+                })
+                .unwrap();
+        }
+        assert!(engine
+            .execute(Command::DeleteView {
+                id: views[0].id.clone()
+            })
+            .is_err());
+        assert_eq!(engine.config().views.len(), 1);
     }
 
     #[test]

@@ -235,7 +235,6 @@ impl EditorState {
                 });
         }
 
-        ui.add_space(28.0);
         self.show_header(ui, tokens, engine, toast, &task);
         ui.add_space(4.0);
 
@@ -246,12 +245,14 @@ impl EditorState {
             ui.spacing_mut().item_spacing.x = 0.0;
             let rail_width = 36.0;
             let rail_gap = 9.0;
+            let rail_pad = 2.0;
             let body_pad = match self.tab {
                 EditorTab::Properties => 42.0,
                 EditorTab::Comments => 17.0,
             };
             let content_width =
-                (ui.available_width() - rail_width - rail_gap - body_pad - 1.0).max(220.0);
+                (ui.available_width() - rail_width - rail_gap - rail_pad - body_pad - 1.0)
+                    .max(220.0);
             ui.add_space(body_pad);
             ui.allocate_ui_with_layout(
                 vec2(content_width, ui.available_height()),
@@ -271,16 +272,8 @@ impl EditorState {
                     self.show_tools_rail(ui, tokens, toast);
                 },
             );
+            ui.add_space(rail_pad);
         });
-
-        // ClickUp divides the task content from the tool rail with a full
-        // vertical rule below the panel header.
-        let rail_x = ui.max_rect().right() - 46.0;
-        ui.painter().vline(
-            rail_x,
-            (ui.max_rect().top() + 45.0)..=(ui.max_rect().bottom() - 7.0),
-            Stroke::new(1.0, tokens.border),
-        );
     }
 
     fn show_properties_tab(
@@ -842,7 +835,6 @@ impl EditorState {
 
     fn show_tools_rail(&mut self, ui: &mut Ui, tokens: &Tokens, toast: &mut ToastState) {
         ui.spacing_mut().item_spacing.y = 0.0;
-        ui.add_space(8.0);
         let tools = [
             (
                 Icon::Sliders,
@@ -850,9 +842,7 @@ impl EditorState {
                 self.tab == EditorTab::Properties,
             ),
             (Icon::Comment, "Comments", self.tab == EditorTab::Comments),
-            (Icon::Activity, "Activity", false),
             (Icon::Maximize, "Expand", false),
-            (Icon::Grid, "Apps", false),
         ];
         for (icon, tip, active) in tools {
             let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
@@ -864,17 +854,13 @@ impl EditorState {
                     rect,
                     CornerRadius::same(6),
                     if active {
-                        tokens.border
+                        tokens.pill
                     } else {
                         tokens.panel_hover
                     },
                 );
             }
-            let glyph = if icon == Icon::Sliders {
-                rect.shrink(6.0)
-            } else {
-                rect.shrink(7.0)
-            };
+            let glyph = rect.shrink(7.0);
             widgets::paint_icon(
                 ui.painter(),
                 glyph,
@@ -892,13 +878,9 @@ impl EditorState {
                     "Comments" => {
                         self.tab = EditorTab::Comments;
                     }
-                    "Activity" => {
-                        self.tab = EditorTab::Comments;
-                    }
                     "Expand" => {
                         toast.info("The expanded task view isn't part of Maham yet");
                     }
-                    "Apps" => toast.info("Apps aren't part of Maham yet"),
                     _ => {}
                 }
             }
@@ -1019,18 +1001,27 @@ impl EditorState {
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    ui.add_space(3.5);
                     if widgets::icon_button(ui, tokens, Icon::Close, "Close task panel", false)
                         .clicked()
                     {
                         let _ = engine.execute(Command::SelectTask { key: None });
                     }
-                    if header_icon_button(ui, tokens, Icon::Panel, "Expand task view", false)
-                        .clicked()
+                    if header_icon_button_sized(
+                        ui,
+                        tokens,
+                        Icon::Panel,
+                        "Expand task view",
+                        false,
+                        28.0,
+                    )
+                    .clicked()
                     {
                         toast.info("The expanded task view isn't part of Maham yet");
                     }
-                    let more = header_icon_button(ui, tokens, Icon::Ellipsis, "More", false);
+                    let more =
+                        header_icon_button_sized(ui, tokens, Icon::Ellipsis, "More", false, 28.0);
                     egui::Popup::menu(&more).show(|ui| {
                         if ui.button("Delete task").clicked() {
                             self.request_delete();
@@ -1041,25 +1032,17 @@ impl EditorState {
                             ui.close();
                         }
                     });
-                    if header_icon_button(ui, tokens, Icon::Clock, "Start timer", false).clicked() {
-                        toast.info("Time tracking isn't part of Maham yet");
-                    }
-                    if header_icon_button(
+                    if header_icon_button_sized(
                         ui,
                         tokens,
                         Icon::ExternalLink,
                         "Open task in a new window",
                         false,
+                        28.0,
                     )
                     .clicked()
                     {
                         toast.info("Opening tasks in a separate window isn't part of Maham yet");
-                    }
-                    if header_action(ui, tokens, Icon::Plug, "Integrate").clicked() {
-                        toast.info("Integrations aren't part of Maham yet");
-                    }
-                    if header_action(ui, tokens, Icon::Users, "Share").clicked() {
-                        toast.info("Sharing isn't part of Maham yet");
                     }
                 });
             },
@@ -2021,7 +2004,18 @@ fn header_icon_button(
     tooltip: &str,
     active: bool,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    header_icon_button_sized(ui, tokens, icon, tooltip, active, 22.0)
+}
+
+fn header_icon_button_sized(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    tooltip: &str,
+    active: bool,
+    size: f32,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
     let fill = if active {
         tokens.accent_soft
@@ -2031,11 +2025,11 @@ fn header_icon_button(
         Color32::TRANSPARENT
     };
     if fill != Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+        ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     }
     widgets::paint_icon(
         ui.painter(),
-        rect.shrink(4.0),
+        rect.shrink((size - 14.0) / 2.0),
         icon,
         if response.hovered() {
             tokens.text
@@ -2047,44 +2041,6 @@ fn header_icon_button(
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tooltip)
-}
-
-fn header_action(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str) -> egui::Response {
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_owned(), fonts::medium(12.5), tokens.text_muted);
-    let width = galley.size().x + 34.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if response.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(4), tokens.panel_alt);
-    }
-    let icon_rect = Rect::from_min_size(
-        pos2(rect.left() + 9.0, rect.center().y - 7.0),
-        vec2(14.0, 14.0),
-    );
-    widgets::paint_icon(
-        ui.painter(),
-        icon_rect,
-        icon,
-        if response.hovered() {
-            tokens.text
-        } else {
-            tokens.text_muted
-        },
-        tokens.panel,
-    );
-    ui.painter().galley(
-        pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        if response.hovered() {
-            tokens.text
-        } else {
-            tokens.text_muted
-        },
-    );
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn value_pill(ui: &mut Ui, tokens: &Tokens, label: &str, color: Color32) -> egui::Response {

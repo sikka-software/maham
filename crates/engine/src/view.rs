@@ -10,7 +10,6 @@ use crate::model::slugify;
 
 pub const COL_TITLE: &str = "title";
 pub const COL_COMMENTS: &str = "comments";
-pub const COL_ASSIGNEE: &str = "assignee";
 pub const COL_STATUS: &str = "status";
 pub const COL_PRIORITY: &str = "priority";
 pub const COL_DUE_DATE: &str = "due_date";
@@ -19,6 +18,46 @@ pub const COL_LIST: &str = "list";
 pub const COL_CREATED_AT: &str = "created_at";
 
 const FIELD_PREFIX: &str = "field:";
+
+/// How a saved view presents the task list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewKind {
+    #[default]
+    List,
+    Board,
+    Calendar,
+}
+
+impl ViewKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            ViewKind::List => "List",
+            ViewKind::Board => "Board",
+            ViewKind::Calendar => "Calendar",
+        }
+    }
+}
+
+/// A saved view tab. Views can be renamed or deleted by the user; their ids
+/// stay stable so the active tab and future per-view state keep working.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewConfig {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub kind: ViewKind,
+}
+
+impl ViewConfig {
+    pub fn new(id: impl Into<String>, name: impl Into<String>, kind: ViewKind) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            kind,
+        }
+    }
+}
 
 /// The type of a custom field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -134,6 +173,10 @@ pub struct WorkspaceConfig {
     pub version: u32,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
+    /// Manual width of the flexible Name column, in points. `None` fills the
+    /// available width.
+    pub title_width: Option<f32>,
+    pub views: Vec<ViewConfig>,
     pub sort: Option<SortSpec>,
 }
 
@@ -143,6 +186,8 @@ impl Default for WorkspaceConfig {
             version: 1,
             fields: Vec::new(),
             columns: default_columns(),
+            title_width: None,
+            views: default_views(),
             sort: None,
         }
     }
@@ -171,6 +216,29 @@ impl WorkspaceConfig {
     pub fn normalize(&mut self) {
         self.version = 1;
 
+        if let Some(width) = self.title_width {
+            self.title_width = width.is_finite().then(|| width.clamp(240.0, 2400.0));
+        }
+
+        if self.views.is_empty() {
+            self.views = default_views();
+        }
+        let mut seen_views = std::collections::BTreeSet::new();
+        self.views.retain_mut(|view| {
+            view.id = view.id.trim().to_owned();
+            view.name = view.name.trim().to_owned();
+            if view.id.is_empty() || !seen_views.insert(view.id.clone()) {
+                return false;
+            }
+            if view.name.is_empty() {
+                view.name = view.kind.label().to_owned();
+            }
+            true
+        });
+        if self.views.is_empty() {
+            self.views = default_views();
+        }
+
         let mut seen_fields = std::collections::BTreeSet::new();
         self.fields.retain_mut(|field| {
             field.id = field.id.trim().to_owned();
@@ -197,6 +265,9 @@ impl WorkspaceConfig {
             self.fields.iter().map(|field| field.id.clone()).collect();
 
         let mut seen_columns = std::collections::BTreeSet::new();
+        // The assignee column was removed when it became clear Maham has no
+        // assignee data. Drop it from workspaces that still have it saved.
+        self.columns.retain(|column| column.id != "assignee");
         self.columns.retain_mut(|column| {
             column.id = column.id.trim().to_owned();
             if column.id.is_empty() || !seen_columns.insert(column.id.clone()) {
@@ -303,7 +374,6 @@ pub fn is_builtin_column(id: &str) -> bool {
         id,
         COL_TITLE
             | COL_COMMENTS
-            | COL_ASSIGNEE
             | COL_STATUS
             | COL_PRIORITY
             | COL_DUE_DATE
@@ -321,11 +391,58 @@ fn default_column_width() -> f32 {
     140.0
 }
 
+pub fn default_views() -> Vec<ViewConfig> {
+    vec![
+        ViewConfig::new("view-board", "Board", ViewKind::Board),
+        ViewConfig::new("view-calendar", "Calendar", ViewKind::Calendar),
+        ViewConfig::new("view-list", "List", ViewKind::List),
+    ]
+}
+
+/// Generates a stable id for a new view of `kind`.
+pub fn next_view_id(views: &[ViewConfig], kind: ViewKind) -> String {
+    let base = match kind {
+        ViewKind::List => "view-list",
+        ViewKind::Board => "view-board",
+        ViewKind::Calendar => "view-calendar",
+    };
+    if !views.iter().any(|view| view.id == base) {
+        return base.to_owned();
+    }
+    for suffix in 2.. {
+        let candidate = format!("{base}-{suffix}");
+        if !views.iter().any(|view| view.id == candidate) {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+/// Generates a display name that does not repeat an existing view name.
+pub fn next_view_name(views: &[ViewConfig], kind: ViewKind) -> String {
+    let base = kind.label();
+    if !views
+        .iter()
+        .any(|view| view.name.eq_ignore_ascii_case(base))
+    {
+        return base.to_owned();
+    }
+    for suffix in 2.. {
+        let candidate = format!("{base} {suffix}");
+        if !views
+            .iter()
+            .any(|view| view.name.eq_ignore_ascii_case(&candidate))
+        {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
 fn default_columns() -> Vec<ColumnConfig> {
     vec![
         ColumnConfig::new(COL_TITLE, true, 340.0),
         ColumnConfig::new(COL_COMMENTS, true, 100.0),
-        ColumnConfig::new(COL_ASSIGNEE, true, 140.0),
         ColumnConfig::new(COL_STATUS, false, 132.0),
         ColumnConfig::new(COL_PRIORITY, false, 112.0),
         ColumnConfig::new(COL_DUE_DATE, false, 132.0),
@@ -343,7 +460,7 @@ mod tests {
     fn default_config_has_all_builtin_columns() {
         let config = WorkspaceConfig::default();
         assert_eq!(config.version, 1);
-        assert_eq!(config.columns.len(), 9);
+        assert_eq!(config.columns.len(), 8);
         assert!(config
             .column(COL_TITLE)
             .is_some_and(|column| column.visible));
@@ -351,11 +468,29 @@ mod tests {
             .column(COL_COMMENTS)
             .is_some_and(|column| column.visible));
         assert!(config
-            .column(COL_ASSIGNEE)
-            .is_some_and(|column| column.visible));
-        assert!(config
             .column(COL_CREATED_AT)
             .is_some_and(|column| !column.visible));
+        assert_eq!(config.views.len(), 3);
+        assert_eq!(next_view_name(&config.views, ViewKind::List), "List 2");
+    }
+
+    #[test]
+    fn normalize_keeps_deleted_views_deleted() {
+        let mut config = WorkspaceConfig::default();
+        config.views.retain(|view| view.id != "view-board");
+        config.normalize();
+        assert!(!config.views.iter().any(|view| view.id == "view-board"));
+        assert_eq!(config.views.len(), 2);
+    }
+
+    #[test]
+    fn normalize_drops_the_removed_assignee_column() {
+        let mut config = WorkspaceConfig::default();
+        config
+            .columns
+            .push(ColumnConfig::new("assignee", true, 140.0));
+        config.normalize();
+        assert!(config.column("assignee").is_none());
     }
 
     #[test]

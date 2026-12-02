@@ -243,9 +243,6 @@ pub fn button_icon(
 pub enum Icon {
     Search,
     Close,
-    Refresh,
-    Sun,
-    Moon,
     Folder,
     Plus,
     Check,
@@ -257,7 +254,6 @@ pub enum Icon {
     CheckCircle,
     Tag,
     Flag,
-    Settings,
     Home,
     Grid,
     Board,
@@ -265,28 +261,25 @@ pub enum Icon {
     ChevronDown,
     ChevronRight,
     Sliders,
+    Layers,
     SortAsc,
     SortDesc,
     Planet,
     Bag,
     Users,
+    UserPlus,
     Doc,
     Chart,
     Trophy,
     More,
     Flask,
     Download,
-    Help,
-    Star,
-    Hash,
     CalendarDays,
     ArrowLeft,
     ArrowRight,
-    Gift,
     Comment,
     Bell,
     Send,
-    Plug,
     Panel,
     Ellipsis,
     ExternalLink,
@@ -294,8 +287,8 @@ pub enum Icon {
     SmilePlus,
     Paperclip,
     Mic,
+    Video,
     AtSign,
-    Activity,
     Maximize,
 }
 
@@ -437,18 +430,13 @@ pub fn search_input(
     let (outer, field_response) =
         ui.allocate_exact_size(vec2(opts.width, opts.height), Sense::click());
     let fill = if tokens.dark {
-        tokens.panel_alt
+        tokens.input
     } else {
         tokens.card
     };
     let radius = CornerRadius::same(RADIUS_MD);
-    ui.painter().rect(
-        outer,
-        radius,
-        fill,
-        Stroke::new(1.0, tokens.border),
-        StrokeKind::Inside,
-    );
+    ui.painter()
+        .rect(outer, radius, fill, Stroke::NONE, StrokeKind::Inside);
 
     let mut child = ui.new_child(
         UiBuilder::new()
@@ -457,12 +445,16 @@ pub fn search_input(
     );
     child.spacing_mut().interact_size.y = 20.0;
 
-    let pad = 12.0;
-    let hint_width = if opts.hint.is_some() { 20.0 } else { 0.0 };
-    let hint_gap = if opts.hint.is_some() { 8.0 } else { 0.0 };
-    let icon_gap = 10.0;
+    let pad = 5.0;
+    let hint_width = 20.0;
+    let icon_gap = 3.0;
     let edit_left = outer.left() + pad + opts.icon_size + icon_gap;
-    let edit_right = outer.right() - pad - hint_width - hint_gap;
+    let edit_right = outer.right()
+        - if !text.is_empty() && opts.hint.is_some() {
+            hint_width + 12.0
+        } else {
+            10.0
+        };
     let edit_rect = Rect::from_min_max(
         pos2(edit_left, outer.center().y - 10.0),
         pos2(edit_right, outer.center().y + 10.0),
@@ -498,23 +490,44 @@ pub fn search_input(
         )
         .accessible_name(opts.placeholder);
 
-    if text.is_empty() {
+    let placeholder_rect = if text.is_empty() {
         let offset = if text_response.has_focus() { 2.0 } else { 0.0 };
-        child.painter().text(
-            pos2(edit_rect.left() + offset, edit_rect.center().y),
-            Align2::LEFT_CENTER,
-            opts.placeholder,
+        let galley = child.painter().layout_no_wrap(
+            opts.placeholder.to_owned(),
             fonts::regular(opts.text_size),
-            tokens.text_faint,
+            tokens.text_muted,
         );
-    }
+        let rect = Rect::from_min_size(
+            pos2(
+                edit_rect.left() + offset,
+                edit_rect.center().y - galley.size().y / 2.0,
+            ),
+            galley.size(),
+        );
+        child.painter().galley(rect.min, galley, tokens.text_muted);
+        Some(rect)
+    } else {
+        None
+    };
 
     let mut hint_clicked = false;
     if let Some(hint) = opts.hint {
-        let hint_rect = Rect::from_center_size(
-            pos2(outer.right() - pad - hint_width / 2.0, edit_rect.center().y),
-            vec2(hint_width, 20.0),
-        );
+        let (hint_rect, boxed) = match placeholder_rect {
+            Some(placeholder) => (
+                Rect::from_min_size(
+                    pos2(placeholder.right() + 6.0, edit_rect.center().y - 10.0),
+                    vec2(hint_width.max(28.0), 20.0),
+                ),
+                false,
+            ),
+            None => (
+                Rect::from_center_size(
+                    pos2(outer.right() - 16.0, edit_rect.center().y),
+                    vec2(hint_width, 20.0),
+                ),
+                true,
+            ),
+        };
         let hint_response = child
             .interact(
                 hint_rect,
@@ -523,22 +536,24 @@ pub fn search_input(
             )
             .on_hover_text(opts.hint_tooltip.unwrap_or_default());
         let hovered = hint_response.hovered();
-        child.painter().rect(
-            hint_rect,
-            CornerRadius::same(5),
-            tokens.panel_alt,
-            Stroke::new(1.0, tokens.border),
-            StrokeKind::Inside,
-        );
+        if boxed {
+            child.painter().rect(
+                hint_rect,
+                CornerRadius::same(5),
+                tokens.panel_alt,
+                Stroke::new(1.0, tokens.border),
+                StrokeKind::Inside,
+            );
+        }
         child.painter().text(
-            hint_rect.center() + vec2(0.0, -0.5),
-            Align2::CENTER_CENTER,
+            pos2(hint_rect.left(), hint_rect.center().y),
+            Align2::LEFT_CENTER,
             hint,
-            fonts::medium(10.5),
+            fonts::regular(opts.text_size),
             if hovered {
-                tokens.text
-            } else {
                 tokens.text_muted
+            } else {
+                tokens.text_faint
             },
         );
         if hovered {
@@ -1092,9 +1107,6 @@ impl Icon {
         match self {
             Icon::Search => L::Search,
             Icon::Close => L::X,
-            Icon::Refresh => L::RotateCw,
-            Icon::Sun => L::Sun,
-            Icon::Moon => L::Moon,
             Icon::Folder => L::Folder,
             Icon::Plus => L::Plus,
             Icon::Check => L::Check,
@@ -1107,7 +1119,6 @@ impl Icon {
             Icon::CheckCircle => L::CircleCheck,
             Icon::Tag => L::Tag,
             Icon::Flag => L::Flag,
-            Icon::Settings => L::Settings,
             Icon::Home => L::House,
             Icon::Grid => L::LayoutGrid,
             Icon::Board => L::SquareKanban,
@@ -1115,28 +1126,25 @@ impl Icon {
             Icon::ChevronDown => L::ChevronDown,
             Icon::ChevronRight => L::ChevronRight,
             Icon::Sliders => L::SlidersHorizontal,
+            Icon::Layers => L::Layers,
             Icon::SortAsc => L::ArrowUpNarrowWide,
             Icon::SortDesc => L::ArrowDownWideNarrow,
             Icon::Planet => L::Orbit,
             Icon::Bag => L::Briefcase,
             Icon::Users => L::Users,
+            Icon::UserPlus => L::UserPlus,
             Icon::Doc => L::FileText,
             Icon::Chart => L::ChartColumn,
             Icon::Trophy => L::Trophy,
             Icon::More => L::Grip,
             Icon::Flask => L::FlaskConical,
             Icon::Download => L::Download,
-            Icon::Help => L::CircleHelp,
-            Icon::Star => L::Star,
-            Icon::Hash => L::Hash,
             Icon::CalendarDays => L::CalendarDays,
             Icon::ArrowLeft => L::ArrowLeft,
             Icon::ArrowRight => L::ArrowRight,
-            Icon::Gift => L::Gift,
             Icon::Comment => L::MessageSquare,
             Icon::Bell => L::Bell,
             Icon::Send => L::Send,
-            Icon::Plug => L::Plug,
             Icon::Panel => L::PanelRight,
             Icon::Ellipsis => L::Ellipsis,
             Icon::ExternalLink => L::SquareArrowOutUpRight,
@@ -1144,8 +1152,8 @@ impl Icon {
             Icon::SmilePlus => L::SmilePlus,
             Icon::Paperclip => L::Paperclip,
             Icon::Mic => L::Mic,
+            Icon::Video => L::Video,
             Icon::AtSign => L::AtSign,
-            Icon::Activity => L::Activity,
             Icon::Maximize => L::Maximize2,
         }
     }

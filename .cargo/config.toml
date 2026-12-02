@@ -1,7 +1,22 @@
 # Ship self-contained Windows executables: no Visual C++ Redistributable
 # install required on the user's machine.
+[env]
+# Absolute repository root, resolved by Cargo relative to this file, so the
+# signing runner below works no matter which directory cargo is invoked from.
+MAHAM_ROOT = { value = ".", relative = true, force = true }
+
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+# Cargo runs `cargo run` from the invocation directory but test binaries from
+# the package directory, so a plain relative runner path breaks one of them.
+# The script block receives the executable path and arguments that cargo
+# appends to the command line.
+runner = [
+  "powershell",
+  "-NoProfile",
+  "-ExecutionPolicy", "Bypass",
+  "-Command", "& { & (Join-Path $env:MAHAM_ROOT 'scripts\\cargo-run-signed.ps1') @args }",
+]
 
 [target.aarch64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
