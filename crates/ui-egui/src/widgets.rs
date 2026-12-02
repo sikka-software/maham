@@ -245,13 +245,18 @@ pub enum Icon {
     Search,
     Close,
     Folder,
+    FolderSymlink,
     Plus,
+    SquarePen,
+    Sparkles,
     Check,
     Calendar,
     List,
     Inbox,
     Circle,
     Clock,
+    CheckCheck,
+    UserCheck,
     CheckCircle,
     Tag,
     Flag,
@@ -261,6 +266,7 @@ pub enum Icon {
     ChevronUp,
     ChevronDown,
     ChevronRight,
+    ChevronsLeft,
     Sliders,
     Layers,
     SortAsc,
@@ -308,7 +314,7 @@ pub fn icon_button(
     let bg = if active {
         tokens.accent_soft
     } else if hovered && enabled {
-        tokens.panel_alt
+        tokens.panel_hover
     } else {
         Color32::TRANSPARENT
     };
@@ -336,7 +342,7 @@ pub fn icon_button(
     let glyph = if icon == Icon::Close {
         rect.shrink(4.0)
     } else {
-        rect.shrink(7.0)
+        rect.shrink(6.0)
     };
     paint_icon(ui.painter(), glyph, icon, color, backdrop);
     if enabled {
@@ -1116,21 +1122,35 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, _bg
 /// which makes popups look like dense text lists. Call this first in every
 /// menu closure, then add items with [`menu_item`] or a regular button.
 pub fn menu_ui(ui: &mut Ui, tokens: &Tokens) {
-    ui.set_min_width(208.0);
+    // ClickUp: 220 px menu, 28 px rows, 8 px item padding, 6 px item radius.
+    ui.set_width(220.0);
+    let hover = if tokens.dark {
+        // rgba(255, 255, 255, 0.0706) over the #191919 menu surface.
+        Color32::from_white_alpha(18)
+    } else {
+        Color32::from_black_alpha(15)
+    };
+    let pressed = if tokens.dark {
+        Color32::from_rgb(49, 49, 49)
+    } else {
+        Color32::from_rgb(224, 224, 224)
+    };
     let style = ui.style_mut();
-    style.spacing.button_padding = vec2(10.0, 7.0);
+    style.spacing.button_padding = vec2(8.0, 5.0);
     style.spacing.item_spacing = vec2(0.0, 2.0);
+    // Let menu rows size from their text instead of the 32 px control height.
+    style.spacing.interact_size.y = 0.0;
     style
         .text_styles
-        .insert(TextStyle::Button, fonts::regular(13.0));
+        .insert(TextStyle::Button, fonts::regular(14.0));
     style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
     style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     style.visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
     style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
-    style.visuals.widgets.hovered.weak_bg_fill = tokens.panel_hover;
+    style.visuals.widgets.hovered.weak_bg_fill = hover;
     style.visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
     style.visuals.widgets.active.bg_stroke = Stroke::NONE;
-    style.visuals.widgets.active.weak_bg_fill = tokens.panel_hover;
+    style.visuals.widgets.active.weak_bg_fill = pressed;
     style.visuals.widgets.active.corner_radius = CornerRadius::same(6);
     style.visuals.widgets.open = style.visuals.widgets.hovered;
 }
@@ -1138,21 +1158,22 @@ pub fn menu_ui(ui: &mut Ui, tokens: &Tokens) {
 /// A full-width menu row with a leading icon, matching ClickUp's popup items.
 pub fn menu_item(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, tint: Color32) -> Response {
     let padding = ui.spacing().button_padding;
-    ui.spacing_mut().button_padding.x = 34.0;
+    ui.spacing_mut().button_padding.x = 32.0;
     let response = ui.add(
         egui::Button::new(
             RichText::new(label)
-                .font(fonts::regular(13.0))
+                .font(fonts::regular(14.0))
                 .color(tokens.text),
         )
-        .corner_radius(6),
+        .corner_radius(6)
+        .truncate(),
     );
     ui.spacing_mut().button_padding = padding;
     paint_icon(
         ui.painter(),
         Rect::from_center_size(
-            pos2(response.rect.left() + 19.0, response.rect.center().y),
-            vec2(14.0, 14.0),
+            pos2(response.rect.left() + 16.0, response.rect.center().y),
+            vec2(16.0, 16.0),
         ),
         icon,
         tint,
@@ -1161,11 +1182,37 @@ pub fn menu_item(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, tint: Co
     response
 }
 
+/// Like [`menu_item`], but keeps the leading icon and shows a trailing check
+/// for the selected option, the way ClickUp marks the current value.
+pub fn menu_item_selected(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    label: &str,
+    tint: Color32,
+    selected: bool,
+) -> Response {
+    let response = menu_item(ui, tokens, icon, label, tint);
+    if selected {
+        paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                pos2(response.rect.right() - 18.0, response.rect.center().y),
+                vec2(14.0, 14.0),
+            ),
+            Icon::Check,
+            tokens.text,
+            Color32::TRANSPARENT,
+        );
+    }
+    response
+}
+
 /// A quiet section label at the top of a menu, e.g. "Create in Work".
 pub fn menu_header(ui: &mut Ui, tokens: &Tokens, label: &str) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), Sense::hover());
     ui.painter().text(
-        pos2(rect.left() + 10.0, rect.center().y),
+        pos2(rect.left() + 8.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         fonts::regular(11.0),
@@ -1191,13 +1238,18 @@ impl Icon {
             Icon::Search => L::Search,
             Icon::Close => L::X,
             Icon::Folder => L::Folder,
+            Icon::FolderSymlink => L::FolderSymlink,
             Icon::Plus => L::Plus,
+            Icon::SquarePen => L::SquarePen,
+            Icon::Sparkles => L::Sparkles,
             Icon::Check => L::Check,
             Icon::Calendar => L::Calendar,
             Icon::List => L::List,
             Icon::Inbox => L::Inbox,
             Icon::Circle => L::Circle,
             Icon::Clock => L::Clock,
+            Icon::CheckCheck => L::CheckCheck,
+            Icon::UserCheck => L::UserCheck,
 
             Icon::CheckCircle => L::CircleCheck,
             Icon::Tag => L::Tag,
@@ -1208,6 +1260,7 @@ impl Icon {
             Icon::ChevronUp => L::ChevronUp,
             Icon::ChevronDown => L::ChevronDown,
             Icon::ChevronRight => L::ChevronRight,
+            Icon::ChevronsLeft => L::ChevronsLeft,
             Icon::Sliders => L::SlidersHorizontal,
             Icon::Layers => L::Layers,
             Icon::SortAsc => L::ArrowUpNarrowWide,

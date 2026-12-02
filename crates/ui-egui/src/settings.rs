@@ -41,6 +41,8 @@ pub struct Preferences {
     pub collapsed_spaces: Vec<String>,
     /// Folders the user has collapsed in the sidebar.
     pub collapsed_folders: Vec<String>,
+    /// Show the hierarchy-only Spaces sidebar instead of the Home sidebar.
+    pub spaces_sidebar: bool,
 }
 
 impl Default for Preferences {
@@ -55,6 +57,7 @@ impl Default for Preferences {
             new_tasks_in_current_list: true,
             collapsed_spaces: Vec::new(),
             collapsed_folders: Vec::new(),
+            spaces_sidebar: false,
         }
     }
 }
@@ -541,6 +544,7 @@ mod tests {
             new_tasks_in_current_list: false,
             collapsed_spaces: vec!["Work".to_owned()],
             collapsed_folders: vec!["Work/Website".to_owned()],
+            spaces_sidebar: true,
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));

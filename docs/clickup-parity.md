@@ -162,22 +162,47 @@ files are used.
 - 64 px rail slot with a floating 52 px rail panel (6 px gutter), 62 px items,
   18 px icons, active glow, and open-task badge: Home, Spaces, Docs, Dashboard,
   Goals, More, then Labs, Install, Invite.
-- Sidebar: ClickUp's Home structure at 30 px rows — Home heading, New, Inbox,
-  All Spaces, All Tasks, My Tasks, Today & Overdue, Personal List, More, then
-  Favorites, the space/folder/list tree, and People. Spaces and folders are
-  collapsible rows with disclosure chevrons; lists indent below their folder or
-  space. `All Tasks · <workspace>` sits at the top of the section, and `+` / `...`
-  hover actions open the ClickUp-style create menu and rename/delete menu.
-  Right-click a space for New list / New folder / Rename / Delete, a folder for
-  New list / Rename / Delete, or a list for Rename / Delete. `+ New Space` sits
-  under the tree. Drag a list onto a space or folder to move it there, and drag
-  a task row onto a list to file it there; both show an accent drop outline.
+- Sidebar: ClickUp's Home structure at 29 px rows with a 40 px header — 16 px
+  semibold title, search / collapse / create / overflow icon actions at 28 px,
+  New, Inbox, All Spaces, All Tasks, My Tasks, Today & Overdue, Personal List,
+  More, then a group rule, Favorites, a second group, and the space tree.
+  Nav icons are 16 px with an 8 px inset and 8 px icon gap; row hover/selection
+  is the same 7% white ClickUp uses. The tree adds a bordered `All Tasks –
+  workspace` tile, coloured Space initials, folder and list indent guides, and
+  `+ New Space`. `+` / `...` hover actions open the ClickUp-style create and
+  rename/delete menus. Right-click a space for New list / New folder / Rename /
+  Delete, a folder for New list / Rename / Delete, or a list for Rename / Delete.
+  The pinned `Customize Sidebar` footer replaces the old People block. The
+  collapse action hides the panel; the rail reopens it. Drag a list onto a space
+  or folder to move it there, and drag a task row onto a list to file it there;
+  both show an accent drop outline.
 - Creation dialogs match ClickUp's structure: `Create a Space`, `Create a
   Folder`, and `Create List` are wide modal sheets with an icon tile, name
   field, space/folder selector, and a right-aligned primary action in a divided
   footer. The list row's `+` opens New task with that list preselected; the
   space/folder `+` opens the create menu (New list / New folder where relevant /
   New task / New doc).
+- `Create a Space` follows ClickUp's Details step exactly: 580 px sheet, 12 px
+  radius, 24 px body padding, semibold `Create a Space` title, the ClickUp
+  description sentence, an `Icon & name` label with a 34 px coloured initial
+  tile and the `e.g. Marketing, Engineering, HR` placeholder, a `Description
+  (optional)` field capped at 350 characters, and a divided footer with `Use
+  Templates` on the left and a disabled-until-named `Continue` on the right.
+  Privacy, default visibility, permissions, and owner controls are intentionally
+  omitted.
+- Popup menus use ClickUp's own surface metrics: a 220 px menu with a 12 px
+  radius and 8 px vertical padding, 30 px rows with 16 px coloured type icons,
+  14 px/400 labels, 6 px row radius, a 7% white hover, inset rules, and
+  `#ff8589` destructive actions. Selection is shown with a trailing check.
+- The rail's **Spaces** item opens ClickUp's hierarchy-only Spaces sidebar:
+  a `Spaces` header with a bordered split create button, an `All Tasks -
+  workspace` row in a bordered hierarchy tile, coloured Space initial tiles,
+  folder and list rows with indent guides, and a `New Space` footer. `Home`
+  switches back to the Home sidebar; the active mode persists.
+- The recent strip is 36 px tall and the top chrome ends in a 1 px `#2A2A2A`
+  rule across the full window width, with the sidebar and content starting below
+  it, exactly as in ClickUp. There is no rule above the strip. The sidebar has
+  square corners and 1 px left/right rules.
 - Workspace storage: `tasks/<Space>/<List>/<task>.md` or
   `tasks/<Space>/<Folder>/<List>/<task>.md`. Spaces are top-level directories,
   folders group lists, and lists hold the task Markdown. Legacy flat lists

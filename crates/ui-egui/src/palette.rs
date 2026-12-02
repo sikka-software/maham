@@ -1022,15 +1022,16 @@ impl ListEditorState {
                             Color32::TRANSPARENT,
                         );
                         egui::Popup::menu(&response).show(|ui| {
-                            widgets::menu_ui(ui, &tokens);
+                            widgets::menu_ui(ui, tokens);
                             for space in &self.spaces {
                                 let selected = *space == self.space;
-                                if widgets::menu_item(
+                                if widgets::menu_item_selected(
                                     ui,
-                                    &tokens,
-                                    if selected { Icon::Check } else { Icon::Folder },
+                                    tokens,
+                                    Icon::Folder,
                                     space,
                                     if selected { tokens.accent } else { tokens.info },
+                                    selected,
                                 )
                                 .clicked()
                                 {
@@ -1110,17 +1111,14 @@ impl ListEditorState {
                             Color32::TRANSPARENT,
                         );
                         egui::Popup::menu(&folder_response).show(|ui| {
-                            widgets::menu_ui(ui, &tokens);
-                            if widgets::menu_item(
+                            widgets::menu_ui(ui, tokens);
+                            if widgets::menu_item_selected(
                                 ui,
-                                &tokens,
-                                if self.folder.is_none() {
-                                    Icon::Check
-                                } else {
-                                    Icon::Inbox
-                                },
+                                tokens,
+                                Icon::Inbox,
                                 "No folder",
                                 tokens.text_muted,
+                                self.folder.is_none(),
                             )
                             .clicked()
                             {
@@ -1129,12 +1127,13 @@ impl ListEditorState {
                             }
                             for folder in &folder_names {
                                 let selected = self.folder.as_deref() == Some(folder.as_str());
-                                if widgets::menu_item(
+                                if widgets::menu_item_selected(
                                     ui,
-                                    &tokens,
-                                    if selected { Icon::Check } else { Icon::Folder },
+                                    tokens,
+                                    Icon::Folder,
                                     folder,
                                     if selected { tokens.accent } else { tokens.info },
+                                    selected,
                                 )
                                 .clicked()
                                 {

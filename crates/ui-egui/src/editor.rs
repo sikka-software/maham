@@ -972,16 +972,17 @@ impl EditorState {
                 egui::Popup::menu(&list_label).show(|ui| {
                     widgets::menu_ui(ui, tokens);
                     let in_inbox = task.list.is_none();
-                    if widgets::menu_item(
+                    if widgets::menu_item_selected(
                         ui,
                         tokens,
-                        if in_inbox { Icon::Check } else { Icon::Inbox },
+                        Icon::Inbox,
                         "Inbox",
                         if in_inbox {
                             tokens.accent
                         } else {
                             tokens.text_muted
                         },
+                        in_inbox,
                     )
                     .clicked()
                     {
@@ -997,12 +998,13 @@ impl EditorState {
                             _ => list_name(&name).to_owned(),
                         };
                         let selected = task.list.as_deref() == Some(name.as_str());
-                        if widgets::menu_item(
+                        if widgets::menu_item_selected(
                             ui,
                             tokens,
-                            if selected { Icon::Check } else { Icon::List },
+                            Icon::List,
                             &label,
                             if selected { tokens.accent } else { tokens.info },
+                            selected,
                         )
                         .clicked()
                         {
@@ -1230,16 +1232,13 @@ impl EditorState {
                 widgets::menu_ui(ui, tokens);
                 for status in Status::ALL {
                     let selected = status == current;
-                    if widgets::menu_item(
+                    if widgets::menu_item_selected(
                         ui,
                         tokens,
-                        if selected {
-                            Icon::CheckCircle
-                        } else {
-                            Icon::Circle
-                        },
+                        Icon::Circle,
                         status.label(),
                         tokens.status_color(status),
+                        selected,
                     )
                     .clicked()
                     {
@@ -1564,12 +1563,13 @@ impl EditorState {
                         widgets::menu_ui(ui, tokens);
                         for option in &field.options {
                             let selected = current.as_deref() == Some(option.as_str());
-                            if widgets::menu_item(
+                            if widgets::menu_item_selected(
                                 ui,
                                 tokens,
-                                if selected { Icon::Check } else { Icon::Circle },
+                                Icon::Circle,
                                 option,
                                 crate::table::option_color(option),
+                                selected,
                             )
                             .clicked()
                             {

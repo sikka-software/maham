@@ -159,6 +159,8 @@ new-task dialog also lets you choose one up front.
 - **Inbox** contains tasks that are not in any list.
 - Clicking a list shows only that list's tasks; clicking a folder shows every
   task in its lists; clicking the same row again clears the filter.
+- Click the **Spaces** icon on the left rail for a hierarchy-only sidebar with
+  All Tasks, every Space, folder, and list; **Home** switches back.
 - Click the chevron on a space or folder to collapse it; the state persists
   across restarts. Drag a list onto a space or folder to move it, or a task row
   onto a list to file it there.

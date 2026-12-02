@@ -33,12 +33,12 @@ pub const WORKSPACE_BAR_HEIGHT: f32 = 42.0;
 /// The strip between the workspace bar and the content panels. ClickUp keeps
 /// its recent-item chips there and starts the rail, sidebar, and task panel
 /// 28 px below the workspace bar.
-pub const RECENT_STRIP_HEIGHT: f32 = 28.0;
+pub const RECENT_STRIP_HEIGHT: f32 = 36.0;
 /// Width of the icon rail panel, including the 6 px canvas gutter on each
 /// side. The painted rail is 52 px wide.
 pub const RAIL_WIDTH: f32 = 64.0;
 pub const SIDEBAR_WIDTH: f32 = 256.0;
-pub const SIDEBAR_ROW_HEIGHT: f32 = 30.0;
+pub const SIDEBAR_ROW_HEIGHT: f32 = 29.0;
 pub const INSPECTOR_WIDTH: f32 = 600.0;
 
 pub const RADIUS_SM: u8 = 4;
@@ -197,9 +197,9 @@ impl Tokens {
             success: Color32::from_rgb(46, 204, 113),
             warning: Color32::from_rgb(249, 214, 72),
             warning_soft: Color32::from_rgba_unmultiplied(249, 214, 72, 26),
-            danger: Color32::from_rgb(255, 92, 92),
-            danger_soft: Color32::from_rgba_unmultiplied(255, 92, 92, 26),
-            danger_border: Color32::from_rgba_unmultiplied(255, 92, 92, 80),
+            danger: Color32::from_rgb(255, 133, 137),
+            danger_soft: Color32::from_rgba_unmultiplied(255, 133, 137, 26),
+            danger_border: Color32::from_rgba_unmultiplied(255, 133, 137, 80),
             info: Color32::from_rgb(95, 95, 255),
             info_soft: Color32::from_rgba_unmultiplied(95, 95, 255, 26),
             overlay: Color32::from_black_alpha(176),
@@ -236,8 +236,8 @@ impl Tokens {
             success: Color32::from_rgb(31, 157, 85),
             warning: Color32::from_rgb(183, 121, 31),
             warning_soft: Color32::from_rgba_unmultiplied(183, 121, 31, 16),
-            danger: Color32::from_rgb(214, 69, 69),
-            danger_soft: Color32::from_rgba_unmultiplied(214, 69, 69, 16),
+            danger: Color32::from_rgb(198, 42, 47),
+            danger_soft: Color32::from_rgba_unmultiplied(198, 42, 47, 16),
             danger_border: Color32::from_rgba_unmultiplied(214, 69, 69, 54),
             info: Color32::from_rgb(79, 70, 229),
             info_soft: Color32::from_rgba_unmultiplied(79, 70, 229, 16),
@@ -303,9 +303,7 @@ fn visuals(t: &Tokens) -> Visuals {
     visuals.dark_mode = t.dark;
     visuals.override_text_color = Some(t.text);
     visuals.panel_fill = t.bg;
-    // Menus and tooltips float above the canvas, so they use the raised
-    // surface rather than the same near-black as the sidebar.
-    visuals.window_fill = t.panel_alt;
+    visuals.window_fill = t.card;
     visuals.window_stroke = Stroke::new(1.0, t.border_strong);
     visuals.window_corner_radius = CornerRadius::same(RADIUS_LG);
     visuals.window_shadow = Shadow {
@@ -314,12 +312,13 @@ fn visuals(t: &Tokens) -> Visuals {
         spread: 0,
         color: t.shadow,
     };
-    visuals.menu_corner_radius = CornerRadius::same(10);
+    // ClickUp: 12 px menu radius with a soft two-layer elevation shadow.
+    visuals.menu_corner_radius = CornerRadius::same(12);
     visuals.popup_shadow = Shadow {
-        offset: [0, 8],
-        blur: 24,
+        offset: [0, 6],
+        blur: 12,
         spread: 0,
-        color: t.shadow,
+        color: Color32::from_black_alpha(64),
     };
     visuals.faint_bg_color = t.panel_alt;
     visuals.extreme_bg_color = t.panel_alt;
@@ -365,7 +364,12 @@ fn configure_style(style: &mut Style, _t: &Tokens) {
     style.spacing.button_padding = egui::vec2(SPACE_3, 6.0);
     style.spacing.interact_size = egui::vec2(32.0, CONTROL_HEIGHT);
     style.spacing.window_margin = Margin::same(12);
-    style.spacing.menu_margin = Margin::same(6);
+    style.spacing.menu_margin = Margin {
+        left: 0,
+        right: 0,
+        top: 8,
+        bottom: 8,
+    };
     style.spacing.indent = 16.0;
     style.spacing.combo_width = 200.0;
     style.spacing.text_edit_width = 260.0;
