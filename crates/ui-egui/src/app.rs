@@ -10,7 +10,7 @@ use egui::{
 };
 use maham_engine::{
     list_folder, list_name, list_space, ColumnConfig, Command, Engine, FieldValue, Filter,
-    GitStatus, ListFilter, Status, Task, TaskPatch, Theme, ViewKind, COL_TITLE,
+    GitStatus, ListFilter, Priority, Status, Task, TaskPatch, Theme, ViewKind, COL_TITLE,
 };
 
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
@@ -24,8 +24,9 @@ use crate::settings::{Preferences, SettingsAction, SettingsPage};
 use crate::table;
 use crate::theme::{
     self, AccentScheme, Tokens, CONTROL_HEIGHT, INSPECTOR_WIDTH, MENU_BAR_HEIGHT, RADIUS_LG,
-    RADIUS_MD, RADIUS_SM, RAIL_WIDTH, RECENT_STRIP_HEIGHT, SIDEBAR_ROW_HEIGHT, SIDEBAR_WIDTH,
-    SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TITLE_BAR_HEIGHT, WORKSPACE_BAR_HEIGHT,
+    RADIUS_MD, RADIUS_SM, RADIUS_XL, RAIL_WIDTH, RECENT_STRIP_HEIGHT, SIDEBAR_ROW_HEIGHT,
+    SIDEBAR_WIDTH, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TITLE_BAR_HEIGHT,
+    WORKSPACE_BAR_HEIGHT,
 };
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 
@@ -81,6 +82,15 @@ pub struct MahamApp {
     quick_add_focus: bool,
     group_by_category: bool,
     collapsed_groups: HashSet<String>,
+    selected_tasks: HashSet<String>,
+    last_selected_task: Option<String>,
+    quick_subtask_target: Option<String>,
+    quick_subtask_draft: String,
+    bulk_assignee: String,
+    bulk_date: String,
+    bulk_tag: String,
+    bulk_field: Option<String>,
+    bulk_field_value: String,
     collapsed_spaces: HashSet<String>,
     last_git_status: GitStatus,
     rename_view: Option<RenameViewState>,
@@ -163,6 +173,15 @@ impl MahamApp {
             quick_add_focus: false,
             group_by_category: true,
             collapsed_groups: HashSet::new(),
+            selected_tasks: HashSet::new(),
+            last_selected_task: None,
+            quick_subtask_target: None,
+            quick_subtask_draft: String::new(),
+            bulk_assignee: String::new(),
+            bulk_date: String::new(),
+            bulk_tag: String::new(),
+            bulk_field: None,
+            bulk_field_value: String::new(),
             collapsed_spaces,
             last_git_status,
             rename_view: None,
@@ -1595,7 +1614,7 @@ impl MahamApp {
                     self.show_spaces_sidebar(ui, &tokens);
                     return;
                 }
-                ui.add_space(8.0);
+                ui.add_space(5.0);
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
                     ui.label(
@@ -1604,39 +1623,78 @@ impl MahamApp {
                             .color(tokens.text),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 1.0;
-                        ui.add_space(20.0);
-                        let more = widgets::icon_button(ui, &tokens, Icon::Ellipsis, "More", false);
-                        egui::Popup::menu(&more).show(|ui| {
-                            widgets::menu_ui(ui, &tokens);
-                            if widgets::menu_item(
-                                ui,
-                                &tokens,
-                                Icon::Planet,
-                                "Manage spaces",
-                                MENU_BLUE,
-                            )
-                            .clicked()
-                            {
-                                self.prefs.spaces_sidebar = true;
-                                ui.close();
-                            }
-                            if widgets::menu_item(
-                                ui,
-                                &tokens,
-                                Icon::Sliders,
-                                "Customize sidebar",
-                                tokens.text_muted,
-                            )
-                            .clicked()
-                            {
-                                self.toast
-                                    .info("Sidebar customization isn't part of Maham yet");
-                                ui.close();
-                            }
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(6.0);
+                        // ClickUp draws Create and Collapse inside one outlined
+                        // 46 x 33 capsule, with a wider Create half. Search
+                        // lives in the workspace bar and the sidebar customiser
+                        // lives in the footer.
+                        let (capsule_hit, _) =
+                            ui.allocate_exact_size(egui::vec2(46.0, 24.0), Sense::hover());
+                        let capsule = Rect::from_center_size(
+                            capsule_hit.center() + egui::vec2(0.0, 1.0),
+                            egui::vec2(46.0, 33.0),
+                        );
+                        let plus_rect =
+                            Rect::from_min_size(capsule_hit.min, egui::vec2(26.0, 24.0));
+                        let collapse_rect = Rect::from_min_size(
+                            egui::pos2(capsule_hit.left() + 26.0, capsule_hit.top()),
+                            egui::vec2(20.0, 24.0),
+                        );
+                        let plus = ui.interact(
+                            plus_rect,
+                            ui.scope_id().with("sidebar-new"),
+                            Sense::click(),
+                        );
+                        let collapse = ui.interact(
+                            collapse_rect,
+                            ui.scope_id().with("sidebar-collapse"),
+                            Sense::click(),
+                        );
+                        plus.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, "New")
                         });
-                        let add = widgets::icon_button(ui, &tokens, Icon::Plus, "New", false);
-                        egui::Popup::menu(&add).show(|ui| {
+                        collapse.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, "Collapse sidebar")
+                        });
+                        let hovered = plus.hovered() || collapse.hovered();
+                        let capsule_fill = if hovered {
+                            tokens.panel_hover
+                        } else {
+                            tokens.bg
+                        };
+                        ui.painter().rect(
+                            capsule,
+                            CornerRadius::same(RADIUS_XL),
+                            capsule_fill,
+                            Stroke::new(1.0, tokens.border),
+                            egui::StrokeKind::Inside,
+                        );
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                plus_rect.center() + egui::vec2(1.0, 1.0),
+                                egui::vec2(14.0, 14.0),
+                            ),
+                            Icon::Plus,
+                            tokens.text,
+                            capsule_fill,
+                        );
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                collapse_rect.center() + egui::vec2(-2.0, 1.0),
+                                egui::vec2(12.0, 12.0),
+                            ),
+                            Icon::ChevronDown,
+                            if hovered {
+                                tokens.text
+                            } else {
+                                tokens.text_faint
+                            },
+                            capsule_fill,
+                        );
+                        egui::Popup::menu(&plus).show(|ui| {
                             widgets::menu_ui(ui, &tokens);
                             if widgets::menu_item(ui, &tokens, Icon::List, "New list", MENU_BLUE)
                                 .clicked()
@@ -1663,25 +1721,12 @@ impl MahamApp {
                                 ui.close();
                             }
                         });
-                        if widgets::icon_button(
-                            ui,
-                            &tokens,
-                            Icon::ChevronsLeft,
-                            "Collapse sidebar",
-                            false,
-                        )
-                        .clicked()
-                        {
+                        if collapse.clicked() {
                             self.sidebar_collapsed = true;
-                        }
-                        if widgets::icon_button(ui, &tokens, Icon::Search, "Search sidebar", false)
-                            .clicked()
-                        {
-                            self.focus_search = true;
                         }
                     });
                 });
-                ui.add_space(4.0);
+                ui.add_space(7.0);
 
                 let scroll_height = (ui.available_height() - 44.0).max(140.0);
                 egui::ScrollArea::vertical()
@@ -1689,6 +1734,7 @@ impl MahamApp {
                     .max_height(scroll_height)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         let all_selected = !self.prefs.board_view
                             && active_filter == Filter::All
                             && matches!(active_list, ListFilter::Any);
@@ -2025,7 +2071,7 @@ impl MahamApp {
                                     TreeRowKind::Folder,
                                     folder_selected,
                                     folder_collapsed,
-                                    8.0,
+                                    20.0,
                                 );
                                 if folder_row.toggle.clicked() {
                                     if folder_collapsed {
@@ -2144,7 +2190,7 @@ impl MahamApp {
                                         *count,
                                         selected,
                                         list_color(key),
-                                        24.0,
+                                        38.0,
                                     );
                                     begin_list_drag(ui, &list_row.response, key);
                                     if list_row.add.clicked() {
@@ -2662,7 +2708,7 @@ impl MahamApp {
                             TreeRowKind::Folder,
                             folder_selected,
                             folder_collapsed,
-                            8.0,
+                            20.0,
                         );
                         if folder_row.toggle.clicked() {
                             if folder_collapsed {
@@ -2765,7 +2811,7 @@ impl MahamApp {
                                 } else {
                                     tokens.text_faint
                                 },
-                                24.0,
+                                38.0,
                             );
                             begin_list_drag(ui, &list_row.response, key);
                             if list_row.add.clicked() {
@@ -2819,7 +2865,7 @@ impl MahamApp {
                             } else {
                                 tokens.text_faint
                             },
-                            8.0,
+                            20.0,
                         );
                         begin_list_drag(ui, &list_row.response, key);
                         if list_row.add.clicked() {
@@ -2948,7 +2994,560 @@ impl MahamApp {
                 } else {
                     self.show_list_view(ui, &tokens, &visible, grouped);
                 }
+                self.show_bulk_bar(ui.ctx(), &tokens);
             });
+    }
+
+    fn show_bulk_bar(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+        if !self.selected_tasks.is_empty() {
+            let existing: HashSet<String> =
+                self.engine.tasks().iter().map(|task| task.key()).collect();
+            self.selected_tasks.retain(|key| existing.contains(key));
+        }
+        if self.selected_tasks.is_empty() {
+            return;
+        }
+
+        enum BulkAction {
+            Status(Status),
+            Priority(Priority),
+            Assign(String),
+            Due(Option<chrono::NaiveDate>),
+            Tag(String),
+            Move(Option<String>),
+            Copy,
+            Duplicate,
+            Archive,
+            CustomField(String, Option<FieldValue>),
+            ConvertToSubtask(String),
+            Delete,
+            Clear,
+        }
+
+        let count = self.selected_tasks.len();
+        let keys: Vec<String> = self.selected_tasks.iter().cloned().collect();
+        let mut action: Option<BulkAction> = None;
+        let lists = self.engine.list_summaries();
+        let fields = self.engine.fields().to_vec();
+        let parent_candidates: Vec<(String, String)> = self
+            .engine
+            .tasks()
+            .iter()
+            .filter(|task| {
+                !task.archived
+                    && task.parent.is_none()
+                    && !self.selected_tasks.contains(&task.key())
+            })
+            .map(|task| (task.key(), task.title.clone()))
+            .collect();
+
+        egui::Area::new(egui::Id::unique("bulk-action-bar"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -61.0))
+            .show(ctx, |ui| {
+                let bar_fill = if tokens.dark {
+                    Color32::from_rgb(42, 42, 42)
+                } else {
+                    tokens.panel_alt
+                };
+                Frame::NONE
+                    .fill(bar_fill)
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::symmetric(8, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            let label = format!(
+                                "{count} task{} selected",
+                                if count == 1 { "" } else { "s" }
+                            );
+                            let galley = ui.painter().layout_no_wrap(
+                                label.clone(),
+                                fonts::regular(14.0),
+                                Color32::WHITE,
+                            );
+                            let count_width = (galley.size().x + 50.0).max(138.0);
+                            let (count_rect, count_response) = ui
+                                .allocate_exact_size(egui::vec2(count_width, 32.0), Sense::click());
+                            ui.painter().rect(
+                                count_rect,
+                                CornerRadius::same(8),
+                                Color32::TRANSPARENT,
+                                Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 34),
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().galley(
+                                egui::pos2(
+                                    count_rect.left() + 11.0,
+                                    count_rect.center().y - galley.size().y / 2.0,
+                                ),
+                                galley,
+                                Color32::WHITE,
+                            );
+                            ui.painter().text(
+                                egui::pos2(count_rect.right() - 11.0, count_rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                "x",
+                                fonts::regular(13.0),
+                                tokens.text_muted,
+                            );
+                            count_response.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, "Deselect all")
+                            });
+                            if count_response.clicked() {
+                                action = Some(BulkAction::Clear);
+                            }
+                            ui.add_space(8.0);
+                            ui.painter().vline(
+                                ui.cursor().left(),
+                                (ui.cursor().top() + 8.0)..=(ui.cursor().top() + 24.0),
+                                Stroke::new(1.0, tokens.border_strong),
+                            );
+                            ui.add_space(8.0);
+
+                            let status = bulk_button(ui, tokens, Icon::Circle, "Status", true);
+                            egui::Popup::menu(&status).show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                for status in Status::ALL {
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::Circle,
+                                        status.label(),
+                                        tokens.status_color(status),
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(BulkAction::Status(status));
+                                        ui.close();
+                                    }
+                                }
+                            });
+
+                            let priority = bulk_button(ui, tokens, Icon::Flag, "Priority", true);
+                            egui::Popup::menu(&priority).show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                for priority in Priority::ALL {
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::Flag,
+                                        priority.label(),
+                                        tokens.priority_color(priority),
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(BulkAction::Priority(priority));
+                                        ui.close();
+                                    }
+                                }
+                            });
+
+                            let assign = bulk_button(ui, tokens, Icon::Users, "Assignees", true);
+                            egui::Popup::menu(&assign).show(|ui| {
+                                ui.set_min_width(220.0);
+                                let response = ui.add(
+                                    egui::TextEdit::singleline(&mut self.bulk_assignee)
+                                        .font(fonts::regular(12.0))
+                                        .hint_text("Name")
+                                        .desired_width(200.0)
+                                        .id_salt("bulk-assignee"),
+                                );
+                                if response.lost_focus()
+                                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                                {
+                                    let name = self.bulk_assignee.trim().to_owned();
+                                    if !name.is_empty() {
+                                        action = Some(BulkAction::Assign(name));
+                                        ui.close();
+                                    }
+                                }
+                            });
+
+                            let dates = bulk_button(ui, tokens, Icon::Calendar, "Dates", true);
+                            egui::Popup::menu(&dates).show(|ui| {
+                                ui.set_min_width(220.0);
+                                let response = ui.add(
+                                    egui::TextEdit::singleline(&mut self.bulk_date)
+                                        .font(fonts::regular(12.0))
+                                        .hint_text("YYYY-MM-DD")
+                                        .desired_width(200.0)
+                                        .id_salt("bulk-date"),
+                                );
+                                if response.lost_focus()
+                                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                                {
+                                    let due = chrono::NaiveDate::parse_from_str(
+                                        self.bulk_date.trim(),
+                                        "%Y-%m-%d",
+                                    )
+                                    .ok();
+                                    action = Some(BulkAction::Due(due));
+                                    ui.close();
+                                }
+                            });
+
+                            let fields_button =
+                                bulk_button(ui, tokens, Icon::Grid, "Custom Fields", true);
+                            egui::Popup::menu(&fields_button).show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                if fields.is_empty() {
+                                    ui.label(
+                                        RichText::new("No custom fields")
+                                            .font(fonts::regular(11.0))
+                                            .color(tokens.text_faint),
+                                    );
+                                }
+                                for field in &fields {
+                                    let active = self.bulk_field.as_deref() == Some(&field.id);
+                                    if widgets::menu_item_selected(
+                                        ui,
+                                        tokens,
+                                        Icon::Grid,
+                                        &field.name,
+                                        tokens.text_muted,
+                                        active,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.bulk_field = Some(field.id.clone());
+                                        self.bulk_field_value.clear();
+                                    }
+                                }
+                                if let Some(field) = self
+                                    .bulk_field
+                                    .as_deref()
+                                    .and_then(|id| fields.iter().find(|field| field.id == id))
+                                {
+                                    widgets::menu_separator(ui, tokens);
+                                    ui.set_min_width(220.0);
+                                    let hint = match field.kind {
+                                        maham_engine::FieldKind::Checkbox => "true or false",
+                                        maham_engine::FieldKind::Number => "Number",
+                                        _ => "Value",
+                                    };
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.bulk_field_value)
+                                            .font(fonts::regular(12.0))
+                                            .hint_text(hint)
+                                            .desired_width(200.0)
+                                            .id_salt("bulk-field-value"),
+                                    );
+                                    if widgets::button(
+                                        ui,
+                                        tokens,
+                                        "Apply",
+                                        ButtonStyle::Primary,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        let raw = self.bulk_field_value.trim();
+                                        let value = if raw.is_empty() {
+                                            None
+                                        } else {
+                                            match field.kind {
+                                                maham_engine::FieldKind::Number => {
+                                                    raw.parse::<f64>().ok().map(FieldValue::Number)
+                                                }
+                                                maham_engine::FieldKind::Checkbox => {
+                                                    Some(FieldValue::Bool(matches!(
+                                                        raw.to_lowercase().as_str(),
+                                                        "true" | "1" | "yes" | "y"
+                                                    )))
+                                                }
+                                                _ => Some(FieldValue::Text(raw.to_owned())),
+                                            }
+                                        };
+                                        action =
+                                            Some(BulkAction::CustomField(field.id.clone(), value));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            let tags = bulk_button(ui, tokens, Icon::Tag, "Tags", true);
+                            egui::Popup::menu(&tags).show(|ui| {
+                                ui.set_min_width(220.0);
+                                let response = ui.add(
+                                    egui::TextEdit::singleline(&mut self.bulk_tag)
+                                        .font(fonts::regular(12.0))
+                                        .hint_text("Tag")
+                                        .desired_width(200.0)
+                                        .id_salt("bulk-tag"),
+                                );
+                                if response.lost_focus()
+                                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                                {
+                                    let tag = self.bulk_tag.trim().to_owned();
+                                    if !tag.is_empty() {
+                                        action = Some(BulkAction::Tag(tag));
+                                        ui.close();
+                                    }
+                                }
+                            });
+
+                            let move_button =
+                                bulk_button(ui, tokens, Icon::Folder, "Move/Add", true);
+                            egui::Popup::menu(&move_button).show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                for (list, _) in &lists {
+                                    let label = list_name(list);
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::List,
+                                        label,
+                                        tokens.text_muted,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(BulkAction::Move(Some(list.clone())));
+                                        ui.close();
+                                    }
+                                }
+                                widgets::menu_separator(ui, tokens);
+                                if widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::Inbox,
+                                    "Inbox",
+                                    tokens.text_muted,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(BulkAction::Move(None));
+                                    ui.close();
+                                }
+                            });
+
+                            let convert = bulk_button(
+                                ui,
+                                tokens,
+                                Icon::ArrowRight,
+                                "Convert to Subtask",
+                                true,
+                            );
+                            egui::Popup::menu(&convert).show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                if parent_candidates.is_empty() {
+                                    ui.label(
+                                        RichText::new("No parent tasks")
+                                            .font(fonts::regular(11.0))
+                                            .color(tokens.text_faint),
+                                    );
+                                }
+                                for (parent_key, title) in &parent_candidates {
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::ArrowRight,
+                                        title,
+                                        tokens.text_muted,
+                                    )
+                                    .clicked()
+                                    {
+                                        action =
+                                            Some(BulkAction::ConvertToSubtask(parent_key.clone()));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            ui.painter().vline(
+                                ui.cursor().left() + 4.0,
+                                (ui.cursor().top() + 8.0)..=(ui.cursor().top() + 24.0),
+                                Stroke::new(1.0, tokens.border_strong),
+                            );
+                            ui.add_space(8.0);
+                            let copy = bulk_button(ui, tokens, Icon::Doc, "Copy", true);
+                            if copy.clicked() {
+                                action = Some(BulkAction::Copy);
+                            }
+                            let duplicate = bulk_icon_button(
+                                ui,
+                                tokens,
+                                Icon::Layers,
+                                "Duplicate",
+                                true,
+                                false,
+                            );
+                            if duplicate.clicked() {
+                                action = Some(BulkAction::Duplicate);
+                            }
+                            let archive =
+                                bulk_icon_button(ui, tokens, Icon::Inbox, "Archive", true, false);
+                            if archive.clicked() {
+                                action = Some(BulkAction::Archive);
+                            }
+                            let delete =
+                                bulk_icon_button(ui, tokens, Icon::Trash, "Delete", true, true);
+                            if delete.clicked() {
+                                action = Some(BulkAction::Delete);
+                            }
+                            let more = bulk_button(ui, tokens, Icon::Ellipsis, "More", true);
+                            egui::Popup::menu(&more).show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                if widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::Close,
+                                    "Clear selection",
+                                    tokens.text_muted,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(BulkAction::Clear);
+                                    ui.close();
+                                }
+                            });
+                        });
+                    });
+            });
+
+        match action {
+            Some(BulkAction::Status(status)) => {
+                for key in &keys {
+                    let _ = self.engine.execute(Command::UpdateTask {
+                        key: key.clone(),
+                        patch: TaskPatch {
+                            status: Some(status),
+                            ..Default::default()
+                        },
+                    });
+                }
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::Priority(priority)) => {
+                for key in &keys {
+                    let _ = self.engine.execute(Command::UpdateTask {
+                        key: key.clone(),
+                        patch: TaskPatch {
+                            priority: Some(priority),
+                            ..Default::default()
+                        },
+                    });
+                }
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::Duplicate) => {
+                for key in &keys {
+                    let _ = self
+                        .engine
+                        .execute(Command::DuplicateTask { key: key.clone() });
+                }
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::Archive) => {
+                for key in &keys {
+                    let _ = self.engine.execute(Command::SetTaskArchived {
+                        key: key.clone(),
+                        archived: true,
+                    });
+                }
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::Assign(name)) => {
+                for key in &keys {
+                    if let Some(task) = self.engine.task(key).cloned() {
+                        if !task.assignees.iter().any(|person| person == &name) {
+                            let mut assignees = task.assignees;
+                            assignees.push(name.clone());
+                            let _ = self.engine.execute(Command::UpdateTask {
+                                key: key.clone(),
+                                patch: TaskPatch {
+                                    assignees: Some(assignees),
+                                    ..Default::default()
+                                },
+                            });
+                        }
+                    }
+                }
+                self.bulk_assignee.clear();
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::Due(due)) => {
+                for key in &keys {
+                    let _ = self.engine.execute(Command::UpdateTask {
+                        key: key.clone(),
+                        patch: TaskPatch {
+                            due_date: Some(due),
+                            ..Default::default()
+                        },
+                    });
+                }
+                self.bulk_date.clear();
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::Tag(tag)) => {
+                for key in &keys {
+                    if let Some(task) = self.engine.task(key).cloned() {
+                        if !task.tags.iter().any(|existing| existing == &tag) {
+                            let mut tags = task.tags;
+                            tags.push(tag.clone());
+                            let _ = self.engine.execute(Command::UpdateTask {
+                                key: key.clone(),
+                                patch: TaskPatch {
+                                    tags: Some(tags),
+                                    ..Default::default()
+                                },
+                            });
+                        }
+                    }
+                }
+                self.bulk_tag.clear();
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::Move(list)) => {
+                for key in &keys {
+                    let _ = self.engine.execute(Command::MoveTaskToList {
+                        key: key.clone(),
+                        list: list.clone(),
+                    });
+                }
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::Copy) => {
+                let text = keys
+                    .iter()
+                    .filter_map(|key| self.engine.task(key).map(|task| task.title.clone()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                ctx.copy_text(text);
+                self.toast.info("Copied task titles");
+            }
+            Some(BulkAction::CustomField(field, value)) => {
+                for key in &keys {
+                    let _ = self.engine.execute(Command::SetTaskField {
+                        key: key.clone(),
+                        field: field.clone(),
+                        value: value.clone(),
+                    });
+                }
+                self.bulk_field_value.clear();
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::ConvertToSubtask(parent)) => {
+                for key in &keys {
+                    let _ = self.engine.execute(Command::SetTaskParent {
+                        key: key.clone(),
+                        parent: Some(parent.clone()),
+                    });
+                }
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::Delete) => {
+                for key in &keys {
+                    let _ = self
+                        .engine
+                        .execute(Command::DeleteTask { key: key.clone() });
+                }
+                self.selected_tasks.clear();
+            }
+            Some(BulkAction::Clear) => self.selected_tasks.clear(),
+            None => {}
+        }
     }
 
     fn show_list_view(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task], grouped: bool) {
@@ -3021,6 +3620,9 @@ impl MahamApp {
                             continue;
                         }
                         let collapsed = self.collapsed_groups.contains(&label);
+                        let all_selected = tasks
+                            .iter()
+                            .all(|task| self.selected_tasks.contains(&task.key()));
                         let group = table::group_header(
                             ui,
                             tokens,
@@ -3029,12 +3631,23 @@ impl MahamApp {
                             tasks.len(),
                             color,
                             collapsed,
+                            all_selected,
                         );
                         if group.toggle {
                             if collapsed {
                                 self.collapsed_groups.remove(&label);
                             } else {
                                 self.collapsed_groups.insert(label.clone());
+                            }
+                        }
+                        if group.select_all {
+                            for task in &tasks {
+                                let key = task.key();
+                                if all_selected {
+                                    self.selected_tasks.remove(&key);
+                                } else {
+                                    self.selected_tasks.insert(key);
+                                }
                             }
                         }
                         if group.add {
@@ -3046,29 +3659,35 @@ impl MahamApp {
                         }
                         if !collapsed {
                             for task in tasks {
+                                let key = task.key();
+                                let bulk_selected = self.selected_tasks.contains(&key);
                                 let row = table::row(
                                     ui,
                                     tokens,
                                     &layout,
                                     task,
                                     today,
-                                    selected.as_deref() == Some(task.key().as_str()),
+                                    selected.as_deref() == Some(key.as_str()) || bulk_selected,
+                                    bulk_selected,
                                 );
-                                self.handle_table_row(task, row);
+                                self.handle_table_row(ui.ctx(), task, row);
                             }
                         }
                     }
                 } else {
                     for task in visible {
+                        let key = task.key();
+                        let bulk_selected = self.selected_tasks.contains(&key);
                         let row = table::row(
                             ui,
                             tokens,
                             &layout,
                             task,
                             today,
-                            selected.as_deref() == Some(task.key().as_str()),
+                            selected.as_deref() == Some(key.as_str()) || bulk_selected,
+                            bulk_selected,
                         );
-                        self.handle_table_row(task, row);
+                        self.handle_table_row(ui.ctx(), task, row);
                     }
                 }
 
@@ -3134,7 +3753,10 @@ impl MahamApp {
         }
     }
 
-    fn handle_table_row(&mut self, task: &Task, response: table::RowResponse) {
+    fn handle_table_row(&mut self, ctx: &egui::Context, task: &Task, response: table::RowResponse) {
+        let key = task.key();
+        let shift_select = ctx.input(|input| input.modifiers.shift);
+        let command_select = ctx.input(|input| input.modifiers.command);
         if let Some((field, value)) = response.toggle_field {
             if let Err(err) = self.engine.execute(Command::SetTaskField {
                 key: task.key(),
@@ -3149,16 +3771,126 @@ impl MahamApp {
                 .engine
                 .execute(Command::ToggleStatus { key: task.key() });
         }
+        if response.select_toggle {
+            if !self.selected_tasks.insert(key.clone()) {
+                self.selected_tasks.remove(&key);
+            }
+            self.last_selected_task = Some(key.clone());
+        }
         if let Some(request) = response.edit {
             self.cell_editor = CellEditorState::open(&self.engine, &request);
         }
         if response.select {
-            let _ = self.engine.execute(Command::SelectTask {
-                key: Some(task.key()),
-            });
+            if shift_select {
+                if let Some(last) = self.last_selected_task.clone() {
+                    let order: Vec<String> = self
+                        .engine
+                        .visible_tasks()
+                        .into_iter()
+                        .map(|task| task.key())
+                        .collect();
+                    if let (Some(start), Some(end)) = (
+                        order.iter().position(|candidate| candidate == &last),
+                        order.iter().position(|candidate| candidate == &key),
+                    ) {
+                        let (start, end) = if start <= end {
+                            (start, end)
+                        } else {
+                            (end, start)
+                        };
+                        for key in &order[start..=end] {
+                            self.selected_tasks.insert(key.clone());
+                        }
+                    }
+                } else {
+                    self.selected_tasks.insert(key.clone());
+                }
+                self.last_selected_task = Some(key.clone());
+            } else if command_select {
+                if !self.selected_tasks.insert(key.clone()) {
+                    self.selected_tasks.remove(&key);
+                }
+                self.last_selected_task = Some(key.clone());
+            } else {
+                self.selected_tasks.clear();
+                self.last_selected_task = None;
+                let _ = self.engine.execute(Command::SelectTask {
+                    key: Some(task.key()),
+                });
+            }
         }
         if response.open_comments {
             self.editor.open_comments();
+        }
+
+        if let Some(more) = response.more {
+            let tokens = self.tokens;
+            let done = task.is_done();
+            let key = task.key();
+            egui::Popup::menu(&more).show(|ui| {
+                widgets::menu_ui(ui, &tokens);
+                let (toggle, icon, tint) = if done {
+                    ("Mark as to do", Icon::Circle, tokens.text_muted)
+                } else {
+                    ("Mark as done", Icon::CheckCircle, tokens.success)
+                };
+                if widgets::menu_item(ui, &tokens, icon, toggle, tint).clicked() {
+                    let _ = self
+                        .engine
+                        .execute(Command::ToggleStatus { key: key.clone() });
+                    ui.close();
+                }
+                if widgets::menu_item(ui, &tokens, Icon::Panel, "Open details", tokens.text_muted)
+                    .clicked()
+                {
+                    let _ = self.engine.execute(Command::SelectTask {
+                        key: Some(key.clone()),
+                    });
+                    ui.close();
+                }
+                widgets::menu_separator(ui, &tokens);
+                if widgets::menu_item(ui, &tokens, Icon::Trash, "Delete task", tokens.danger)
+                    .clicked()
+                {
+                    let _ = self
+                        .engine
+                        .execute(Command::DeleteTask { key: key.clone() });
+                    ui.close();
+                }
+            });
+        }
+
+        if let Some(quick) = response.quick_subtask {
+            if self.quick_subtask_target.as_deref() != Some(key.as_str()) {
+                self.quick_subtask_target = Some(key.clone());
+                self.quick_subtask_draft.clear();
+            }
+            egui::Popup::menu(&quick).show(|ui| {
+                ui.set_min_width(220.0);
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut self.quick_subtask_draft)
+                        .font(fonts::regular(12.5))
+                        .hint_text("Subtask name")
+                        .desired_width(200.0)
+                        .id_salt("quick-subtask-input"),
+                );
+                response.request_focus();
+                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                if enter {
+                    let title = self.quick_subtask_draft.trim().to_owned();
+                    if !title.is_empty() {
+                        let _ = self.engine.execute(Command::CreateSubtask {
+                            parent: key.clone(),
+                            title,
+                        });
+                        self.quick_subtask_draft.clear();
+                        self.quick_subtask_target = None;
+                        ui.close();
+                    }
+                }
+            });
+        } else if self.quick_subtask_target.as_deref() == Some(key.as_str()) {
+            self.quick_subtask_target = None;
         }
 
         if let Some(row_response) = response.response {
@@ -4552,6 +5284,88 @@ impl MahamApp {
                     let _ = self.engine.execute(Command::SetTagFilter { tag: None });
                 }
             }
+            if let Some(person) = self.engine.assignee_filter().map(str::to_owned) {
+                if filter_token(ui, tokens, &format!("@{person}")).clicked() {
+                    let _ = self
+                        .engine
+                        .execute(Command::SetAssigneeFilter { assignee: None });
+                }
+            }
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if toolbar_pill(ui, tokens, Icon::Plus, "Add Task", false, true).clicked() {
+                    self.open_new_task();
+                }
+                if toolbar_pill(ui, tokens, Icon::Grid, "Customize", false, false).clicked() {
+                    self.column_manager.toggle();
+                }
+
+                let assignee_active = self.engine.assignee_filter().is_some();
+                let assignee_button =
+                    toolbar_pill(ui, tokens, Icon::Users, "Assignee", assignee_active, false);
+                egui::Popup::menu(&assignee_button).show(|ui| {
+                    widgets::menu_ui(ui, tokens);
+                    let anyone = self.engine.assignee_filter().is_none();
+                    if widgets::menu_item_selected(
+                        ui,
+                        tokens,
+                        Icon::Users,
+                        "Anyone",
+                        tokens.text_muted,
+                        anyone,
+                    )
+                    .clicked()
+                    {
+                        let _ = self
+                            .engine
+                            .execute(Command::SetAssigneeFilter { assignee: None });
+                        ui.close();
+                    }
+                    widgets::menu_separator(ui, tokens);
+                    let names = self.engine.assignees();
+                    if names.is_empty() {
+                        ui.label(
+                            RichText::new("No assignees yet")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    for person in names {
+                        let active = self
+                            .engine
+                            .assignee_filter()
+                            .is_some_and(|current| current.eq_ignore_ascii_case(&person));
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::Users,
+                            &person,
+                            tokens.text_muted,
+                            active,
+                        )
+                        .clicked()
+                        {
+                            let _ = self.engine.execute(Command::SetAssigneeFilter {
+                                assignee: Some(person.clone()),
+                            });
+                            ui.close();
+                        }
+                    }
+                });
+
+                let show_closed = self.engine.show_closed();
+                if toolbar_pill(ui, tokens, Icon::CheckCircle, "Closed", show_closed, false)
+                    .clicked()
+                {
+                    let _ = self
+                        .engine
+                        .execute(Command::SetShowClosed { show: !show_closed });
+                }
+                if toolbar_pill(ui, tokens, Icon::Grid, "Columns", false, false).clicked() {
+                    self.column_manager.toggle();
+                }
+            });
         });
     }
 
@@ -5127,9 +5941,9 @@ fn rail_item_sized(
         if active {
             Color32::WHITE
         } else if hovered {
-            color
+            tokens.text
         } else {
-            color.gamma_multiply(0.86)
+            tokens.text.gamma_multiply(0.88)
         },
         Color32::TRANSPARENT,
     );
@@ -5141,7 +5955,7 @@ fn rail_item_sized(
         if active {
             tokens.text
         } else {
-            tokens.text_faint
+            tokens.text_muted
         },
     );
     if let Some(count) = badge.filter(|count| *count > 0) {
@@ -5203,7 +6017,7 @@ fn sidebar_workspace_row(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(0.0);
-        let width = (ui.available_width() - 8.0).max(80.0);
+        let width = (ui.available_width() - 17.0).max(80.0);
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, SIDEBAR_ROW_HEIGHT), Sense::click());
         response.widget_info(|| {
@@ -5487,7 +6301,15 @@ fn sidebar_space_row(
         );
     }
 
-    let icon_center = egui::pos2(rect.left() + 25.0, rect.center().y);
+    let icon_center = egui::pos2(
+        rect.left()
+            + if matches!(kind, TreeRowKind::Space) {
+                16.0
+            } else {
+                14.0
+            },
+        rect.center().y,
+    );
     let text_left = match kind {
         TreeRowKind::Space => {
             // ClickUp gives every Space a solid colour tile with its initial.
@@ -5505,7 +6327,7 @@ fn sidebar_space_row(
                 fonts::semibold(11.0),
                 Color32::WHITE,
             );
-            rect.left() + 43.0
+            rect.left() + 34.0
         }
         TreeRowKind::Folder => {
             // A quiet indent guide and folder glyph, like the ClickUp hierarchy.
@@ -5525,7 +6347,7 @@ fn sidebar_space_row(
                 },
                 Color32::TRANSPARENT,
             );
-            rect.left() + 43.0
+            rect.left() + 30.0
         }
     };
     let text_right = rect.right() - if hovered { 56.0 } else { 8.0 };
@@ -5632,7 +6454,7 @@ fn sidebar_indented_space_row(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(indent + 8.0);
-        let width = (ui.available_width() - 8.0).max(80.0);
+        let width = (ui.available_width() - 17.0).max(80.0);
         ui.allocate_ui_with_layout(
             egui::vec2(width, SIDEBAR_ROW_HEIGHT),
             Layout::top_down(Align::Min),
@@ -5768,19 +6590,23 @@ fn sidebar_group_divider(ui: &mut Ui, tokens: &Tokens) {
 }
 
 fn sidebar_section(ui: &mut Ui, tokens: &Tokens, label: &str, add: bool) -> bool {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), Sense::hover());
+    let row = Rect::from_min_size(
+        egui::pos2(rect.left() + 8.0, rect.top() + 4.0),
+        egui::vec2((rect.width() - 26.0).max(80.0), 24.0),
+    );
     ui.painter().text(
-        egui::pos2(rect.left() + 8.0, rect.center().y),
+        egui::pos2(row.left() + 6.0, row.center().y),
         Align2::LEFT_CENTER,
         label,
-        fonts::semibold(12.0),
-        tokens.text_faint,
+        fonts::medium(12.0),
+        tokens.text_muted,
     );
     let mut clicked = false;
     if add {
         let plus = Rect::from_center_size(
-            egui::pos2(rect.right() - 21.0, rect.center().y),
-            egui::vec2(18.0, 18.0),
+            egui::pos2(row.right() - 14.0, row.center().y),
+            egui::vec2(20.0, 20.0),
         );
         let response = ui.interact(
             plus,
@@ -5798,18 +6624,16 @@ fn sidebar_section(ui: &mut Ui, tokens: &Tokens, label: &str, add: bool) -> bool
                 },
             )
         });
-        if response.hovered() {
-            ui.painter()
-                .rect_filled(plus, CornerRadius::same(4), tokens.panel_hover);
-        }
+        ui.painter()
+            .rect_filled(plus, CornerRadius::same(5), tokens.panel_hover);
         widgets::paint_icon(
             ui.painter(),
-            plus.shrink(3.0),
+            plus.shrink(2.0),
             Icon::Plus,
             if response.hovered() {
                 tokens.text
             } else {
-                tokens.text_faint
+                tokens.text_muted
             },
             Color32::TRANSPARENT,
         );
@@ -5887,7 +6711,7 @@ fn sidebar_list_row(
     selected: bool,
     color: Color32,
 ) -> SidebarListRow {
-    sidebar_list_row_at(ui, tokens, label, count, selected, color, 8.0)
+    sidebar_list_row_at(ui, tokens, label, count, selected, color, 20.0)
 }
 
 fn sidebar_list_row_at(
@@ -5899,7 +6723,7 @@ fn sidebar_list_row_at(
     color: Color32,
     indent: f32,
 ) -> SidebarListRow {
-    let width = (ui.available_width() - indent - 16.0).max(80.0);
+    let width = (ui.available_width() - indent - 25.0).max(80.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(indent + 8.0);
@@ -5933,14 +6757,14 @@ fn sidebar_list_row_at(
                 widgets::paint_icon(
                     ui.painter(),
                     Rect::from_center_size(
-                        egui::pos2(rect.left() + 31.0, rect.center().y),
+                        egui::pos2(rect.left() + 14.0, rect.center().y),
                         egui::vec2(16.0, 16.0),
                     ),
                     Icon::List,
                     color,
                     Color32::TRANSPARENT,
                 );
-                let text_right = rect.right() - if hovered { 58.0 } else { 32.0 };
+                let text_right = rect.right() - 18.0;
                 let galley = ui.painter().layout_no_wrap(
                     label.to_owned(),
                     fonts::regular(14.0),
@@ -5952,34 +6776,31 @@ fn sidebar_list_row_at(
                 );
                 ui.painter()
                     .with_clip_rect(Rect::from_min_max(
-                        egui::pos2(rect.left() + 51.0, rect.top()),
+                        egui::pos2(rect.left() + 30.0, rect.top()),
                         egui::pos2(text_right, rect.bottom()),
                     ))
                     .galley(
-                        egui::pos2(rect.left() + 51.0, rect.center().y - galley.size().y / 2.0),
+                        egui::pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0),
                         galley,
                         tokens.text,
                     );
                 if count > 0 {
                     ui.painter().text(
-                        egui::pos2(
-                            rect.right() - if hovered { 44.0 } else { 8.0 },
-                            rect.center().y,
-                        ),
+                        egui::pos2(rect.right() - 10.0, rect.center().y),
                         Align2::RIGHT_CENTER,
                         count.to_string(),
-                        fonts::regular(13.0),
-                        tokens.text_faint,
+                        fonts::regular(12.0),
+                        tokens.text,
                     );
                 }
 
                 let action_size = 20.0;
                 let more_rect = Rect::from_center_size(
-                    egui::pos2(rect.right() - 36.0, rect.center().y),
+                    egui::pos2(rect.right() - 62.0, rect.center().y),
                     egui::vec2(action_size, action_size),
                 );
                 let add_rect = Rect::from_center_size(
-                    egui::pos2(rect.right() - 14.0, rect.center().y),
+                    egui::pos2(rect.right() - 38.0, rect.center().y),
                     egui::vec2(action_size, action_size),
                 );
                 let more = ui.interact(
@@ -6066,10 +6887,12 @@ fn sidebar_row_icon(
     selected: bool,
     color: Option<Color32>,
 ) -> egui::Response {
+    ui.spacing_mut().item_spacing.y = 0.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
+        ui.spacing_mut().item_spacing.y = 0.0;
         ui.add_space(8.0);
-        let width = (ui.available_width() - 8.0).max(80.0);
+        let width = (ui.available_width() - 17.0).max(80.0);
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, SIDEBAR_ROW_HEIGHT), Sense::click());
         response
@@ -6094,7 +6917,7 @@ fn sidebar_row_icon(
             Color32::TRANSPARENT,
         );
 
-        let text_left = rect.left() + 40.0;
+        let text_left = rect.left() + 34.0;
         let text_right = rect.right() - if count > 0 { 36.0 } else { 8.0 };
         let text_color = if emphasized {
             tokens.text
@@ -6208,22 +7031,186 @@ fn add_view_tab(ui: &mut Ui, tokens: &Tokens) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn filter_chip(ui: &mut Ui, tokens: &Tokens, label: &str) -> egui::Response {
+fn bulk_button(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
     let galley =
         ui.painter()
-            .layout_no_wrap(label.to_owned(), fonts::medium(12.0), tokens.on_accent);
-    let width = galley.size().x + 50.0;
+            .layout_no_wrap(label.to_owned(), fonts::regular(14.0), tokens.text_muted);
+    let width = galley.size().x + 42.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let hovered = response.hovered() && enabled;
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), tokens.panel_hover);
+    }
+    let color = if !enabled {
+        tokens.text_faint
+    } else if hovered {
+        tokens.text
+    } else {
+        tokens.text_muted
+    };
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(rect.left() + 15.0, rect.center().y),
+            egui::vec2(16.0, 16.0),
+        ),
+        icon,
+        color,
+        Color32::TRANSPARENT,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 29.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+fn bulk_icon_button(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    label: &str,
+    enabled: bool,
+    danger: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let hovered = response.hovered() && enabled;
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), tokens.panel_hover);
+    }
+    let color = if !enabled {
+        tokens.text_faint
+    } else if danger {
+        Color32::from_rgb(255, 133, 137)
+    } else if hovered {
+        tokens.text
+    } else {
+        tokens.text_muted
+    };
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0)),
+        icon,
+        color,
+        Color32::TRANSPARENT,
+    );
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+fn toolbar_pill(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    label: &str,
+    active: bool,
+    primary: bool,
+) -> egui::Response {
+    let (fill, border, text_color) = if primary {
+        (tokens.accent, tokens.accent, tokens.on_accent)
+    } else if active {
+        (
+            Color32::from_rgb(34, 27, 83),
+            Color32::from_rgb(53, 35, 134),
+            Color32::from_rgb(168, 159, 255),
+        )
+    } else {
+        (tokens.bg, tokens.border, tokens.text_muted)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), fonts::medium(12.0), text_color);
+    let width = galley.size().x + 34.0;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 24.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
+    let hovered = response.hovered();
+    let fill = if hovered && !primary {
+        tokens.panel_hover
+    } else {
+        fill
+    };
+    let border = if hovered && !primary {
+        tokens.border_strong
+    } else {
+        border
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(12),
+        fill,
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(rect.left() + 15.0, rect.center().y),
+            egui::vec2(14.0, 14.0),
+        ),
+        icon,
+        text_color,
+        fill,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 26.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        text_color,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn filter_chip(ui: &mut Ui, tokens: &Tokens, label: &str) -> egui::Response {
+    let (fill, border, text_color) = if tokens.dark {
+        (
+            Color32::from_rgb(34, 27, 83),
+            Color32::from_rgb(53, 35, 134),
+            Color32::from_rgb(168, 159, 255),
+        )
+    } else {
+        (
+            Color32::from_rgb(238, 234, 255),
+            Color32::from_rgb(206, 196, 255),
+            Color32::from_rgb(85, 70, 190),
+        )
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), fonts::medium(12.0), text_color);
+    let width = galley.size().x + 34.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::click());
     let chip = Rect::from_min_size(rect.min, egui::vec2(width, 24.0));
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Group by {label}"))
     });
-    let fill = if response.hovered() {
-        tokens.accent_hover
-    } else {
-        tokens.accent
-    };
-    ui.painter().rect_filled(chip, CornerRadius::same(4), fill);
+    ui.painter().rect(
+        chip,
+        CornerRadius::same(12),
+        if response.hovered() {
+            fill.gamma_multiply(1.12)
+        } else {
+            fill
+        },
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
 
     // Layered-sheet glyph, like ClickUp's group-by chip.
     widgets::paint_icon(
@@ -6233,23 +7220,13 @@ fn filter_chip(ui: &mut Ui, tokens: &Tokens, label: &str) -> egui::Response {
             egui::vec2(13.0, 13.0),
         ),
         Icon::Layers,
-        tokens.on_accent,
+        text_color,
         fill,
     );
     ui.painter().galley(
         egui::pos2(chip.left() + 24.0, chip.center().y - galley.size().y / 2.0),
         galley,
-        tokens.on_accent,
-    );
-    widgets::paint_icon(
-        ui.painter(),
-        Rect::from_center_size(
-            egui::pos2(chip.right() - 10.0, chip.center().y),
-            egui::vec2(10.0, 10.0),
-        ),
-        Icon::ChevronDown,
-        tokens.on_accent.gamma_multiply(0.85),
-        fill,
+        text_color,
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

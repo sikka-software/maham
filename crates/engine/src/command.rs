@@ -17,6 +17,30 @@ pub enum Command {
         /// Target list folder. `None` creates an unfiled task in the inbox.
         list: Option<String>,
     },
+    /// Creates a child task in the parent's list.
+    CreateSubtask {
+        parent: TaskKey,
+        title: String,
+    },
+    /// Replaces the tasks this task is waiting on.
+    SetDependencies {
+        key: TaskKey,
+        waiting_on: Vec<TaskKey>,
+    },
+    /// Copies a task into the same list under a new id.
+    DuplicateTask {
+        key: TaskKey,
+    },
+    /// Hides or restores a task without deleting its file.
+    SetTaskArchived {
+        key: TaskKey,
+        archived: bool,
+    },
+    /// Changes a task's parent, or clears it to make the task top-level.
+    SetTaskParent {
+        key: TaskKey,
+        parent: Option<TaskKey>,
+    },
     UpdateTask {
         key: TaskKey,
         patch: TaskPatch,
@@ -95,6 +119,14 @@ pub enum Command {
     },
     SetTagFilter {
         tag: Option<String>,
+    },
+    /// Restricts the active view to tasks assigned to one person.
+    SetAssigneeFilter {
+        assignee: Option<String>,
+    },
+    /// Shows or hides completed tasks in the active view.
+    SetShowClosed {
+        show: bool,
     },
     /// Replaces the list-view column order, visibility, and widths.
     SetColumns {

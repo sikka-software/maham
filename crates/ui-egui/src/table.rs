@@ -11,15 +11,16 @@ use egui::{
     StrokeKind, Ui, WidgetInfo,
 };
 use maham_engine::{
-    FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig, COL_COMMENTS,
-    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TITLE,
+    FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig, COL_ASSIGNEE,
+    COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
+    COL_TITLE,
 };
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM};
 use crate::widgets::{self, Icon};
 
-pub const HEADER_HEIGHT: f32 = 39.0;
+pub const HEADER_HEIGHT: f32 = 36.0;
 pub const ROW_HEIGHT: f32 = 36.0;
 pub const GROUP_HEIGHT: f32 = 36.0;
 const CHECKBOX_WIDTH: f32 = 27.0;
@@ -147,7 +148,7 @@ pub fn header(
             tokens.text_faint
         };
         painter.text(
-            pos2(cell.left() + CELL_PAD, cell.center().y - 2.0),
+            pos2(cell.left() + CELL_PAD, cell.center().y),
             Align2::LEFT_CENTER,
             &label,
             fonts::regular(12.0),
@@ -330,6 +331,7 @@ enum HeaderAction {
 pub struct GroupResponse {
     pub toggle: bool,
     pub add: bool,
+    pub select_all: bool,
 }
 
 pub fn group_header(
@@ -340,6 +342,7 @@ pub fn group_header(
     count: usize,
     color: Color32,
     collapsed: bool,
+    all_selected: bool,
 ) -> GroupResponse {
     let (rect, response) = ui.allocate_exact_size(vec2(width, GROUP_HEIGHT), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{label} ({count})")));
@@ -350,7 +353,40 @@ pub fn group_header(
     let left = rect.left().max(ui.clip_rect().left());
 
     let content_y = rect.center().y;
-    let chevron = Rect::from_center_size(pos2(left + 32.0, content_y), vec2(12.0, 12.0));
+    let check_rect = Rect::from_center_size(pos2(left + 23.0, content_y), vec2(14.0, 14.0));
+    let check = ui.interact(
+        check_rect,
+        ui.scope_id().with(("group-select", label)),
+        Sense::click(),
+    );
+    check.widget_info(|| {
+        WidgetInfo::selected(
+            Role::CheckBox,
+            true,
+            all_selected,
+            format!("Select all tasks in {label}"),
+        )
+    });
+    if all_selected {
+        painter.rect_filled(check_rect, CornerRadius::same(3), tokens.accent);
+        widgets::paint_icon(
+            &painter,
+            check_rect.shrink(2.0),
+            Icon::Check,
+            Color32::WHITE,
+            tokens.accent,
+        );
+    } else {
+        painter.rect(
+            check_rect,
+            CornerRadius::same(3),
+            Color32::TRANSPARENT,
+            Stroke::new(1.0, tokens.border_strong),
+            StrokeKind::Inside,
+        );
+    }
+    result.select_all = check.clicked();
+    let chevron = Rect::from_center_size(pos2(left + 40.0, content_y), vec2(16.0, 16.0));
     widgets::paint_icon(
         &painter,
         chevron,
@@ -369,22 +405,22 @@ pub fn group_header(
         color_on(color)
     };
     let font = if color.a() == 0 {
-        fonts::semibold(13.0)
+        fonts::semibold(12.0)
     } else {
-        fonts::medium(13.0)
+        fonts::medium(12.0)
     };
     let galley = painter.layout_no_wrap(label.to_owned(), font, chip_text);
     let chip = Rect::from_min_size(
-        pos2(left + 45.0, content_y - 12.0),
+        pos2(left + 60.0, content_y - 10.0),
         vec2(
-            galley.size().x + if color.a() == 0 { 0.0 } else { 20.0 },
-            24.0,
+            galley.size().x + if color.a() == 0 { 0.0 } else { 10.0 },
+            20.0,
         ),
     );
     if color.a() != 0 {
         painter.rect_filled(chip, CornerRadius::same(4), color);
         painter.galley(
-            pos2(chip.left() + 10.0, chip.center().y - galley.size().y / 2.0),
+            pos2(chip.left() + 4.0, chip.center().y - galley.size().y / 2.0),
             galley,
             chip_text,
         );
@@ -457,11 +493,14 @@ pub struct CellEditRequest {
 #[derive(Debug, Default)]
 pub struct RowResponse {
     pub select: bool,
+    pub select_toggle: bool,
     pub open_comments: bool,
     pub toggle: bool,
     pub toggle_field: Option<(String, bool)>,
     pub edit: Option<CellEditRequest>,
     pub response: Option<Response>,
+    pub more: Option<Response>,
+    pub quick_subtask: Option<Response>,
 }
 
 pub fn row(
@@ -471,6 +510,7 @@ pub fn row(
     task: &Task,
     today: chrono::NaiveDate,
     selected: bool,
+    bulk_selected: bool,
 ) -> RowResponse {
     let width = layout.total_width.max(ui.available_width());
     let (rect, row_response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
@@ -502,31 +542,35 @@ pub fn row(
         );
     }
 
-    // Completion checkbox. ClickUp keeps it out of the way until hover and
-    // leaves a wide, calm gap before the task title.
+    // Row selection checkbox. Completion lives on the status dot inside the
+    // Name cell, matching ClickUp's split between bulk selection and status.
     let check_rect =
         Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0));
     let check_response = ui.interact(
         check_rect,
-        ui.scope_id().with(("task-check", task.key())),
+        ui.scope_id().with(("task-select", task.key())),
         Sense::click(),
     );
-    let done = task.is_done();
     check_response.widget_info(|| {
-        WidgetInfo::selected(Role::CheckBox, true, done, format!("Toggle {}", task.title))
+        WidgetInfo::selected(
+            Role::CheckBox,
+            true,
+            bulk_selected,
+            format!("Select {}", task.title),
+        )
     });
-    if done || hovered || selected || check_response.hovered() {
+    if bulk_selected || hovered || check_response.hovered() {
         painter.rect(
             check_rect,
             CornerRadius::same(3),
-            if done {
+            if bulk_selected {
                 tokens.accent
             } else {
                 Color32::TRANSPARENT
             },
             Stroke::new(
                 1.0,
-                if done {
+                if bulk_selected {
                     tokens.accent
                 } else {
                     tokens.border_strong
@@ -535,7 +579,7 @@ pub fn row(
             StrokeKind::Inside,
         );
     }
-    if done {
+    if bulk_selected {
         widgets::paint_icon(
             &painter,
             check_rect.shrink(2.5),
@@ -545,7 +589,7 @@ pub fn row(
         );
     }
     if check_response.clicked() {
-        result.toggle = true;
+        result.select_toggle = true;
     }
 
     for slot in &layout.slots {
@@ -592,13 +636,35 @@ pub fn row(
 
         match slot.id.as_str() {
             COL_TITLE => {
+                let status_center = pos2(inner.left() + 8.0, cell.center().y);
+                let status_rect = Rect::from_center_size(status_center, vec2(16.0, 16.0));
+                let status_response = ui.interact(
+                    status_rect,
+                    ui.scope_id().with(("row-status", task.key())),
+                    Sense::click(),
+                );
+                status_response.widget_info(|| {
+                    WidgetInfo::labeled(
+                        Role::Button,
+                        true,
+                        format!("Change status for {}", task.title),
+                    )
+                });
+                clip.circle_filled(status_center, 6.5, tokens.status_color(task.status));
+                if status_response.hovered() {
+                    clip.circle_stroke(status_center, 8.0, Stroke::new(1.0, tokens.text_muted));
+                }
+                if status_response.clicked() {
+                    result.toggle = true;
+                }
                 let color = if task.is_done() {
                     tokens.text_muted
                 } else {
                     tokens.text
                 };
                 let galley = clip.layout_no_wrap(task.title.clone(), fonts::regular(14.0), color);
-                let text_pos = pos2(inner.left(), cell.center().y - galley.size().y / 2.0);
+                let title_left = inner.left() + 40.0;
+                let text_pos = pos2(title_left, cell.center().y - galley.size().y / 2.0);
                 let width = galley.size().x;
                 let strike_y = galley
                     .rows
@@ -614,8 +680,8 @@ pub fn row(
                 if task.is_done() {
                     clip.line_segment(
                         [
-                            pos2(inner.left(), strike_y),
-                            pos2(inner.left() + width, strike_y),
+                            pos2(title_left, strike_y),
+                            pos2(title_left + width, strike_y),
                         ],
                         Stroke::new(1.0, tokens.text_faint),
                     );
@@ -653,6 +719,12 @@ pub fn row(
                 if cell_response.clicked() {
                     result.select = true;
                     result.open_comments = true;
+                }
+            }
+            COL_ASSIGNEE => {
+                draw_assignees(&clip, tokens, inner, task);
+                if cell_response.clicked() {
+                    result.select = true;
                 }
             }
             COL_STATUS => {
@@ -753,7 +825,116 @@ pub fn row(
         }
     }
 
-    if row_response.clicked() && result.edit.is_none() {
+    let mut quick_clicked = false;
+    if hovered || selected {
+        if let Some(title_slot) = layout.slots.iter().find(|slot| slot.id == COL_TITLE) {
+            let title_right = rect.left() + title_slot.x + title_slot.width;
+            let rename_rect =
+                Rect::from_center_size(pos2(title_right - 32.0, rect.center().y), vec2(24.0, 24.0));
+            let tags_rect =
+                Rect::from_center_size(pos2(title_right - 60.0, rect.center().y), vec2(24.0, 24.0));
+            let subtask_rect =
+                Rect::from_center_size(pos2(title_right - 88.0, rect.center().y), vec2(24.0, 24.0));
+            let paint_action = |action_rect: Rect, icon: Icon, tip: &str| {
+                let response = ui.interact(
+                    action_rect,
+                    ui.scope_id().with(("row-quick", tip, task.key())),
+                    Sense::click(),
+                );
+                let fill = if response.hovered() {
+                    tokens.panel_hover
+                } else {
+                    tokens.bg
+                };
+                painter.rect(
+                    action_rect,
+                    CornerRadius::same(6),
+                    fill,
+                    Stroke::new(1.0, tokens.border),
+                    StrokeKind::Inside,
+                );
+                widgets::paint_icon(
+                    &painter,
+                    action_rect.shrink(5.0),
+                    icon,
+                    tokens.text_muted,
+                    fill,
+                );
+                response.on_hover_text(tip)
+            };
+            let subtask = paint_action(subtask_rect, Icon::Plus, "Add subtask");
+            let tags = paint_action(tags_rect, Icon::Tag, "Edit tags");
+            let rename = paint_action(rename_rect, Icon::Pencil, "Rename task");
+            if subtask.clicked() {
+                result.quick_subtask = Some(subtask);
+                quick_clicked = true;
+            }
+            if tags.clicked() {
+                let cell = layout
+                    .slots
+                    .iter()
+                    .find(|slot| slot.id == COL_TAGS)
+                    .map(|slot| {
+                        Rect::from_min_size(
+                            pos2(rect.left() + slot.x, rect.top()),
+                            vec2(slot.width, ROW_HEIGHT),
+                        )
+                    })
+                    .unwrap_or(rect);
+                result.edit = Some(CellEditRequest {
+                    key: task.key(),
+                    column: COL_TAGS.to_owned(),
+                    rect: cell,
+                });
+                quick_clicked = true;
+            }
+            if rename.clicked() {
+                result.edit = Some(CellEditRequest {
+                    key: task.key(),
+                    column: COL_TITLE.to_owned(),
+                    rect,
+                });
+                quick_clicked = true;
+            }
+        }
+    }
+
+    let more_rect =
+        Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(20.0, 20.0));
+    let more = ui.interact(
+        more_rect,
+        ui.scope_id().with(("row-more", task.key())),
+        Sense::click(),
+    );
+    more.widget_info(|| {
+        WidgetInfo::labeled(Role::Button, true, format!("More actions · {}", task.title))
+    });
+    if hovered || selected || more.hovered() {
+        if more.hovered() {
+            painter.rect_filled(more_rect, CornerRadius::same(4), tokens.panel_hover);
+        }
+        widgets::paint_icon(
+            &painter,
+            more_rect.shrink(4.0),
+            Icon::Ellipsis,
+            if more.hovered() {
+                tokens.text
+            } else {
+                tokens.text_muted
+            },
+            Color32::TRANSPARENT,
+        );
+    }
+    let more_clicked = more.clicked();
+    result.more = Some(more);
+
+    if row_response.clicked()
+        && result.edit.is_none()
+        && !more_clicked
+        && !quick_clicked
+        && !result.select_toggle
+        && !result.toggle
+    {
         result.select = true;
     }
     painter.hline(
@@ -848,6 +1029,75 @@ fn draw_due(
         fonts::regular(12.0),
         color,
     );
+}
+
+fn draw_assignees(painter: &egui::Painter, tokens: &Tokens, inner: Rect, task: &Task) {
+    if task.assignees.is_empty() {
+        widgets::paint_icon(
+            painter,
+            Rect::from_center_size(pos2(inner.left() + 7.0, inner.center().y), vec2(14.0, 14.0)),
+            Icon::Users,
+            tokens.text_faint,
+            Color32::TRANSPARENT,
+        );
+        return;
+    }
+
+    let mut x = inner.left() + 9.0;
+    for (index, person) in task.assignees.iter().take(3).enumerate() {
+        if index > 0 {
+            x += 16.0;
+        }
+        if x + 9.0 > inner.right() {
+            break;
+        }
+        let center = pos2(x, inner.center().y);
+        painter.circle_filled(center, 9.0, person_color(person));
+        painter.text(
+            center,
+            Align2::CENTER_CENTER,
+            person_initials(person),
+            fonts::semibold(9.0),
+            Color32::WHITE,
+        );
+    }
+    if task.assignees.len() > 3 {
+        painter.text(
+            pos2(x + 15.0, inner.center().y),
+            Align2::LEFT_CENTER,
+            format!("+{}", task.assignees.len() - 3),
+            fonts::regular(10.0),
+            tokens.text_muted,
+        );
+    }
+}
+
+fn person_initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let first = words.next().and_then(|word| word.chars().next());
+    let second = words.next().and_then(|word| word.chars().next());
+    match (first, second) {
+        (Some(first), Some(second)) => {
+            format!("{}{}", first.to_uppercase(), second.to_uppercase())
+        }
+        (Some(first), None) => first.to_uppercase().to_string(),
+        _ => "?".to_owned(),
+    }
+}
+
+fn person_color(name: &str) -> Color32 {
+    let mut hash = 0u32;
+    for byte in name.bytes() {
+        hash = hash.wrapping_mul(31).wrapping_add(byte as u32);
+    }
+    match hash % 6 {
+        0 => Color32::from_rgb(123, 104, 238),
+        1 => Color32::from_rgb(255, 158, 73),
+        2 => Color32::from_rgb(27, 188, 156),
+        3 => Color32::from_rgb(74, 158, 255),
+        4 => Color32::from_rgb(233, 61, 130),
+        _ => Color32::from_rgb(249, 217, 0),
+    }
 }
 
 fn draw_tags(painter: &egui::Painter, tokens: &Tokens, inner: Rect, task: &Task) {
@@ -1032,6 +1282,7 @@ pub fn column_title(id: &str, field: Option<&FieldDef>) -> String {
     match id {
         COL_TITLE => "Name".to_owned(),
         COL_COMMENTS => "Comments".to_owned(),
+        COL_ASSIGNEE => "Assignee".to_owned(),
         COL_STATUS => "Status".to_owned(),
         COL_PRIORITY => "Priority".to_owned(),
         COL_DUE_DATE => "Due date".to_owned(),

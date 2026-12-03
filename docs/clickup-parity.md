@@ -144,6 +144,74 @@ composer, and top-bar icons; 18 px left-rail icons; 14 px tool-rail icons;
 and a 12 px close glyph. Attribution is in `docs/credits.md`; no ClickUp icon
 files are used.
 
+## Live A/B verification loop
+
+A 1:1 comparison needs both apps captured in the same state, not two
+eyeballed screenshots from different workspaces.
+
+1. Maximize both windows. ClickUp's 1936x1056 window has a 1920x1040 client
+   area after the 8 px border; crop both captures by 8 px before comparing.
+2. Put ClickUp and Maham on the same view, theme, scale, and data. If the data
+   differs, compare only the chrome regions, or seed an identical fixture.
+3. Capture with `PrintWindow` without activating either window. Never use a
+   screen grab that can catch overlapping windows.
+4. Compare fixed anchors, not a mean colour diff: text runs, horizontal rules,
+   vertical borders, row pitch, and control bounds. A missing 1 px line is
+   invisible to a mean-diff metric but obvious to a human.
+5. Rebuild before comparing. A running desktop app locks
+   `target/debug/maham.exe`, so the binary must be closed or built into another
+   target directory first. The live app is stale if its menu bar still shows
+   `Help`; current source has File, Edit, View, History, Window only.
+
+Verified anchors at 1920x1040, dark theme, 100% scale (2026-12-03):
+
+| Anchor | ClickUp | Maham |
+| --- | --- | --- |
+| Sidebar panel top rule | y = 119 | y = 119 |
+| `Home` header text | y = 137-147 | y = 137-147 |
+| First sidebar row text (`New`) | y = 178-186 | y = 178-186 |
+| Sidebar row pitch | 30 px | 30 px |
+| Header capsule border | x = 267/312, y = 126/158 | x = 267/312, y = 126/158 |
+| Central table header rule | y = 238 | y = 238 |
+| Task panel left border | x = 1319 | x = 1319 |
+
+Computed CSS anchors read from ClickUp web on 2026-12-03 (shared components;
+the desktop shell adds the title/menu/recent chrome):
+
+| Component | ClickUp value | Maham value |
+| --- | --- | --- |
+| Sidebar row | 30 px pitch, 229 px inner row, 8 px side margin | 30 px pitch, 229 px inner row |
+| Sidebar row icon/text | 16 px icon at x = 81, 14 px text at x = 107 | same |
+| Sidebar row colours | icon `#7B7B7B`, text `#B4B4B4` | same |
+| Tree indent | folder/direct list 20 px, nested list 38 px | same |
+| Tree inner widths | 209 px folder/direct list, 191 px nested list | same |
+| Section header | 30 px row, 12 px/500 `#B4B4B4`, 20 px add button at x = 278 | same geometry |
+| Table header | 36 px, label text y = 251-256 | same |
+| Group header | 36 px, 20 px chip at x = 381, 16 px caret at x = 361 | same |
+| Filter chip | 24 px pill, radius 12, `#221B53`/`#352386`/`#A89FFF` | same |
+| Task title | 40 px indent from the Name cell, x = 413 | same |
+| Task row selection checkbox | 14 px at x = 344 | same |
+| Task row hover actions | 24 px buttons at the Name-cell right edge | same |
+| Bulk bar | 48 px tall, radius 12, `#2A2A2A` | same |
+| Bulk bar controls | 32 px tall, 14 px text, radius 8 | same |
+| Bulk count control | 32 px, white text, 1 px 13% white border | same |
+| Task panel | 601 px outer width, border x = 1319 | same |
+
+The web build and 3.5.402 desktop build differ in a few shell details: the
+web header capsule is 44x28 with a search icon, while the desktop capsule is
+46x33 with a border; the web has no title/menu bars. Use the desktop capture
+for shell chrome and the web computed styles for shared components.
+
+The remaining structural gaps are missing components, not pixel nudges:
+Replies, Assigned Comments, Posts, Assigned to me, Planner/Teams/Forms, and
+the task-panel Subtasks/dependencies/checklist/attach sections. Those are
+tracked in `docs/clickup-parity-todo.md`; do not claim pixel parity for them
+until they exist.
+
+Assignees are now real data: `assignees: [...]` in frontmatter, a table
+column, an inline cell editor, and a task-panel property. The people registry,
+teams, assign-me, and bulk assignment are still TODO.
+
 ## Implemented
 
 - Frameless window with a black 23 px title bar, drag, double-click maximize,
@@ -162,10 +230,12 @@ files are used.
 - 64 px rail slot with a floating 52 px rail panel (6 px gutter), 62 px items,
   18 px icons, active glow, and open-task badge: Home, Spaces, Docs, Dashboard,
   Goals, More, then Labs, Install, Invite.
-- Sidebar: ClickUp's Home structure at 29 px rows with a 40 px header — 16 px
-  semibold title, search / collapse / create / overflow icon actions at 28 px,
-  New, Inbox, All Spaces, All Tasks, My Tasks, Today & Overdue, Personal List,
-  More, then a group rule, Favorites, a second group, and the space tree.
+- Sidebar: ClickUp's Home structure at 30 px rows with a 40 px header - 16 px
+  semibold title; the resting header is one 46 x 33 outlined capsule with a
+  26 px Create half and a 20 px Collapse half. Search lives in the workspace
+  bar and the sidebar customiser lives in the footer. Rows are New, Inbox,
+  All Spaces, All Tasks, My Tasks, Today & Overdue, Personal List, More, then a
+  group rule, Favorites, a second group, and the space tree.
   Nav icons are 16 px with an 8 px inset and 8 px icon gap; row hover/selection
   is the same 7% white ClickUp uses. The tree adds a bordered `All Tasks –
   workspace` tile, coloured Space initials, folder and list indent guides, and
@@ -199,7 +269,7 @@ files are used.
   workspace` row in a bordered hierarchy tile, coloured Space initial tiles,
   folder and list rows with indent guides, and a `New Space` footer. `Home`
   switches back to the Home sidebar; the active mode persists.
-- The recent strip is 36 px tall and the top chrome ends in a 1 px `#2A2A2A`
+- The recent strip is 28 px tall and the top chrome ends in a 1 px `#2A2A2A`
   rule across the full window width, with the sidebar and content starting below
   it, exactly as in ClickUp. There is no rule above the strip. The sidebar has
   square corners and 1 px left/right rules.
@@ -230,8 +300,26 @@ files are used.
   and a quiet quick-add row. Every column exposes an 8 px resize handle on its
   trailing edge; the Name column stores an optional manual width and otherwise
   fills the remaining space. Comments and Category follow it with the panel
-  open or closed. The Assignee column was removed at the user's request because
-  the model has no assignee data.
+  open or closed. Assignee is a built-in column again; empty cells show the
+  faint person glyph and assigned cells show initial avatars.
+- Assignees are real: `assignees` in frontmatter, a built-in Assignee column
+  with initial avatars, an inline cell editor, and a task-panel property with
+  add/remove chips. No people registry or team support yet.
+- Multi-select: each row has ClickUp's selection checkbox, each group header
+  has a select-all checkbox, Ctrl/Cmd-click toggles rows, selected rows are
+  highlighted, and the bottom bulk bar has status, priority, assignee, date,
+  tag, move/add, copy, duplicate, archive, delete, and clear actions.
+- Task-row hover reveals ClickUp's quick actions at the right edge of the Name
+  cell: add subtask, edit tags, and rename, plus the far-right more menu. The
+  status dot before the title toggles completion.
+- Checklists are stored in frontmatter (`checklists:`), shown in the task panel
+  with per-item checkboxes, add/delete item actions, and done/total progress.
+  Rename, reorder, item assignees/dates, and templates are still open.
+- Subtasks are real child tasks in the same list (`parent:` in frontmatter);
+  the panel lists them, opens them, toggles done, and adds new ones. Deleting a
+  parent deletes its descendants.
+- Dependencies store `waiting_on:` task keys in frontmatter; the panel shows
+  waiting-on and derived blocking tasks, with add and remove actions.
 - Window footer: 6 px status strip plus the rail's Invite item and the
   sidebar's priority pill.
 - Task comments: stored in each task's YAML frontmatter (`comments:`), in a
@@ -278,6 +366,16 @@ rail, sidebar frame, view tabs, table header, panel frame).
 
 ## Next
 
+The hover/interaction state inventory lives in
+[`docs/clickup-interaction-matrix.md`](clickup-interaction-matrix.md). Every
+control is recorded in rest, hover, focus, and open states before it is
+declared matched.
+
+The complete, workstream-by-workstream gap list lives in
+[`docs/clickup-parity-todo.md`](clickup-parity-todo.md). It covers the full
+non-AI ClickUp feature catalogue, not only the visual work tracked here. The
+short list below is the immediate sequence from that document.
+
 1. **Statuses and priorities.** ClickUp uses per-space custom statuses and
    four priority levels (Urgent/High/Normal/Low) plus unset. Maham has three
    fixed statuses and three priorities. Decide whether to extend the engine
@@ -288,10 +386,12 @@ rail, sidebar frame, view tabs, table header, panel frame).
 3. **Spaces/folders.** Spaces, optional folders, and nested lists map to real
    directories. Lists and tasks can be dragged between spaces, folders, and
    lists. Per-space icons, members, and folder colours are still open.
-4. **Task panel completeness.** Assignees, dependencies, subtasks, attachments,
-   and watchers are not in the Markdown model. Comments are implemented;
-   activity was removed at the user's request. Add frontmatter fields and UI
-   only where the local-first promise still holds.
+4. **Task panel completeness.** Dependencies, subtasks, attachments, and
+   watchers are not in the Markdown model. Assignees are now stored as names
+   in frontmatter and can be edited from the panel, but there is no people
+   registry or team support yet. Comments are implemented; activity was
+   removed at the user's request. Add frontmatter fields and UI only where the
+   local-first promise still holds.
 5. **Row and cell interactions.** Inline status/priority/due editing from the
    table, multi-select, drag handles, and ClickUp's exact context menus.
 6. **Board view.** Match ClickUp's lanes, card anatomy, add-card row, and drag

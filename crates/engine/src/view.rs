@@ -10,6 +10,7 @@ use crate::model::slugify;
 
 pub const COL_TITLE: &str = "title";
 pub const COL_COMMENTS: &str = "comments";
+pub const COL_ASSIGNEE: &str = "assignee";
 pub const COL_STATUS: &str = "status";
 pub const COL_PRIORITY: &str = "priority";
 pub const COL_DUE_DATE: &str = "due_date";
@@ -265,9 +266,6 @@ impl WorkspaceConfig {
             self.fields.iter().map(|field| field.id.clone()).collect();
 
         let mut seen_columns = std::collections::BTreeSet::new();
-        // The assignee column was removed when it became clear Maham has no
-        // assignee data. Drop it from workspaces that still have it saved.
-        self.columns.retain(|column| column.id != "assignee");
         self.columns.retain_mut(|column| {
             column.id = column.id.trim().to_owned();
             if column.id.is_empty() || !seen_columns.insert(column.id.clone()) {
@@ -282,9 +280,28 @@ impl WorkspaceConfig {
             true
         });
 
+        let had_assignee = seen_columns.contains(COL_ASSIGNEE);
         let mut initial = default_columns();
         initial.retain(|column| !seen_columns.contains(&column.id));
         self.columns.extend(initial);
+
+        // Put a newly introduced Assignee column immediately after Comments,
+        // where ClickUp keeps it, without overriding a saved user order.
+        if !had_assignee {
+            if let Some(index) = self
+                .columns
+                .iter()
+                .position(|column| column.id == COL_ASSIGNEE)
+            {
+                let column = self.columns.remove(index);
+                let target = self
+                    .columns
+                    .iter()
+                    .position(|column| column.id == COL_COMMENTS)
+                    .map_or(1, |index| index + 1);
+                self.columns.insert(target.min(self.columns.len()), column);
+            }
+        }
 
         for field in &self.fields {
             let id = column_id_for_field(&field.id);
@@ -374,6 +391,7 @@ pub fn is_builtin_column(id: &str) -> bool {
         id,
         COL_TITLE
             | COL_COMMENTS
+            | COL_ASSIGNEE
             | COL_STATUS
             | COL_PRIORITY
             | COL_DUE_DATE
@@ -443,6 +461,7 @@ fn default_columns() -> Vec<ColumnConfig> {
     vec![
         ColumnConfig::new(COL_TITLE, true, 340.0),
         ColumnConfig::new(COL_COMMENTS, true, 100.0),
+        ColumnConfig::new(COL_ASSIGNEE, true, 140.0),
         ColumnConfig::new(COL_STATUS, false, 132.0),
         ColumnConfig::new(COL_PRIORITY, false, 112.0),
         ColumnConfig::new(COL_DUE_DATE, false, 132.0),
@@ -460,12 +479,15 @@ mod tests {
     fn default_config_has_all_builtin_columns() {
         let config = WorkspaceConfig::default();
         assert_eq!(config.version, 1);
-        assert_eq!(config.columns.len(), 8);
+        assert_eq!(config.columns.len(), 9);
         assert!(config
             .column(COL_TITLE)
             .is_some_and(|column| column.visible));
         assert!(config
             .column(COL_COMMENTS)
+            .is_some_and(|column| column.visible));
+        assert!(config
+            .column(COL_ASSIGNEE)
             .is_some_and(|column| column.visible));
         assert!(config
             .column(COL_CREATED_AT)
@@ -484,13 +506,13 @@ mod tests {
     }
 
     #[test]
-    fn normalize_drops_the_removed_assignee_column() {
+    fn normalize_keeps_a_saved_assignee_column() {
         let mut config = WorkspaceConfig::default();
-        config
-            .columns
-            .push(ColumnConfig::new("assignee", true, 140.0));
+        config.columns.retain(|column| column.id != COL_ASSIGNEE);
         config.normalize();
-        assert!(config.column("assignee").is_none());
+        assert!(config
+            .column(COL_ASSIGNEE)
+            .is_some_and(|column| column.visible));
     }
 
     #[test]

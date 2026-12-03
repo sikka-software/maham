@@ -144,6 +144,70 @@ impl FieldValue {
     }
 }
 
+/// One checklist item inside a task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChecklistItem {
+    #[serde(default)]
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub done: bool,
+}
+
+impl ChecklistItem {
+    pub fn new(text: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        let now = Utc::now();
+        Self {
+            id: format!(
+                "i{}-{}",
+                now.timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            text: text.into().trim().to_owned(),
+            done: false,
+        }
+    }
+}
+
+/// A named checklist inside a task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checklist {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "default_checklist_name")]
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<ChecklistItem>,
+}
+
+fn default_checklist_name() -> String {
+    "Checklist".to_owned()
+}
+
+impl Checklist {
+    pub fn new(name: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        let now = Utc::now();
+        let name = name.into().trim().to_owned();
+        Self {
+            id: format!(
+                "c{}-{}",
+                now.timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: if name.is_empty() {
+                default_checklist_name()
+            } else {
+                name
+            },
+            items: Vec::new(),
+        }
+    }
+}
+
 /// A single Markdown-backed task.
 ///
 /// The `id` doubles as the file stem under `<workspace>/tasks/`, so it must
@@ -157,12 +221,26 @@ pub struct Task {
     pub id: TaskId,
     #[serde(default, skip)]
     pub list: Option<String>,
+    /// Parent task key for a subtask. `None` for top-level tasks.
+    #[serde(default)]
+    pub parent: Option<TaskKey>,
+    /// Tasks this task is waiting on. Blocking links are derived by reverse
+    /// lookup so the two sides cannot drift.
+    #[serde(default)]
+    pub waiting_on: Vec<TaskKey>,
     pub title: String,
     pub status: Status,
     pub priority: Priority,
     pub tags: Vec<String>,
+    /// Local assignee names. A person registry can resolve these to avatars
+    /// later; the Markdown file stays readable without one.
+    #[serde(default)]
+    pub assignees: Vec<String>,
     pub due_date: Option<NaiveDate>,
     pub created_at: DateTime<Utc>,
+    /// Archived tasks stay on disk but disappear from normal views.
+    #[serde(default)]
+    pub archived: bool,
     /// Free-form Markdown notes, including checklists.
     pub body: String,
     /// Values for workspace-defined custom fields, keyed by field id.
@@ -171,6 +249,9 @@ pub struct Task {
     /// Local comments, stored in the task's YAML frontmatter.
     #[serde(default)]
     pub comments: Vec<Comment>,
+    /// Named checklists stored in the task's YAML frontmatter.
+    #[serde(default)]
+    pub checklists: Vec<Checklist>,
 }
 
 /// A comment on a task. Author and timestamp stay in the Markdown frontmatter
@@ -213,15 +294,20 @@ impl Task {
         Self {
             id: id.into(),
             list: None,
+            parent: None,
+            waiting_on: Vec::new(),
             title: title.into().trim().to_owned(),
             status: Status::Todo,
             priority: Priority::Medium,
             tags: Vec::new(),
+            assignees: Vec::new(),
             due_date: None,
             created_at,
+            archived: false,
             body: String::new(),
             fields: BTreeMap::new(),
             comments: Vec::new(),
+            checklists: Vec::new(),
         }
     }
 
@@ -296,6 +382,10 @@ impl Task {
                 .tags
                 .iter()
                 .any(|tag| tag.to_lowercase().contains(&query))
+            || self
+                .assignees
+                .iter()
+                .any(|person| person.to_lowercase().contains(&query))
     }
 
     /// Merges a patch into this task. Missing fields are left untouched.
@@ -311,6 +401,27 @@ impl Task {
         }
         if let Some(tags) = &patch.tags {
             self.tags = normalize_tags(tags.iter().cloned());
+        }
+        if let Some(assignees) = &patch.assignees {
+            self.assignees = normalize_assignees(assignees.iter().cloned());
+        }
+        if let Some(checklists) = &patch.checklists {
+            self.checklists = checklists
+                .iter()
+                .filter_map(|checklist| {
+                    let name = checklist.name.trim();
+                    if name.is_empty() {
+                        return None;
+                    }
+                    let mut normalized = checklist.clone();
+                    normalized.name = name.to_owned();
+                    normalized.items.retain_mut(|item| {
+                        item.text = item.text.trim().to_owned();
+                        !item.text.is_empty()
+                    });
+                    Some(normalized)
+                })
+                .collect();
         }
         if let Some(due) = patch.due_date {
             self.due_date = due;
@@ -328,6 +439,8 @@ pub struct TaskPatch {
     pub status: Option<Status>,
     pub priority: Option<Priority>,
     pub tags: Option<Vec<String>>,
+    pub assignees: Option<Vec<String>>,
+    pub checklists: Option<Vec<Checklist>>,
     pub due_date: Option<Option<NaiveDate>>,
     pub body: Option<String>,
 }
@@ -338,6 +451,8 @@ impl TaskPatch {
             && self.status.is_none()
             && self.priority.is_none()
             && self.tags.is_none()
+            && self.assignees.is_none()
+            && self.checklists.is_none()
             && self.due_date.is_none()
             && self.body.is_none()
     }
@@ -360,6 +475,28 @@ where
             .any(|existing| existing.eq_ignore_ascii_case(tag))
         {
             out.push(tag.to_owned());
+        }
+    }
+    out
+}
+
+/// Trims assignee names, strips a leading `@`, removes empties, and
+/// de-duplicates case-insensitively while preserving the caller's spelling.
+pub fn normalize_assignees<I>(people: I) -> Vec<String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut out: Vec<String> = Vec::new();
+    for raw in people {
+        let person = raw.trim().trim_start_matches('@').trim();
+        if person.is_empty() {
+            continue;
+        }
+        if !out
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(person))
+        {
+            out.push(person.to_owned());
         }
     }
     out
@@ -681,6 +818,17 @@ mod tests {
             "personal".to_owned(),
         ]);
         assert_eq!(tags, vec!["work", "mvp", "personal"]);
+    }
+
+    #[test]
+    fn assignees_are_normalized() {
+        let people = normalize_assignees([
+            " Zakher ".to_owned(),
+            "@Layla".to_owned(),
+            String::new(),
+            "zakher".to_owned(),
+        ]);
+        assert_eq!(people, vec!["Zakher", "Layla"]);
     }
 
     #[test]

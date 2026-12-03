@@ -266,7 +266,6 @@ pub enum Icon {
     ChevronUp,
     ChevronDown,
     ChevronRight,
-    ChevronsLeft,
     Sliders,
     Layers,
     SortAsc,
@@ -306,8 +305,22 @@ pub fn icon_button(
     tooltip: &str,
     active: bool,
 ) -> Response {
-    let (rect, mut response) =
-        ui.allocate_exact_size(vec2(ICON_BUTTON_SIZE, ICON_BUTTON_SIZE), Sense::click());
+    icon_button_sized(ui, tokens, icon, tooltip, active, ICON_BUTTON_SIZE)
+}
+
+/// An icon button with an explicit hit-box size.
+///
+/// ClickUp's sidebar header uses 24 px controls while its toolbars use 28 px.
+/// Keeping the glyph optically centered matters more than the box size.
+pub fn icon_button_sized(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    tooltip: &str,
+    active: bool,
+    size: f32,
+) -> Response {
+    let (rect, mut response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, tooltip));
     let hovered = response.hovered();
@@ -337,12 +350,15 @@ pub fn icon_button(
     } else {
         bg
     };
+    // Keep a 14 px optical glyph at the 24 px header size and the existing
+    // 16 px glyph at the 28 px toolbar size.
+    let inset = if size <= 24.0 { 5.0 } else { 6.0 };
     // The X glyph has more internal padding than the other Lucide icons, so
     // it needs a larger rectangle to read at the same optical size.
     let glyph = if icon == Icon::Close {
-        rect.shrink(4.0)
+        rect.shrink(inset - 2.0)
     } else {
-        rect.shrink(6.0)
+        rect.shrink(inset)
     };
     paint_icon(ui.painter(), glyph, icon, color, backdrop);
     if enabled {
@@ -1260,7 +1276,6 @@ impl Icon {
             Icon::ChevronUp => L::ChevronUp,
             Icon::ChevronDown => L::ChevronDown,
             Icon::ChevronRight => L::ChevronRight,
-            Icon::ChevronsLeft => L::ChevronsLeft,
             Icon::Sliders => L::SlidersHorizontal,
             Icon::Layers => L::Layers,
             Icon::SortAsc => L::ArrowUpNarrowWide,

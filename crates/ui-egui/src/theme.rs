@@ -33,13 +33,13 @@ pub const WORKSPACE_BAR_HEIGHT: f32 = 42.0;
 /// The strip between the workspace bar and the content panels. ClickUp keeps
 /// its recent-item chips there and starts the rail, sidebar, and task panel
 /// 28 px below the workspace bar.
-pub const RECENT_STRIP_HEIGHT: f32 = 36.0;
+pub const RECENT_STRIP_HEIGHT: f32 = 28.0;
 /// Width of the icon rail panel, including the 6 px canvas gutter on each
 /// side. The painted rail is 52 px wide.
 pub const RAIL_WIDTH: f32 = 64.0;
 pub const SIDEBAR_WIDTH: f32 = 256.0;
-pub const SIDEBAR_ROW_HEIGHT: f32 = 29.0;
-pub const INSPECTOR_WIDTH: f32 = 600.0;
+pub const SIDEBAR_ROW_HEIGHT: f32 = 30.0;
+pub const INSPECTOR_WIDTH: f32 = 601.0;
 
 pub const RADIUS_SM: u8 = 4;
 pub const RADIUS_MD: u8 = 6;

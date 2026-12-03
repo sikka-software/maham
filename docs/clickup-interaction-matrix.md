@@ -1,0 +1,134 @@
+# ClickUp interaction matrix
+
+This is the state-by-state recording checklist for UI parity. Every component
+gets four captures where ClickUp has them: rest, hover, focus/active, and open
+(menu, popup, or modal). Geometry and colours come from the computed CSS in the
+Playwright browser, not from eyeballing a screenshot.
+
+Reference conditions: ClickUp web in Playwright at 1920x1040, 100% zoom, dark
+theme; ClickUp desktop 3.5.402 at 1920x1040 client area for the native shell.
+Screenshots go under `target/clickup/states/`; extracted style JSON goes under
+`target/clickup/states/styles/`.
+
+## Shell
+
+| State | Reference | Maham |
+| --- | --- | --- |
+| Title bar rest | recorded | implemented |
+| Title bar window controls hover | pending | pending |
+| Menu labels rest | recorded | implemented |
+| Menu label hover | pending | implemented approximate |
+| Menu open | pending | partial |
+| Workspace pill rest/hover/open | partial | partial |
+| Workspace search rest/focus/clear | recorded | implemented |
+| Top-right action icons rest/hover | pending | partial |
+| Recent strip chip rest/hover | partial | partial |
+| Rail item rest/hover/active | partial | partial |
+| Rail badge | recorded | implemented |
+| Sidebar header rest | recorded | implemented |
+| Sidebar header Create/Collapse hover | partial | implemented |
+| Sidebar row rest/hover/selected | recorded | implemented |
+| Sidebar row add/ellipsis hover | pending | implemented approximate |
+| Sidebar section header rest/hover | recorded | implemented |
+| Sidebar tree drag target | pending | partial |
+| Sidebar footer rest/hover | pending | partial |
+
+## List view
+
+| State | Reference | Maham |
+| --- | --- | --- |
+| Breadcrumb rest/hover | pending | partial |
+| View tab rest/hover/active/context menu | partial | partial |
+| Add-view menu | pending | partial |
+| Group-by chip rest/hover/open | recorded | implemented |
+| Subtasks chip | pending | not implemented |
+| Columns pill rest/hover/open | recorded | implemented (opens column manager) |
+| Filter pill rest/hover/open | partial | partial |
+| Closed toggle off/on/hover | recorded | implemented |
+| Assignee filter rest/hover/open | recorded | implemented |
+| Customize pill rest/hover/open | recorded | implemented (opens column manager) |
+| Add Task pill rest/hover | recorded | implemented |
+| View search open/focus | pending | not implemented |
+| Table header rest/hover/menu/resize | partial | partial |
+| Group header rest/hover | recorded | implemented |
+| Group select-all checked/unchecked | recorded | implemented |
+| Group options/add hover | pending | partial |
+| Task row rest/hover/selected/completed | recorded | implemented |
+| Task row selection checkbox | recorded | implemented |
+| Task row hover quick actions | recorded | add subtask, edit tags, rename |
+| Task row status cell hover/menu | recorded | status dot toggles done |
+| Bulk bar rest/hover/actions | recorded | 48 px bar; status/priority/assignee/date/fields/tag/move/copy/duplicate/archive/subtask/delete |
+| Task row assignee cell hover/menu | recorded | implemented (inline editor) |
+| Task row due-date cell hover/menu | pending | partial |
+| Task row priority cell hover/menu | pending | partial |
+| Task row more menu | recorded | hover ellipsis menu with done/open/delete |
+| Inline cell editor open/save/cancel | partial | implemented |
+| Empty view/empty group/loading/error | pending | partial |
+
+## Task panel
+
+| State | Reference | Maham |
+| --- | --- | --- |
+| Panel header rest/hover | recorded | implemented |
+| Prev/next/list/new-window/link/more/expand/close hover | partial | partial |
+| Task type/ID/title | recorded | implemented |
+| Status row rest/hover/picker | recorded | implemented |
+| Assignees row rest/hover/picker | recorded | implemented (names) |
+| Dates row rest/hover/date picker | pending | partial |
+| Priority row rest/hover/picker | recorded | implemented |
+| Tags row rest/hover/add | recorded | implemented |
+| Time estimate/track time | pending | not implemented |
+| Description rest/edit/placeholder | partial | implemented |
+| Add fields | pending | implemented as Fields section |
+| Add subtask | pending | partial: create/open/toggle children |
+| Relate items/dependencies | pending | partial: waiting-on/blocking add/remove |
+| Create checklist | pending | partial: add/check/delete items and progress |
+| Attach file | pending | not implemented |
+| Comments tab header/search/bell/filter | recorded | implemented |
+| Comment thread hover/reply/react/edit/delete | pending | partial |
+| Comment composer rest/focus/toolbar/send | recorded | implemented |
+| Tool rail rest/hover/active | recorded | implemented |
+| Activity tab | pending | not implemented |
+
+## Menus and overlays
+
+| State | Reference | Maham |
+| --- | --- | --- |
+| App menu open/hover | pending | partial |
+| Row context menu | pending | partial |
+| Sidebar context menus | partial | implemented |
+| Popup menu item hover/destructive/check | partial | implemented |
+| Modal rest/close/primary-disabled | partial | implemented |
+| Command palette rest/search/results | pending | partial |
+| Toasts success/error/info | partial | implemented |
+| Tooltips | pending | partial |
+| Keyboard focus ring | pending | partial |
+
+## Other views and surfaces
+
+| State | Reference | Maham |
+| --- | --- | --- |
+| Board column/card rest/hover/drag | pending | partial |
+| Calendar day/week/month/event | pending | not implemented |
+| Gantt/timeline/table/workload/map | pending | not implemented |
+| Docs/Whiteboards/Dashboards/Goals/Forms | pending | not implemented |
+| Chat/Inbox/notifications | pending | not implemented |
+| Settings pages | pending | partial |
+| Setup/onboarding | pending | partial |
+
+## Recording procedure
+
+1. Set the Playwright viewport to 1920x1040 and zoom to 100%.
+2. Capture the rest state with `browser_take_screenshot`.
+3. Hover the target, then capture the hover state.
+4. For menus, click the target and capture the open state.
+5. For keyboard states, focus the control and capture the focus ring.
+6. Extract `getBoundingClientRect()`, padding, gap, font, line-height, colour,
+   background, border, radius, shadow, and transition for the element and its
+   visible children.
+7. Save the JSON beside the screenshots and update the table above.
+8. Implement the same geometry and state in Maham, then capture the matching
+   UI-lab/desktop state and compare.
+
+The table is deliberately conservative: “partial” means the geometry or one
+state exists but the full interaction is not cloned yet.

@@ -7,8 +7,8 @@ use egui::{
 };
 use maham_engine::{
     field_id_from_column, ColumnConfig, Engine, FieldDef, FieldKind, FieldValue, Priority, Status,
-    TaskPatch, WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS,
-    COL_TAGS, COL_TITLE,
+    TaskPatch, WorkspaceConfig, COL_ASSIGNEE, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY,
+    COL_STATUS, COL_TAGS, COL_TITLE,
 };
 
 use crate::fonts;
@@ -479,6 +479,7 @@ impl CellEditorState {
                 .map(|date| date.format("%Y-%m-%d").to_string())
                 .unwrap_or_default(),
             COL_TAGS => task.tags.join(", "),
+            COL_ASSIGNEE => task.assignees.join(", "),
             COL_LIST => task.list.clone().unwrap_or_default(),
             COL_STATUS | COL_PRIORITY | COL_CREATED_AT => String::new(),
             _ => match field {
@@ -590,6 +591,27 @@ impl CellEditorState {
                                                     .split(',')
                                                     .map(str::trim)
                                                     .filter(|tag| !tag.is_empty())
+                                                    .map(str::to_owned)
+                                                    .collect(),
+                                            ),
+                                            ..Default::default()
+                                        },
+                                    }),
+                                    EditorButtons::Cancel => Some(CellEditorAction::Close),
+                                    EditorButtons::None => None,
+                                };
+                            }
+                            COL_ASSIGNEE => {
+                                self.text_input(ui, "Zakher, Layla");
+                                action = match self.buttons(ui, tokens) {
+                                    EditorButtons::Save => Some(CellEditorAction::UpdateTask {
+                                        key: self.key.clone(),
+                                        patch: TaskPatch {
+                                            assignees: Some(
+                                                self.draft
+                                                    .split(',')
+                                                    .map(str::trim)
+                                                    .filter(|person| !person.is_empty())
                                                     .map(str::to_owned)
                                                     .collect(),
                                             ),

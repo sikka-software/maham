@@ -25,9 +25,9 @@ pub use git::{GitRepoInfo, GitService, GitStatus, SyncReport};
 pub use markdown::{parse_task, serialize_task, MarkdownError};
 pub use model::{
     is_valid_list_key, is_valid_list_name, is_valid_task_id, list_folder, list_key, list_key_in,
-    list_name, list_space, normalize_tags, slugify, split_list_key, split_task_key, task_id_for,
-    task_key, title_from_id, Comment, FieldValue, Priority, Status, Task, TaskId, TaskKey,
-    TaskPatch,
+    list_name, list_space, normalize_assignees, normalize_tags, slugify, split_list_key,
+    split_task_key, task_id_for, task_key, title_from_id, Checklist, ChecklistItem, Comment,
+    FieldValue, Priority, Status, Task, TaskId, TaskKey, TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::FsTaskStore;
@@ -35,6 +35,6 @@ pub use store::{MemoryTaskStore, StoreError, StoreKind, TaskStore};
 pub use view::{
     column_id_for_field, default_views, field_id_from_column, is_builtin_column, next_field_id,
     next_view_id, next_view_name, ColumnConfig, FieldDef, FieldKind, SortSpec, ViewConfig,
-    ViewKind, WorkspaceConfig, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY,
-    COL_STATUS, COL_TAGS, COL_TITLE,
+    ViewKind, WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST,
+    COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TITLE,
 };

@@ -11,8 +11,8 @@ use egui::{
     Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
 };
 use maham_engine::{
-    list_name, list_space, Command, Engine, FieldDef, FieldKind, FieldValue, Priority, Status,
-    Task, TaskPatch,
+    list_name, list_space, Checklist, ChecklistItem, Command, Engine, FieldDef, FieldKind,
+    FieldValue, Priority, Status, Task, TaskPatch,
 };
 
 use crate::fonts;
@@ -27,8 +27,13 @@ pub struct EditorState {
     title: String,
     body: String,
     tags: Vec<String>,
+    assignees: Vec<String>,
+    checklists: Vec<Checklist>,
     due_text: String,
     tag_input: String,
+    assignee_input: String,
+    subtask_input: String,
+    checklist_inputs: BTreeMap<String, String>,
     dirty: bool,
     last_edit: Option<Instant>,
     confirm_delete: bool,
@@ -57,11 +62,16 @@ impl EditorState {
         self.title = task.title.clone();
         self.body = task.body.clone();
         self.tags = task.tags.clone();
+        self.assignees = task.assignees.clone();
+        self.checklists = task.checklists.clone();
         self.due_text = task
             .due_date
             .map(|date| date.format("%Y-%m-%d").to_string())
             .unwrap_or_default();
         self.tag_input.clear();
+        self.assignee_input.clear();
+        self.subtask_input.clear();
+        self.checklist_inputs.clear();
         self.dirty = false;
         self.last_edit = None;
         self.confirm_delete = false;
@@ -196,6 +206,8 @@ impl EditorState {
                 if let Some(task) = engine.task(&key) {
                     self.base = Some(task.clone());
                     self.tags = task.tags.clone();
+                    self.assignees = task.assignees.clone();
+                    self.checklists = task.checklists.clone();
                 }
                 true
             }
@@ -299,7 +311,7 @@ impl EditorState {
 
                 ui.add_space(16.0);
                 self.show_status(ui, tokens, engine, toast);
-                self.show_assignees(ui, tokens);
+                self.show_assignees(ui, tokens, engine, toast);
                 self.show_due_date(ui, tokens, engine, toast);
                 self.show_priority(ui, tokens, engine, toast);
                 self.show_tags(ui, tokens, engine, toast);
@@ -309,6 +321,9 @@ impl EditorState {
 
                 self.show_notes(ui, tokens);
                 self.show_custom_fields(ui, tokens, engine, toast);
+                self.show_dependencies(ui, tokens, engine, toast);
+                self.show_subtasks(ui, tokens, engine, toast);
+                self.show_checklists(ui, tokens, engine, toast);
                 ui.add_space(SPACE_3);
             });
     }
@@ -1315,9 +1330,58 @@ impl EditorState {
         }
     }
 
-    fn show_assignees(&mut self, ui: &mut Ui, tokens: &Tokens) {
+    fn show_assignees(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
         property_row(ui, tokens, Icon::Users, "Assignees", |ui| {
-            empty_value(ui, tokens);
+            ui.add_space(8.0);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let assignees = self.assignees.clone();
+            let mut remove: Option<String> = None;
+            for person in assignees {
+                if assignee_chip(ui, tokens, &person) {
+                    remove = Some(person);
+                }
+            }
+            if let Some(person) = remove {
+                let next: Vec<String> = self
+                    .assignees
+                    .iter()
+                    .filter(|existing| **existing != person)
+                    .cloned()
+                    .collect();
+                if self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        assignees: Some(next),
+                        ..Default::default()
+                    },
+                ) {
+                    self.assignees.retain(|existing| existing != &person);
+                }
+            }
+
+            let response = ui
+                .add(
+                    TextEdit::singleline(&mut self.assignee_input)
+                        .font(fonts::regular(12.0))
+                        .text_color(tokens.text)
+                        .hint_text("+ Assign")
+                        .frame(Frame::NONE)
+                        .margin(Margin::ZERO)
+                        .desired_width(90.0)
+                        .id_salt("editor-assignee-input"),
+                )
+                .accessible_name("Assign a person");
+            let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if enter && (response.has_focus() || response.lost_focus()) {
+                self.add_assignee(engine, toast);
+            }
         });
     }
 
@@ -1685,6 +1749,30 @@ impl EditorState {
         }
     }
 
+    fn add_assignee(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        let person = self
+            .assignee_input
+            .trim()
+            .trim_start_matches('@')
+            .trim()
+            .to_owned();
+        if person.is_empty() {
+            return;
+        }
+        let mut assignees = self.assignees.clone();
+        assignees.push(person);
+        if self.dispatch_meta_patch(
+            engine,
+            toast,
+            TaskPatch {
+                assignees: Some(assignees),
+                ..Default::default()
+            },
+        ) {
+            self.assignee_input.clear();
+        }
+    }
+
     fn add_tag(&mut self, engine: &mut Engine, toast: &mut ToastState) {
         let tag = self
             .tag_input
@@ -1706,6 +1794,429 @@ impl EditorState {
             },
         ) {
             self.tag_input.clear();
+        }
+    }
+
+    fn show_dependencies(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let Some(key) = self.task_key.clone() else {
+            return;
+        };
+        let Some(task) = engine.task(&key).cloned() else {
+            return;
+        };
+        let waiting: Vec<(String, String)> = task
+            .waiting_on
+            .iter()
+            .filter_map(|dependency| {
+                engine
+                    .task(dependency)
+                    .map(|task| (dependency.clone(), task.title.clone()))
+            })
+            .collect();
+        let blocking: Vec<(String, String)> = engine
+            .blocking(&key)
+            .into_iter()
+            .map(|task| (task.key(), task.title.clone()))
+            .collect();
+
+        ui.add_space(SPACE_4);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let (icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            widgets::paint_icon(
+                ui.painter(),
+                icon,
+                Icon::ArrowRight,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            ui.label(
+                RichText::new("Dependencies")
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+        });
+        ui.add_space(SPACE_1);
+
+        for (dependency_key, title) in &waiting {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new(format!("Waiting on · {title}"))
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_muted),
+                );
+                if ui
+                    .small_button("x")
+                    .on_hover_text("Remove dependency")
+                    .clicked()
+                {
+                    let mut next = task.waiting_on.clone();
+                    next.retain(|existing| existing != dependency_key);
+                    if engine
+                        .execute(Command::SetDependencies {
+                            key: key.clone(),
+                            waiting_on: next,
+                        })
+                        .is_err()
+                    {
+                        toast.error("Could not remove dependency");
+                    }
+                }
+            });
+        }
+        for (_, title) in &blocking {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new(format!("Blocking · {title}"))
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_faint),
+                );
+            });
+        }
+
+        let candidates: Vec<(String, String)> = engine
+            .tasks()
+            .iter()
+            .filter(|candidate| {
+                candidate.key() != key
+                    && !task.waiting_on.contains(&candidate.key())
+                    && candidate.parent.is_none()
+            })
+            .map(|candidate| (candidate.key(), candidate.title.clone()))
+            .collect();
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            let add = widgets::button(ui, tokens, "Add dependency", ButtonStyle::Ghost, false);
+            egui::Popup::menu(&add).show(|ui| {
+                widgets::menu_ui(ui, tokens);
+                if candidates.is_empty() {
+                    ui.label(
+                        RichText::new("No other tasks")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+                for (candidate_key, title) in &candidates {
+                    if widgets::menu_item(ui, tokens, Icon::ArrowRight, title, tokens.text_muted)
+                        .clicked()
+                    {
+                        let mut next = task.waiting_on.clone();
+                        next.push(candidate_key.clone());
+                        if engine
+                            .execute(Command::SetDependencies {
+                                key: key.clone(),
+                                waiting_on: next,
+                            })
+                            .is_err()
+                        {
+                            toast.error("Could not add dependency");
+                        }
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.add_space(SPACE_2);
+    }
+
+    fn show_subtasks(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        enum Action {
+            Select(String),
+            Toggle(String, bool),
+            Add(String),
+        }
+
+        let Some(parent) = self.task_key.clone() else {
+            return;
+        };
+        let subtasks: Vec<(String, String, bool)> = engine
+            .subtasks(&parent)
+            .into_iter()
+            .map(|task| (task.key(), task.title.clone(), task.is_done()))
+            .collect();
+
+        ui.add_space(SPACE_4);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let (icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            widgets::paint_icon(
+                ui.painter(),
+                icon,
+                Icon::CheckCheck,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            ui.label(
+                RichText::new("Subtasks")
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(subtasks.len().to_string())
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+            );
+        });
+        ui.add_space(SPACE_1);
+
+        let mut action: Option<Action> = None;
+        for (key, title, done) in &subtasks {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                let mut checked = *done;
+                if ui.checkbox(&mut checked, "").changed() {
+                    action = Some(Action::Toggle(key.clone(), checked));
+                }
+                let response = ui.label(RichText::new(title).font(fonts::regular(12.5)).color(
+                    if *done {
+                        tokens.text_muted
+                    } else {
+                        tokens.text
+                    },
+                ));
+                if response.clicked() {
+                    action = Some(Action::Select(key.clone()));
+                }
+            });
+        }
+
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            let response = ui
+                .add(
+                    TextEdit::singleline(&mut self.subtask_input)
+                        .font(fonts::regular(12.0))
+                        .text_color(tokens.text)
+                        .hint_text("+ Add subtask")
+                        .frame(Frame::NONE)
+                        .margin(Margin::ZERO)
+                        .desired_width(180.0)
+                        .id_salt("editor-subtask"),
+                )
+                .accessible_name("Add a subtask");
+            if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                let title = self.subtask_input.trim().to_owned();
+                if !title.is_empty() {
+                    action = Some(Action::Add(title));
+                }
+            }
+        });
+        ui.add_space(SPACE_2);
+
+        match action {
+            Some(Action::Select(key)) => {
+                let _ = engine.execute(Command::SelectTask { key: Some(key) });
+            }
+            Some(Action::Toggle(key, done)) => {
+                let status = if done { Status::Done } else { Status::Todo };
+                if engine
+                    .execute(Command::UpdateTask {
+                        key,
+                        patch: TaskPatch {
+                            status: Some(status),
+                            ..Default::default()
+                        },
+                    })
+                    .is_err()
+                {
+                    toast.error("Could not update subtask");
+                }
+            }
+            Some(Action::Add(title)) => {
+                match engine.execute(Command::CreateSubtask { parent, title }) {
+                    Ok(_) => self.subtask_input.clear(),
+                    Err(err) => toast.error(format!("Could not add subtask: {err}")),
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn show_checklists(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        #[derive(Clone)]
+        enum Action {
+            Add,
+            AddItem(usize, String),
+            Toggle(usize, usize, bool),
+            RemoveItem(usize, usize),
+            Remove(usize),
+        }
+
+        ui.add_space(SPACE_4);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let (icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            widgets::paint_icon(
+                ui.painter(),
+                icon,
+                Icon::CheckCheck,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            ui.label(
+                RichText::new("Checklists")
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+        });
+        ui.add_space(SPACE_1);
+
+        let mut action: Option<Action> = None;
+        let checklists = self.checklists.clone();
+        if checklists.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                if widgets::button(ui, tokens, "Create checklist", ButtonStyle::Ghost, false)
+                    .clicked()
+                {
+                    action = Some(Action::Add);
+                }
+            });
+        }
+
+        for (checklist_index, checklist) in checklists.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(&checklist.name)
+                        .font(fonts::medium(12.5))
+                        .color(tokens.text),
+                );
+                ui.add_space(6.0);
+                let done = checklist.items.iter().filter(|item| item.done).count();
+                ui.label(
+                    RichText::new(format!("{done}/{}", checklist.items.len()))
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(ui, tokens, Icon::Trash, "Delete checklist", false)
+                        .clicked()
+                    {
+                        action = Some(Action::Remove(checklist_index));
+                    }
+                });
+            });
+
+            for (item_index, item) in checklist.items.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    let mut done = item.done;
+                    let response = ui.checkbox(&mut done, "");
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::CheckBox, true, done, &item.text)
+                    });
+                    if response.changed() {
+                        action = Some(Action::Toggle(checklist_index, item_index, done));
+                    }
+                    let text =
+                        RichText::new(&item.text)
+                            .font(fonts::regular(12.5))
+                            .color(if item.done {
+                                tokens.text_muted
+                            } else {
+                                tokens.text
+                            });
+                    if ui.label(text).clicked() {
+                        action = Some(Action::Toggle(checklist_index, item_index, !item.done));
+                    }
+                    if ui.small_button("x").on_hover_text("Remove item").clicked() {
+                        action = Some(Action::RemoveItem(checklist_index, item_index));
+                    }
+                });
+            }
+
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                let input = self
+                    .checklist_inputs
+                    .entry(checklist.id.clone())
+                    .or_default();
+                let response = ui
+                    .add(
+                        TextEdit::singleline(input)
+                            .font(fonts::regular(12.0))
+                            .text_color(tokens.text)
+                            .hint_text("+ Add item")
+                            .frame(Frame::NONE)
+                            .margin(Margin::ZERO)
+                            .desired_width(180.0)
+                            .id_salt(("checklist-item", &checklist.id)),
+                    )
+                    .accessible_name(format!("Add item to {}", checklist.name));
+                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    let text = input.trim().to_owned();
+                    if !text.is_empty() {
+                        action = Some(Action::AddItem(checklist_index, text));
+                    }
+                }
+            });
+            ui.add_space(SPACE_2);
+        }
+
+        if let Some(action) = action {
+            let mut next = self.checklists.clone();
+            match action {
+                Action::Add => next.push(Checklist::new("Checklist")),
+                Action::AddItem(checklist, text) => {
+                    if let Some(checklist) = next.get_mut(checklist) {
+                        checklist.items.push(ChecklistItem::new(text));
+                        self.checklist_inputs
+                            .insert(checklist.id.clone(), String::new());
+                    }
+                }
+                Action::Toggle(checklist, item, done) => {
+                    if let Some(item) = next
+                        .get_mut(checklist)
+                        .and_then(|checklist| checklist.items.get_mut(item))
+                    {
+                        item.done = done;
+                    }
+                }
+                Action::RemoveItem(checklist, item) => {
+                    if let Some(checklist) = next.get_mut(checklist) {
+                        if item < checklist.items.len() {
+                            checklist.items.remove(item);
+                        }
+                    }
+                }
+                Action::Remove(checklist) => {
+                    if checklist < next.len() {
+                        next.remove(checklist);
+                    }
+                }
+            }
+            if self.dispatch_meta_patch(
+                engine,
+                toast,
+                TaskPatch {
+                    checklists: Some(next),
+                    ..Default::default()
+                },
+            ) {
+                self.dirty = false;
+            }
         }
     }
 
@@ -1903,15 +2414,6 @@ fn gif_button(ui: &mut Ui, tokens: &Tokens, center: egui::Pos2) -> egui::Respons
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Add a GIF")
-}
-
-fn empty_value(ui: &mut Ui, tokens: &Tokens) {
-    ui.add_space(7.0);
-    ui.label(
-        RichText::new("Empty")
-            .font(fonts::regular(13.0))
-            .color(tokens.text_faint.gamma_multiply(0.9)),
-    );
 }
 
 /// A ClickUp-style inline property value: icon and text with a hover pill,
@@ -2208,6 +2710,88 @@ fn short_code(key: &str) -> u32 {
 }
 
 /// A `#tag` pill with a separate remove affordance.
+fn assignee_chip(ui: &mut Ui, tokens: &Tokens, name: &str) -> bool {
+    let galley = ui.painter().layout_no_wrap(
+        name.to_owned(),
+        fonts::medium(11.0),
+        egui::Color32::PLACEHOLDER,
+    );
+    let size = egui::vec2(galley.size().x + 52.0, 22.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = response.hovered();
+    ui.painter().rect_filled(
+        rect,
+        egui::CornerRadius::same(11),
+        if hovered {
+            tokens.danger_soft
+        } else {
+            tokens.panel_alt
+        },
+    );
+    let avatar = egui::pos2(rect.left() + 11.0, rect.center().y);
+    ui.painter()
+        .circle_filled(avatar, 8.0, assignee_color(name));
+    ui.painter().text(
+        avatar,
+        Align2::CENTER_CENTER,
+        assignee_initials(name),
+        fonts::semibold(8.0),
+        Color32::WHITE,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 23.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        if hovered {
+            tokens.danger
+        } else {
+            tokens.text_muted
+        },
+    );
+    ui.painter().text(
+        egui::pos2(rect.right() - 9.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        "x",
+        fonts::medium(10.0),
+        if hovered {
+            tokens.danger
+        } else {
+            tokens.text_faint
+        },
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Remove assignee")
+        .clicked()
+}
+
+fn assignee_initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let first = words.next().and_then(|word| word.chars().next());
+    let second = words.next().and_then(|word| word.chars().next());
+    match (first, second) {
+        (Some(first), Some(second)) => {
+            format!("{}{}", first.to_uppercase(), second.to_uppercase())
+        }
+        (Some(first), None) => first.to_uppercase().to_string(),
+        _ => "?".to_owned(),
+    }
+}
+
+fn assignee_color(name: &str) -> Color32 {
+    let mut hash = 0u32;
+    for byte in name.bytes() {
+        hash = hash.wrapping_mul(31).wrapping_add(byte as u32);
+    }
+    match hash % 6 {
+        0 => Color32::from_rgb(123, 104, 238),
+        1 => Color32::from_rgb(255, 158, 73),
+        2 => Color32::from_rgb(27, 188, 156),
+        3 => Color32::from_rgb(74, 158, 255),
+        4 => Color32::from_rgb(233, 61, 130),
+        _ => Color32::from_rgb(249, 217, 0),
+    }
+}
+
 fn removable_tag(ui: &mut Ui, tokens: &Tokens, tag: &str) -> bool {
     let label = format!("#{tag}");
     let galley =

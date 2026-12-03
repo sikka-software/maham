@@ -1,4 +1,3 @@
-# Maham
 
 <p align="center">
   <picture>
@@ -7,6 +6,8 @@
   </picture>
 </p>
 
+
+# Maham
 A local-first Markdown task manager for the desktop and the browser, written in
 Rust. Every task is a plain `.md` file with YAML frontmatter, so your workspace
 stays readable and editable in Obsidian, VS Code, or any text editor.

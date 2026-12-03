@@ -68,6 +68,8 @@ pub struct Engine {
     filter: Filter,
     list_filter: ListFilter,
     tag_filter: Option<String>,
+    assignee_filter: Option<String>,
+    show_closed: bool,
     query: String,
     selected_key: Option<TaskKey>,
     config: WorkspaceConfig,
@@ -97,6 +99,8 @@ impl Engine {
             filter: Filter::All,
             list_filter: ListFilter::Any,
             tag_filter: None,
+            assignee_filter: None,
+            show_closed: true,
             query: String::new(),
             selected_key: None,
             config: WorkspaceConfig::default(),
@@ -133,6 +137,8 @@ impl Engine {
             filter: Filter::All,
             list_filter: ListFilter::Any,
             tag_filter: None,
+            assignee_filter: None,
+            show_closed: true,
             query: String::new(),
             selected_key: None,
             config: WorkspaceConfig::default(),
@@ -193,6 +199,8 @@ impl Engine {
             filter: Filter::All,
             list_filter: ListFilter::Any,
             tag_filter: None,
+            assignee_filter: None,
+            show_closed: true,
             query: String::new(),
             selected_key: None,
             config,
@@ -288,6 +296,31 @@ impl Engine {
         self.tag_filter.as_deref()
     }
 
+    pub fn assignee_filter(&self) -> Option<&str> {
+        self.assignee_filter.as_deref()
+    }
+
+    pub fn show_closed(&self) -> bool {
+        self.show_closed
+    }
+
+    /// Unique assignee names in the workspace, case-insensitively sorted.
+    pub fn assignees(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for task in &self.tasks {
+            for person in &task.assignees {
+                if !names
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(person))
+                {
+                    names.push(person.clone());
+                }
+            }
+        }
+        names.sort_by_key(|name| name.to_lowercase());
+        names
+    }
+
     /// Storage key of the selected task (`list/id`, or just `id`).
     pub fn selected_key(&self) -> Option<&str> {
         self.selected_key.as_deref()
@@ -360,6 +393,16 @@ impl Engine {
                 None => true,
             })
             .filter(|task| task.matches_query(&self.query))
+            .filter(|task| !task.archived)
+            .filter(|task| task.parent.is_none())
+            .filter(|task| self.show_closed || !task.is_done())
+            .filter(|task| match self.assignee_filter.as_deref() {
+                Some(person) => task
+                    .assignees
+                    .iter()
+                    .any(|candidate| candidate.eq_ignore_ascii_case(person)),
+                None => true,
+            })
             .collect();
         match &self.config.sort {
             Some(sort) => tasks.sort_by(|a, b| compare_by_column(a, b, sort, &self.config)),
@@ -368,8 +411,22 @@ impl Engine {
         tasks
     }
 
+    /// Direct children of a task, in normal task order.
+    pub fn subtasks(&self, parent: &str) -> Vec<&Task> {
+        self.tasks
+            .iter()
+            .filter(|task| task.parent.as_deref() == Some(parent))
+            .collect()
+    }
+
     pub fn counts(&self) -> Counts {
-        Counts::from_tasks(&self.tasks, self.today())
+        let tasks: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| !task.archived)
+            .cloned()
+            .collect();
+        Counts::from_tasks(&tasks, self.today())
     }
 
     /// Counts restricted to the active list scope, for headers.
@@ -380,6 +437,7 @@ impl Engine {
         let tasks: Vec<Task> = self
             .tasks
             .iter()
+            .filter(|task| !task.archived)
             .filter(|task| self.list_filter.matches(task))
             .cloned()
             .collect();
@@ -484,6 +542,11 @@ impl Engine {
     pub fn execute(&mut self, command: Command) -> Result<Outcome, EngineError> {
         match command {
             Command::CreateTask { title, list } => self.create_task(title, list),
+            Command::CreateSubtask { parent, title } => self.create_subtask(&parent, title),
+            Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
+            Command::DuplicateTask { key } => self.duplicate_task(&key),
+            Command::SetTaskArchived { key, archived } => self.set_task_archived(&key, archived),
+            Command::SetTaskParent { key, parent } => self.set_task_parent(&key, parent),
             Command::UpdateTask { key, patch } => self.update_task(&key, patch),
             Command::ToggleStatus { key } => self.toggle_status(&key),
             Command::DeleteTask { key } => self.delete_task(&key),
@@ -521,6 +584,14 @@ impl Engine {
             }
             Command::SetTagFilter { tag } => {
                 self.tag_filter = tag;
+                Ok(Outcome::none())
+            }
+            Command::SetAssigneeFilter { assignee } => {
+                self.assignee_filter = assignee;
+                Ok(Outcome::none())
+            }
+            Command::SetShowClosed { show } => {
+                self.show_closed = show;
                 Ok(Outcome::none())
             }
             Command::SetColumns { columns } => self.set_columns(columns),
@@ -654,6 +725,176 @@ impl Engine {
         Ok(Outcome::created(key))
     }
 
+    fn create_subtask(&mut self, parent: &str, title: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let parent_task = self
+            .tasks
+            .iter()
+            .find(|task| task.key() == parent)
+            .cloned()
+            .ok_or_else(|| EngineError::TaskNotFound(parent.to_owned()))?;
+        let title = title.trim();
+        validate_title(title)?;
+
+        let today = self.today();
+        let base = task_id_for(title, today);
+        let mut id = base.clone();
+        let mut suffix = 2;
+        while self
+            .tasks
+            .iter()
+            .any(|task| task.list == parent_task.list && task.id == id)
+        {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+
+        let mut task = Task::new(id, title, Utc::now());
+        task.list = parent_task.list.clone();
+        task.parent = Some(parent_task.key());
+        let key = task.key();
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks.push(task);
+        self.tasks.sort_by(compare_tasks);
+        Ok(Outcome::created(key))
+    }
+
+    fn set_dependencies(
+        &mut self,
+        key: &str,
+        waiting_on: Vec<TaskKey>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut next = Vec::new();
+        for dependency in waiting_on {
+            if dependency == key || !seen.insert(dependency.clone()) {
+                continue;
+            }
+            if !self.tasks.iter().any(|task| task.key() == dependency) {
+                return Err(EngineError::TaskNotFound(dependency));
+            }
+            next.push(dependency);
+        }
+        let mut task = self.tasks[index].clone();
+        task.waiting_on = next;
+        let key = task.key();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key))
+    }
+
+    fn duplicate_task(&mut self, key: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let source = self
+            .tasks
+            .iter()
+            .find(|task| task.key() == key)
+            .cloned()
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+
+        let base = task_id_for(&source.title, self.today());
+        let mut id = base.clone();
+        let mut suffix = 2;
+        while self
+            .tasks
+            .iter()
+            .any(|task| task.list == source.list && task.id == id)
+        {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+
+        let mut copy = source;
+        copy.id = id;
+        copy.created_at = Utc::now();
+        copy.archived = false;
+        copy.comments.clear();
+        let key = copy.key();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&copy)?;
+        self.tasks.push(copy);
+        self.tasks.sort_by(compare_tasks);
+        Ok(Outcome::created(key))
+    }
+
+    fn set_task_archived(&mut self, key: &str, archived: bool) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        task.archived = archived;
+        let key = task.key();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        self.tasks.sort_by(compare_tasks);
+        Ok(Outcome::updated(key))
+    }
+
+    fn set_task_parent(
+        &mut self,
+        key: &str,
+        parent: Option<TaskKey>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        if parent.as_deref() == Some(key) {
+            return Err(EngineError::InvalidTask(
+                "A task cannot be its own parent".to_owned(),
+            ));
+        }
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        if let Some(parent_key) = &parent {
+            if !self.tasks.iter().any(|task| task.key() == *parent_key) {
+                return Err(EngineError::TaskNotFound(parent_key.clone()));
+            }
+            // Walk up from the chosen parent to reject cycles.
+            let mut cursor = Some(parent_key.clone());
+            while let Some(current) = cursor {
+                if current == key {
+                    return Err(EngineError::InvalidTask(
+                        "That parent would create a cycle".to_owned(),
+                    ));
+                }
+                cursor = self
+                    .tasks
+                    .iter()
+                    .find(|task| task.key() == current)
+                    .and_then(|task| task.parent.clone());
+            }
+        }
+        let mut task = self.tasks[index].clone();
+        task.parent = parent;
+        let key = task.key();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key))
+    }
+
+    /// Tasks that cannot be completed until `key` is done.
+    pub fn blocking(&self, key: &str) -> Vec<&Task> {
+        self.tasks
+            .iter()
+            .filter(|task| task.waiting_on.iter().any(|dependency| dependency == key))
+            .collect()
+    }
+
     fn update_task(&mut self, key: &str, patch: TaskPatch) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let index = self
@@ -736,16 +977,61 @@ impl Engine {
 
     fn delete_task(&mut self, key: &str) -> Result<Outcome, EngineError> {
         self.require_store()?;
-        let index = self
-            .tasks
-            .iter()
-            .position(|task| task.key() == key)
-            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        if !self.tasks.iter().any(|task| task.key() == key) {
+            return Err(EngineError::TaskNotFound(key.to_owned()));
+        }
 
-        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
-        store.delete_task(key)?;
-        self.tasks.remove(index);
-        if self.selected_key.as_deref() == Some(key) {
+        // Deleting a parent removes its descendants as well, matching the
+        // ClickUp hierarchy.
+        let mut keys = vec![key.to_owned()];
+        let mut cursor = 0;
+        while cursor < keys.len() {
+            let current = keys[cursor].clone();
+            for task in &self.tasks {
+                if task.parent.as_deref() == Some(current.as_str()) {
+                    let child = task.key();
+                    if !keys.contains(&child) {
+                        keys.push(child);
+                    }
+                }
+            }
+            cursor += 1;
+        }
+
+        for delete_key in &keys {
+            if let Some(index) = self.tasks.iter().position(|task| task.key() == *delete_key) {
+                let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+                store.delete_task(delete_key)?;
+                self.tasks.remove(index);
+            }
+        }
+
+        let mut changed = Vec::new();
+        for task in &mut self.tasks {
+            let before = task.waiting_on.len();
+            task.waiting_on
+                .retain(|dependency| !keys.contains(dependency));
+            if task.waiting_on.len() != before {
+                changed.push(task.key());
+            }
+        }
+        for task_key in changed {
+            if let Some(task) = self
+                .tasks
+                .iter()
+                .find(|task| task.key() == task_key)
+                .cloned()
+            {
+                let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+                store.write_task(&task)?;
+            }
+        }
+
+        if self
+            .selected_key
+            .as_deref()
+            .is_some_and(|selected| keys.iter().any(|key| key == selected))
+        {
             self.selected_key = self.first_open_task_key();
         }
         Ok(Outcome::notice("Task deleted"))
@@ -781,6 +1067,7 @@ impl Engine {
 
         task.id = id;
         task.list = target.clone();
+        task.parent = None;
         let new_key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
@@ -2524,6 +2811,113 @@ mod tests {
         let visible = engine.visible_tasks();
         assert_eq!(visible.len(), 1);
         assert!(visible[0].title.contains("roadmap"));
+    }
+
+    #[test]
+    fn duplicates_and_archives_tasks() {
+        let mut engine = Engine::sample();
+        let key = engine.tasks()[0].key();
+        let copy = engine
+            .execute(Command::DuplicateTask { key: key.clone() })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(engine.task(&copy).is_some());
+        assert_eq!(
+            engine.task(&copy).unwrap().title,
+            engine.task(&key).unwrap().title
+        );
+
+        engine
+            .execute(Command::SetTaskArchived {
+                key: key.clone(),
+                archived: true,
+            })
+            .unwrap();
+        assert!(engine.visible_tasks().iter().all(|task| task.key() != key));
+        engine
+            .execute(Command::SetTaskArchived {
+                key: key.clone(),
+                archived: false,
+            })
+            .unwrap();
+        assert!(engine.visible_tasks().iter().any(|task| task.key() == key));
+    }
+
+    #[test]
+    fn dependencies_are_stored_and_cleaned_up() {
+        let mut engine = Engine::sample();
+        let first = engine.tasks()[0].key();
+        let second = engine.tasks()[1].key();
+        engine
+            .execute(Command::SetDependencies {
+                key: second.clone(),
+                waiting_on: vec![first.clone()],
+            })
+            .unwrap();
+        assert!(engine
+            .blocking(&first)
+            .iter()
+            .any(|task| task.key() == second));
+        engine.execute(Command::DeleteTask { key: first }).unwrap();
+        assert!(engine
+            .task(&second)
+            .is_some_and(|task| task.waiting_on.is_empty()));
+    }
+
+    #[test]
+    fn creates_and_deletes_subtasks_with_the_parent() {
+        let mut engine = Engine::sample();
+        let parent = engine.tasks()[0].key();
+        let child = engine
+            .execute(Command::CreateSubtask {
+                parent: parent.clone(),
+                title: "Child task".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.subtasks(&parent).len(), 1);
+        assert!(engine
+            .visible_tasks()
+            .iter()
+            .all(|task| task.parent.is_none()));
+
+        engine.execute(Command::DeleteTask { key: parent }).unwrap();
+        assert!(engine.task(&child).is_none());
+    }
+
+    #[test]
+    fn filters_by_assignee_and_closed_state() {
+        let mut engine = Engine::sample();
+        let key = engine.tasks()[0].key();
+        engine
+            .execute(Command::UpdateTask {
+                key,
+                patch: TaskPatch {
+                    assignees: Some(vec!["Zakher".to_owned()]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetAssigneeFilter {
+                assignee: Some("zakher".to_owned()),
+            })
+            .unwrap();
+        let visible = engine.visible_tasks();
+        assert!(!visible.is_empty());
+        assert!(visible
+            .iter()
+            .all(|task| task.assignees.iter().any(|person| person == "Zakher")));
+
+        engine
+            .execute(Command::SetAssigneeFilter { assignee: None })
+            .unwrap();
+        engine
+            .execute(Command::SetShowClosed { show: false })
+            .unwrap();
+        assert!(engine.visible_tasks().iter().all(|task| !task.is_done()));
     }
 
     #[test]

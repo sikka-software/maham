@@ -12,7 +12,8 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Deserializer};
 
 use crate::model::{
-    is_valid_task_id, normalize_tags, title_from_id, FieldValue, Priority, Status, Task,
+    is_valid_task_id, normalize_assignees, normalize_tags, title_from_id, FieldValue, Priority,
+    Status, Task,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -24,6 +25,9 @@ pub enum MarkdownError {
 #[derive(Debug, Default, Deserialize)]
 struct Frontmatter {
     id: Option<String>,
+    parent: Option<String>,
+    #[serde(default)]
+    waiting_on: Vec<String>,
     title: Option<String>,
     #[serde(default)]
     status: Status,
@@ -31,6 +35,8 @@ struct Frontmatter {
     priority: Priority,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    assignees: Vec<String>,
     #[serde(default, deserialize_with = "deserialize_due_date")]
     due_date: Option<NaiveDate>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
@@ -39,6 +45,10 @@ struct Frontmatter {
     fields: BTreeMap<String, FieldValue>,
     #[serde(default)]
     comments: Vec<crate::model::Comment>,
+    #[serde(default)]
+    checklists: Vec<crate::model::Checklist>,
+    #[serde(default)]
+    archived: bool,
 }
 
 fn deserialize_due_date<'de, D>(deserializer: D) -> Result<Option<NaiveDate>, D::Error>
@@ -137,15 +147,26 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         // The store fills this in from the file's folder; the Markdown file
         // itself carries no list metadata.
         list: None,
+        parent: frontmatter
+            .parent
+            .filter(|parent| !parent.trim().is_empty()),
+        waiting_on: frontmatter
+            .waiting_on
+            .into_iter()
+            .filter(|key| !key.trim().is_empty())
+            .collect(),
         title,
         status: frontmatter.status,
         priority: frontmatter.priority,
         tags: normalize_tags(frontmatter.tags),
+        assignees: normalize_assignees(frontmatter.assignees),
         due_date: frontmatter.due_date,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
+        archived: frontmatter.archived,
         body,
         fields: frontmatter.fields,
         comments: frontmatter.comments,
+        checklists: frontmatter.checklists,
     })
 }
 
@@ -157,9 +178,25 @@ pub fn serialize_task(task: &Task) -> String {
     let mut out = String::with_capacity(task.body.len() + 512);
     out.push_str("---\n");
     let _ = writeln!(out, "id: {}", yaml_string(&task.id));
+    if let Some(parent) = &task.parent {
+        let _ = writeln!(out, "parent: {}", yaml_string(parent));
+    }
+    if !task.waiting_on.is_empty() {
+        out.push_str("waiting_on: [");
+        for (index, key) in task.waiting_on.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&yaml_string(key));
+        }
+        out.push_str("]\n");
+    }
     let _ = writeln!(out, "title: {}", yaml_string(task.title.trim()));
     let _ = writeln!(out, "status: {}", yaml_string(task.status.as_str()));
     let _ = writeln!(out, "priority: {}", yaml_string(task.priority.as_str()));
+    if task.archived {
+        out.push_str("archived: true\n");
+    }
 
     out.push_str("tags: [");
     for (index, tag) in task.tags.iter().enumerate() {
@@ -169,6 +206,16 @@ pub fn serialize_task(task: &Task) -> String {
         out.push_str(&yaml_string(tag));
     }
     out.push_str("]\n");
+    if !task.assignees.is_empty() {
+        out.push_str("assignees: [");
+        for (index, person) in task.assignees.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&yaml_string(person));
+        }
+        out.push_str("]\n");
+    }
 
     if let Some(due) = task.due_date {
         let _ = writeln!(
@@ -203,6 +250,21 @@ pub fn serialize_task(task: &Task) -> String {
                 )
             );
             let _ = writeln!(out, "    body: {}", yaml_string(&comment.body));
+        }
+    }
+    if !task.checklists.is_empty() {
+        out.push_str("checklists:\n");
+        for checklist in &task.checklists {
+            let _ = writeln!(out, "  - id: {}", yaml_string(&checklist.id));
+            let _ = writeln!(out, "    name: {}", yaml_string(&checklist.name));
+            if !checklist.items.is_empty() {
+                out.push_str("    items:\n");
+                for item in &checklist.items {
+                    let _ = writeln!(out, "      - id: {}", yaml_string(&item.id));
+                    let _ = writeln!(out, "        text: {}", yaml_string(&item.text));
+                    let _ = writeln!(out, "        done: {}", item.done);
+                }
+            }
         }
     }
     out.push_str("---\n");
@@ -315,6 +377,12 @@ mod tests {
         task.status = Status::InProgress;
         task.priority = Priority::High;
         task.tags = vec!["work".to_owned(), "mvp".to_owned()];
+        task.assignees = vec!["Zakher".to_owned(), "Layla".to_owned()];
+        let mut checklist = crate::model::Checklist::new("Launch");
+        checklist
+            .items
+            .push(crate::model::ChecklistItem::new("Ship the build"));
+        task.checklists.push(checklist);
         task.due_date = Some(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
         task.body = "Pick up milk.\n\n- [ ] eggs\n- [x] bread".to_owned();
         task
@@ -329,6 +397,9 @@ mod tests {
         assert!(text.contains("status: \"in_progress\""));
         assert!(text.contains("priority: \"high\""));
         assert!(text.contains("tags: [\"work\", \"mvp\"]"));
+        assert!(text.contains("assignees: [\"Zakher\", \"Layla\"]"));
+        assert!(text.contains("checklists:\n"));
+        assert!(text.contains("text: \"Ship the build\""));
         assert!(text.contains("due_date: \"2026-12-01\""));
         assert!(text.contains("created_at: \"2026-11-27T16:00:00Z\""));
         assert!(text.ends_with("---\nPick up milk.\n\n- [ ] eggs\n- [x] bread\n"));
