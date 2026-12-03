@@ -3,7 +3,12 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 use chrono::{Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -153,6 +158,52 @@ impl Engine {
         }
         engine.selected_key = engine.first_open_task_key();
         engine
+    }
+
+    /// Mounts an already-loaded store, used by the browser shell for a GitHub
+    /// repository. Native clients open a folder through [`Engine::open_workspace`].
+    pub fn from_store(store: Box<dyn TaskStore>) -> Result<Self, EngineError> {
+        let mut tasks = store.list_tasks()?;
+        let mut lists = store.list_lists()?;
+        let mut folders = store.list_folders()?;
+        let mut spaces = store.list_spaces()?;
+        let (mut config, config_error) = match store.load_config() {
+            Ok(config) => (config, None),
+            Err(err) => (WorkspaceConfig::default(), Some(err.to_string())),
+        };
+        config.normalize();
+
+        tasks.sort_by(compare_tasks);
+        sort_lists(&mut lists);
+        folders.sort_by_key(|name| name.to_lowercase());
+        spaces.sort_by_key(|name| name.to_lowercase());
+
+        let workspace = WorkspaceInfo {
+            label: store.label(),
+            kind: store.kind(),
+            root: store.root(),
+        };
+        let mut engine = Self {
+            store: Some(store),
+            workspace: Some(workspace),
+            tasks,
+            lists,
+            folders,
+            spaces,
+            filter: Filter::All,
+            list_filter: ListFilter::Any,
+            tag_filter: None,
+            query: String::new(),
+            selected_key: None,
+            config,
+            config_error,
+            theme: Theme::Dark,
+            git: GitService::new(),
+            watch_rx: None,
+            watch_pending: None,
+        };
+        engine.selected_key = engine.first_open_task_key();
+        Ok(engine)
     }
 
     pub fn workspace(&self) -> Option<&WorkspaceInfo> {
@@ -1844,6 +1895,27 @@ mod tests {
         let mut engine = Engine::new();
         engine.open_workspace(dir.path().to_path_buf()).unwrap();
         (engine, dir)
+    }
+
+    #[test]
+    fn mounts_a_preloaded_store() {
+        let mut store = MemoryTaskStore::new();
+        store.create_space("Work").unwrap();
+        store.create_list("Work/Projects").unwrap();
+        let mut task = Task::new("2026-12-03-github", "From GitHub", Utc::now());
+        task.list = Some("Work/Projects".to_owned());
+        store.insert(task);
+
+        let engine = Engine::from_store(Box::new(store)).unwrap();
+        assert_eq!(engine.workspace().unwrap().kind, StoreKind::Memory);
+        assert_eq!(engine.spaces(), ["Work"]);
+        assert_eq!(engine.lists(), ["Work/Projects"]);
+        assert_eq!(engine.tasks().len(), 1);
+        assert_eq!(engine.tasks()[0].title, "From GitHub");
+        assert_eq!(
+            engine.selected_key(),
+            Some("Work/Projects/2026-12-03-github")
+        );
     }
 
     #[test]

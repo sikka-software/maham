@@ -1,7 +1,9 @@
 //! The right-hand inspector / Markdown editor.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
 use egui::{

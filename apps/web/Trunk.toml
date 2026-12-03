@@ -1,6 +1,9 @@
 [build]
 target = "index.html"
 dist = "dist"
+# Relative asset URLs keep the bundle working at a domain root or under a
+# project path such as https://example.github.io/maham/.
+public_url = "./"
 
 [watch]
 ignore = ["target", "dist", "**/target", "**/dist"]

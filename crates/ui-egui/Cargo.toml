@@ -16,6 +16,7 @@ egui_extras.workspace = true
 lucide-icons = "1.84"
 serde.workspace = true
 serde_json.workspace = true
+web-time = "1"
 
 # Dev-only: the headless UI lab in `examples/ui_lab.rs` drives the real app
 # through AccessKit and renders screenshots offscreen. Never part of a release.

@@ -50,7 +50,7 @@ crates/engine   pure domain: model, markdown, stores, commands, git worker
 crates/ui-egui  theme + three-pane egui UI + command palette (no I/O)
 apps/cli        native agent-facing CLI, depends only on the engine
 apps/desktop    eframe + wgpu entry point, rfd folder picking
-apps/web        wasm-bindgen/eframe web entry point, Trunk, in-memory demo store
+apps/web        landing page + GitHub-backed wasm entry point, Trunk assets
 ```
 
 ## Conventions
@@ -71,8 +71,12 @@ apps/web        wasm-bindgen/eframe web entry point, Trunk, in-memory demo store
 - Domain errors are typed (`EngineError`); UI converts them into a transient toast.
 - Autosave is debounced in the UI, but the actual write happens inside the engine
   when `UpdateTask` is executed. Save failures must not silently disappear.
-- Keep the web build self-contained: the web app starts with `MemoryTaskStore`
-  seeded with demo tasks, because browsers cannot open a native folder.
+- The web build is GitHub-backed. `apps/web/index.html` is a plain HTML landing
+  page; after a fine-grained GitHub token is stored in the browser, the wasm
+  shell loads `tasks/` from the chosen repository into `MemoryTaskStore` and
+  commits changes through the GitHub Git Data API. There is no Maham server,
+  OAuth backend, or second account provider. Keep the token in browser storage
+  and send it only to `api.github.com`; never log it or ship it in the bundle.
 - After changing serialization, run `cargo test -p maham-engine`.
 
 ## Releases

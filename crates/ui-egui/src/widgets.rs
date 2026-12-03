@@ -1306,8 +1306,8 @@ pub enum ToastKind {
 pub struct Toast {
     message: String,
     kind: ToastKind,
-    born: std::time::Instant,
-    copied_at: Option<std::time::Instant>,
+    born: web_time::Instant,
+    copied_at: Option<web_time::Instant>,
 }
 
 #[derive(Debug, Default)]
@@ -1332,7 +1332,7 @@ impl ToastState {
         self.toast = Some(Toast {
             message,
             kind,
-            born: std::time::Instant::now(),
+            born: web_time::Instant::now(),
             copied_at: None,
         });
     }
@@ -1519,7 +1519,7 @@ impl ToastState {
 
         if copied_now {
             if let Some(toast) = self.toast.as_mut() {
-                toast.copied_at = Some(std::time::Instant::now());
+                toast.copied_at = Some(web_time::Instant::now());
             }
         }
         if dismissed {

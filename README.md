@@ -44,8 +44,9 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
   `Work / Website / Design` list lives at
   `tasks/Work/Website/Design/<task>.md`; unfiled tasks stay in `tasks/`. Moving
   the file in Obsidian or Explorer moves the task.
-- **Local-first** — no account, no server, no database. The folder is the source
-  of truth.
+- **Local-first** — the desktop app has no account, no server, and no database.
+  The folder is the source of truth. The web app uses a GitHub repository you
+  own, so the same Markdown files travel with you.
 - **Live external edits** — a filesystem watcher picks up changes made in other
   editors.
 - **Debounced autosave** — title and notes save automatically while you type.
@@ -61,7 +62,8 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
 - **Git sync** — commits task changes in the background, then pulls with rebase
   and pushes when a remote is configured.
 - **Desktop and web** — the same UI and engine compile to native (wgpu) and
-  WebAssembly. The web build starts with an in-memory demo workspace.
+  WebAssembly. The web build signs in with GitHub, reads the `tasks/` folder of
+  a repository you choose, and commits edits back to that branch.
 - **Agent-ready CLI** — `maham-cli` reads and writes the same workspace from a
   terminal, with stable `--json` output for AI agents and scripts.
 
@@ -114,9 +116,13 @@ cd apps/web
 trunk serve --open
 ```
 
-The browser build uses `MemoryTaskStore` seeded with three demo tasks and two
-lists, because browsers cannot open a native folder. Changes live for the
-session.
+The browser build opens a landing page. Sign in with a GitHub fine-grained token
+that has **Contents: Read and write** and **Metadata: Read-only** access to the
+repository you want to use. Maham reads and writes the same Markdown files under
+`tasks/` and commits changes through the GitHub API. The token stays in the
+browser and is sent only to `api.github.com`; there is no Maham server. Leave
+**Keep me connected** unchecked for a session-only login, or check it to persist
+the token in local storage.
 
 ## Using Maham
 
@@ -203,6 +209,10 @@ credential helper, GitHub CLI, etc.).
 If Git has no configured identity, Maham uses a local-only fallback identity
 (`Maham <maham@localhost>`) for the commit so a first sync still works.
 
+The browser build does not shell out to Git. It writes the same Markdown files
+through the GitHub Git Data API after you connect a repository, and reports
+progress in a small status chip in the bottom-right corner.
+
 ## File format
 
 ```markdown
@@ -240,7 +250,7 @@ crates/engine   pure domain: markdown parser/writer, model, task stores,
                 command dispatcher, background Git sync. No UI dependencies.
 crates/ui-egui  theme, three-pane egui UI, inspector, command palette.
 apps/desktop    eframe + wgpu entry point, rfd folder picker.
-apps/web        wasm-bindgen + eframe entry point, Trunk assets, in-memory store.
+apps/web        landing page, GitHub-backed wasm entry point, Trunk assets.
 ```
 
 All mutations flow through `Engine::execute(Command)`:
@@ -258,7 +268,10 @@ crates. See [`AGENTS.md`](AGENTS.md) for the full architecture rules.
 
 - `FsTaskStore` (native) - writes `.md` files, manages space/list folders, and
   watches `tasks/` recursively for external changes with `notify`.
-- `MemoryTaskStore` (web/tests) - seeded demo workspace with spaces and lists.
+- `MemoryTaskStore` (web cache/tests) - in-memory tasks and view configuration;
+  the web app uses it as the cache in front of GitHub.
+- `GitHubTaskStore` (`apps/web`) - commits the cache to a GitHub repository and
+  keeps the Markdown files in `tasks/` as the source of truth.
 
 ## Development
 

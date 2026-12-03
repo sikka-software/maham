@@ -18,6 +18,7 @@ pub use memory::MemoryTaskStore;
 pub enum StoreKind {
     Filesystem,
     Memory,
+    GitHub,
 }
 
 impl StoreKind {
@@ -25,6 +26,7 @@ impl StoreKind {
         match self {
             StoreKind::Filesystem => "Local folder",
             StoreKind::Memory => "In-browser demo",
+            StoreKind::GitHub => "GitHub repository",
         }
     }
 }

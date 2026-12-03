@@ -666,6 +666,7 @@ fn run_workspace(engine: &Engine, json_output: bool) -> Result<()> {
     let kind = match workspace.kind {
         StoreKind::Filesystem => "filesystem",
         StoreKind::Memory => "memory",
+        StoreKind::GitHub => "github",
     };
 
     if json_output {
