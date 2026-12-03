@@ -487,8 +487,10 @@ pub fn row(
             CornerRadius::ZERO,
             if selected {
                 tokens.panel_alt
-            } else {
+            } else if tokens.dark {
                 Color32::from_rgb(20, 20, 20)
+            } else {
+                tokens.panel_hover
             },
         );
     }
