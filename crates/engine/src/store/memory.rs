@@ -20,6 +20,7 @@ pub struct MemoryTaskStore {
     folders: BTreeSet<String>,
     lists: BTreeSet<String>,
     config: WorkspaceConfig,
+    assets: BTreeMap<String, Vec<u8>>,
 }
 
 impl MemoryTaskStore {
@@ -461,5 +462,32 @@ impl TaskStore for MemoryTaskStore {
 
     fn take_watch_events(&mut self) -> Option<Receiver<()>> {
         None
+    }
+
+    fn save_asset(&mut self, name: &str, bytes: &[u8]) -> Result<String, StoreError> {
+        let safe = name
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or("file");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0);
+        let path = format!(".maham/assets/{stamp}-{safe}");
+        self.assets.insert(path.clone(), bytes.to_vec());
+        Ok(path)
+    }
+
+    fn read_asset(&self, path: &str) -> Result<Vec<u8>, StoreError> {
+        self.assets
+            .get(path)
+            .cloned()
+            .ok_or_else(|| StoreError::Unsupported(format!("Attachment '{path}' was not found")))
+    }
+
+    fn delete_asset(&mut self, path: &str) -> Result<(), StoreError> {
+        self.assets.remove(path);
+        Ok(())
     }
 }

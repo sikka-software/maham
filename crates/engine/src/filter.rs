@@ -49,6 +49,44 @@ impl Filter {
     }
 }
 
+/// Due-date conditions used by the filter builder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DueFilter {
+    Today,
+    Overdue,
+    ThisWeek,
+    NoDate,
+}
+
+impl DueFilter {
+    pub const ALL: [DueFilter; 4] = [
+        DueFilter::Today,
+        DueFilter::Overdue,
+        DueFilter::ThisWeek,
+        DueFilter::NoDate,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DueFilter::Today => "Today",
+            DueFilter::Overdue => "Overdue",
+            DueFilter::ThisWeek => "This week",
+            DueFilter::NoDate => "No date",
+        }
+    }
+
+    pub fn matches(self, task: &Task, today: NaiveDate) -> bool {
+        match self {
+            DueFilter::Today => task.due_date == Some(today),
+            DueFilter::Overdue => !task.is_done() && task.due_date.is_some_and(|due| due < today),
+            DueFilter::ThisWeek => task
+                .due_date
+                .is_some_and(|due| due >= today && due <= today + chrono::Duration::days(7)),
+            DueFilter::NoDate => task.due_date.is_none(),
+        }
+    }
+}
+
 /// Optional list scope applied on top of the status filter.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub enum ListFilter {

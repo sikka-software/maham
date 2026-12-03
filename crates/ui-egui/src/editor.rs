@@ -5,14 +5,14 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense,
     Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
 };
 use maham_engine::{
-    list_name, list_space, Checklist, ChecklistItem, Command, Engine, FieldDef, FieldKind,
-    FieldValue, Priority, Status, Task, TaskPatch,
+    format_duration, list_name, list_space, parse_duration, Checklist, ChecklistItem, Command,
+    Comment, Engine, FieldDef, FieldKind, FieldValue, Priority, Status, Task, TaskPatch, TimeEntry,
 };
 
 use crate::fonts;
@@ -34,6 +34,9 @@ pub struct EditorState {
     assignee_input: String,
     subtask_input: String,
     checklist_inputs: BTreeMap<String, String>,
+    attach_requested: bool,
+    attachment_preview: Option<String>,
+    textures: BTreeMap<String, egui::TextureHandle>,
     dirty: bool,
     last_edit: Option<Instant>,
     confirm_delete: bool,
@@ -42,8 +45,69 @@ pub struct EditorState {
     base: Option<Task>,
     field_drafts: BTreeMap<String, String>,
     comment_draft: String,
+    comment_search_open: bool,
+    comment_search_focus: bool,
+    comment_query: String,
+    comment_filter: CommentFilter,
+    reply_target: Option<String>,
+    reply_draft: String,
+    reply_focus: bool,
+    editing_comment: Option<String>,
+    edit_draft: String,
+    focus_edit: bool,
+    open_comment_tools: Option<String>,
+    hovered_comment: Option<String>,
+    time_estimate_text: String,
+    time_estimate_invalid: bool,
+    time_dialog: Option<TimeEntryDialog>,
     tab: EditorTab,
 }
+
+#[derive(Debug, Clone, Default)]
+struct TimeEntryDialog {
+    entry: Option<String>,
+    start: String,
+    duration: String,
+    description: String,
+    billable: bool,
+    tags: String,
+    error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum CommentFilter {
+    #[default]
+    All,
+    Open,
+    Resolved,
+}
+
+impl CommentFilter {
+    fn label(self) -> &'static str {
+        match self {
+            CommentFilter::All => "All comments",
+            CommentFilter::Open => "Open comments",
+            CommentFilter::Resolved => "Resolved comments",
+        }
+    }
+}
+
+/// A comment interaction collected while painting, then applied after the
+/// feed so rendering never holds a mutable engine borrow.
+enum CommentAction {
+    Delete(String),
+    React(String, String),
+    Assign(String, Option<String>),
+    Resolve(String, bool),
+    ReplyTo(String),
+    Edit(String),
+    SaveEdit,
+    CancelEdit,
+    SendReply,
+    CancelReply,
+}
+
+const COMMENT_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "🎉", "🚀", "👀"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum EditorTab {
@@ -84,6 +148,22 @@ impl EditorState {
             .map(|(id, value)| (id.clone(), field_value_text(value)))
             .collect();
         self.comment_draft.clear();
+        self.comment_search_open = false;
+        self.comment_search_focus = false;
+        self.comment_query.clear();
+        self.comment_filter = CommentFilter::All;
+        self.time_estimate_text = task
+            .time_estimate
+            .map(maham_engine::format_duration)
+            .unwrap_or_default();
+        self.time_estimate_invalid = false;
+        self.time_dialog = None;
+        self.reply_target = None;
+        self.reply_draft.clear();
+        self.editing_comment = None;
+        self.edit_draft.clear();
+        self.open_comment_tools = None;
+        self.hovered_comment = None;
     }
 
     /// Keeps the inspector in step with engine selection and external edits.
@@ -119,6 +199,11 @@ impl EditorState {
 
     pub fn is_dirty(&self) -> bool {
         self.dirty
+    }
+
+    /// Consumes a pending native file-picker request.
+    pub fn take_attach_request(&mut self) -> bool {
+        std::mem::take(&mut self.attach_requested)
     }
 
     pub fn maybe_autosave(&mut self, engine: &mut Engine, toast: &mut ToastState) {
@@ -251,6 +336,9 @@ impl EditorState {
         }
 
         self.show_header(ui, tokens, engine, toast, &task);
+        if self.tab == EditorTab::Properties {
+            self.show_cover(ui, tokens, engine);
+        }
         ui.add_space(4.0);
 
         ui.horizontal_top(|ui| {
@@ -314,6 +402,7 @@ impl EditorState {
                 self.show_assignees(ui, tokens, engine, toast);
                 self.show_due_date(ui, tokens, engine, toast);
                 self.show_priority(ui, tokens, engine, toast);
+                self.show_time_estimate(ui, tokens, engine, toast);
                 self.show_tags(ui, tokens, engine, toast);
 
                 ui.add_space(SPACE_4);
@@ -324,6 +413,8 @@ impl EditorState {
                 self.show_dependencies(ui, tokens, engine, toast);
                 self.show_subtasks(ui, tokens, engine, toast);
                 self.show_checklists(ui, tokens, engine, toast);
+                self.show_attachments(ui, tokens, engine, toast);
+                self.show_time_tracking(ui, tokens, engine, toast);
                 ui.add_space(SPACE_3);
             });
     }
@@ -337,6 +428,11 @@ impl EditorState {
         task: &Task,
     ) {
         let key = task.key();
+        // A comment toolbar stays pinned while one of its menus is open, so
+        // the menu doesn't dismiss itself when the pointer leaves the row.
+        if !egui::Popup::is_any_open(ui.ctx()) {
+            self.open_comment_tools = None;
+        }
         egui::Panel::bottom("comments-composer")
             .exact_size(174.0)
             .resizable(false)
@@ -383,7 +479,11 @@ impl EditorState {
             "Search comments",
         );
         if search.clicked() {
-            toast.info("Comment search isn't part of Maham yet");
+            self.comment_search_open = !self.comment_search_open;
+            self.comment_search_focus = self.comment_search_open;
+            if !self.comment_search_open {
+                self.comment_query.clear();
+            }
         }
         let bell_color = if count > 0 {
             tokens.accent
@@ -420,9 +520,41 @@ impl EditorState {
             tokens.text_muted,
             "Filter comments",
         );
-        if filter.clicked() {
-            toast.info("Comment filters aren't part of Maham yet");
-        }
+        // The active filter is reflected in the icon colour.
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(pos2(header.right() - 25.5, icon_y), vec2(16.0, 16.0)),
+            Icon::Sliders,
+            if self.comment_filter != CommentFilter::All {
+                tokens.accent
+            } else {
+                tokens.text_muted
+            },
+            tokens.bg,
+        );
+        egui::Popup::menu(&filter)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+            .show(|ui| {
+                widgets::menu_ui(ui, tokens);
+                for option in [
+                    CommentFilter::All,
+                    CommentFilter::Open,
+                    CommentFilter::Resolved,
+                ] {
+                    if widgets::menu_item_selected(
+                        ui,
+                        tokens,
+                        Icon::Check,
+                        option.label(),
+                        tokens.text,
+                        self.comment_filter == option,
+                    )
+                    .clicked()
+                    {
+                        self.comment_filter = option;
+                    }
+                }
+            });
         ui.painter().hline(
             (header.left() - 17.0)..=header.right(),
             header.bottom(),
@@ -430,12 +562,111 @@ impl EditorState {
         );
         ui.add_space(6.0);
 
+        if self.comment_search_open {
+            ui.horizontal(|ui| {
+                ui.add_space(4.0);
+                let width = ui.available_width() - 8.0;
+                let (rect, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
+                ui.painter().rect(
+                    rect,
+                    CornerRadius::same(6),
+                    tokens.panel_alt,
+                    Stroke::new(1.0, tokens.border),
+                    StrokeKind::Inside,
+                );
+                widgets::paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(
+                        pos2(rect.left() + 14.0, rect.center().y),
+                        vec2(13.0, 13.0),
+                    ),
+                    Icon::Search,
+                    tokens.text_faint,
+                    tokens.panel_alt,
+                );
+                let search_edit = ui
+                    .put(
+                        Rect::from_min_max(
+                            pos2(rect.left() + 26.0, rect.top() + 4.0),
+                            pos2(rect.right() - 26.0, rect.bottom() - 4.0),
+                        ),
+                        TextEdit::singleline(&mut self.comment_query)
+                            .font(fonts::regular(12.0))
+                            .text_color(tokens.text)
+                            .hint_text("Search comments")
+                            .frame(Frame::NONE)
+                            .margin(Margin::ZERO)
+                            .id_salt("comment-search"),
+                    )
+                    .accessible_name("Search comments");
+                if self.comment_search_focus {
+                    search_edit.request_focus();
+                    self.comment_search_focus = false;
+                }
+                let close = ui.interact(
+                    Rect::from_center_size(
+                        pos2(rect.right() - 14.0, rect.center().y),
+                        vec2(20.0, 20.0),
+                    ),
+                    ui.scope_id().with("comment-search-close"),
+                    Sense::click(),
+                );
+                widgets::paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(
+                        pos2(rect.right() - 14.0, rect.center().y),
+                        vec2(9.0, 9.0),
+                    ),
+                    Icon::Close,
+                    tokens.text_faint,
+                    tokens.panel_alt,
+                );
+                if close.clicked() {
+                    self.comment_search_open = false;
+                    self.comment_query.clear();
+                }
+            });
+            ui.add_space(4.0);
+        }
+
         let comments = self
             .base
             .as_ref()
             .map(|task| task.comments.clone())
             .unwrap_or_default();
-        let mut remove: Option<String> = None;
+        let query = self.comment_query.trim().to_lowercase();
+        let filter = self.comment_filter;
+        let matches_query = |comment: &Comment| {
+            query.is_empty()
+                || comment.body.to_lowercase().contains(&query)
+                || comment.author.to_lowercase().contains(&query)
+        };
+        let replies_of = |root: &str| -> Vec<Comment> {
+            comments
+                .iter()
+                .filter(|comment| comment.parent.as_deref() == Some(root))
+                .cloned()
+                .collect()
+        };
+        let mut roots: Vec<Comment> = comments
+            .iter()
+            .filter(|comment| comment.parent.is_none())
+            .filter(|comment| match filter {
+                CommentFilter::All => true,
+                CommentFilter::Open => !comment.resolved,
+                CommentFilter::Resolved => comment.resolved,
+            })
+            .filter(|comment| {
+                matches_query(comment)
+                    || replies_of(&comment.id)
+                        .iter()
+                        .any(|reply| matches_query(reply))
+            })
+            .cloned()
+            .collect();
+        roots.sort_by_key(|comment| comment.created_at);
+
+        let mut actions: Vec<CommentAction> = Vec::new();
         let activity_height = 98.0;
         let feed_height = (ui.available_height() - activity_height).max(80.0);
         egui::ScrollArea::vertical()
@@ -443,60 +674,91 @@ impl EditorState {
             .max_height(feed_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for comment in &comments {
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let (avatar, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-                        ui.painter()
-                            .circle_filled(avatar.center(), 12.0, tokens.accent);
-                        ui.painter().text(
-                            avatar.center(),
-                            Align2::CENTER_CENTER,
-                            comment
-                                .author
-                                .chars()
-                                .next()
-                                .unwrap_or('Y')
-                                .to_uppercase()
-                                .to_string(),
-                            fonts::semibold(10.0),
-                            tokens.on_accent,
+                if roots.is_empty() {
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(if query.is_empty() && filter == CommentFilter::All {
+                            "No comments yet. Start the conversation below."
+                        } else {
+                            "No comments match this search or filter."
+                        })
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                    );
+                }
+                for root in &roots {
+                    self.show_comment_entry(ui, tokens, root, false, &task.assignees, &mut actions);
+                    let replies = replies_of(&root.id);
+                    for reply in &replies {
+                        self.show_comment_entry(
+                            ui,
+                            tokens,
+                            reply,
+                            true,
+                            &task.assignees,
+                            &mut actions,
                         );
-                        ui.add_space(8.0);
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                ui.label(
-                                    RichText::new(&comment.author)
-                                        .font(fonts::semibold(12.0))
-                                        .color(tokens.text),
-                                );
-                                ui.label(
-                                    RichText::new(relative_time(comment.created_at))
-                                        .font(fonts::regular(10.5))
-                                        .color(tokens.text_faint),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if widgets::icon_button(
+                    }
+                    if self.reply_target.as_deref() == Some(root.id.as_str()) {
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(40.0);
+                            ui.vertical(|ui| {
+                                let width = ui.available_width() - 8.0;
+                                let mut response = None;
+                                Frame::NONE
+                                    .fill(tokens.panel_alt)
+                                    .stroke(Stroke::new(1.0, tokens.border))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(Margin::symmetric(8, 6))
+                                    .show(ui, |ui| {
+                                        ui.set_width(width);
+                                        response = Some(
+                                            ui.add(
+                                                TextEdit::multiline(&mut self.reply_draft)
+                                                    .font(fonts::regular(12.0))
+                                                    .text_color(tokens.text)
+                                                    .hint_text("Write a reply")
+                                                    .frame(Frame::NONE)
+                                                    .margin(Margin::ZERO)
+                                                    .desired_width(width)
+                                                    .desired_rows(2)
+                                                    .id_salt(("comment-reply", root.id.as_str())),
+                                            ),
+                                        );
+                                    });
+                                if self.reply_focus {
+                                    if let Some(response) = &response {
+                                        response.request_focus();
+                                    }
+                                    self.reply_focus = false;
+                                }
+                                ui.horizontal(|ui| {
+                                    if widgets::button(
                                         ui,
                                         tokens,
-                                        Icon::Close,
-                                        "Delete comment",
+                                        "Reply",
+                                        ButtonStyle::Primary,
                                         false,
                                     )
                                     .clicked()
                                     {
-                                        remove = Some(comment.id.clone());
+                                        actions.push(CommentAction::SendReply);
+                                    }
+                                    if widgets::button(
+                                        ui,
+                                        tokens,
+                                        "Cancel",
+                                        ButtonStyle::Ghost,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        actions.push(CommentAction::CancelReply);
                                     }
                                 });
                             });
-                            ui.label(
-                                RichText::new(&comment.body)
-                                    .font(fonts::regular(12.5))
-                                    .color(tokens.text_muted),
-                            );
                         });
-                    });
+                    }
                     ui.add_space(10.0);
                 }
             });
@@ -567,19 +829,323 @@ impl EditorState {
             tokens.bg,
         );
 
-        if let Some(comment) = remove {
-            match engine.execute(Command::DeleteComment {
-                key: key.clone(),
-                comment,
-            }) {
-                Ok(_) => {
-                    if let Some(task) = engine.task(&key) {
-                        self.base = Some(task.clone());
-                    }
+        for action in actions {
+            let result = match action {
+                CommentAction::Delete(comment) => engine.execute(Command::DeleteComment {
+                    key: key.clone(),
+                    comment,
+                }),
+                CommentAction::React(comment, emoji) => {
+                    engine.execute(Command::ToggleCommentReaction {
+                        key: key.clone(),
+                        comment,
+                        emoji: emoji.to_owned(),
+                    })
                 }
-                Err(err) => toast.error(format!("Could not delete comment: {err}")),
+                CommentAction::Assign(comment, assignee) => {
+                    engine.execute(Command::AssignComment {
+                        key: key.clone(),
+                        comment,
+                        assignee,
+                    })
+                }
+                CommentAction::Resolve(comment, resolved) => {
+                    engine.execute(Command::ResolveComment {
+                        key: key.clone(),
+                        comment,
+                        resolved,
+                    })
+                }
+                CommentAction::ReplyTo(comment) => {
+                    self.reply_target = Some(comment);
+                    self.reply_draft.clear();
+                    self.reply_focus = true;
+                    continue;
+                }
+                CommentAction::Edit(comment) => {
+                    if let Some(existing) = comments.iter().find(|existing| existing.id == comment)
+                    {
+                        self.edit_draft = existing.body.clone();
+                    }
+                    self.editing_comment = Some(comment);
+                    self.focus_edit = true;
+                    continue;
+                }
+                CommentAction::SaveEdit => {
+                    let Some(comment) = self.editing_comment.take() else {
+                        continue;
+                    };
+                    let body = self.edit_draft.trim().to_owned();
+                    if body.is_empty() {
+                        continue;
+                    }
+                    engine.execute(Command::EditComment {
+                        key: key.clone(),
+                        comment,
+                        body,
+                    })
+                }
+                CommentAction::CancelEdit => {
+                    self.editing_comment = None;
+                    continue;
+                }
+                CommentAction::SendReply => {
+                    let Some(parent) = self.reply_target.clone() else {
+                        continue;
+                    };
+                    let body = self.reply_draft.trim().to_owned();
+                    if body.is_empty() {
+                        continue;
+                    }
+                    let outcome = engine.execute(Command::AddReply {
+                        key: key.clone(),
+                        parent,
+                        body,
+                    });
+                    if outcome.is_ok() {
+                        self.reply_target = None;
+                        self.reply_draft.clear();
+                    }
+                    outcome
+                }
+                CommentAction::CancelReply => {
+                    self.reply_target = None;
+                    self.reply_draft.clear();
+                    continue;
+                }
+            };
+            if let Err(err) = result {
+                toast.error(format!("Could not update comment: {err}"));
+            } else if let Some(task) = engine.task(&key) {
+                self.base = Some(task.clone());
             }
         }
+    }
+
+    fn show_comment_entry(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        comment: &Comment,
+        is_reply: bool,
+        assignees: &[String],
+        actions: &mut Vec<CommentAction>,
+    ) {
+        let indent = if is_reply { 40.0 } else { 0.0 };
+        let avatar_size = if is_reply { 20.0 } else { 24.0 };
+        let top = ui.cursor().min.y;
+        let pinned = self.open_comment_tools.as_deref() == Some(comment.id.as_str());
+        let tools_visible = pinned || self.hovered_comment.as_deref() == Some(comment.id.as_str());
+        let entry = ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.add_space(indent);
+            let (avatar, _) =
+                ui.allocate_exact_size(vec2(avatar_size, avatar_size), Sense::hover());
+            ui.painter().circle_filled(
+                avatar.center(),
+                avatar_size / 2.0,
+                if comment.resolved {
+                    tokens.text_faint
+                } else {
+                    tokens.accent
+                },
+            );
+            ui.painter().text(
+                avatar.center(),
+                Align2::CENTER_CENTER,
+                comment
+                    .author
+                    .chars()
+                    .next()
+                    .unwrap_or('Y')
+                    .to_uppercase()
+                    .to_string(),
+                fonts::semibold(if is_reply { 9.0 } else { 10.0 }),
+                tokens.on_accent,
+            );
+            ui.add_space(8.0);
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.label(
+                        RichText::new(&comment.author)
+                            .font(fonts::semibold(if is_reply { 11.5 } else { 12.5 }))
+                            .color(tokens.text),
+                    );
+                    ui.label(
+                        RichText::new(relative_time(comment.created_at))
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                    );
+                    if comment.edited_at.is_some() {
+                        ui.label(
+                            RichText::new("edited")
+                                .font(fonts::regular(10.0))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    if comment.resolved {
+                        comment_chip(
+                            ui,
+                            "Resolved",
+                            tokens.success,
+                            tokens.success.gamma_multiply(0.16),
+                        );
+                    }
+                    if let Some(assignee) = &comment.assigned_to {
+                        comment_chip(
+                            ui,
+                            &format!("→ {assignee}"),
+                            tokens.accent,
+                            tokens.accent_soft,
+                        );
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        comment_toolbar(
+                            ui,
+                            tokens,
+                            comment,
+                            is_reply,
+                            assignees,
+                            actions,
+                            &mut self.open_comment_tools,
+                            tools_visible,
+                        );
+                    });
+                });
+
+                if self.editing_comment.as_deref() == Some(comment.id.as_str()) {
+                    ui.add_space(2.0);
+                    let width = ui.available_width() - 8.0;
+                    let mut response = None;
+                    Frame::NONE
+                        .fill(tokens.panel_alt)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.set_width(width);
+                            response = Some(
+                                ui.add(
+                                    TextEdit::multiline(&mut self.edit_draft)
+                                        .font(fonts::regular(12.0))
+                                        .text_color(tokens.text)
+                                        .frame(Frame::NONE)
+                                        .margin(Margin::ZERO)
+                                        .desired_width(width)
+                                        .desired_rows(2)
+                                        .id_salt(("comment-edit", comment.id.as_str())),
+                                ),
+                            );
+                        });
+                    if self.focus_edit {
+                        if let Some(response) = &response {
+                            response.request_focus();
+                        }
+                        self.focus_edit = false;
+                    }
+                    ui.horizontal(|ui| {
+                        if widgets::button(ui, tokens, "Save", ButtonStyle::Primary, false)
+                            .clicked()
+                        {
+                            actions.push(CommentAction::SaveEdit);
+                        }
+                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                            .clicked()
+                        {
+                            actions.push(CommentAction::CancelEdit);
+                        }
+                    });
+                } else {
+                    ui.label(
+                        RichText::new(&comment.body)
+                            .font(fonts::regular(if is_reply { 12.0 } else { 12.5 }))
+                            .color(if comment.resolved {
+                                tokens.text_faint
+                            } else {
+                                tokens.text_muted
+                            }),
+                    );
+                }
+
+                if !comment.reactions.is_empty() {
+                    ui.add_space(2.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for (emoji, count, mine) in reaction_groups(comment) {
+                            let text = RichText::new(format!("{emoji} {count}"))
+                                .font(fonts::regular(11.0))
+                                .color(if mine {
+                                    tokens.accent
+                                } else {
+                                    tokens.text_muted
+                                });
+                            let chip = Frame::NONE
+                                .fill(if mine {
+                                    tokens.accent_soft
+                                } else {
+                                    tokens.panel_alt
+                                })
+                                .stroke(Stroke::new(
+                                    1.0,
+                                    if mine {
+                                        tokens.accent_border
+                                    } else {
+                                        tokens.border
+                                    },
+                                ))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(Margin::symmetric(7, 2))
+                                .show(ui, |ui| ui.label(text));
+                            let response = chip
+                                .response
+                                .interact(Sense::click())
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if response.clicked() {
+                                actions.push(CommentAction::React(comment.id.clone(), emoji));
+                            }
+                        }
+                    });
+                }
+
+                if let Some(assignee) = &comment.assigned_to {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Assigned to {assignee}"))
+                                .font(fonts::regular(10.0))
+                                .color(tokens.text_faint),
+                        );
+                        if ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new("clear")
+                                        .font(fonts::regular(10.0))
+                                        .color(tokens.accent),
+                                )
+                                .sense(Sense::click()),
+                            )
+                            .clicked()
+                        {
+                            actions.push(CommentAction::Assign(comment.id.clone(), None));
+                        }
+                    });
+                }
+            });
+        });
+        if entry.response.contains_pointer() {
+            self.hovered_comment = Some(comment.id.clone());
+        } else if self.hovered_comment.as_deref() == Some(comment.id.as_str()) {
+            self.hovered_comment = None;
+        }
+        if is_reply {
+            let bottom = ui.cursor().min.y;
+            ui.painter().vline(
+                ui.max_rect().left() + indent - 16.0,
+                (top + 6.0)..=(bottom - 4.0),
+                Stroke::new(1.0, tokens.border),
+            );
+        }
+        ui.add_space(8.0);
     }
 
     fn show_comment_composer(
@@ -678,7 +1244,7 @@ impl EditorState {
             "Add",
         );
         if add.clicked() {
-            toast.info("Attachments aren't part of Maham yet");
+            self.attach_requested = true;
         }
         let emoji = composer_icon(
             ui,
@@ -688,9 +1254,21 @@ impl EditorState {
             Icon::Smile,
             "Emoji",
         );
-        if emoji.clicked() {
-            toast.info("The emoji picker isn't part of Maham yet");
-        }
+        egui::Popup::menu(&emoji)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+            .show(|ui| {
+                widgets::menu_ui(ui, tokens);
+                ui.horizontal(|ui| {
+                    for emoji in COMMENT_REACTIONS {
+                        if ui
+                            .selectable_label(false, RichText::new(emoji).size(16.0))
+                            .clicked()
+                        {
+                            self.comment_draft.push_str(emoji);
+                        }
+                    }
+                });
+            });
         let attach = composer_icon(
             ui,
             tokens,
@@ -700,7 +1278,7 @@ impl EditorState {
             "Attach a file",
         );
         if attach.clicked() {
-            toast.info("Attachments aren't part of Maham yet");
+            self.attach_requested = true;
         }
         let sticker = composer_icon(
             ui,
@@ -726,7 +1304,7 @@ impl EditorState {
             "Mention someone",
         );
         if mention.clicked() {
-            toast.info("Mentions aren't part of Maham yet");
+            self.comment_draft.push('@');
         }
         let at = composer_icon(
             ui,
@@ -1327,6 +1905,121 @@ impl EditorState {
                     ..Default::default()
                 },
             );
+        }
+    }
+
+    fn show_time_estimate(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let estimate = self.base.as_ref().and_then(|task| task.time_estimate);
+        let invalid = self.time_estimate_invalid;
+        property_row(ui, tokens, Icon::Clock, "Time estimate", |ui| {
+            let label = estimate
+                .map(format_duration)
+                .unwrap_or_else(|| "Empty".to_owned());
+            let response = inline_value(
+                ui,
+                tokens,
+                Icon::Clock,
+                &label,
+                estimate.is_none(),
+                if invalid {
+                    tokens.danger
+                } else {
+                    tokens.text_faint
+                },
+            );
+            let mut apply: Option<String> = None;
+            let mut clear = false;
+            egui::Popup::menu(&response)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_min_width(220.0);
+                    ui.label(
+                        RichText::new("Time estimate")
+                            .font(fonts::medium(12.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add_space(4.0);
+                    let field = ui
+                        .add(
+                            TextEdit::singleline(&mut self.time_estimate_text)
+                                .font(fonts::regular(12.5))
+                                .hint_text("2h 30m")
+                                .desired_width(190.0)
+                                .id_salt("editor-time-estimate"),
+                        )
+                        .accessible_name("Time estimate");
+                    field.request_focus();
+                    ui.label(
+                        RichText::new("Examples: 2h 30m, 90m, 1.5h, 1:30")
+                            .font(fonts::regular(10.0))
+                            .color(tokens.text_faint),
+                    );
+                    if self.time_estimate_invalid {
+                        ui.label(
+                            RichText::new("Enter a duration like 2h 30m.")
+                                .font(fonts::regular(10.0))
+                                .color(tokens.danger),
+                        );
+                    }
+                    if field.lost_focus() || ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                        apply = Some(self.time_estimate_text.clone());
+                        ui.close();
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Apply").clicked() {
+                            apply = Some(self.time_estimate_text.clone());
+                            ui.close();
+                        }
+                        if estimate.is_some() && ui.button("Clear").clicked() {
+                            clear = true;
+                            ui.close();
+                        }
+                    });
+                });
+            if clear {
+                self.time_estimate_text.clear();
+                self.time_estimate_invalid = false;
+                self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        time_estimate: Some(None),
+                        ..Default::default()
+                    },
+                );
+            } else if let Some(text) = apply {
+                self.apply_time_estimate(engine, toast, &text);
+            }
+        });
+    }
+
+    fn apply_time_estimate(&mut self, engine: &mut Engine, toast: &mut ToastState, text: &str) {
+        let text = text.trim();
+        let value = if text.is_empty() {
+            Some(None)
+        } else {
+            parse_duration(text).map(Some)
+        };
+        let Some(value) = value else {
+            self.time_estimate_invalid = true;
+            return;
+        };
+        if self.dispatch_meta_patch(
+            engine,
+            toast,
+            TaskPatch {
+                time_estimate: Some(value),
+                ..Default::default()
+            },
+        ) {
+            self.time_estimate_text = value.map(format_duration).unwrap_or_default();
+            self.time_estimate_invalid = false;
         }
     }
 
@@ -1943,11 +2636,8 @@ impl EditorState {
         let Some(parent) = self.task_key.clone() else {
             return;
         };
-        let subtasks: Vec<(String, String, bool)> = engine
-            .subtasks(&parent)
-            .into_iter()
-            .map(|task| (task.key(), task.title.clone(), task.is_done()))
-            .collect();
+        let mut subtasks: Vec<(String, String, bool, usize)> = Vec::new();
+        collect_subtask_rows(engine, &parent, 0, &mut subtasks);
 
         ui.add_space(SPACE_4);
         ui.horizontal(|ui| {
@@ -1975,9 +2665,9 @@ impl EditorState {
         ui.add_space(SPACE_1);
 
         let mut action: Option<Action> = None;
-        for (key, title, done) in &subtasks {
+        for (key, title, done, depth) in &subtasks {
             ui.horizontal(|ui| {
-                ui.add_space(14.0);
+                ui.add_space(14.0 + *depth as f32 * 16.0);
                 let mut checked = *done;
                 if ui.checkbox(&mut checked, "").changed() {
                     action = Some(Action::Toggle(key.clone(), checked));
@@ -2217,6 +2907,777 @@ impl EditorState {
             ) {
                 self.dirty = false;
             }
+        }
+    }
+
+    fn show_cover(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &Engine) {
+        let Some(task) = engine.selected_task() else {
+            return;
+        };
+        let Some(cover) = task.cover.as_deref() else {
+            return;
+        };
+        let name = task
+            .attachments
+            .iter()
+            .find(|attachment| attachment.path == cover)
+            .map(|attachment| attachment.name.as_str())
+            .unwrap_or("Cover");
+        let width = ui.available_width();
+        if is_image_name(name) {
+            if let Some(texture) = load_texture(&mut self.textures, ui.ctx(), engine, cover, name) {
+                ui.add(egui::Image::new((texture.id(), egui::vec2(width, 150.0))));
+                ui.add_space(SPACE_4);
+                return;
+            }
+        }
+        Frame::NONE
+            .fill(tokens.panel_alt)
+            .corner_radius(CornerRadius::same(RADIUS_SM))
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    widgets::paint_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, vec2(14.0, 14.0)),
+                        Icon::Paperclip,
+                        tokens.text_muted,
+                        tokens.panel_alt,
+                    );
+                    ui.add_space(20.0);
+                    ui.label(
+                        RichText::new(name)
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                    );
+                });
+            });
+        ui.add_space(SPACE_4);
+    }
+
+    fn show_attachments(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let Some(key) = self.task_key.clone() else {
+            return;
+        };
+        let Some(task) = engine.task(&key).cloned() else {
+            return;
+        };
+
+        ui.add_space(SPACE_4);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let (icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            widgets::paint_icon(
+                ui.painter(),
+                icon,
+                Icon::Paperclip,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            ui.label(
+                RichText::new("Attachments")
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(task.attachments.len().to_string())
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+            );
+        });
+        ui.add_space(SPACE_1);
+
+        let mut remove: Option<String> = None;
+        let mut cover: Option<Option<String>> = None;
+        for attachment in &task.attachments {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                let texture = if is_image_name(&attachment.name) {
+                    load_texture(
+                        &mut self.textures,
+                        ui.ctx(),
+                        engine,
+                        &attachment.path,
+                        &attachment.name,
+                    )
+                } else {
+                    None
+                };
+                if let Some(texture) = texture {
+                    let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                    ui.painter().image(
+                        texture.id(),
+                        rect,
+                        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    let (icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                    widgets::paint_icon(
+                        ui.painter(),
+                        icon,
+                        Icon::Paperclip,
+                        tokens.text_muted,
+                        Color32::TRANSPARENT,
+                    );
+                }
+                let name = ui.add(
+                    egui::Label::new(
+                        RichText::new(&attachment.name)
+                            .font(fonts::regular(12.0))
+                            .color(tokens.text),
+                    )
+                    .sense(Sense::click()),
+                );
+                if name.clicked() {
+                    self.attachment_preview = Some(attachment.path.clone());
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format_size(attachment.size))
+                        .font(fonts::regular(10.0))
+                        .color(tokens.text_faint),
+                );
+                let is_cover = task.cover.as_deref() == Some(attachment.path.as_str());
+                if ui
+                    .small_button(if is_cover { "Covered" } else { "Cover" })
+                    .on_hover_text("Use as cover")
+                    .clicked()
+                {
+                    cover = Some(if is_cover {
+                        None
+                    } else {
+                        Some(attachment.path.clone())
+                    });
+                }
+                if ui
+                    .small_button("x")
+                    .on_hover_text("Remove attachment")
+                    .clicked()
+                {
+                    remove = Some(attachment.id.clone());
+                }
+            });
+        }
+
+        if task.attachments.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new("No attachments")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            if widgets::button(ui, tokens, "Attach file", ButtonStyle::Ghost, false).clicked() {
+                self.attach_requested = true;
+            }
+        });
+        ui.add_space(SPACE_2);
+
+        if let Some(attachment) = remove {
+            if let Err(err) = engine.execute(Command::RemoveAttachment {
+                key: key.clone(),
+                attachment,
+            }) {
+                toast.error(format!("Could not remove attachment: {err}"));
+            }
+        }
+        if let Some(cover) = cover {
+            if let Err(err) = engine.execute(Command::SetCover {
+                key: key.clone(),
+                cover,
+            }) {
+                toast.error(format!("Could not set cover: {err}"));
+            }
+        }
+
+        if let Some(path) = self.attachment_preview.clone() {
+            let name = task
+                .attachments
+                .iter()
+                .find(|attachment| attachment.path == path)
+                .map(|attachment| attachment.name.clone())
+                .unwrap_or_else(|| "Attachment".to_owned());
+            let mut open = true;
+            egui::Window::new("attachment-preview")
+                .title_bar(false)
+                .resizable(true)
+                .open(&mut open)
+                .show(ui.ctx(), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(&name)
+                                .font(fonts::semibold(13.0))
+                                .color(tokens.text),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::icon_button(ui, tokens, Icon::Close, "Close preview", false)
+                                .clicked()
+                            {
+                                self.attachment_preview = None;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    if is_image_name(&name) {
+                        if let Some(texture) =
+                            load_texture(&mut self.textures, ui.ctx(), engine, &path, &name)
+                        {
+                            let max = egui::vec2(720.0, 520.0);
+                            let aspect = texture.size_vec2().x / texture.size_vec2().y.max(1.0);
+                            let size =
+                                egui::vec2(max.x.min(max.y * aspect), max.y.min(max.x / aspect));
+                            ui.add(egui::Image::new((texture.id(), size)));
+                        }
+                    } else if is_text_name(&name) {
+                        if let Ok(bytes) = engine.read_asset(&path) {
+                            let text =
+                                String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)]);
+                            egui::ScrollArea::vertical()
+                                .max_height(480.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(text.as_ref())
+                                                .font(fonts::mono(11.0))
+                                                .color(tokens.text_muted),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new("Preview is not available for this file type.")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_muted),
+                        );
+                    }
+                });
+        }
+    }
+
+    fn show_time_tracking(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let Some(key) = self.task_key.clone() else {
+            return;
+        };
+        let Some(task) = engine.task(&key).cloned() else {
+            return;
+        };
+        let now = Utc::now();
+        let running = task.running_time_entry().cloned();
+        let own_total = task.tracked_seconds_at(now);
+        let total = engine.tracked_seconds_with_subtasks(&key);
+        let estimate = task.time_estimate;
+
+        ui.add_space(SPACE_4);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let (icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            widgets::paint_icon(
+                ui.painter(),
+                icon,
+                Icon::Clock,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            ui.label(
+                RichText::new("Track time")
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+            if total > 0 {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format_duration(total))
+                        .font(fonts::semibold(12.0))
+                        .color(tokens.accent),
+                );
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (label, icon) = if running.is_some() {
+                    ("Stop", Icon::Pause)
+                } else {
+                    ("Start", Icon::Play)
+                };
+                if widgets::button_icon(
+                    ui,
+                    tokens,
+                    icon,
+                    label,
+                    if running.is_some() {
+                        ButtonStyle::Secondary
+                    } else {
+                        ButtonStyle::Primary
+                    },
+                    false,
+                )
+                .clicked()
+                {
+                    let command = if running.is_some() {
+                        Command::StopTimer { key: key.clone() }
+                    } else {
+                        Command::StartTimer { key: key.clone() }
+                    };
+                    match engine.execute(command) {
+                        Ok(outcome) => {
+                            if let Some(notice) = outcome.notice {
+                                toast.success(notice);
+                            }
+                            if let Some(task) = engine.task(&key) {
+                                self.base = Some(task.clone());
+                            }
+                        }
+                        Err(err) => toast.error(format!("Could not update the timer: {err}")),
+                    }
+                }
+            });
+        });
+        ui.add_space(SPACE_1);
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            ui.label(
+                RichText::new(format_duration(total))
+                    .font(fonts::semibold(11.5))
+                    .color(tokens.text),
+            );
+            if total > own_total {
+                ui.label(
+                    RichText::new("incl. subtasks")
+                        .font(fonts::regular(10.0))
+                        .color(tokens.text_faint),
+                );
+            }
+            if let Some(estimate) = estimate {
+                ui.label(
+                    RichText::new(format!("/ {}", format_duration(estimate)))
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+                ui.add_space(6.0);
+                let remaining = estimate as i64 - total as i64;
+                let (label, color) = if remaining >= 0 {
+                    (
+                        format!("{} left", format_duration(remaining as u64)),
+                        tokens.text_faint,
+                    )
+                } else {
+                    (
+                        format!("{} over", format_duration((-remaining) as u64)),
+                        tokens.danger,
+                    )
+                };
+                ui.label(RichText::new(label).font(fonts::regular(10.5)).color(color));
+            }
+        });
+        if let Some(estimate) = estimate {
+            let width = (ui.available_width() - 28.0).max(20.0);
+            let (bar, _) = ui.allocate_exact_size(vec2(width, 4.0), Sense::hover());
+            let bar = Rect::from_min_size(pos2(bar.left() + 14.0, bar.top()), vec2(width, 4.0));
+            ui.painter()
+                .rect_filled(bar, CornerRadius::same(2), tokens.panel_alt);
+            let ratio = (total as f32 / estimate as f32).clamp(0.0, 1.0);
+            if ratio > 0.0 {
+                let filled = Rect::from_min_size(bar.min, vec2(bar.width() * ratio, bar.height()));
+                ui.painter().rect_filled(
+                    filled,
+                    CornerRadius::same(2),
+                    if total > estimate {
+                        tokens.danger
+                    } else {
+                        tokens.accent
+                    },
+                );
+            }
+            ui.add_space(SPACE_2);
+        }
+
+        if let Some(entry) = &running {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.0, tokens.accent);
+                ui.label(
+                    RichText::new("Running")
+                        .font(fonts::semibold(11.0))
+                        .color(tokens.accent),
+                );
+                ui.label(
+                    RichText::new(
+                        entry
+                            .start
+                            .with_timezone(&Local)
+                            .format("since %-I:%M %p")
+                            .to_string(),
+                    )
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+                );
+            });
+        }
+
+        let mut edit: Option<String> = None;
+        let mut delete: Option<String> = None;
+        for entry in task.time_entries.iter().rev() {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.vertical(|ui| {
+                    if entry.description.is_empty() {
+                        ui.label(
+                            RichText::new("No description")
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_muted),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new(&entry.description)
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text),
+                        );
+                    }
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.label(
+                            RichText::new(
+                                entry
+                                    .start
+                                    .with_timezone(&Local)
+                                    .format("%b %-d, %-I:%M %p")
+                                    .to_string(),
+                            )
+                            .font(fonts::regular(9.5))
+                            .color(tokens.text_faint),
+                        );
+                        if entry.billable {
+                            ui.label(
+                                RichText::new("$")
+                                    .font(fonts::semibold(9.5))
+                                    .color(tokens.success),
+                            );
+                        }
+                        for tag in &entry.tags {
+                            ui.label(
+                                RichText::new(format!("#{tag}"))
+                                    .font(fonts::regular(9.5))
+                                    .color(tokens.accent),
+                            );
+                        }
+                    });
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(ui, tokens, Icon::Trash, "Delete time entry", false)
+                        .clicked()
+                    {
+                        delete = Some(entry.id.clone());
+                    }
+                    if !entry.is_running()
+                        && widgets::icon_button(ui, tokens, Icon::Pencil, "Edit time entry", false)
+                            .clicked()
+                    {
+                        edit = Some(entry.id.clone());
+                    }
+                    let seconds = entry.seconds_at(now);
+                    ui.label(
+                        RichText::new(format_duration(seconds))
+                            .font(if entry.is_running() {
+                                fonts::semibold(11.5)
+                            } else {
+                                fonts::regular(11.5)
+                            })
+                            .color(if entry.is_running() {
+                                tokens.accent
+                            } else {
+                                tokens.text
+                            }),
+                    );
+                    if entry.is_running() {
+                        ui.label(
+                            RichText::new("Running")
+                                .font(fonts::regular(9.5))
+                                .color(tokens.accent),
+                        );
+                    }
+                });
+            });
+        }
+        if task.time_entries.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new("No time tracked yet")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            if widgets::button(ui, tokens, "Add time entry", ButtonStyle::Ghost, false).clicked() {
+                self.open_time_dialog(None);
+            }
+        });
+
+        if let Some(id) = delete {
+            match engine.execute(Command::DeleteTimeEntry {
+                key: key.clone(),
+                entry: id,
+            }) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        toast.success(notice);
+                    }
+                    if let Some(task) = engine.task(&key) {
+                        self.base = Some(task.clone());
+                    }
+                }
+                Err(err) => toast.error(format!("Could not delete time: {err}")),
+            }
+        }
+        if let Some(id) = edit {
+            let entry = task
+                .time_entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .cloned();
+            if let Some(entry) = entry {
+                self.open_time_dialog(Some(&entry));
+            }
+        }
+        self.show_time_dialog(ui.ctx(), tokens, engine, toast);
+    }
+
+    fn open_time_dialog(&mut self, entry: Option<&TimeEntry>) {
+        let dialog = match entry {
+            Some(entry) => TimeEntryDialog {
+                entry: Some(entry.id.clone()),
+                start: entry
+                    .start
+                    .with_timezone(&Local)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string(),
+                duration: format_duration(entry.duration),
+                description: entry.description.clone(),
+                billable: entry.billable,
+                tags: entry.tags.join(", "),
+                error: None,
+            },
+            None => TimeEntryDialog {
+                entry: None,
+                start: Local::now().format("%Y-%m-%d %H:%M").to_string(),
+                duration: String::new(),
+                description: String::new(),
+                billable: false,
+                tags: String::new(),
+                error: None,
+            },
+        };
+        self.time_dialog = Some(dialog);
+    }
+
+    fn show_time_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let Some(key) = self.task_key.clone() else {
+            return;
+        };
+        let Some(mut dialog) = self.time_dialog.take() else {
+            return;
+        };
+        let mut open = true;
+        let mut save = false;
+        let mut cancel = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        let editing = dialog.entry.clone();
+        egui::Window::new("time-entry")
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .open(&mut open)
+            .show(ctx, |ui| {
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::same(14))
+                    .show(ui, |ui| {
+                        ui.set_width(320.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(if editing.is_some() {
+                                    "Edit time entry"
+                                } else {
+                                    "Add time entry"
+                                })
+                                .font(fonts::semibold(13.0))
+                                .color(tokens.text),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if widgets::icon_button(ui, tokens, Icon::Close, "Close", false)
+                                    .clicked()
+                                {
+                                    cancel = true;
+                                }
+                            });
+                        });
+                        ui.add_space(SPACE_3);
+                        ui.label(
+                            RichText::new("Start")
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut dialog.start)
+                                .font(fonts::regular(12.0))
+                                .desired_width(f32::INFINITY)
+                                .hint_text("YYYY-MM-DD HH:MM")
+                                .id_salt("time-entry-start"),
+                        )
+                        .accessible_name("Time entry start");
+                        ui.add_space(SPACE_2);
+                        ui.label(
+                            RichText::new("Duration")
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut dialog.duration)
+                                .font(fonts::regular(12.0))
+                                .desired_width(f32::INFINITY)
+                                .hint_text("1h 30m")
+                                .id_salt("time-entry-duration"),
+                        )
+                        .accessible_name("Time entry duration");
+                        ui.add_space(SPACE_2);
+                        ui.label(
+                            RichText::new("Description")
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut dialog.description)
+                                .font(fonts::regular(12.0))
+                                .desired_width(f32::INFINITY)
+                                .hint_text("What did you work on?")
+                                .id_salt("time-entry-description"),
+                        )
+                        .accessible_name("Time entry description");
+                        ui.add_space(SPACE_2);
+                        ui.label(
+                            RichText::new("Tags")
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut dialog.tags)
+                                .font(fonts::regular(12.0))
+                                .desired_width(f32::INFINITY)
+                                .hint_text("client, admin")
+                                .id_salt("time-entry-tags"),
+                        )
+                        .accessible_name("Time entry tags");
+                        ui.add_space(SPACE_2);
+                        ui.checkbox(&mut dialog.billable, "Billable");
+                        if let Some(error) = &dialog.error {
+                            ui.label(
+                                RichText::new(error)
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.danger),
+                            );
+                        }
+                        ui.add_space(SPACE_3);
+                        ui.horizontal(|ui| {
+                            if widgets::button(ui, tokens, "Save", ButtonStyle::Primary, false)
+                                .clicked()
+                            {
+                                save = true;
+                            }
+                            if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                                .clicked()
+                            {
+                                cancel = true;
+                            }
+                        });
+                    });
+            });
+
+        if cancel || !open {
+            return;
+        }
+        if save {
+            let duration = parse_duration(&dialog.duration);
+            let start = NaiveDateTime::parse_from_str(dialog.start.trim(), "%Y-%m-%d %H:%M")
+                .ok()
+                .and_then(|naive| Local.from_local_datetime(&naive).single())
+                .map(|local| local.with_timezone(&Utc));
+            let (Some(duration), Some(start)) = (duration, start) else {
+                dialog.error = Some("Use YYYY-MM-DD HH:MM and a duration like 1h 30m.".to_owned());
+                self.time_dialog = Some(dialog);
+                return;
+            };
+            let tags = dialog
+                .tags
+                .split(',')
+                .map(str::trim)
+                .filter(|tag| !tag.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let command = match &dialog.entry {
+                Some(entry) => Command::UpdateTimeEntry {
+                    key: key.clone(),
+                    entry: entry.clone(),
+                    start,
+                    duration,
+                    description: dialog.description.clone(),
+                    billable: dialog.billable,
+                    tags,
+                },
+                None => Command::AddTimeEntry {
+                    key: key.clone(),
+                    start,
+                    duration,
+                    description: dialog.description.clone(),
+                    billable: dialog.billable,
+                    tags,
+                },
+            };
+            match engine.execute(command) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        toast.success(notice);
+                    }
+                    if let Some(task) = engine.task(&key) {
+                        self.base = Some(task.clone());
+                    }
+                }
+                Err(err) => {
+                    dialog.error = Some(format!("Could not save time: {err}"));
+                    self.time_dialog = Some(dialog);
+                }
+            }
+        } else {
+            self.time_dialog = Some(dialog);
         }
     }
 
@@ -2700,6 +4161,215 @@ fn relative_time(created: DateTime<Utc>) -> String {
     }
 }
 
+fn comment_toolbar(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    comment: &Comment,
+    is_reply: bool,
+    assignees: &[String],
+    actions: &mut Vec<CommentAction>,
+    open_tools: &mut Option<String>,
+    visible: bool,
+) {
+    let (more_rect, more) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Comment actions"));
+    if more.clicked() {
+        *open_tools = Some(comment.id.clone());
+    }
+    if visible {
+        if more.hovered() {
+            ui.painter()
+                .rect_filled(more_rect, CornerRadius::same(4), tokens.panel_hover);
+        }
+        widgets::paint_icon(
+            ui.painter(),
+            more_rect.shrink(5.0),
+            Icon::More,
+            if more.hovered() {
+                tokens.text
+            } else {
+                tokens.text_faint
+            },
+            Color32::TRANSPARENT,
+        );
+    }
+    egui::Popup::menu(&more)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
+            widgets::menu_ui(ui, tokens);
+            if widgets::menu_item(ui, tokens, Icon::Pencil, "Edit comment", tokens.text).clicked() {
+                actions.push(CommentAction::Edit(comment.id.clone()));
+            }
+            ui.separator();
+            ui.label(
+                RichText::new("Assign comment")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+            );
+            let mut names: Vec<&str> = assignees.iter().map(String::as_str).collect();
+            if !names.contains(&"You") {
+                names.push("You");
+            }
+            for name in names {
+                if widgets::menu_item_selected(
+                    ui,
+                    tokens,
+                    Icon::UserCheck,
+                    name,
+                    tokens.text,
+                    comment.assigned_to.as_deref() == Some(name),
+                )
+                .clicked()
+                {
+                    actions.push(CommentAction::Assign(
+                        comment.id.clone(),
+                        Some(name.to_owned()),
+                    ));
+                }
+            }
+            if comment.assigned_to.is_some()
+                && widgets::menu_item(ui, tokens, Icon::Close, "Clear assignee", tokens.text_muted)
+                    .clicked()
+            {
+                actions.push(CommentAction::Assign(comment.id.clone(), None));
+            }
+            let resolve_label = if comment.resolved {
+                "Reopen comment"
+            } else {
+                "Resolve comment"
+            };
+            if widgets::menu_item(
+                ui,
+                tokens,
+                Icon::CheckCheck,
+                resolve_label,
+                if comment.resolved {
+                    tokens.text
+                } else {
+                    tokens.success
+                },
+            )
+            .clicked()
+            {
+                actions.push(CommentAction::Resolve(
+                    comment.id.clone(),
+                    !comment.resolved,
+                ));
+            }
+            if widgets::menu_item(ui, tokens, Icon::Trash, "Delete comment", tokens.danger)
+                .clicked()
+            {
+                actions.push(CommentAction::Delete(comment.id.clone()));
+            }
+        });
+    let (react_rect, react) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    react.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Add reaction"));
+    if react.clicked() {
+        *open_tools = Some(comment.id.clone());
+    }
+    if visible {
+        if react.hovered() {
+            ui.painter()
+                .rect_filled(react_rect, CornerRadius::same(4), tokens.panel_hover);
+        }
+        widgets::paint_icon(
+            ui.painter(),
+            react_rect.shrink(5.0),
+            Icon::SmilePlus,
+            if react.hovered() {
+                tokens.text
+            } else {
+                tokens.text_faint
+            },
+            Color32::TRANSPARENT,
+        );
+    }
+    egui::Popup::menu(&react)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
+            widgets::menu_ui(ui, tokens);
+            ui.horizontal(|ui| {
+                for emoji in COMMENT_REACTIONS {
+                    let mine = comment
+                        .reactions
+                        .iter()
+                        .any(|reaction| reaction.emoji == emoji && reaction.author == "You");
+                    if ui
+                        .selectable_label(mine, RichText::new(emoji).size(16.0))
+                        .clicked()
+                    {
+                        actions.push(CommentAction::React(comment.id.clone(), emoji.to_owned()));
+                    }
+                }
+            });
+        });
+    if !is_reply {
+        let (reply_rect, reply) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+        reply.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, "Reply to comment")
+        });
+        if visible {
+            if reply.hovered() {
+                ui.painter()
+                    .rect_filled(reply_rect, CornerRadius::same(4), tokens.panel_hover);
+            }
+            widgets::paint_icon(
+                ui.painter(),
+                reply_rect.shrink(5.0),
+                Icon::Comment,
+                if reply.hovered() {
+                    tokens.text
+                } else {
+                    tokens.text_faint
+                },
+                Color32::TRANSPARENT,
+            );
+        }
+        if reply.clicked() {
+            actions.push(CommentAction::ReplyTo(comment.id.clone()));
+        }
+    }
+}
+
+fn collect_subtask_rows(
+    engine: &Engine,
+    parent: &str,
+    depth: usize,
+    out: &mut Vec<(String, String, bool, usize)>,
+) {
+    for task in engine.subtasks(parent) {
+        out.push((task.key(), task.title.clone(), task.is_done(), depth));
+        collect_subtask_rows(engine, &task.key(), depth + 1, out);
+    }
+}
+
+fn comment_chip(ui: &mut Ui, label: &str, color: Color32, fill: Color32) {
+    Frame::NONE
+        .fill(fill)
+        .corner_radius(CornerRadius::same(9))
+        .inner_margin(Margin::symmetric(6, 1))
+        .show(ui, |ui| {
+            ui.label(RichText::new(label).font(fonts::semibold(9.5)).color(color));
+        });
+}
+
+fn reaction_groups(comment: &Comment) -> Vec<(String, usize, bool)> {
+    let mut groups: Vec<(String, usize, bool)> = Vec::new();
+    for reaction in &comment.reactions {
+        match groups
+            .iter_mut()
+            .find(|(emoji, _, _)| emoji == &reaction.emoji)
+        {
+            Some((_, count, mine)) => {
+                *count += 1;
+                *mine |= reaction.author == "You";
+            }
+            None => groups.push((reaction.emoji.clone(), 1, reaction.author == "You")),
+        }
+    }
+    groups
+}
+
 fn short_code(key: &str) -> u32 {
     let mut hash: u32 = 2_166_136_261;
     for byte in key.bytes() {
@@ -2710,6 +4380,69 @@ fn short_code(key: &str) -> u32 {
 }
 
 /// A `#tag` pill with a separate remove affordance.
+fn attachment_extension(name: &str) -> String {
+    name.rsplit_once('.')
+        .map(|(_, extension)| extension.to_lowercase())
+        .unwrap_or_default()
+}
+
+fn is_image_name(name: &str) -> bool {
+    matches!(
+        attachment_extension(name).as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
+    )
+}
+
+fn is_text_name(name: &str) -> bool {
+    matches!(
+        attachment_extension(name).as_str(),
+        "txt"
+            | "md"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "csv"
+            | "log"
+            | "rs"
+            | "js"
+            | "ts"
+            | "css"
+            | "html"
+            | "xml"
+    )
+}
+
+fn load_texture(
+    cache: &mut BTreeMap<String, egui::TextureHandle>,
+    ctx: &egui::Context,
+    engine: &Engine,
+    path: &str,
+    name: &str,
+) -> Option<egui::TextureHandle> {
+    if let Some(texture) = cache.get(path) {
+        return Some(texture.clone());
+    }
+    let bytes = engine.read_asset(path).ok()?;
+    let image = image::load_from_memory(&bytes).ok()?;
+    let rgba = image.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    let texture = ctx.load_texture(name.to_owned(), color, egui::TextureOptions::LINEAR);
+    cache.insert(path.to_owned(), texture.clone());
+    Some(texture)
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
 fn assignee_chip(ui: &mut Ui, tokens: &Tokens, name: &str) -> bool {
     let galley = ui.painter().layout_no_wrap(
         name.to_owned(),

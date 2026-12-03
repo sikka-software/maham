@@ -41,6 +41,53 @@ pub enum Command {
         key: TaskKey,
         parent: Option<TaskKey>,
     },
+    /// Copies a local file into the workspace asset store and links it.
+    AttachFile {
+        key: TaskKey,
+        path: PathBuf,
+    },
+    /// Removes an attachment by id and deletes its stored asset.
+    RemoveAttachment {
+        key: TaskKey,
+        attachment: String,
+    },
+    /// Sets or clears the task cover using an attachment path.
+    SetCover {
+        key: TaskKey,
+        cover: Option<String>,
+    },
+    /// Starts a timer and stops any other running timer in the workspace.
+    StartTimer {
+        key: TaskKey,
+    },
+    /// Stops the running timer on this task.
+    StopTimer {
+        key: TaskKey,
+    },
+    /// Adds a completed time entry.
+    AddTimeEntry {
+        key: TaskKey,
+        start: chrono::DateTime<chrono::Utc>,
+        duration: u64,
+        description: String,
+        billable: bool,
+        tags: Vec<String>,
+    },
+    /// Edits a completed time entry.
+    UpdateTimeEntry {
+        key: TaskKey,
+        entry: String,
+        start: chrono::DateTime<chrono::Utc>,
+        duration: u64,
+        description: String,
+        billable: bool,
+        tags: Vec<String>,
+    },
+    /// Removes a time entry, stopping it first when it is running.
+    DeleteTimeEntry {
+        key: TaskKey,
+        entry: String,
+    },
     UpdateTask {
         key: TaskKey,
         patch: TaskPatch,
@@ -124,6 +171,14 @@ pub enum Command {
     SetAssigneeFilter {
         assignee: Option<String>,
     },
+    /// Restricts the active view to one priority.
+    SetPriorityFilter {
+        priority: Option<crate::model::Priority>,
+    },
+    /// Restricts the active view with a due-date condition.
+    SetDueFilter {
+        due: Option<crate::filter::DueFilter>,
+    },
     /// Shows or hides completed tasks in the active view.
     SetShowClosed {
         show: bool,
@@ -176,6 +231,36 @@ pub enum Command {
     AddComment {
         key: TaskKey,
         body: String,
+    },
+    /// Appends a threaded reply to a top-level comment.
+    AddReply {
+        key: TaskKey,
+        parent: String,
+        body: String,
+    },
+    /// Edits the body of an existing comment.
+    EditComment {
+        key: TaskKey,
+        comment: String,
+        body: String,
+    },
+    /// Toggles one emoji reaction by the local user.
+    ToggleCommentReaction {
+        key: TaskKey,
+        comment: String,
+        emoji: String,
+    },
+    /// Assigns or clears a comment's local assignee.
+    AssignComment {
+        key: TaskKey,
+        comment: String,
+        assignee: Option<String>,
+    },
+    /// Marks a comment resolved or open.
+    ResolveComment {
+        key: TaskKey,
+        comment: String,
+        resolved: bool,
     },
     /// Removes one comment by id.
     DeleteComment {

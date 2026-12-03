@@ -17,6 +17,8 @@ pub const COL_DUE_DATE: &str = "due_date";
 pub const COL_TAGS: &str = "tags";
 pub const COL_LIST: &str = "list";
 pub const COL_CREATED_AT: &str = "created_at";
+pub const COL_TIME_ESTIMATE: &str = "time_estimate";
+pub const COL_TRACKED_TIME: &str = "tracked_time";
 
 const FIELD_PREFIX: &str = "field:";
 
@@ -398,6 +400,8 @@ pub fn is_builtin_column(id: &str) -> bool {
             | COL_TAGS
             | COL_LIST
             | COL_CREATED_AT
+            | COL_TIME_ESTIMATE
+            | COL_TRACKED_TIME
     )
 }
 
@@ -468,6 +472,8 @@ fn default_columns() -> Vec<ColumnConfig> {
         ColumnConfig::new(COL_TAGS, false, 160.0),
         ColumnConfig::new(COL_LIST, false, 130.0),
         ColumnConfig::new(COL_CREATED_AT, false, 132.0),
+        ColumnConfig::new(COL_TIME_ESTIMATE, false, 116.0),
+        ColumnConfig::new(COL_TRACKED_TIME, false, 112.0),
     ]
 }
 
@@ -479,7 +485,7 @@ mod tests {
     fn default_config_has_all_builtin_columns() {
         let config = WorkspaceConfig::default();
         assert_eq!(config.version, 1);
-        assert_eq!(config.columns.len(), 9);
+        assert_eq!(config.columns.len(), 11);
         assert!(config
             .column(COL_TITLE)
             .is_some_and(|column| column.visible));

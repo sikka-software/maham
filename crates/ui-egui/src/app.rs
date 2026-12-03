@@ -1,16 +1,18 @@
 //! The composed Maham application.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use chrono::Timelike;
+
 use egui::{
     Align, Align2, CentralPanel, Color32, CornerRadius, Frame, Key, Layout, Margin, Modifiers,
-    Panel, Rect, RichText, Sense, Stroke, Ui,
+    Panel, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
 };
 use maham_engine::{
-    list_folder, list_name, list_space, ColumnConfig, Command, Engine, FieldValue, Filter,
-    GitStatus, ListFilter, Priority, Status, Task, TaskPatch, Theme, ViewKind, COL_TITLE,
+    list_folder, list_name, list_space, ColumnConfig, Command, DueFilter, Engine, FieldValue,
+    Filter, GitStatus, ListFilter, Priority, Status, Task, TaskPatch, Theme, ViewKind, COL_TITLE,
 };
 
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
@@ -59,6 +61,8 @@ enum ChromeAction {
     Minimize,
     Maximize,
     CloseWindow,
+    #[cfg(debug_assertions)]
+    DebugInspector,
 }
 
 pub struct MahamApp {
@@ -85,26 +89,61 @@ pub struct MahamApp {
     selected_tasks: HashSet<String>,
     last_selected_task: Option<String>,
     quick_subtask_target: Option<String>,
+    quick_subtask_rect: Option<Rect>,
     quick_subtask_draft: String,
+    filter_search: String,
+    filter_focus: bool,
+    filter_add_open: bool,
+    filter_panel_open: bool,
+    filter_anchor: Option<Rect>,
+    status_menu_target: Option<String>,
+    status_menu_rect: Option<Rect>,
+    status_menu_search: String,
+    status_menu_tab: StatusMenuTab,
+    status_menu_focus: bool,
     bulk_assignee: String,
     bulk_date: String,
     bulk_tag: String,
     bulk_field: Option<String>,
     bulk_field_value: String,
     collapsed_spaces: HashSet<String>,
+    home_view: bool,
+    home_task_open: bool,
     last_git_status: GitStatus,
     rename_view: Option<RenameViewState>,
     rename_view_focus: bool,
     tree_edit: Option<TreeEditState>,
     tree_edit_focus: bool,
     collapsed_folders: HashSet<String>,
+    collapsed_subtasks: HashSet<String>,
     sidebar_collapsed: bool,
+    #[cfg(debug_assertions)]
+    debug_inspector: bool,
 }
 
 #[derive(Debug, Default)]
 struct RenameViewState {
     id: String,
     name: String,
+}
+
+enum FilterChange {
+    Status(Filter),
+    Priority(Option<Priority>),
+    Due(Option<DueFilter>),
+    ClearAll,
+}
+
+enum FilterRowAction {
+    Select(usize),
+    Remove,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum StatusMenuTab {
+    #[default]
+    Status,
+    TaskType,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -176,20 +215,36 @@ impl MahamApp {
             selected_tasks: HashSet::new(),
             last_selected_task: None,
             quick_subtask_target: None,
+            quick_subtask_rect: None,
             quick_subtask_draft: String::new(),
+            filter_search: String::new(),
+            filter_focus: false,
+            filter_add_open: false,
+            filter_panel_open: false,
+            filter_anchor: None,
+            status_menu_target: None,
+            status_menu_rect: None,
+            status_menu_search: String::new(),
+            status_menu_tab: StatusMenuTab::Status,
+            status_menu_focus: false,
             bulk_assignee: String::new(),
             bulk_date: String::new(),
             bulk_tag: String::new(),
             bulk_field: None,
             bulk_field_value: String::new(),
             collapsed_spaces,
+            home_view: true,
+            home_task_open: false,
             last_git_status,
             rename_view: None,
             rename_view_focus: false,
             tree_edit: None,
             tree_edit_focus: false,
             collapsed_folders,
+            collapsed_subtasks: HashSet::new(),
             sidebar_collapsed: false,
+            #[cfg(debug_assertions)]
+            debug_inspector: false,
         };
 
         if let Some(path) = last_workspace {
@@ -1075,6 +1130,14 @@ impl MahamApp {
                             action = Some(ChromeAction::Settings);
                             ui.close();
                         }
+                        #[cfg(debug_assertions)]
+                        {
+                            ui.separator();
+                            if ui.button("Debug inspector").clicked() {
+                                action = Some(ChromeAction::DebugInspector);
+                                ui.close();
+                            }
+                        }
                         ui.separator();
                         if ui.button("Close task panel").clicked() {
                             action = Some(ChromeAction::CloseTask);
@@ -1143,6 +1206,8 @@ impl MahamApp {
                 self.prefs.theme = self.prefs.theme.toggled();
             }
             Some(ChromeAction::Settings) => self.settings.toggle(),
+            #[cfg(debug_assertions)]
+            Some(ChromeAction::DebugInspector) => self.debug_inspector = true,
             Some(ChromeAction::ToggleDone) => {
                 if let Some(key) = self.engine.selected_key().map(str::to_owned) {
                     let _ = self.engine.execute(Command::ToggleStatus { key });
@@ -1486,6 +1551,16 @@ impl MahamApp {
                         } else {
                             self.prefs.spaces_sidebar = false;
                             self.sidebar_collapsed = false;
+                            let _ = self.engine.execute(Command::SetFilter {
+                                filter: Filter::All,
+                            });
+                            let _ = self.engine.execute(Command::SetListFilter {
+                                list: ListFilter::Any,
+                            });
+                            self.prefs.board_view = false;
+                            self.home_view = true;
+                            self.home_task_open = false;
+                            let _ = self.engine.execute(Command::SelectTask { key: None });
                         }
                     }
                     if rail_item(ui, &tokens, Icon::Planet, "Spaces", spaces_active, None).clicked()
@@ -1793,6 +1868,7 @@ impl MahamApp {
                                 list: ListFilter::Any,
                             });
                             self.prefs.board_view = false;
+                            self.home_view = false;
                         }
                         if sidebar_row_icon(
                             ui,
@@ -1800,7 +1876,7 @@ impl MahamApp {
                             Icon::UserCheck,
                             "My Tasks",
                             counts.for_filter(Filter::All),
-                            false,
+                            self.home_view,
                             None,
                         )
                         .clicked()
@@ -1812,6 +1888,9 @@ impl MahamApp {
                                 list: ListFilter::Any,
                             });
                             self.prefs.board_view = false;
+                            self.home_view = true;
+                            self.home_task_open = false;
+                            let _ = self.engine.execute(Command::SelectTask { key: None });
                         }
                         if sidebar_row_icon(
                             ui,
@@ -1915,6 +1994,7 @@ impl MahamApp {
                                 list: ListFilter::Any,
                             });
                             self.prefs.board_view = false;
+                            self.home_view = false;
                         }
 
                         let summaries = self.engine.list_summaries();
@@ -2965,7 +3045,257 @@ impl MahamApp {
         }
     }
 
+    fn show_home(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        if !self.home_task_open && self.engine.selected_key().is_some() {
+            let _ = self.engine.execute(Command::SelectTask { key: None });
+        }
+        let greeting = match chrono::Local::now().hour() {
+            0..=11 => "Good morning",
+            12..=17 => "Good afternoon",
+            _ => "Good evening",
+        };
+        ui.add_space(0.0);
+        let width = ui.available_width();
+        let (header, _) = ui.allocate_exact_size(egui::vec2(width, 32.0), Sense::hover());
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(header)
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                ui.label(
+                    RichText::new("My Tasks")
+                        .font(fonts::semibold(15.0))
+                        .color(tokens.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(ui, tokens, Icon::Settings, "Home settings", false)
+                        .clicked()
+                    {
+                        self.settings.toggle();
+                    }
+                    if widgets::button(ui, tokens, "Manage cards", ButtonStyle::Secondary, false)
+                        .clicked()
+                    {
+                        self.toast.info("Card management isn't part of Maham yet");
+                    }
+                });
+            },
+        );
+        ui.add_space(14.0);
+        ui.label(
+            RichText::new(format!("{greeting}, You"))
+                .font(fonts::semibold(22.0))
+                .color(tokens.text),
+        );
+        ui.add_space(18.0);
+
+        let card_height = 330.0;
+        let bottom_height = 430.0;
+        let gap = 16.0;
+        let card_width = (ui.available_width() - gap) / 2.0;
+
+        let mut recents: Vec<(String, String, Status, String)> = self
+            .engine
+            .tasks()
+            .iter()
+            .map(|task| {
+                (
+                    task.key(),
+                    task.title.clone(),
+                    task.status,
+                    task.list
+                        .as_deref()
+                        .map(list_name)
+                        .unwrap_or("Inbox")
+                        .to_owned(),
+                )
+            })
+            .collect();
+        recents.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        recents.truncate(8);
+        let assigned: Vec<(String, String, Status)> = self
+            .engine
+            .tasks()
+            .iter()
+            .filter(|task| {
+                !task.is_done()
+                    && task
+                        .assignees
+                        .iter()
+                        .any(|person| person.eq_ignore_ascii_case("You"))
+            })
+            .map(|task| (task.key(), task.title.clone(), task.status))
+            .collect();
+        let mut chosen_task: Option<String> = None;
+        let mut add_task = false;
+
+        egui::ScrollArea::vertical()
+            .id_salt("home-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    home_card(
+                        ui,
+                        tokens,
+                        card_width,
+                        card_height,
+                        "Recents",
+                        |ui| {
+                            if recents.is_empty() {
+                                home_empty_state(
+                                    ui,
+                                    tokens,
+                                    Icon::Clock,
+                                    "Recently viewed tasks will appear here.",
+                                );
+                            }
+                            for (index, (key, title, status, list)) in
+                                recents.iter().enumerate()
+                            {
+                                if home_task_row(ui, tokens, index, title, status, list) {
+                                    chosen_task = Some(key.clone());
+                                }
+                            }
+                        },
+                    );
+                    ui.add_space(gap);
+                    home_card(ui, tokens, card_width, card_height, "Agenda", |ui| {
+                        ui.add_space(36.0);
+                        ui.vertical_centered(|ui| {
+                            home_icon(ui, tokens, Icon::Calendar, 42.0);
+                            ui.add_space(12.0);
+                            ui.label(
+                                RichText::new(
+                                    "Connect your calendar to view upcoming events\nand join your next call",
+                                )
+                                .font(fonts::regular(12.5))
+                                .color(tokens.text_muted),
+                            );
+                            ui.add_space(14.0);
+                            if home_provider_row(ui, tokens, "Google Calendar") {
+                                self.toast
+                                    .info("Calendar integrations aren't part of Maham yet");
+                            }
+                            ui.add_space(6.0);
+                            if home_provider_row(ui, tokens, "Microsoft Outlook") {
+                                self.toast
+                                    .info("Calendar integrations aren't part of Maham yet");
+                            }
+                        });
+                    });
+                });
+                ui.add_space(gap);
+                ui.horizontal_top(|ui| {
+                    home_card(
+                        ui,
+                        tokens,
+                        card_width,
+                        bottom_height,
+                        "My Work",
+                        |ui| {
+                            if assigned.is_empty() {
+                                ui.add_space(64.0);
+                                ui.vertical_centered(|ui| {
+                                    home_icon(ui, tokens, Icon::Layers, 40.0);
+                                    ui.add_space(12.0);
+                                    ui.label(
+                                        RichText::new(
+                                            "Tasks and Reminders assigned to you will show here.",
+                                        )
+                                        .font(fonts::regular(12.0))
+                                        .color(tokens.text_muted),
+                                    );
+                                    ui.add_space(12.0);
+                                    if widgets::button(
+                                        ui,
+                                        tokens,
+                                        "+ Add task or reminder",
+                                        ButtonStyle::Secondary,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        add_task = true;
+                                    }
+                                });
+                            } else {
+                                for (index, (key, title, status)) in
+                                    assigned.iter().enumerate()
+                                {
+                                    if home_task_row(
+                                        ui, tokens, index, title, status, "",
+                                    ) {
+                                        chosen_task = Some(key.clone());
+                                    }
+                                }
+                            }
+                        },
+                    );
+                    ui.add_space(gap);
+                    home_card(
+                        ui,
+                        tokens,
+                        card_width,
+                        bottom_height,
+                        "Assigned to me",
+                        |ui| {
+                            if assigned.is_empty() {
+                                ui.add_space(64.0);
+                                ui.vertical_centered(|ui| {
+                                    home_icon(ui, tokens, Icon::CheckCircle, 40.0);
+                                    ui.add_space(12.0);
+                                    ui.label(
+                                        RichText::new(
+                                            "Tasks assigned to you will appear here.",
+                                        )
+                                        .font(fonts::regular(12.0))
+                                        .color(tokens.text_muted),
+                                    );
+                                    ui.add_space(12.0);
+                                    if widgets::button(
+                                        ui,
+                                        tokens,
+                                        "+ Create a task",
+                                        ButtonStyle::Secondary,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        add_task = true;
+                                    }
+                                });
+                            } else {
+                                for (index, (key, title, status)) in
+                                    assigned.iter().enumerate()
+                                {
+                                    if home_task_row(
+                                        ui, tokens, index, title, status, "",
+                                    ) {
+                                        chosen_task = Some(key.clone());
+                                    }
+                                }
+                            }
+                        },
+                    );
+                });
+                ui.add_space(16.0);
+            });
+
+        if let Some(key) = chosen_task {
+            self.home_task_open = true;
+            let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+        }
+        if add_task {
+            self.open_new_task();
+        }
+    }
+
     fn show_central(&mut self, ui: &mut Ui) {
+        if self.home_view
+            && (self.engine.list_filter().is_active() || self.engine.filter() != Filter::All)
+        {
+            self.home_view = false;
+        }
         let tokens = self.tokens;
         CentralPanel::default()
             .frame(Frame::NONE.fill(tokens.bg).inner_margin(Margin {
@@ -2975,7 +3305,20 @@ impl MahamApp {
                 bottom: 0,
             }))
             .show(ui, |ui| {
-                let visible: Vec<Task> = self.engine.visible_tasks().into_iter().cloned().collect();
+                if self.home_view {
+                    self.show_home(ui, &tokens);
+                    return;
+                }
+                let include_subtasks = self.prefs.show_subtasks && !self.prefs.board_view;
+                let visible: Vec<Task> = if include_subtasks {
+                    self.engine
+                        .visible_tasks_with_subtasks()
+                        .into_iter()
+                        .cloned()
+                        .collect()
+                } else {
+                    self.engine.visible_tasks().into_iter().cloned().collect()
+                };
                 self.central_header(ui, &tokens, visible.len());
 
                 if visible.is_empty() {
@@ -3567,6 +3910,9 @@ impl MahamApp {
 
                 let group_width = layout.total_width.max(ui.available_width());
                 if grouped {
+                    let all_tasks: Vec<&Task> = visible.iter().collect();
+                    let all_keys: HashSet<String> =
+                        all_tasks.iter().map(|task| task.key()).collect();
                     let category = if self.group_by_category {
                         self.engine
                             .config()
@@ -3619,16 +3965,31 @@ impl MahamApp {
                         if tasks.is_empty() {
                             continue;
                         }
-                        let collapsed = self.collapsed_groups.contains(&label);
-                        let all_selected = tasks
+                        let group_roots: Vec<&Task> = tasks
                             .iter()
-                            .all(|task| self.selected_tasks.contains(&task.key()));
+                            .copied()
+                            .filter(|task| {
+                                task.parent
+                                    .as_deref()
+                                    .is_none_or(|parent| !all_keys.contains(parent))
+                            })
+                            .collect();
+                        let nodes = task_tree_rows_for(
+                            &all_tasks,
+                            &group_roots,
+                            &self.collapsed_subtasks,
+                            self.prefs.show_subtasks,
+                        );
+                        let collapsed = self.collapsed_groups.contains(&label);
+                        let all_selected = nodes
+                            .iter()
+                            .all(|node| self.selected_tasks.contains(&node.task.key()));
                         let group = table::group_header(
                             ui,
                             tokens,
                             group_width,
                             &label,
-                            tasks.len(),
+                            nodes.len(),
                             color,
                             collapsed,
                             all_selected,
@@ -3641,8 +4002,8 @@ impl MahamApp {
                             }
                         }
                         if group.select_all {
-                            for task in &tasks {
-                                let key = task.key();
+                            for node in &nodes {
+                                let key = node.task.key();
                                 if all_selected {
                                     self.selected_tasks.remove(&key);
                                 } else {
@@ -3658,7 +4019,8 @@ impl MahamApp {
                             }
                         }
                         if !collapsed {
-                            for task in tasks {
+                            for node in nodes {
+                                let task = node.task;
                                 let key = task.key();
                                 let bulk_selected = self.selected_tasks.contains(&key);
                                 let row = table::row(
@@ -3669,13 +4031,22 @@ impl MahamApp {
                                     today,
                                     selected.as_deref() == Some(key.as_str()) || bulk_selected,
                                     bulk_selected,
+                                    table::RowTree {
+                                        depth: node.depth,
+                                        children: node.children,
+                                        collapsed: node.collapsed,
+                                    },
                                 );
-                                self.handle_table_row(ui.ctx(), task, row);
+                                self.handle_table_row(ui, task, row);
                             }
                         }
                     }
                 } else {
-                    for task in visible {
+                    let tasks: Vec<&Task> = visible.iter().collect();
+                    let nodes =
+                        task_tree_rows(&tasks, &self.collapsed_subtasks, self.prefs.show_subtasks);
+                    for node in nodes {
+                        let task = node.task;
                         let key = task.key();
                         let bulk_selected = self.selected_tasks.contains(&key);
                         let row = table::row(
@@ -3686,8 +4057,13 @@ impl MahamApp {
                             today,
                             selected.as_deref() == Some(key.as_str()) || bulk_selected,
                             bulk_selected,
+                            table::RowTree {
+                                depth: node.depth,
+                                children: node.children,
+                                collapsed: node.collapsed,
+                            },
                         );
-                        self.handle_table_row(ui.ctx(), task, row);
+                        self.handle_table_row(ui, task, row);
                     }
                 }
 
@@ -3697,6 +4073,597 @@ impl MahamApp {
 
         if let Some(response) = header_response {
             self.handle_table_header(response);
+        }
+        self.show_status_menu(ui, tokens);
+    }
+
+    fn show_status_menu(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let Some(key) = self.status_menu_target.clone() else {
+            return;
+        };
+        let Some(rect) = self.status_menu_rect else {
+            self.status_menu_target = None;
+            return;
+        };
+        let Some(task) = self.engine.task(&key).cloned() else {
+            self.status_menu_target = None;
+            self.status_menu_rect = None;
+            return;
+        };
+        let current = task.status;
+        let anchor = ui.interact(
+            rect,
+            ui.scope_id().with(("status-menu-anchor", &key)),
+            Sense::hover(),
+        );
+        let mut open = true;
+        let mut chosen: Option<Status> = None;
+        let mut close = ui.input(|input| input.key_pressed(Key::Escape));
+        let query = self.status_menu_search.trim().to_lowercase();
+        let sections: Vec<(Status, &'static str, String)> = [
+            (Status::Todo, "Not started"),
+            (Status::InProgress, "Active"),
+            (Status::Done, "Closed"),
+        ]
+        .into_iter()
+        .filter(|(status, section)| {
+            query.is_empty()
+                || status.label().to_lowercase().contains(&query)
+                || section.to_lowercase().contains(&query)
+        })
+        .map(|(status, section)| (status, section, status.label().to_uppercase()))
+        .collect();
+
+        let task_type = self.status_menu_tab == StatusMenuTab::TaskType;
+        let list_height = if task_type || sections.is_empty() {
+            28.0
+        } else {
+            sections.len() as f32 * 56.0 + (sections.len() - 1) as f32 * 17.0
+        };
+        let menu_height = 84.0 + list_height + 8.0;
+
+        egui::Popup::from_response(&anchor)
+            .open_bool(&mut open)
+            .gap(8.0)
+            .frame(Frame::NONE)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(12))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 4],
+                        blur: 10,
+                        spread: 0,
+                        color: Color32::from_black_alpha(80),
+                    })
+                    .show(ui, |ui| {
+                        ui.spacing_mut().interact_size.y = 0.0;
+                        let (menu, _) =
+                            ui.allocate_exact_size(egui::vec2(215.0, menu_height), Sense::hover());
+                        let origin = menu.min;
+
+                        // 199 x 32 segmented control, inset by 8 px.
+                        let tabs = Rect::from_min_size(
+                            origin + egui::vec2(8.0, 8.0),
+                            egui::vec2(199.0, 32.0),
+                        );
+                        ui.painter().rect_filled(
+                            tabs,
+                            CornerRadius::same(7),
+                            if tokens.dark {
+                                Color32::from_white_alpha(18)
+                            } else {
+                                Color32::from_black_alpha(12)
+                            },
+                        );
+                        let tab_width = 97.5;
+                        let selected_x = match self.status_menu_tab {
+                            StatusMenuTab::Status => tabs.left() + 2.0,
+                            StatusMenuTab::TaskType => tabs.left() + 2.0 + tab_width,
+                        };
+                        ui.painter().rect_filled(
+                            Rect::from_min_size(
+                                egui::pos2(selected_x, tabs.top() + 2.0),
+                                egui::vec2(tab_width, 28.0),
+                            ),
+                            CornerRadius::same(5),
+                            tokens.bg,
+                        );
+                        for (index, (label, tab)) in [
+                            ("Status", StatusMenuTab::Status),
+                            ("Task Type", StatusMenuTab::TaskType),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let tab_rect = Rect::from_min_size(
+                                egui::pos2(
+                                    tabs.left() + 2.0 + index as f32 * tab_width,
+                                    tabs.top() + 2.0,
+                                ),
+                                egui::vec2(tab_width, 28.0),
+                            );
+                            let response = ui.interact(
+                                tab_rect,
+                                ui.scope_id().with(("status-menu-tab", index)),
+                                Sense::click(),
+                            );
+                            response.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::Button,
+                                    true,
+                                    self.status_menu_tab == tab,
+                                    label,
+                                )
+                            });
+                            ui.painter().text(
+                                tab_rect.center(),
+                                Align2::CENTER_CENTER,
+                                label,
+                                fonts::medium(14.0),
+                                if self.status_menu_tab == tab {
+                                    tokens.text_muted
+                                } else {
+                                    tokens.text_faint
+                                },
+                            );
+                            if response.clicked() {
+                                self.status_menu_tab = tab;
+                                self.status_menu_focus = false;
+                            }
+                        }
+
+                        // 199 x 28 search field at y = 48.
+                        let field = Rect::from_min_size(
+                            origin + egui::vec2(8.0, 48.0),
+                            egui::vec2(199.0, 28.0),
+                        );
+                        ui.painter().rect(
+                            field,
+                            CornerRadius::same(7),
+                            tokens.panel_alt,
+                            Stroke::new(1.0, tokens.border_strong),
+                            StrokeKind::Inside,
+                        );
+                        let edit = Rect::from_min_max(
+                            field.min + egui::vec2(7.0, 5.0),
+                            field.max - egui::vec2(7.0, 5.0),
+                        );
+                        let response = ui
+                            .put(
+                                edit,
+                                egui::TextEdit::singleline(&mut self.status_menu_search)
+                                    .font(fonts::regular(14.0))
+                                    .text_color(tokens.text)
+                                    .hint_text("Search...")
+                                    .frame(Frame::NONE)
+                                    .margin(Margin::ZERO)
+                                    .id_salt("status-menu-search"),
+                            )
+                            .accessible_name("Search statuses");
+                        if self.status_menu_focus {
+                            response.request_focus();
+                            self.status_menu_focus = false;
+                        }
+
+                        if !task_type {
+                            if sections.is_empty() {
+                                ui.painter().text(
+                                    origin + egui::vec2(16.0, 84.0 + 14.0),
+                                    Align2::LEFT_CENTER,
+                                    "No statuses found",
+                                    fonts::regular(12.0),
+                                    tokens.text_faint,
+                                );
+                            } else {
+                                let mut y = 84.0;
+                                for (index, (status, section, label)) in sections.iter().enumerate()
+                                {
+                                    ui.painter().text(
+                                        egui::pos2(origin.x + 16.0, origin.y + y + 14.0),
+                                        Align2::LEFT_CENTER,
+                                        *section,
+                                        fonts::medium(12.0),
+                                        tokens.text_faint,
+                                    );
+                                    let row = Rect::from_min_size(
+                                        origin + egui::vec2(8.0, y + 28.0),
+                                        egui::vec2(199.0, 28.0),
+                                    );
+                                    let response = ui.interact(
+                                        row,
+                                        ui.scope_id().with(("status-option", status.label())),
+                                        Sense::click(),
+                                    );
+                                    response.widget_info(|| {
+                                        egui::WidgetInfo::selected(
+                                            egui::Role::Button,
+                                            true,
+                                            *status == current,
+                                            label,
+                                        )
+                                    });
+                                    if *status == current || response.hovered() {
+                                        ui.painter().rect_filled(
+                                            row,
+                                            CornerRadius::same(7),
+                                            if tokens.dark {
+                                                Color32::from_white_alpha(18)
+                                            } else {
+                                                Color32::from_black_alpha(12)
+                                            },
+                                        );
+                                    }
+                                    table::paint_task_status(
+                                        ui.painter(),
+                                        tokens,
+                                        egui::pos2(row.left() + 16.0, row.center().y),
+                                        *status,
+                                    );
+                                    ui.painter().text(
+                                        egui::pos2(row.left() + 32.0, row.center().y),
+                                        Align2::LEFT_CENTER,
+                                        label,
+                                        fonts::medium(12.0),
+                                        tokens.text,
+                                    );
+                                    if *status == current {
+                                        widgets::paint_icon(
+                                            ui.painter(),
+                                            Rect::from_center_size(
+                                                egui::pos2(row.right() - 20.0, row.center().y),
+                                                egui::vec2(14.0, 14.0),
+                                            ),
+                                            Icon::Check,
+                                            tokens.text,
+                                            Color32::TRANSPARENT,
+                                        );
+                                    }
+                                    if response.clicked() {
+                                        chosen = Some(*status);
+                                    }
+                                    y += 56.0;
+                                    if index + 1 < sections.len() {
+                                        y += 17.0;
+                                    }
+                                }
+                            }
+                        } else {
+                            ui.painter().text(
+                                egui::pos2(origin.x + 16.0, origin.y + 84.0 + 14.0),
+                                Align2::LEFT_CENTER,
+                                "Task type",
+                                fonts::medium(12.0),
+                                tokens.text_faint,
+                            );
+                            ui.painter().text(
+                                egui::pos2(origin.x + 16.0, origin.y + 112.0 + 14.0),
+                                Align2::LEFT_CENTER,
+                                "Task types aren't configured",
+                                fonts::regular(12.0),
+                                tokens.text_faint,
+                            );
+                        }
+                    });
+            });
+
+        if let Some(status) = chosen {
+            if let Err(err) = self.engine.execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    status: Some(status),
+                    ..Default::default()
+                },
+            }) {
+                self.toast.error(format!("Could not change status: {err}"));
+            }
+            close = true;
+        }
+        if close || !open {
+            self.status_menu_target = None;
+            self.status_menu_rect = None;
+        }
+    }
+
+    fn show_filter_panel(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let mut change: Option<FilterChange> = None;
+        ui.set_width(640.0);
+        Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(12))
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 6],
+                blur: 18,
+                spread: 0,
+                color: Color32::from_black_alpha(90),
+            })
+            .inner_margin(Margin::same(15))
+            .show(ui, |ui| {
+                ui.set_width(610.0);
+                ui.set_min_height(196.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Filters")
+                            .font(fonts::semibold(14.0))
+                            .color(tokens.text),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (chevron, _) =
+                            ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
+                        widgets::paint_icon(
+                            ui.painter(),
+                            chevron,
+                            Icon::ChevronDown,
+                            tokens.text_faint,
+                            Color32::TRANSPARENT,
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Saved filters")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    });
+                });
+                ui.add_space(12.0);
+
+                // Select filter search field and field picker.
+                let (field, _) = ui.allocate_exact_size(egui::vec2(610.0, 32.0), Sense::hover());
+                ui.painter().rect(
+                    field,
+                    CornerRadius::same(7),
+                    tokens.panel_alt,
+                    Stroke::new(1.0, tokens.border_strong),
+                    StrokeKind::Inside,
+                );
+                let plus_rect = Rect::from_center_size(
+                    egui::pos2(field.right() - 16.0, field.center().y),
+                    egui::vec2(24.0, 24.0),
+                );
+                let plus = ui.interact(
+                    plus_rect,
+                    ui.scope_id().with("filter-add-field"),
+                    Sense::click(),
+                );
+                plus.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Add filter")
+                });
+                widgets::paint_icon(
+                    ui.painter(),
+                    plus_rect.shrink(6.0),
+                    Icon::Plus,
+                    if plus.hovered() {
+                        tokens.text
+                    } else {
+                        tokens.text_muted
+                    },
+                    Color32::TRANSPARENT,
+                );
+                let edit = Rect::from_min_max(
+                    egui::pos2(field.left() + 10.0, field.top() + 6.0),
+                    egui::pos2(field.right() - 34.0, field.bottom() - 6.0),
+                );
+                let response = ui
+                    .put(
+                        edit,
+                        egui::TextEdit::singleline(&mut self.filter_search)
+                            .font(fonts::regular(13.0))
+                            .text_color(tokens.text)
+                            .hint_text("Select filter")
+                            .frame(Frame::NONE)
+                            .margin(Margin::ZERO)
+                            .id_salt("filter-search"),
+                    )
+                    .accessible_name("Select filter");
+                if self.filter_focus {
+                    response.request_focus();
+                    self.filter_focus = false;
+                }
+                if plus.clicked() {
+                    self.filter_add_open = !self.filter_add_open;
+                    self.filter_focus = true;
+                }
+                if self.filter_add_open {
+                    ui.add_space(4.0);
+                    Frame::NONE
+                        .fill(tokens.panel_alt)
+                        .stroke(Stroke::new(1.0, tokens.border_strong))
+                        .corner_radius(CornerRadius::same(7))
+                        .inner_margin(Margin::same(4))
+                        .show(ui, |ui| {
+                            ui.set_width(602.0);
+                            let query = self.filter_search.trim().to_lowercase();
+                            let status_free = !matches!(
+                                self.engine.filter(),
+                                Filter::Todo | Filter::InProgress | Filter::Done
+                            );
+                            let fields: [(bool, Icon, &str, FilterChange); 3] = [
+                                (
+                                    status_free,
+                                    Icon::Circle,
+                                    "Status",
+                                    FilterChange::Status(Filter::Todo),
+                                ),
+                                (
+                                    self.engine.priority_filter().is_none(),
+                                    Icon::Flag,
+                                    "Priority",
+                                    FilterChange::Priority(Some(Priority::Medium)),
+                                ),
+                                (
+                                    self.engine.due_filter().is_none(),
+                                    Icon::Calendar,
+                                    "Due date",
+                                    FilterChange::Due(Some(DueFilter::Today)),
+                                ),
+                            ];
+                            let mut any = false;
+                            for (available, icon, label, next) in fields {
+                                if !available
+                                    || (!query.is_empty() && !label.to_lowercase().contains(&query))
+                                {
+                                    continue;
+                                }
+                                any = true;
+                                if filter_field_item(ui, tokens, icon, label) {
+                                    change = Some(next);
+                                    self.filter_add_open = false;
+                                }
+                            }
+                            if !any {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        RichText::new("No filters available")
+                                            .font(fonts::regular(11.0))
+                                            .color(tokens.text_faint),
+                                    );
+                                });
+                            }
+                        });
+                }
+                ui.add_space(10.0);
+
+                let mut any = false;
+                let filter = self.engine.filter();
+                if matches!(
+                    filter,
+                    Filter::Today | Filter::Todo | Filter::InProgress | Filter::Done
+                ) {
+                    any = true;
+                    let labels = ["Any", "To do", "In progress", "Done", "Today"];
+                    let selected = match filter {
+                        Filter::Todo => Some(1),
+                        Filter::InProgress => Some(2),
+                        Filter::Done => Some(3),
+                        Filter::Today => Some(4),
+                        _ => Some(0),
+                    };
+                    if let Some(action) = filter_row(
+                        ui,
+                        tokens,
+                        Icon::Circle,
+                        "Status",
+                        filter.label(),
+                        &labels,
+                        selected,
+                    ) {
+                        change = Some(match action {
+                            FilterRowAction::Select(index) => FilterChange::Status(match index {
+                                1 => Filter::Todo,
+                                2 => Filter::InProgress,
+                                3 => Filter::Done,
+                                4 => Filter::Today,
+                                _ => Filter::All,
+                            }),
+                            FilterRowAction::Remove => FilterChange::Status(Filter::All),
+                        });
+                    }
+                }
+                if let Some(priority) = self.engine.priority_filter() {
+                    any = true;
+                    let labels = ["Any", "Low", "Medium", "High"];
+                    let selected = Some(match priority {
+                        Priority::Low => 1,
+                        Priority::Medium => 2,
+                        Priority::High => 3,
+                    });
+                    if let Some(action) = filter_row(
+                        ui,
+                        tokens,
+                        Icon::Flag,
+                        "Priority",
+                        priority.label(),
+                        &labels,
+                        selected,
+                    ) {
+                        change = Some(match action {
+                            FilterRowAction::Select(index) => FilterChange::Priority(match index {
+                                1 => Some(Priority::Low),
+                                2 => Some(Priority::Medium),
+                                3 => Some(Priority::High),
+                                _ => None,
+                            }),
+                            FilterRowAction::Remove => FilterChange::Priority(None),
+                        });
+                    }
+                }
+                if let Some(due) = self.engine.due_filter() {
+                    any = true;
+                    let labels = ["Any date", "Today", "Overdue", "This week", "No date"];
+                    let selected = Some(match due {
+                        DueFilter::Today => 1,
+                        DueFilter::Overdue => 2,
+                        DueFilter::ThisWeek => 3,
+                        DueFilter::NoDate => 4,
+                    });
+                    if let Some(action) = filter_row(
+                        ui,
+                        tokens,
+                        Icon::Calendar,
+                        "Due date",
+                        due.label(),
+                        &labels,
+                        selected,
+                    ) {
+                        change = Some(match action {
+                            FilterRowAction::Select(index) => FilterChange::Due(match index {
+                                1 => Some(DueFilter::Today),
+                                2 => Some(DueFilter::Overdue),
+                                3 => Some(DueFilter::ThisWeek),
+                                4 => Some(DueFilter::NoDate),
+                                _ => None,
+                            }),
+                            FilterRowAction::Remove => FilterChange::Due(None),
+                        });
+                    }
+                }
+
+                if !any {
+                    ui.label(
+                        RichText::new("No filters applied")
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_faint),
+                    );
+                } else {
+                    ui.add_space(8.0);
+                    if widgets::button(ui, tokens, "Clear all", ButtonStyle::Ghost, false).clicked()
+                    {
+                        change = Some(FilterChange::ClearAll);
+                    }
+                }
+            });
+
+        if let Some(change) = change {
+            self.apply_filter_change(change);
+        }
+    }
+
+    fn run_filter_command(&mut self, command: Command) {
+        if let Err(err) = self.engine.execute(command) {
+            self.toast.error(format!("Could not apply filter: {err}"));
+        }
+    }
+
+    fn apply_filter_change(&mut self, change: FilterChange) {
+        match change {
+            FilterChange::Status(filter) => self.run_filter_command(Command::SetFilter { filter }),
+            FilterChange::Priority(priority) => {
+                self.run_filter_command(Command::SetPriorityFilter { priority })
+            }
+            FilterChange::Due(due) => self.run_filter_command(Command::SetDueFilter { due }),
+            FilterChange::ClearAll => {
+                self.run_filter_command(Command::SetFilter {
+                    filter: Filter::All,
+                });
+                self.run_filter_command(Command::SetPriorityFilter { priority: None });
+                self.run_filter_command(Command::SetAssigneeFilter { assignee: None });
+                self.run_filter_command(Command::SetTagFilter { tag: None });
+                self.run_filter_command(Command::SetDueFilter { due: None });
+            }
         }
     }
 
@@ -3753,7 +4720,8 @@ impl MahamApp {
         }
     }
 
-    fn handle_table_row(&mut self, ctx: &egui::Context, task: &Task, response: table::RowResponse) {
+    fn handle_table_row(&mut self, ui: &mut Ui, task: &Task, response: table::RowResponse) {
+        let ctx = ui.ctx().clone();
         let key = task.key();
         let shift_select = ctx.input(|input| input.modifiers.shift);
         let command_select = ctx.input(|input| input.modifiers.command);
@@ -3771,11 +4739,39 @@ impl MahamApp {
                 .engine
                 .execute(Command::ToggleStatus { key: task.key() });
         }
+        if let Some(status) = response.status_menu {
+            self.status_menu_target = Some(key.clone());
+            self.status_menu_rect = Some(status.rect);
+            self.status_menu_search.clear();
+            self.status_menu_tab = StatusMenuTab::Status;
+            self.status_menu_focus = true;
+        }
         if response.select_toggle {
             if !self.selected_tasks.insert(key.clone()) {
                 self.selected_tasks.remove(&key);
             }
             self.last_selected_task = Some(key.clone());
+        }
+        if response.toggle_children {
+            if !self.collapsed_subtasks.insert(key.clone()) {
+                self.collapsed_subtasks.remove(&key);
+            }
+        }
+        if let Some(title) = response.rename {
+            let title = title.trim().to_owned();
+            if title.is_empty() {
+                self.toast.error("A task name cannot be empty");
+            } else if title != task.title {
+                if let Err(err) = self.engine.execute(Command::UpdateTask {
+                    key: key.clone(),
+                    patch: TaskPatch {
+                        title: Some(title),
+                        ..Default::default()
+                    },
+                }) {
+                    self.toast.error(format!("Could not rename task: {err}"));
+                }
+            }
         }
         if let Some(request) = response.edit {
             self.cell_editor = CellEditorState::open(&self.engine, &request);
@@ -3861,36 +4857,57 @@ impl MahamApp {
         }
 
         if let Some(quick) = response.quick_subtask {
-            if self.quick_subtask_target.as_deref() != Some(key.as_str()) {
-                self.quick_subtask_target = Some(key.clone());
-                self.quick_subtask_draft.clear();
-            }
-            egui::Popup::menu(&quick).show(|ui| {
-                ui.set_min_width(220.0);
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut self.quick_subtask_draft)
-                        .font(fonts::regular(12.5))
-                        .hint_text("Subtask name")
-                        .desired_width(200.0)
-                        .id_salt("quick-subtask-input"),
+            self.quick_subtask_target = Some(key.clone());
+            self.quick_subtask_rect = Some(quick.rect);
+            self.quick_subtask_draft.clear();
+        }
+        if self.quick_subtask_target.as_deref() == Some(key.as_str()) {
+            if let Some(rect) = self.quick_subtask_rect {
+                let anchor = ui.interact(
+                    rect,
+                    ui.scope_id().with(("quick-subtask-anchor", &key)),
+                    Sense::hover(),
                 );
-                response.request_focus();
-                let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
-                if enter {
+                let mut open = true;
+                let mut submit = false;
+                let mut cancel = false;
+                egui::Popup::from_response(&anchor)
+                    .open_bool(&mut open)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        ui.set_min_width(220.0);
+                        let response = ui.add(
+                            egui::TextEdit::singleline(&mut self.quick_subtask_draft)
+                                .font(fonts::regular(12.5))
+                                .hint_text("Subtask name")
+                                .desired_width(200.0)
+                                .id_salt("quick-subtask-input"),
+                        );
+                        response.request_focus();
+                        if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                            submit = true;
+                        }
+                        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                            cancel = true;
+                        }
+                    });
+                if submit {
                     let title = self.quick_subtask_draft.trim().to_owned();
                     if !title.is_empty() {
                         let _ = self.engine.execute(Command::CreateSubtask {
                             parent: key.clone(),
                             title,
                         });
-                        self.quick_subtask_draft.clear();
-                        self.quick_subtask_target = None;
-                        ui.close();
+                        self.collapsed_subtasks.remove(&key);
+                        cancel = true;
                     }
                 }
-            });
-        } else if self.quick_subtask_target.as_deref() == Some(key.as_str()) {
-            self.quick_subtask_target = None;
+                if cancel || !open {
+                    self.quick_subtask_draft.clear();
+                    self.quick_subtask_target = None;
+                    self.quick_subtask_rect = None;
+                }
+            }
         }
 
         if let Some(row_response) = response.response {
@@ -4467,7 +5484,7 @@ impl MahamApp {
                     .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO),
             );
         let response = modal.show(ctx, |ui| {
-            ui.set_width(560.0);
+            ui.set_width(602.0);
             ui.spacing_mut().item_spacing.y = 0.0;
 
             ui.horizontal(|ui| {
@@ -5222,6 +6239,10 @@ impl MahamApp {
                         filter: Filter::All,
                     });
                     let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+                    let _ = self
+                        .engine
+                        .execute(Command::SetPriorityFilter { priority: None });
+                    let _ = self.engine.execute(Command::SetDueFilter { due: None });
                     let _ = self.engine.execute(Command::SetListFilter {
                         list: ListFilter::Any,
                     });
@@ -5268,6 +6289,10 @@ impl MahamApp {
                         filter: Filter::All,
                     });
                     let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+                    let _ = self
+                        .engine
+                        .execute(Command::SetPriorityFilter { priority: None });
+                    let _ = self.engine.execute(Command::SetDueFilter { due: None });
                     let _ = self.engine.execute(Command::SetListFilter {
                         list: ListFilter::Any,
                     });
@@ -5289,6 +6314,26 @@ impl MahamApp {
                     let _ = self
                         .engine
                         .execute(Command::SetAssigneeFilter { assignee: None });
+                }
+            }
+            if self.engine.filter() != Filter::All {
+                let label = format!("Status: {}", self.engine.filter().label());
+                if filter_token(ui, tokens, &label).clicked() {
+                    let _ = self.engine.execute(Command::SetFilter {
+                        filter: Filter::All,
+                    });
+                }
+            }
+            if let Some(priority) = self.engine.priority_filter() {
+                if filter_token(ui, tokens, &format!("Priority: {}", priority.label())).clicked() {
+                    let _ = self
+                        .engine
+                        .execute(Command::SetPriorityFilter { priority: None });
+                }
+            }
+            if let Some(due) = self.engine.due_filter() {
+                if filter_token(ui, tokens, &format!("Due: {}", due.label())).clicked() {
+                    let _ = self.engine.execute(Command::SetDueFilter { due: None });
                 }
             }
 
@@ -5362,11 +6407,69 @@ impl MahamApp {
                         .engine
                         .execute(Command::SetShowClosed { show: !show_closed });
                 }
+                let filter_active = self.engine.filter() != Filter::All
+                    || self.engine.priority_filter().is_some()
+                    || self.engine.due_filter().is_some()
+                    || self.engine.assignee_filter().is_some()
+                    || self.engine.tag_filter().is_some();
+                let filter_button =
+                    toolbar_pill(ui, tokens, Icon::Sliders, "Filter", filter_active, false);
+                if filter_button.clicked() {
+                    self.filter_panel_open = !self.filter_panel_open;
+                    self.filter_anchor = Some(filter_button.rect);
+                    self.filter_search.clear();
+                    self.filter_focus = self.filter_panel_open;
+                    self.filter_add_open = false;
+                }
+                if toolbar_pill(
+                    ui,
+                    tokens,
+                    Icon::Layers,
+                    "Subtasks",
+                    self.prefs.show_subtasks,
+                    false,
+                )
+                .clicked()
+                {
+                    self.prefs.show_subtasks = !self.prefs.show_subtasks;
+                }
                 if toolbar_pill(ui, tokens, Icon::Grid, "Columns", false, false).clicked() {
                     self.column_manager.toggle();
                 }
             });
         });
+        self.show_filter_overlay(ui, tokens);
+    }
+
+    fn show_filter_overlay(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        if !self.filter_panel_open {
+            return;
+        }
+        let Some(anchor) = self.filter_anchor else {
+            self.filter_panel_open = false;
+            return;
+        };
+        let screen = ui.ctx().content_rect();
+        let mut pos = egui::pos2(anchor.right() - 640.0, anchor.bottom() + 8.0);
+        pos.x = pos.x.min(screen.right() - 648.0).max(screen.left() + 8.0);
+        pos.y = pos.y.max(screen.top() + 8.0);
+        let area = egui::Area::new(egui::Id::unique("filter-panel"))
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| self.show_filter_panel(ui, tokens));
+        let clicked = ui.input(|input| input.pointer.any_click());
+        let escape = ui.input(|input| input.key_pressed(Key::Escape));
+        if escape {
+            self.filter_panel_open = false;
+            return;
+        }
+        if clicked {
+            if let Some(pointer) = ui.ctx().pointer_latest_pos() {
+                if !area.response.rect.contains(pointer) && !anchor.contains(pointer) {
+                    self.filter_panel_open = false;
+                }
+            }
+        }
     }
 
     fn header_copy(&self, visible: usize) -> (String, String) {
@@ -5465,6 +6568,10 @@ impl MahamApp {
                         filter: Filter::All,
                     });
                     let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+                    let _ = self
+                        .engine
+                        .execute(Command::SetPriorityFilter { priority: None });
+                    let _ = self.engine.execute(Command::SetDueFilter { due: None });
                     let _ = self.engine.execute(Command::SetListFilter {
                         list: ListFilter::Any,
                     });
@@ -5523,6 +6630,19 @@ impl MahamApp {
                 );
                 self.editor
                     .show(ui, &tokens, &mut self.engine, &mut self.toast);
+                if self.editor.take_attach_request() {
+                    let paths = self.platform.pick_files();
+                    if let Some(key) = self.engine.selected_key().map(str::to_owned) {
+                        for path in paths {
+                            if let Err(err) = self.engine.execute(Command::AttachFile {
+                                key: key.clone(),
+                                path,
+                            }) {
+                                self.toast.error(format!("Could not attach file: {err}"));
+                            }
+                        }
+                    }
+                }
                 ui.painter().hline(
                     panel.x_range(),
                     panel.bottom() - 7.0,
@@ -5826,6 +6946,9 @@ impl MahamApp {
         if self.toast.is_active() {
             interval = interval.min(0.25);
         }
+        if self.engine.running_timer().is_some() {
+            interval = interval.min(0.5);
+        }
         ctx.request_repaint_after(Duration::from_secs_f32(interval));
     }
 }
@@ -5844,10 +6967,33 @@ impl eframe::App for MahamApp {
         }
 
         self.handle_shortcuts(&ctx);
+        let dropped_files: Vec<PathBuf> = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .map(|file| file.path().to_path_buf())
+                .collect()
+        });
+        if !dropped_files.is_empty() {
+            if let Some(key) = self.engine.selected_key().map(str::to_owned) {
+                for path in dropped_files {
+                    if let Err(err) = self.engine.execute(Command::AttachFile {
+                        key: key.clone(),
+                        path,
+                    }) {
+                        self.toast
+                            .error(format!("Could not attach dropped file: {err}"));
+                    }
+                }
+            }
+        }
         self.editor.sync(&mut self.engine, &mut self.toast);
 
         self.show_chrome(ui);
-        self.show_recent_strip(ui);
+        if !self.home_view {
+            self.show_recent_strip(ui);
+        }
         if self.settings.is_open() {
             self.show_settings(ui);
         } else if self.engine.has_workspace() {
@@ -5855,7 +7001,7 @@ impl eframe::App for MahamApp {
             if !self.sidebar_collapsed {
                 self.show_sidebar(ui);
             }
-            if self.engine.selected_key().is_some() {
+            if self.engine.selected_key().is_some() && (!self.home_view || self.home_task_open) {
                 self.show_inspector(ui);
             }
             self.show_central(ui);
@@ -5884,8 +7030,377 @@ impl eframe::App for MahamApp {
             .maybe_autosave(&mut self.engine, &mut self.toast);
         paint_status_bar(&ctx, &self.tokens);
         self.toast.show(&ctx, &self.tokens);
+        #[cfg(debug_assertions)]
+        if self.debug_inspector {
+            egui::Window::new("Debug inspector")
+                .open(&mut self.debug_inspector)
+                .resizable(true)
+                .default_size([440.0, 540.0])
+                .show(&ctx, |ui| ctx.inspection_ui(ui));
+        }
         self.schedule_repaint(&ctx);
     }
+}
+
+fn home_card(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    width: f32,
+    height: f32,
+    title: &str,
+    add: impl FnOnce(&mut Ui),
+) {
+    Frame::NONE
+        .fill(if tokens.dark {
+            Color32::from_rgb(21, 21, 21)
+        } else {
+            Color32::WHITE
+        })
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_width(width - 32.0);
+            ui.set_min_height(height - 32.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(title)
+                        .font(fonts::semibold(14.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(10.0);
+                add(ui);
+            });
+        });
+}
+
+fn home_icon(ui: &mut Ui, tokens: &Tokens, icon: Icon, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
+    widgets::paint_icon(
+        ui.painter(),
+        rect,
+        icon,
+        tokens.text_faint,
+        Color32::TRANSPARENT,
+    );
+}
+
+fn home_empty_state(ui: &mut Ui, tokens: &Tokens, icon: Icon, text: &str) {
+    ui.add_space(24.0);
+    ui.vertical_centered(|ui| {
+        home_icon(ui, tokens, icon, 36.0);
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new(text)
+                .font(fonts::regular(12.0))
+                .color(tokens.text_muted),
+        );
+    });
+}
+
+fn home_task_row(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    index: usize,
+    title: &str,
+    status: &Status,
+    list: &str,
+) -> bool {
+    let width = ui.available_width();
+    let (row, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(row, CornerRadius::same(5), tokens.panel_hover);
+    }
+    table::paint_task_status(
+        ui.painter(),
+        tokens,
+        egui::pos2(row.left() + 8.0, row.center().y),
+        *status,
+    );
+    let title_pos = egui::pos2(row.left() + 24.0, row.center().y);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), fonts::regular(12.5), tokens.text);
+    let title_width = galley.size().x;
+    ui.painter().galley(
+        egui::pos2(title_pos.x, row.center().y - galley.size().y / 2.0),
+        galley,
+        tokens.text,
+    );
+    if !list.is_empty() {
+        ui.painter().text(
+            egui::pos2(title_pos.x + title_width + 6.0, row.center().y),
+            Align2::LEFT_CENTER,
+            format!("in {list}"),
+            fonts::regular(10.5),
+            tokens.text_faint,
+        );
+    }
+    let _ = index;
+    response.clicked()
+}
+
+fn home_provider_row(ui: &mut Ui, tokens: &Tokens, provider: &str) -> bool {
+    let (row, response) = ui.allocate_exact_size(egui::vec2(280.0, 32.0), Sense::click());
+    ui.painter().rect(
+        row,
+        CornerRadius::same(6),
+        tokens.panel_alt,
+        Stroke::new(1.0, tokens.border),
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        egui::pos2(row.left() + 10.0, row.center().y),
+        Align2::LEFT_CENTER,
+        provider,
+        fonts::regular(12.0),
+        tokens.text,
+    );
+    ui.painter().text(
+        egui::pos2(row.right() - 10.0, row.center().y),
+        Align2::RIGHT_CENTER,
+        "Connect",
+        fonts::regular(11.0),
+        tokens.text_muted,
+    );
+    response.clicked()
+}
+
+fn filter_field_item(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str) -> bool {
+    let (row, response) = ui.allocate_exact_size(egui::vec2(560.0, 30.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(row, CornerRadius::same(5), tokens.panel_hover);
+    }
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(row.left() + 12.0, row.center().y),
+            egui::vec2(14.0, 14.0),
+        ),
+        icon,
+        tokens.text_muted,
+        Color32::TRANSPARENT,
+    );
+    ui.painter().text(
+        egui::pos2(row.left() + 30.0, row.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        fonts::regular(12.0),
+        tokens.text,
+    );
+    response.clicked()
+}
+
+fn filter_row(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    label: &str,
+    _value: &str,
+    options: &[&str],
+    selected: Option<usize>,
+) -> Option<FilterRowAction> {
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let (row, _) = ui.allocate_exact_size(egui::vec2(610.0, 34.0), Sense::hover());
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                egui::pos2(row.left() + 8.0, row.center().y),
+                egui::vec2(14.0, 14.0),
+            ),
+            icon,
+            tokens.text_muted,
+            Color32::TRANSPARENT,
+        );
+        ui.painter().text(
+            egui::pos2(row.left() + 26.0, row.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            fonts::medium(12.0),
+            tokens.text_muted,
+        );
+        let mut x = row.left() + 112.0;
+        for (index, option) in options.iter().enumerate() {
+            let color = if selected == Some(index) {
+                tokens.accent
+            } else {
+                tokens.text_muted
+            };
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(option.to_string(), fonts::regular(11.5), color);
+            let chip = Rect::from_min_size(
+                egui::pos2(x, row.center().y - 11.0),
+                egui::vec2(galley.size().x + 16.0, 22.0),
+            );
+            let response = ui.interact(
+                chip,
+                ui.scope_id().with(("filter-chip", label, index)),
+                Sense::click(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::Button,
+                    true,
+                    selected == Some(index),
+                    option,
+                )
+            });
+            ui.painter().rect_filled(
+                chip,
+                CornerRadius::same(5),
+                if selected == Some(index) {
+                    tokens.accent_soft
+                } else {
+                    tokens.panel_alt
+                },
+            );
+            ui.painter().galley(
+                egui::pos2(chip.left() + 8.0, chip.center().y - galley.size().y / 2.0),
+                galley,
+                color,
+            );
+            if response.clicked() {
+                action = Some(FilterRowAction::Select(index));
+            }
+            x += chip.width() + 6.0;
+        }
+        let remove = ui.interact(
+            Rect::from_center_size(
+                egui::pos2(row.right() - 14.0, row.center().y),
+                egui::vec2(24.0, 24.0),
+            ),
+            ui.scope_id().with(("filter-remove", label)),
+            Sense::click(),
+        );
+        remove.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {label} filter"))
+        });
+        if remove.hovered() {
+            ui.painter().rect_filled(
+                Rect::from_center_size(
+                    egui::pos2(row.right() - 14.0, row.center().y),
+                    egui::vec2(24.0, 24.0),
+                ),
+                CornerRadius::same(4),
+                tokens.panel_hover,
+            );
+        }
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                egui::pos2(row.right() - 14.0, row.center().y),
+                egui::vec2(11.0, 11.0),
+            ),
+            Icon::Close,
+            if remove.hovered() {
+                tokens.text
+            } else {
+                tokens.text_faint
+            },
+            Color32::TRANSPARENT,
+        );
+        if remove.clicked() {
+            action = Some(FilterRowAction::Remove);
+        }
+    });
+    action
+}
+
+struct TaskTreeRow<'a> {
+    task: &'a Task,
+    depth: usize,
+    children: usize,
+    collapsed: bool,
+}
+
+/// Flattens visible tasks into parent-then-children order. Tasks whose parent
+/// is filtered out are promoted to roots so they never disappear.
+fn task_tree_rows<'a>(
+    tasks: &[&'a Task],
+    collapsed: &HashSet<String>,
+    enabled: bool,
+) -> Vec<TaskTreeRow<'a>> {
+    let keys: HashSet<String> = tasks.iter().map(|task| task.key()).collect();
+    let roots: Vec<&'a Task> = tasks
+        .iter()
+        .copied()
+        .filter(|task| {
+            task.parent
+                .as_deref()
+                .is_none_or(|parent| !keys.contains(parent))
+        })
+        .collect();
+    task_tree_rows_for(tasks, &roots, collapsed, enabled)
+}
+
+/// Flattens `roots` and their descendants. Children are looked up from the
+/// full `tasks` slice so a grouped list can keep subtasks under their parent
+/// even when a child has a different status than the parent.
+fn task_tree_rows_for<'a>(
+    tasks: &[&'a Task],
+    roots: &[&'a Task],
+    collapsed: &HashSet<String>,
+    enabled: bool,
+) -> Vec<TaskTreeRow<'a>> {
+    if !enabled {
+        return roots
+            .iter()
+            .map(|task| TaskTreeRow {
+                task,
+                depth: 0,
+                children: 0,
+                collapsed: false,
+            })
+            .collect();
+    }
+
+    let keys: HashSet<String> = tasks.iter().map(|task| task.key()).collect();
+    let mut children: HashMap<String, Vec<&'a Task>> = HashMap::new();
+    for task in tasks {
+        if let Some(parent) = task.parent.as_deref() {
+            if keys.contains(parent) {
+                children.entry(parent.to_owned()).or_default().push(task);
+            }
+        }
+    }
+
+    fn walk<'a>(
+        task: &'a Task,
+        depth: usize,
+        children: &HashMap<String, Vec<&'a Task>>,
+        collapsed: &HashSet<String>,
+        out: &mut Vec<TaskTreeRow<'a>>,
+    ) {
+        let kids = children.get(&task.key());
+        let count = kids.map_or(0, Vec::len);
+        let is_collapsed = collapsed.contains(&task.key());
+        out.push(TaskTreeRow {
+            task,
+            depth,
+            children: count,
+            collapsed: is_collapsed,
+        });
+        if !is_collapsed {
+            if let Some(kids) = kids {
+                for child in kids {
+                    walk(child, depth + 1, children, collapsed, out);
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for task in roots {
+        walk(task, 0, &children, collapsed, &mut out);
+    }
+    out
 }
 
 fn rail_item(
@@ -7366,7 +8881,7 @@ fn welcome_card(ui: &mut Ui, tokens: &Tokens, width: f32, title: &str, body: &st
         .fill(tokens.card)
         .stroke(Stroke::new(1.0, tokens.border))
         .corner_radius(CornerRadius::same(RADIUS_MD))
-        .inner_margin(Margin::same(16))
+        .inner_margin(Margin::same(15))
         .show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.set_width((width - 32.0).max(80.0));

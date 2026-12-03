@@ -56,7 +56,9 @@ Screenshots go under `target/clickup/states/`; extracted style JSON goes under
 | Task row rest/hover/selected/completed | recorded | implemented |
 | Task row selection checkbox | recorded | implemented |
 | Task row hover quick actions | recorded | add subtask, edit tags, rename |
-| Task row status cell hover/menu | recorded | status dot toggles done |
+| Task row status cell hover/menu | recorded | opens 215 px status picker with tabs, search, sections, and check |
+| Toolbar Filter pill/panel | recorded | 640 px panel, condition builder, status/priority/due conditions, chips |
+| Filter condition rows | recorded | inline chips, remove, clear all |
 | Bulk bar rest/hover/actions | recorded | 48 px bar; status/priority/assignee/date/fields/tag/move/copy/duplicate/archive/subtask/delete |
 | Task row assignee cell hover/menu | recorded | implemented (inline editor) |
 | Task row due-date cell hover/menu | pending | partial |
@@ -83,11 +85,18 @@ Screenshots go under `target/clickup/states/`; extracted style JSON goes under
 | Add subtask | pending | partial: create/open/toggle children |
 | Relate items/dependencies | pending | partial: waiting-on/blocking add/remove |
 | Create checklist | pending | partial: add/check/delete items and progress |
-| Attach file | pending | not implemented |
-| Comments tab header/search/bell/filter | recorded | implemented |
-| Comment thread hover/reply/react/edit/delete | pending | partial |
-| Comment composer rest/focus/toolbar/send | recorded | implemented |
+| Attach file | partial | picker/drop, thumbnails, preview, cover banner, remove |
+| Comments tab header/search/bell/filter | recorded | partial: search and All/Open/Resolved filter work; bell/unread notifications pending |
+| Comment thread hover/reply/react/edit/delete | recorded | implemented: hover tools, replies, six reactions, edit/save, resolve/reopen, assign/clear, cascade delete |
+| Comment composer rest/focus/toolbar/send | recorded | partial: send, emoji, attach, mention work; sticker/GIF/voice/card and Post pending |
 | Tool rail rest/hover/active | recorded | implemented |
+| Time estimate value rest/hover/edit popup | recorded | implemented with duration parsing and clear |
+| Timer start/stop/running/progress | recorded | implemented in the task panel; top-bar timer pending |
+| Time entry row rest/hover/edit/delete | recorded | implemented; centered add/edit dialog |
+| Task row checkbox/status/title spacing | recorded | implemented at ClickUp metrics |
+| Row pencil inline rename | recorded | implemented; in-place input, Enter/blur/Escape |
+| Subtask caret expand/collapse and counts | recorded | implemented with 22 px per-level indent |
+| Row + subtask input | recorded | implemented as a persistent inline popup |
 | Activity tab | pending | not implemented |
 
 ## Menus and overlays

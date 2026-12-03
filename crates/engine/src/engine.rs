@@ -10,7 +10,7 @@ use std::time::Instant;
 #[cfg(target_arch = "wasm32")]
 use web_time::Instant;
 
-use chrono::{Local, NaiveDate, Utc};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::command::{Command, Outcome};
@@ -20,7 +20,7 @@ use crate::git::{GitRepoInfo, GitService, GitStatus};
 use crate::markdown::serialize_task;
 use crate::model::{
     is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space, split_list_key,
-    split_task_key, task_id_for, task_key, FieldValue, Task, TaskKey, TaskPatch,
+    split_task_key, task_id_for, task_key, Attachment, FieldValue, Task, TaskKey, TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -28,7 +28,7 @@ use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ColumnConfig, FieldDef,
     FieldKind, SortSpec, ViewConfig, ViewKind, WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE,
-    COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TITLE,
+    COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -69,6 +69,8 @@ pub struct Engine {
     list_filter: ListFilter,
     tag_filter: Option<String>,
     assignee_filter: Option<String>,
+    priority_filter: Option<crate::model::Priority>,
+    due_filter: Option<crate::filter::DueFilter>,
     show_closed: bool,
     query: String,
     selected_key: Option<TaskKey>,
@@ -100,6 +102,8 @@ impl Engine {
             list_filter: ListFilter::Any,
             tag_filter: None,
             assignee_filter: None,
+            priority_filter: None,
+            due_filter: None,
             show_closed: true,
             query: String::new(),
             selected_key: None,
@@ -138,6 +142,8 @@ impl Engine {
             list_filter: ListFilter::Any,
             tag_filter: None,
             assignee_filter: None,
+            priority_filter: None,
+            due_filter: None,
             show_closed: true,
             query: String::new(),
             selected_key: None,
@@ -200,6 +206,8 @@ impl Engine {
             list_filter: ListFilter::Any,
             tag_filter: None,
             assignee_filter: None,
+            priority_filter: None,
+            due_filter: None,
             show_closed: true,
             query: String::new(),
             selected_key: None,
@@ -300,8 +308,33 @@ impl Engine {
         self.assignee_filter.as_deref()
     }
 
+    pub fn priority_filter(&self) -> Option<crate::model::Priority> {
+        self.priority_filter
+    }
+
+    pub fn due_filter(&self) -> Option<crate::filter::DueFilter> {
+        self.due_filter
+    }
+
     pub fn show_closed(&self) -> bool {
         self.show_closed
+    }
+
+    /// Unique tags in the workspace, case-insensitively sorted.
+    pub fn tags(&self) -> Vec<String> {
+        let mut tags: Vec<String> = Vec::new();
+        for task in &self.tasks {
+            for tag in &task.tags {
+                if !tags
+                    .iter()
+                    .any(|existing: &String| existing.eq_ignore_ascii_case(tag))
+                {
+                    tags.push(tag.clone());
+                }
+            }
+        }
+        tags.sort_by_key(|tag| tag.to_lowercase());
+        tags
     }
 
     /// Unique assignee names in the workspace, case-insensitively sorted.
@@ -379,6 +412,15 @@ impl Engine {
 
     /// All tasks matching the current filter, tag, and search, in UI order.
     pub fn visible_tasks(&self) -> Vec<&Task> {
+        self.collect_visible(false)
+    }
+
+    /// Visible tasks including subtasks, for the expandable list tree.
+    pub fn visible_tasks_with_subtasks(&self) -> Vec<&Task> {
+        self.collect_visible(true)
+    }
+
+    fn collect_visible(&self, include_subtasks: bool) -> Vec<&Task> {
         let today = self.today();
         let mut tasks: Vec<&Task> = self
             .tasks
@@ -394,7 +436,7 @@ impl Engine {
             })
             .filter(|task| task.matches_query(&self.query))
             .filter(|task| !task.archived)
-            .filter(|task| task.parent.is_none())
+            .filter(|task| include_subtasks || task.parent.is_none())
             .filter(|task| self.show_closed || !task.is_done())
             .filter(|task| match self.assignee_filter.as_deref() {
                 Some(person) => task
@@ -403,6 +445,11 @@ impl Engine {
                     .any(|candidate| candidate.eq_ignore_ascii_case(person)),
                 None => true,
             })
+            .filter(|task| {
+                self.priority_filter
+                    .is_none_or(|priority| task.priority == priority)
+            })
+            .filter(|task| self.due_filter.is_none_or(|due| due.matches(task, today)))
             .collect();
         match &self.config.sort {
             Some(sort) => tasks.sort_by(|a, b| compare_by_column(a, b, sort, &self.config)),
@@ -547,6 +594,31 @@ impl Engine {
             Command::DuplicateTask { key } => self.duplicate_task(&key),
             Command::SetTaskArchived { key, archived } => self.set_task_archived(&key, archived),
             Command::SetTaskParent { key, parent } => self.set_task_parent(&key, parent),
+            Command::AttachFile { key, path } => self.attach_file(&key, &path),
+            Command::RemoveAttachment { key, attachment } => {
+                self.remove_attachment(&key, &attachment)
+            }
+            Command::SetCover { key, cover } => self.set_cover(&key, cover),
+            Command::StartTimer { key } => self.start_timer(&key),
+            Command::StopTimer { key } => self.stop_timer(&key),
+            Command::AddTimeEntry {
+                key,
+                start,
+                duration,
+                description,
+                billable,
+                tags,
+            } => self.add_time_entry(&key, start, duration, description, billable, tags),
+            Command::UpdateTimeEntry {
+                key,
+                entry,
+                start,
+                duration,
+                description,
+                billable,
+                tags,
+            } => self.update_time_entry(&key, &entry, start, duration, description, billable, tags),
+            Command::DeleteTimeEntry { key, entry } => self.delete_time_entry(&key, &entry),
             Command::UpdateTask { key, patch } => self.update_task(&key, patch),
             Command::ToggleStatus { key } => self.toggle_status(&key),
             Command::DeleteTask { key } => self.delete_task(&key),
@@ -590,6 +662,14 @@ impl Engine {
                 self.assignee_filter = assignee;
                 Ok(Outcome::none())
             }
+            Command::SetPriorityFilter { priority } => {
+                self.priority_filter = priority;
+                Ok(Outcome::none())
+            }
+            Command::SetDueFilter { due } => {
+                self.due_filter = due;
+                Ok(Outcome::none())
+            }
             Command::SetShowClosed { show } => {
                 self.show_closed = show;
                 Ok(Outcome::none())
@@ -613,6 +693,23 @@ impl Engine {
             Command::DeleteField { id } => self.delete_field(&id),
             Command::SetTaskField { key, field, value } => self.set_task_field(&key, &field, value),
             Command::AddComment { key, body } => self.add_comment(&key, &body),
+            Command::AddReply { key, parent, body } => self.add_reply(&key, &parent, &body),
+            Command::EditComment { key, comment, body } => self.edit_comment(&key, &comment, &body),
+            Command::ToggleCommentReaction {
+                key,
+                comment,
+                emoji,
+            } => self.toggle_comment_reaction(&key, &comment, &emoji),
+            Command::AssignComment {
+                key,
+                comment,
+                assignee,
+            } => self.assign_comment(&key, &comment, assignee),
+            Command::ResolveComment {
+                key,
+                comment,
+                resolved,
+            } => self.resolve_comment(&key, &comment, resolved),
             Command::DeleteComment { key, comment } => self.delete_comment(&key, &comment),
             Command::SetSort { column, descending } => self.set_sort(column, descending),
             Command::OpenWorkspace { path } => self.open_workspace(path),
@@ -887,6 +984,284 @@ impl Engine {
         Ok(Outcome::updated(key))
     }
 
+    fn attach_file(
+        &mut self,
+        task_key: &str,
+        path: &std::path::Path,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (task_key, path);
+            return Err(EngineError::UnsupportedOnWeb);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let bytes = std::fs::read(path).map_err(|err| {
+                EngineError::InvalidTask(format!("Could not read {}: {err}", path.display()))
+            })?;
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("file")
+                .to_owned();
+            let index = self
+                .tasks
+                .iter()
+                .position(|task| task.key() == task_key)
+                .ok_or_else(|| EngineError::TaskNotFound(task_key.to_owned()))?;
+            let mut task = self.tasks[index].clone();
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            let stored = store.save_asset(&name, &bytes)?;
+            task.attachments
+                .push(Attachment::new(name, stored, bytes.len() as u64));
+            let key = task.key();
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.write_task(&task)?;
+            self.tasks[index] = task;
+            Ok(Outcome::updated(key))
+        }
+    }
+
+    fn remove_attachment(
+        &mut self,
+        task_key: &str,
+        attachment_id: &str,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == task_key)
+            .ok_or_else(|| EngineError::TaskNotFound(task_key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let Some(removed) = task
+            .attachments
+            .iter()
+            .find(|item| item.id == attachment_id)
+            .cloned()
+        else {
+            return Err(EngineError::InvalidTask(
+                "Attachment was not found".to_owned(),
+            ));
+        };
+        task.attachments.retain(|item| item.id != attachment_id);
+        if task.cover.as_deref() == Some(removed.path.as_str()) {
+            task.cover = None;
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        let _ = store.delete_asset(&removed.path);
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::notice("Attachment removed"))
+    }
+
+    fn set_cover(&mut self, task_key: &str, cover: Option<String>) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == task_key)
+            .ok_or_else(|| EngineError::TaskNotFound(task_key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        task.cover = cover.filter(|cover| !cover.trim().is_empty());
+        let key = task.key();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key))
+    }
+
+    /// Reads an attachment's bytes for preview/download.
+    pub fn read_asset(&self, path: &str) -> Result<Vec<u8>, EngineError> {
+        let store = self.store.as_ref().ok_or(EngineError::NoWorkspace)?;
+        Ok(store.read_asset(path)?)
+    }
+
+    fn start_timer(&mut self, key: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        if self.tasks[index].running_time_entry().is_some() {
+            return Ok(Outcome::notice("The timer is already running"));
+        }
+        let now = Utc::now();
+        // ClickUp allows one running timer at a time across the workspace.
+        let running: Vec<usize> = self
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| task.running_time_entry().is_some())
+            .map(|(index, _)| index)
+            .collect();
+        for index in running {
+            let mut task = self.tasks[index].clone();
+            if let Some(entry) = task
+                .time_entries
+                .iter_mut()
+                .find(|entry| entry.is_running())
+            {
+                entry.stop(now);
+            }
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.write_task(&task)?;
+            self.tasks[index] = task;
+        }
+
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        task.time_entries
+            .push(crate::model::TimeEntry::running(now));
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::notice("Timer started"))
+    }
+
+    fn stop_timer(&mut self, key: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let Some(entry) = task
+            .time_entries
+            .iter_mut()
+            .find(|entry| entry.is_running())
+        else {
+            return Err(EngineError::InvalidTask(
+                "No timer is running for this task".to_owned(),
+            ));
+        };
+        entry.stop(Utc::now());
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::notice("Timer stopped"))
+    }
+
+    fn add_time_entry(
+        &mut self,
+        key: &str,
+        start: DateTime<Utc>,
+        duration: u64,
+        description: String,
+        billable: bool,
+        tags: Vec<String>,
+    ) -> Result<Outcome, EngineError> {
+        if duration == 0 {
+            return Err(EngineError::InvalidTask(
+                "Tracked time must be longer than zero".to_owned(),
+            ));
+        }
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let mut entry = crate::model::TimeEntry::manual(start, duration);
+        entry.description = description.trim().to_owned();
+        entry.billable = billable;
+        entry.tags = crate::model::normalize_tags(tags);
+        task.time_entries.push(entry);
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::notice("Time entry added"))
+    }
+
+    fn update_time_entry(
+        &mut self,
+        key: &str,
+        entry_id: &str,
+        start: DateTime<Utc>,
+        duration: u64,
+        description: String,
+        billable: bool,
+        tags: Vec<String>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let Some(entry) = task
+            .time_entries
+            .iter_mut()
+            .find(|entry| entry.id == entry_id)
+        else {
+            return Err(EngineError::InvalidTask(
+                "That time entry no longer exists".to_owned(),
+            ));
+        };
+        entry.description = description.trim().to_owned();
+        entry.billable = billable;
+        entry.tags = crate::model::normalize_tags(tags);
+        if !entry.is_running() && duration > 0 {
+            entry.start = start;
+            entry.duration = duration;
+            entry.end = Some(start + chrono::Duration::seconds(duration as i64));
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::notice("Time entry updated"))
+    }
+
+    fn delete_time_entry(&mut self, key: &str, entry_id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let before = task.time_entries.len();
+        task.time_entries.retain(|entry| entry.id != entry_id);
+        if task.time_entries.len() == before {
+            return Err(EngineError::InvalidTask(
+                "That time entry no longer exists".to_owned(),
+            ));
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::notice("Time entry deleted"))
+    }
+
+    /// The task and entry for the single running timer, if any.
+    pub fn running_timer(&self) -> Option<(&Task, &crate::model::TimeEntry)> {
+        self.tasks
+            .iter()
+            .find_map(|task| task.running_time_entry().map(|entry| (task, entry)))
+    }
+
+    /// Tracked time on a task plus all of its descendants.
+    pub fn tracked_seconds_with_subtasks(&self, key: &str) -> u64 {
+        let mut total = self.task(key).map_or(0, Task::tracked_seconds);
+        for child in self
+            .tasks
+            .iter()
+            .filter(|task| task.parent.as_deref() == Some(key))
+        {
+            total += self.tracked_seconds_with_subtasks(&child.key());
+        }
+        total
+    }
+
     /// Tasks that cannot be completed until `key` is done.
     pub fn blocking(&self, key: &str) -> Vec<&Task> {
         self.tasks
@@ -936,6 +1311,167 @@ impl Engine {
         Ok(Outcome::updated(key.to_owned()))
     }
 
+    fn add_reply(&mut self, key: &str, parent: &str, body: &str) -> Result<Outcome, EngineError> {
+        let body = body.trim();
+        if body.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A reply cannot be empty".to_owned(),
+            ));
+        }
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        if !task.comments.iter().any(|comment| comment.id == parent) {
+            return Err(EngineError::InvalidTask(
+                "The parent comment no longer exists".to_owned(),
+            ));
+        }
+        task.comments
+            .push(crate::model::Comment::reply(parent, body));
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
+    }
+
+    fn edit_comment(
+        &mut self,
+        key: &str,
+        comment_id: &str,
+        body: &str,
+    ) -> Result<Outcome, EngineError> {
+        let body = body.trim();
+        if body.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A comment cannot be empty".to_owned(),
+            ));
+        }
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let Some(comment) = task
+            .comments
+            .iter_mut()
+            .find(|comment| comment.id == comment_id)
+        else {
+            return Err(EngineError::InvalidTask(
+                "That comment no longer exists".to_owned(),
+            ));
+        };
+        comment.body = body.to_owned();
+        comment.edited_at = Some(Utc::now());
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
+    }
+
+    fn toggle_comment_reaction(
+        &mut self,
+        key: &str,
+        comment_id: &str,
+        emoji: &str,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let Some(comment) = task
+            .comments
+            .iter_mut()
+            .find(|comment| comment.id == comment_id)
+        else {
+            return Err(EngineError::InvalidTask(
+                "That comment no longer exists".to_owned(),
+            ));
+        };
+        let existing = comment
+            .reactions
+            .iter()
+            .position(|reaction| reaction.emoji == emoji && reaction.author == "You");
+        if let Some(existing) = existing {
+            comment.reactions.remove(existing);
+        } else {
+            comment.reactions.push(crate::model::Reaction {
+                emoji: emoji.to_owned(),
+                author: "You".to_owned(),
+            });
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
+    }
+
+    fn assign_comment(
+        &mut self,
+        key: &str,
+        comment_id: &str,
+        assignee: Option<String>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let Some(comment) = task
+            .comments
+            .iter_mut()
+            .find(|comment| comment.id == comment_id)
+        else {
+            return Err(EngineError::InvalidTask(
+                "That comment no longer exists".to_owned(),
+            ));
+        };
+        comment.assigned_to = assignee.filter(|name| !name.trim().is_empty());
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
+    }
+
+    fn resolve_comment(
+        &mut self,
+        key: &str,
+        comment_id: &str,
+        resolved: bool,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let Some(comment) = task
+            .comments
+            .iter_mut()
+            .find(|comment| comment.id == comment_id)
+        else {
+            return Err(EngineError::InvalidTask(
+                "That comment no longer exists".to_owned(),
+            ));
+        };
+        comment.resolved = resolved;
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
+    }
+
     fn delete_comment(&mut self, key: &str, comment_id: &str) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let index = self
@@ -945,7 +1481,9 @@ impl Engine {
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
         let mut task = self.tasks[index].clone();
         let before = task.comments.len();
-        task.comments.retain(|comment| comment.id != comment_id);
+        task.comments.retain(|comment| {
+            comment.id != comment_id && comment.parent.as_deref() != Some(comment_id)
+        });
         if task.comments.len() == before {
             return Err(EngineError::InvalidTask(
                 "That comment no longer exists".to_owned(),
@@ -2067,6 +2605,24 @@ fn compare_by_column(
 
     // Optional values (dates and custom fields) keep missing entries last in
     // both directions, so they handle their own direction.
+    if sort.column == COL_TIME_ESTIMATE {
+        return compare_optional(
+            a.time_estimate.as_ref(),
+            b.time_estimate.as_ref(),
+            |a, b| a.cmp(b),
+            descending,
+        )
+        .then_with(|| compare_tasks(a, b));
+    }
+    if sort.column == COL_TRACKED_TIME {
+        let ordering = a.tracked_seconds().cmp(&b.tracked_seconds());
+        return if descending {
+            ordering.reverse()
+        } else {
+            ordering
+        }
+        .then_with(|| compare_tasks(a, b));
+    }
     if sort.column == COL_DUE_DATE {
         return compare_optional(
             a.due_date.as_ref(),
@@ -2814,6 +3370,41 @@ mod tests {
     }
 
     #[test]
+    fn attaches_and_removes_files() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "With file".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let source = dir.path().join("note.txt");
+        std::fs::write(&source, b"hello attachment").unwrap();
+        engine
+            .execute(Command::AttachFile {
+                key: key.clone(),
+                path: source,
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.attachments.len(), 1);
+        assert_eq!(
+            engine.read_asset(&task.attachments[0].path).unwrap(),
+            b"hello attachment"
+        );
+        let attachment = task.attachments[0].id.clone();
+        engine
+            .execute(Command::RemoveAttachment {
+                key: key.clone(),
+                attachment,
+            })
+            .unwrap();
+        assert!(engine.task(&key).unwrap().attachments.is_empty());
+    }
+
+    #[test]
     fn duplicates_and_archives_tasks() {
         let mut engine = Engine::sample();
         let key = engine.tasks()[0].key();
@@ -2877,14 +3468,73 @@ mod tests {
             .unwrap()
             .created
             .unwrap();
+        let grandchild = engine
+            .execute(Command::CreateSubtask {
+                parent: child.clone(),
+                title: "Grandchild task".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
         assert_eq!(engine.subtasks(&parent).len(), 1);
+        assert_eq!(engine.subtasks(&child).len(), 1);
         assert!(engine
             .visible_tasks()
             .iter()
             .all(|task| task.parent.is_none()));
+        let all: Vec<String> = engine
+            .visible_tasks_with_subtasks()
+            .iter()
+            .map(|task| task.key())
+            .collect();
+        assert!(all.contains(&child));
+        assert!(all.contains(&grandchild));
+        assert_eq!(
+            engine.task(&child).unwrap().list,
+            engine.task(&parent).unwrap().list
+        );
 
         engine.execute(Command::DeleteTask { key: parent }).unwrap();
         assert!(engine.task(&child).is_none());
+        assert!(engine.task(&grandchild).is_none());
+    }
+
+    #[test]
+    fn filters_by_priority_and_due_date() {
+        let mut engine = Engine::sample();
+        let key = engine.tasks()[0].key();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    priority: Some(Priority::High),
+                    due_date: Some(Some(NaiveDate::from_ymd_opt(2026, 12, 4).unwrap())),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetPriorityFilter {
+                priority: Some(Priority::High),
+            })
+            .unwrap();
+        assert!(engine
+            .visible_tasks()
+            .iter()
+            .all(|task| task.priority == Priority::High));
+        engine
+            .execute(Command::SetPriorityFilter { priority: None })
+            .unwrap();
+        engine
+            .execute(Command::SetDueFilter {
+                due: Some(crate::filter::DueFilter::NoDate),
+            })
+            .unwrap();
+        assert!(engine
+            .visible_tasks()
+            .iter()
+            .all(|task| task.due_date.is_none()));
+        engine.execute(Command::SetDueFilter { due: None }).unwrap();
     }
 
     #[test]
@@ -3061,6 +3711,199 @@ mod tests {
     }
 
     #[test]
+    fn tracks_time_with_one_running_timer() {
+        let mut engine = Engine::sample();
+        let first = engine.tasks()[0].key();
+        let second = engine.tasks()[1].key();
+
+        engine
+            .execute(Command::StartTimer { key: first.clone() })
+            .unwrap();
+        assert_eq!(
+            engine.running_timer().map(|(task, _)| task.key()),
+            Some(first.clone())
+        );
+
+        // Starting another timer stops the first one.
+        engine
+            .execute(Command::StartTimer {
+                key: second.clone(),
+            })
+            .unwrap();
+        assert!(engine.task(&first).unwrap().running_time_entry().is_none());
+        assert_eq!(
+            engine.running_timer().map(|(task, _)| task.key()),
+            Some(second.clone())
+        );
+
+        engine
+            .execute(Command::StopTimer {
+                key: second.clone(),
+            })
+            .unwrap();
+        assert!(engine.running_timer().is_none());
+
+        let start = Utc::now() - chrono::Duration::hours(2);
+        engine
+            .execute(Command::AddTimeEntry {
+                key: second.clone(),
+                start,
+                duration: 5400,
+                description: "Review".to_owned(),
+                billable: true,
+                tags: vec!["billable".to_owned()],
+            })
+            .unwrap();
+        let task = engine.task(&second).unwrap();
+        assert_eq!(task.time_entries.len(), 2);
+        assert!(task.time_entries.iter().any(|entry| entry.billable));
+        assert!(task.tracked_seconds() >= 5400);
+
+        let manual = task.time_entries[1].id.clone();
+        engine
+            .execute(Command::UpdateTimeEntry {
+                key: second.clone(),
+                entry: manual.clone(),
+                start,
+                duration: 3600,
+                description: "Reviewed".to_owned(),
+                billable: false,
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let task = engine.task(&second).unwrap();
+        assert_eq!(task.time_entries[1].duration, 3600);
+        assert_eq!(task.time_entries[1].description, "Reviewed");
+
+        engine
+            .execute(Command::DeleteTimeEntry {
+                key: second.clone(),
+                entry: manual,
+            })
+            .unwrap();
+        assert_eq!(engine.task(&second).unwrap().time_entries.len(), 1);
+
+        engine
+            .execute(Command::UpdateTask {
+                key: second.clone(),
+                patch: TaskPatch {
+                    time_estimate: Some(Some(7200)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(engine.task(&second).unwrap().time_estimate, Some(7200));
+    }
+
+    #[test]
+    fn rolls_up_subtask_time() {
+        let mut engine = Engine::sample();
+        let parent = engine.tasks()[0].key();
+        let child = engine
+            .execute(Command::CreateTask {
+                title: "Child work".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::SetTaskParent {
+                key: child.clone(),
+                parent: Some(parent.clone()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddTimeEntry {
+                key: child.clone(),
+                start: Utc::now() - chrono::Duration::minutes(30),
+                duration: 1800,
+                description: "Child time".to_owned(),
+                billable: false,
+                tags: Vec::new(),
+            })
+            .unwrap();
+        assert!(engine.tracked_seconds_with_subtasks(&parent) >= 1800);
+        assert_eq!(engine.tracked_seconds_with_subtasks(&child), 1800);
+    }
+
+    #[test]
+    fn threads_reactions_and_resolution() {
+        let mut engine = Engine::sample();
+        let key = engine.tasks()[0].key();
+        engine
+            .execute(Command::AddComment {
+                key: key.clone(),
+                body: "Parent".to_owned(),
+            })
+            .unwrap();
+        let parent = engine.task(&key).unwrap().comments[0].id.clone();
+        engine
+            .execute(Command::AddReply {
+                key: key.clone(),
+                parent: parent.clone(),
+                body: "Reply".to_owned(),
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.comments.len(), 2);
+        assert_eq!(task.comments[1].parent.as_deref(), Some(parent.as_str()));
+
+        engine
+            .execute(Command::ToggleCommentReaction {
+                key: key.clone(),
+                comment: parent.clone(),
+                emoji: "👍".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::ToggleCommentReaction {
+                key: key.clone(),
+                comment: parent.clone(),
+                emoji: "👍".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.task(&key).unwrap().comments[0].reactions.is_empty());
+
+        engine
+            .execute(Command::EditComment {
+                key: key.clone(),
+                comment: parent.clone(),
+                body: "Edited parent".to_owned(),
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.comments[0].body, "Edited parent");
+        assert!(task.comments[0].edited_at.is_some());
+
+        engine
+            .execute(Command::AssignComment {
+                key: key.clone(),
+                comment: parent.clone(),
+                assignee: Some("You".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::ResolveComment {
+                key: key.clone(),
+                comment: parent.clone(),
+                resolved: true,
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.comments[0].assigned_to.as_deref(), Some("You"));
+        assert!(task.comments[0].resolved);
+
+        engine
+            .execute(Command::DeleteComment {
+                key: key.clone(),
+                comment: parent,
+            })
+            .unwrap();
+        assert!(engine.task(&key).unwrap().comments.is_empty());
+    }
+
+    #[test]
     fn sorts_by_custom_field_and_keeps_missing_values_last() {
         let (mut engine, _dir) = engine_with_temp_workspace();
         engine
@@ -3179,6 +4022,6 @@ mod tests {
             std::fs::read_to_string(dir.path().join("tasks").join(format!("{key}.md"))).unwrap();
         assert!(!task_file.contains("fields:\n"));
         let config = std::fs::read_to_string(dir.path().join("tasks/.maham.yaml")).unwrap();
-        assert!(!config.contains("estimate"));
+        assert!(!config.contains("field:estimate"));
     }
 }

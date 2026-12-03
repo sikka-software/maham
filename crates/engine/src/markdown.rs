@@ -49,6 +49,14 @@ struct Frontmatter {
     checklists: Vec<crate::model::Checklist>,
     #[serde(default)]
     archived: bool,
+    #[serde(default)]
+    attachments: Vec<crate::model::Attachment>,
+    #[serde(default)]
+    cover: Option<String>,
+    #[serde(default)]
+    time_estimate: Option<u64>,
+    #[serde(default)]
+    time_entries: Vec<crate::model::TimeEntry>,
 }
 
 fn deserialize_due_date<'de, D>(deserializer: D) -> Result<Option<NaiveDate>, D::Error>
@@ -167,6 +175,10 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         fields: frontmatter.fields,
         comments: frontmatter.comments,
         checklists: frontmatter.checklists,
+        attachments: frontmatter.attachments,
+        cover: frontmatter.cover.filter(|cover| !cover.trim().is_empty()),
+        time_estimate: frontmatter.time_estimate.filter(|seconds| *seconds > 0),
+        time_entries: frontmatter.time_entries,
     })
 }
 
@@ -239,6 +251,9 @@ pub fn serialize_task(task: &Task) -> String {
         out.push_str("comments:\n");
         for comment in &task.comments {
             let _ = writeln!(out, "  - id: {}", yaml_string(&comment.id));
+            if let Some(parent) = &comment.parent {
+                let _ = writeln!(out, "    parent: {}", yaml_string(parent));
+            }
             let _ = writeln!(out, "    author: {}", yaml_string(&comment.author));
             let _ = writeln!(
                 out,
@@ -249,6 +264,26 @@ pub fn serialize_task(task: &Task) -> String {
                         .to_rfc3339_opts(SecondsFormat::AutoSi, true)
                 )
             );
+            if let Some(edited) = &comment.edited_at {
+                let _ = writeln!(
+                    out,
+                    "    edited_at: {}",
+                    yaml_string(&edited.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+                );
+            }
+            if !comment.reactions.is_empty() {
+                out.push_str("    reactions:\n");
+                for reaction in &comment.reactions {
+                    let _ = writeln!(out, "      - emoji: {}", yaml_string(&reaction.emoji));
+                    let _ = writeln!(out, "        author: {}", yaml_string(&reaction.author));
+                }
+            }
+            if let Some(assignee) = &comment.assigned_to {
+                let _ = writeln!(out, "    assigned_to: {}", yaml_string(assignee));
+            }
+            if comment.resolved {
+                out.push_str("    resolved: true\n");
+            }
             let _ = writeln!(out, "    body: {}", yaml_string(&comment.body));
         }
     }
@@ -263,6 +298,52 @@ pub fn serialize_task(task: &Task) -> String {
                     let _ = writeln!(out, "      - id: {}", yaml_string(&item.id));
                     let _ = writeln!(out, "        text: {}", yaml_string(&item.text));
                     let _ = writeln!(out, "        done: {}", item.done);
+                }
+            }
+        }
+    }
+    if !task.attachments.is_empty() {
+        out.push_str("attachments:\n");
+        for attachment in &task.attachments {
+            let _ = writeln!(out, "  - id: {}", yaml_string(&attachment.id));
+            let _ = writeln!(out, "    name: {}", yaml_string(&attachment.name));
+            let _ = writeln!(out, "    path: {}", yaml_string(&attachment.path));
+            let _ = writeln!(out, "    size: {}", attachment.size);
+        }
+    }
+    if let Some(cover) = &task.cover {
+        let _ = writeln!(out, "cover: {}", yaml_string(cover));
+    }
+    if let Some(estimate) = task.time_estimate {
+        let _ = writeln!(out, "time_estimate: {estimate}");
+    }
+    if !task.time_entries.is_empty() {
+        out.push_str("time_entries:\n");
+        for entry in &task.time_entries {
+            let _ = writeln!(out, "  - id: {}", yaml_string(&entry.id));
+            let _ = writeln!(
+                out,
+                "    start: {}",
+                yaml_string(&entry.start.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+            );
+            if let Some(end) = &entry.end {
+                let _ = writeln!(
+                    out,
+                    "    end: {}",
+                    yaml_string(&end.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+                );
+            }
+            let _ = writeln!(out, "    duration: {}", entry.duration);
+            if !entry.description.is_empty() {
+                let _ = writeln!(out, "    description: {}", yaml_string(&entry.description));
+            }
+            if entry.billable {
+                out.push_str("    billable: true\n");
+            }
+            if !entry.tags.is_empty() {
+                out.push_str("    tags:\n");
+                for tag in &entry.tags {
+                    let _ = writeln!(out, "      - {}", yaml_string(tag));
                 }
             }
         }
@@ -433,16 +514,75 @@ mod tests {
     #[test]
     fn round_trips_comments() {
         let mut task = sample();
+        let mut comment = crate::model::Comment::new("First pass looks good.");
+        comment.reactions.push(crate::model::Reaction {
+            emoji: "👍".to_owned(),
+            author: "You".to_owned(),
+        });
+        comment.assigned_to = Some("You".to_owned());
+        comment.resolved = true;
+        let parent = comment.id.clone();
+        task.comments.push(comment);
         task.comments
-            .push(crate::model::Comment::new("First pass looks good."));
+            .push(crate::model::Comment::reply(parent, "Done."));
         let text = serialize_task(&task);
         assert!(text.contains("comments:\n"));
         assert!(text.contains("body: \"First pass looks good.\""));
 
         let parsed = parse_task(&text, &task.id).unwrap();
-        assert_eq!(parsed.comments.len(), 1);
+        assert_eq!(parsed.comments.len(), 2);
         assert_eq!(parsed.comments[0].author, "You");
         assert_eq!(parsed.comments[0].body, "First pass looks good.");
+        assert_eq!(parsed.comments[0].reactions.len(), 1);
+        assert_eq!(parsed.comments[0].reactions[0].emoji, "👍");
+        assert_eq!(parsed.comments[0].assigned_to.as_deref(), Some("You"));
+        assert!(parsed.comments[0].resolved);
+        assert_eq!(
+            parsed.comments[1].parent.as_deref(),
+            Some(parsed.comments[0].id.as_str())
+        );
+    }
+
+    #[test]
+    fn round_trips_attachments_and_cover() {
+        let mut task = sample();
+        task.attachments.push(crate::model::Attachment::new(
+            "notes.txt",
+            ".maham/assets/1-notes.txt",
+            12,
+        ));
+        task.cover = Some(".maham/assets/1-notes.txt".to_owned());
+        let text = serialize_task(&task);
+        let parsed = parse_task(&text, &task.id).unwrap();
+        assert_eq!(parsed.attachments, task.attachments);
+        assert_eq!(parsed.cover, task.cover);
+    }
+
+    #[test]
+    fn round_trips_time_tracking() {
+        let mut task = sample();
+        task.time_estimate = Some(7200);
+        let start = Utc::now() - chrono::Duration::hours(1);
+        let mut entry = crate::model::TimeEntry::manual(start, 1800);
+        entry.description = "Design pass".to_owned();
+        entry.billable = true;
+        entry.tags = vec!["client".to_owned()];
+        task.time_entries.push(entry);
+        task.time_entries
+            .push(crate::model::TimeEntry::running(Utc::now()));
+
+        let text = serialize_task(&task);
+        assert!(text.contains("time_estimate: 7200\n"));
+        assert!(text.contains("time_entries:\n"));
+
+        let parsed = parse_task(&text, &task.id).unwrap();
+        assert_eq!(parsed.time_estimate, Some(7200));
+        assert_eq!(parsed.time_entries.len(), 2);
+        assert_eq!(parsed.time_entries[0].duration, 1800);
+        assert_eq!(parsed.time_entries[0].description, "Design pass");
+        assert!(parsed.time_entries[0].billable);
+        assert_eq!(parsed.time_entries[0].tags, vec!["client".to_owned()]);
+        assert!(parsed.time_entries[1].is_running());
     }
 
     #[test]

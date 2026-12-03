@@ -35,6 +35,8 @@ pub struct Preferences {
     pub active_view: String,
     /// Show completed tasks under their own heading.
     pub group_completed: bool,
+    /// Show subtasks nested under their parent in the list.
+    pub show_subtasks: bool,
     /// Pre-fill the new-task dialog with the list currently being viewed.
     pub new_tasks_in_current_list: bool,
     /// Spaces the user has collapsed in the sidebar.
@@ -54,6 +56,7 @@ impl Default for Preferences {
             board_view: false,
             active_view: String::new(),
             group_completed: true,
+            show_subtasks: true,
             new_tasks_in_current_list: true,
             collapsed_spaces: Vec::new(),
             collapsed_folders: Vec::new(),
@@ -541,6 +544,7 @@ mod tests {
             board_view: true,
             active_view: "view-list".to_owned(),
             group_completed: false,
+            show_subtasks: false,
             new_tasks_in_current_list: false,
             collapsed_spaces: vec!["Work".to_owned()],
             collapsed_folders: vec!["Work/Website".to_owned()],

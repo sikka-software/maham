@@ -614,6 +614,48 @@ impl TaskStore for FsTaskStore {
     fn take_watch_events(&mut self) -> Option<Receiver<()>> {
         self.watch_rx.take()
     }
+
+    fn save_asset(&mut self, name: &str, bytes: &[u8]) -> Result<String, StoreError> {
+        let dir = self.tasks_dir.join(".maham").join("assets");
+        fs::create_dir_all(&dir).map_err(|err| StoreError::io(dir.display().to_string(), err))?;
+        let safe = name
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|name| !name.is_empty())
+            .unwrap_or("file");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0);
+        let stored = format!("{stamp}-{safe}");
+        let path = dir.join(&stored);
+        fs::write(&path, bytes).map_err(|err| StoreError::io(path.display().to_string(), err))?;
+        Ok(format!(".maham/assets/{stored}"))
+    }
+
+    fn read_asset(&self, path: &str) -> Result<Vec<u8>, StoreError> {
+        if !path.starts_with(".maham/assets/") || path.contains("..") {
+            return Err(StoreError::Unsupported(
+                "Attachment path is outside the asset store".to_owned(),
+            ));
+        }
+        let full = self.tasks_dir.join(path);
+        fs::read(&full).map_err(|err| StoreError::io(full.display().to_string(), err))
+    }
+
+    fn delete_asset(&mut self, path: &str) -> Result<(), StoreError> {
+        if !path.starts_with(".maham/assets/") || path.contains("..") {
+            return Err(StoreError::Unsupported(
+                "Attachment path is outside the asset store".to_owned(),
+            ));
+        }
+        let full = self.tasks_dir.join(path);
+        match fs::remove_file(&full) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(StoreError::io(full.display().to_string(), err)),
+        }
+    }
 }
 
 fn dir_has_markdown(path: &Path) -> bool {

@@ -20,14 +20,15 @@ mod test_support;
 pub use command::{Command, Outcome};
 pub use engine::{Engine, Theme, WorkspaceInfo};
 pub use error::EngineError;
-pub use filter::{Counts, Filter, ListFilter};
+pub use filter::{Counts, DueFilter, Filter, ListFilter};
 pub use git::{GitRepoInfo, GitService, GitStatus, SyncReport};
 pub use markdown::{parse_task, serialize_task, MarkdownError};
 pub use model::{
-    is_valid_list_key, is_valid_list_name, is_valid_task_id, list_folder, list_key, list_key_in,
-    list_name, list_space, normalize_assignees, normalize_tags, slugify, split_list_key,
-    split_task_key, task_id_for, task_key, title_from_id, Checklist, ChecklistItem, Comment,
-    FieldValue, Priority, Status, Task, TaskId, TaskKey, TaskPatch,
+    format_duration, is_valid_list_key, is_valid_list_name, is_valid_task_id, list_folder,
+    list_key, list_key_in, list_name, list_space, normalize_assignees, normalize_tags,
+    parse_duration, slugify, split_list_key, split_task_key, task_id_for, task_key, title_from_id,
+    Attachment, Checklist, ChecklistItem, Comment, FieldValue, Priority, Reaction, Status, Task,
+    TaskId, TaskKey, TaskPatch, TimeEntry,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::FsTaskStore;
@@ -36,5 +37,5 @@ pub use view::{
     column_id_for_field, default_views, field_id_from_column, is_builtin_column, next_field_id,
     next_view_id, next_view_name, ColumnConfig, FieldDef, FieldKind, SortSpec, ViewConfig,
     ViewKind, WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST,
-    COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TITLE,
+    COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
 };

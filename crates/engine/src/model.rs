@@ -208,6 +208,171 @@ impl Checklist {
     }
 }
 
+/// A file attached to a task. `path` is relative to the workspace `tasks/`
+/// directory so moving the workspace keeps the link valid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    #[serde(default)]
+    pub size: u64,
+}
+
+impl Attachment {
+    pub fn new(name: impl Into<String>, path: impl Into<String>, size: u64) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "a{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: name.into(),
+            path: path.into(),
+            size,
+        }
+    }
+}
+
+/// One tracked-time segment. A segment with no `end` is the running timer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeEntry {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "Utc::now")]
+    pub start: DateTime<Utc>,
+    #[serde(default)]
+    pub end: Option<DateTime<Utc>>,
+    /// Stored seconds. Running entries store `0` and derive elapsed time.
+    #[serde(default)]
+    pub duration: u64,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub billable: bool,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+impl TimeEntry {
+    fn next_id(prefix: &str) -> String {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        format!(
+            "{prefix}{}-{}",
+            Utc::now().timestamp_millis(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
+    pub fn running(start: DateTime<Utc>) -> Self {
+        Self {
+            id: Self::next_id("t"),
+            start,
+            end: None,
+            duration: 0,
+            description: String::new(),
+            billable: false,
+            tags: Vec::new(),
+        }
+    }
+
+    pub fn manual(start: DateTime<Utc>, duration: u64) -> Self {
+        Self {
+            id: Self::next_id("t"),
+            start,
+            end: Some(start + chrono::Duration::seconds(duration as i64)),
+            duration,
+            description: String::new(),
+            billable: false,
+            tags: Vec::new(),
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.end.is_none()
+    }
+
+    /// Seconds this entry contributes at `now`, including a live timer.
+    pub fn seconds_at(&self, now: DateTime<Utc>) -> u64 {
+        if self.is_running() {
+            (now - self.start).num_seconds().max(0) as u64
+        } else {
+            self.duration
+        }
+    }
+
+    pub fn stop(&mut self, now: DateTime<Utc>) {
+        if self.end.is_none() {
+            self.end = Some(now);
+            self.duration = (now - self.start).num_seconds().max(0) as u64;
+        }
+    }
+}
+
+/// Formats seconds the way ClickUp labels tracked time: `2h 30m`, `45m`.
+pub fn format_duration(seconds: u64) -> String {
+    if seconds == 0 {
+        return "0m".to_owned();
+    }
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let rest = seconds % 60;
+    if hours > 0 && minutes > 0 {
+        format!("{hours}h {minutes}m")
+    } else if hours > 0 {
+        format!("{hours}h")
+    } else if minutes > 0 {
+        format!("{minutes}m")
+    } else {
+        format!("{rest}s")
+    }
+}
+
+/// Parses `1h 30m`, `1h30m`, `90m`, `1.5h`, `1:30`, or a bare minute count.
+pub fn parse_duration(input: &str) -> Option<u64> {
+    let text = input.trim().to_lowercase();
+    if text.is_empty() {
+        return None;
+    }
+    if let Some((hours, minutes)) = text.split_once(':') {
+        let hours: f64 = hours.trim().parse().ok()?;
+        let minutes: f64 = minutes.trim().parse().ok()?;
+        let total = hours * 3600.0 + minutes * 60.0;
+        return (total > 0.0).then(|| total.round() as u64);
+    }
+    let mut total = 0.0;
+    let mut number = String::new();
+    let mut saw_unit = false;
+    for ch in text.chars() {
+        if ch.is_ascii_digit() || ch == '.' {
+            number.push(ch);
+        } else if ch.is_whitespace() {
+            continue;
+        } else {
+            let value: f64 = number.parse().ok()?;
+            number.clear();
+            let multiplier = match ch {
+                'h' => 3600.0,
+                'm' => 60.0,
+                's' => 1.0,
+                _ => return None,
+            };
+            total += value * multiplier;
+            saw_unit = true;
+        }
+    }
+    if !number.is_empty() {
+        let value: f64 = number.parse().ok()?;
+        // A bare number is a minute count, like ClickUp's duration field.
+        total += if saw_unit { value } else { value * 60.0 };
+    }
+    (total > 0.0).then(|| total.round() as u64)
+}
+
 /// A single Markdown-backed task.
 ///
 /// The `id` doubles as the file stem under `<workspace>/tasks/`, so it must
@@ -252,6 +417,26 @@ pub struct Task {
     /// Named checklists stored in the task's YAML frontmatter.
     #[serde(default)]
     pub checklists: Vec<Checklist>,
+    /// Files attached to the task, stored under `.maham/assets/`.
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    /// Path of the attachment used as the task cover.
+    #[serde(default)]
+    pub cover: Option<String>,
+    /// Estimated effort in seconds.
+    #[serde(default)]
+    pub time_estimate: Option<u64>,
+    /// Tracked-time segments, newest last.
+    #[serde(default)]
+    pub time_entries: Vec<TimeEntry>,
+}
+
+/// One emoji reaction by one local author.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub emoji: String,
+    #[serde(default = "default_author")]
+    pub author: String,
 }
 
 /// A comment on a task. Author and timestamp stay in the Markdown frontmatter
@@ -260,10 +445,21 @@ pub struct Task {
 pub struct Comment {
     #[serde(default)]
     pub id: String,
+    /// Parent comment id for a threaded reply.
+    #[serde(default)]
+    pub parent: Option<String>,
     #[serde(default = "default_author")]
     pub author: String,
     #[serde(default = "Utc::now")]
     pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub edited_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
+    #[serde(default)]
+    pub assigned_to: Option<String>,
+    #[serde(default)]
+    pub resolved: bool,
     pub body: String,
 }
 
@@ -282,10 +478,28 @@ impl Comment {
                 now.timestamp_millis(),
                 SEQUENCE.fetch_add(1, Ordering::Relaxed)
             ),
+            parent: None,
             author: default_author(),
             created_at: now,
+            edited_at: None,
+            reactions: Vec::new(),
+            assigned_to: None,
+            resolved: false,
             body: body.into().trim().to_owned(),
         }
+    }
+
+    pub fn reply(parent: impl Into<String>, body: impl Into<String>) -> Self {
+        let mut comment = Self::new(body);
+        comment.parent = Some(parent.into());
+        comment
+    }
+
+    pub fn reaction_count(&self, emoji: &str) -> usize {
+        self.reactions
+            .iter()
+            .filter(|reaction| reaction.emoji == emoji)
+            .count()
     }
 }
 
@@ -308,7 +522,33 @@ impl Task {
             fields: BTreeMap::new(),
             comments: Vec::new(),
             checklists: Vec::new(),
+            attachments: Vec::new(),
+            cover: None,
+            time_estimate: None,
+            time_entries: Vec::new(),
         }
+    }
+
+    /// Total tracked seconds, including the size of a running timer.
+    pub fn tracked_seconds(&self) -> u64 {
+        self.tracked_seconds_at(Utc::now())
+    }
+
+    pub fn tracked_seconds_at(&self, now: DateTime<Utc>) -> u64 {
+        self.time_entries
+            .iter()
+            .map(|entry| entry.seconds_at(now))
+            .sum()
+    }
+
+    pub fn running_time_entry(&self) -> Option<&TimeEntry> {
+        self.time_entries.iter().find(|entry| entry.is_running())
+    }
+
+    /// Estimate remaining after tracked time, if an estimate exists.
+    pub fn time_remaining(&self) -> Option<i64> {
+        self.time_estimate
+            .map(|estimate| estimate as i64 - self.tracked_seconds() as i64)
     }
 
     pub fn is_done(&self) -> bool {
@@ -429,6 +669,9 @@ impl Task {
         if let Some(body) = &patch.body {
             self.body = body.clone();
         }
+        if let Some(estimate) = patch.time_estimate {
+            self.time_estimate = estimate.filter(|seconds| *seconds > 0);
+        }
     }
 }
 
@@ -443,6 +686,7 @@ pub struct TaskPatch {
     pub checklists: Option<Vec<Checklist>>,
     pub due_date: Option<Option<NaiveDate>>,
     pub body: Option<String>,
+    pub time_estimate: Option<Option<u64>>,
 }
 
 impl TaskPatch {
@@ -455,6 +699,7 @@ impl TaskPatch {
             && self.checklists.is_none()
             && self.due_date.is_none()
             && self.body.is_none()
+            && self.time_estimate.is_none()
     }
 }
 

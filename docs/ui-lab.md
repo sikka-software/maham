@@ -111,6 +111,16 @@ When a control cannot be found by name, prefer adding `widget_info` or
 `accessible_name` over hard-coding coordinates. It makes the lab more reliable
 and improves screen-reader support at the same time.
 
+## Debugging widgets
+
+**View → Debug inspector** opens egui's `Context::inspection_ui`, which shows
+frame/pass state, input, fonts, textures, and interaction details. The menu
+item and window are compiled out of release builds.
+
+The hover callstack overlay is disabled. Re-enable it by adding the `callstack`
+feature to the workspace `egui` dependency and calling
+`Context::set_debug_on_hover(true)` in a debug build.
+
 ## Limitations
 
 - The lab renders offscreen; it is not a screenshot of the live window. Native

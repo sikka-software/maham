@@ -182,9 +182,11 @@ building more screens.
       file's folder. Do not implement both models by accident; see open
       decisions.
 - [ ] **Partial:** subtasks are first-class tasks with a `parent` reference,
-      create/open/toggle/delete, and recursive parent deletion. Still missing:
-      stable manual order, nesting beyond one level in the panel, and
-      per-subtask assignee/date editing.
+      same-list files, create/open/toggle/delete, recursive parent deletion,
+      recursive list and panel trees, expand/collapse, direct-child counts, and
+      a persistent inline quick-add input. Still missing: stable manual order,
+      convert task/subtask, move to another parent, and per-subtask
+      assignee/date editing.
 - [ ] Add checklists: multiple checklists per task, ordered items, item
       assignee/due date, resolved state, templates, and progress.
 - [ ] Add dependency records (`waiting_on`, `blocking`, type/lag) and keep both
@@ -195,8 +197,9 @@ building more screens.
       end condition, based on due date or close date, skip/reschedule.
 - [ ] Add reminders: absolute/relative, before due/start, recurring, delegated,
       snoozed.
-- [ ] Add time tracking: running timer, manual entries, notes, tags, billable
-      flag, approvals, estimates per assignee, rollups.
+- [ ] **Partial:** running timer, manual entries with description/tags/billable,
+      task estimates, tracked table columns, and subtask rollups work. Missing:
+      approvals, estimates per assignee, and timesheets.
 - [ ] Add custom task IDs: per-Space prefix, sequence, formatting, uniqueness,
       migration when a task moves.
 - [ ] Add task types: id, singular/plural name, icon, description, status set,
@@ -493,7 +496,8 @@ building more screens.
 
 ### 4.2 Core task properties
 
-- [ ] Editable title with inline rename, multi-line titles, and undo.
+- [x] Editable title with in-row inline rename on the pencil action.
+- [ ] Multi-line titles and undo.
 - [ ] Rich task description: headings, bold/italic/underline/strike, inline
       code, code blocks, lists, checklists, quotes, dividers, links, mentions,
       task links, tables, images, embeds, colours, highlights, columns, and
@@ -522,7 +526,8 @@ building more screens.
       end conditions, and "this/future/all" edit scope.
 - [ ] Reminders: absolute, relative, recurring, delegated, snoozed, and
       notification delivery.
-- [ ] Time estimate: per task and per assignee; rollup subtask estimates.
+- [ ] **Partial:** per-task time estimate works and formats in the table and
+      panel. Per-assignee estimates and subtask estimate rollups are pending.
 - [ ] Sprint points: per task and per assignee; rollup subtask points.
 - [ ] Custom task ID: visible, copyable, searchable, and stable.
 - [ ] Task type selector with icon and type-specific fields/statuses.
@@ -534,11 +539,11 @@ building more screens.
 
 ### 4.3 Task structure
 
-- [ ] **Partial:** create/open/toggle/delete subtasks and delete with parent
-      handling. Still missing: reorder, collapse in the table, convert
-      task↔subtask, move to another parent, and nested display in views.
+- [x] Create/open/toggle/delete subtasks and delete with parent handling.
+- [x] Nested list and panel trees, collapse/expand, direct-child counts, and a
+      toolbar show/hide toggle.
 - [ ] Show/hide subtasks in every view; show parent breadcrumbs.
-- [ ] Subtask progress and parent rollups.
+- [ ] Subtask progress and parent rollups (time rollup works).
 - [ ] Subtasks in multiple Lists.
 - [ ] **Partial:** multiple checklists with add/delete items, checkboxes, and
       progress are stored in frontmatter and shown in the task panel. Still
@@ -567,8 +572,12 @@ building more screens.
       ID, duplicate, merge, move, copy, convert, add to List, add to sprint,
       create follow-up, remind me, watch, archive, delete.
 - [ ] Task panel `...` menu with the same actions.
-- [ ] Row hover actions: checkbox, quick status, quick assignee, add subtask,
-      comment, more.
+- [ ] **Partial:** row hover actions include checkbox, quick status, add
+      subtask, edit tags, inline rename, and more. Quick assignee and comment
+      actions are still missing.
+- [ ] **Partial:** Filter panel supports Status, Priority, and Due date
+      conditions with toolbar chips; Assignee/Tag/Archived builder fields,
+      saved filters, and multi-condition OR groups remain.
 - [ ] **Partial:** bulk status, priority, assignee, due date, custom fields,
       tags, move/add, copy, duplicate, archive, convert to subtask, delete, and
       clear work. Still missing: merge and templates.
@@ -602,31 +611,36 @@ building more screens.
 - [ ] Add empty, loading, error, deleted, and permission-denied states.
 - [ ] Add task activity: field-level changes, comments, automation events,
       template/form/import sources, filters, and actor avatars.
-- [ ] Add "assigned comments" and "resolve comment" flows inside the panel.
+- [x] Add "assigned comments" and "resolve comment" flows inside the panel.
 
 ### 4.6 Task comments and email
 
-- [ ] Threaded replies and reply previews.
-- [ ] Emoji reactions, custom emoji, and reaction picker.
+- [ ] **Partial:** one-level threaded replies with an inline reply composer.
+- [x] Recursive subtasks in the list with expand/collapse, direct-child counts,
+      quick add, and the same-list `parent:` frontmatter tree.
+- [ ] **Partial:** six emoji reactions with grouped chips and an "add reaction"
+      picker; custom emoji are not supported.
 - [ ] @mentions of people, teams, tasks, Docs, and lists with autocomplete and
       notifications.
 - [ ] Attach files and images to comments; paste and drag uploads.
 - [ ] Rich text in comments with Markdown shortcuts.
-- [ ] Edit and delete your own comments; show edited state.
-- [ ] Assign a comment to a person, resolve/unresolve, and filter assigned
+- [x] Edit and delete your own comments; show edited state.
+- [x] Assign a comment to a local person, resolve/unresolve, and filter assigned
       comments.
 - [ ] Save comment for later.
 - [ ] Schedule a comment to send later.
 - [ ] Follow/unfollow a thread; unread counts; jump to first unread.
-- [ ] Comment search and comment filters.
+- [x] Comment search and comment filters (All, Open, Resolved).
 - [ ] Email into a task or List; reply by email; email signatures and templates.
 - [ ] Send email from a task with attachments, scheduled send, and contact
       autocomplete.
 
 ### 4.7 Attachments and media
 
-- [ ] Upload files by picker, drag/drop, and clipboard paste.
-- [ ] Attach from local storage and optional cloud providers.
+- [ ] **Partial:** native picker, drag/drop, frontmatter metadata, asset
+      storage, remove, cover assignment, image thumbnails, image/text previews,
+      and a full-width cover banner work. Still missing: clipboard paste, cloud
+      providers, PDF/Office previews, zoom/download-all, and web/GitHub assets.
 - [ ] Preview images, video, audio, PDF, code, text, Word, Excel, and
       PowerPoint.
 - [ ] Image viewer with zoom, crop, rotate, flip, resize, compress, and save as
@@ -1191,14 +1205,15 @@ Implement every non-AI ClickUp card:
 
 ### 15.1 Time tracking
 
-- [ ] Start/stop timer from top bar, task, row, board card, and command bar.
-- [ ] Running timer indicator with elapsed time and quick stop.
-- [ ] Manual time entries with duration, date, description, billable flag, and
+- [ ] **Partial:** start/stop from the task panel; top bar, row, board card,
+      and command bar still need it.
+- [x] Running timer indicator with elapsed time and quick stop.
+- [x] Manual time entries with duration, date, description, billable flag, and
       tags.
 - [ ] Track time without a task.
 - [ ] Time entry editing, deleting, splitting, and duplicating.
 - [ ] Estimates (task and per assignee) and remaining time.
-- [ ] Time tracking rollups for subtasks.
+- [x] Time tracking rollups for subtasks.
 - [ ] Timesheets: week/month grid, per person, edit, submit, approve/reject.
 - [ ] Timesheet approvals and locking.
 - [ ] Billable reports and invoicing export.

@@ -311,13 +311,46 @@ teams, assign-me, and bulk assignment are still TODO.
   tag, move/add, copy, duplicate, archive, delete, and clear actions.
 - Task-row hover reveals ClickUp's quick actions at the right edge of the Name
   cell: add subtask, edit tags, and rename, plus the far-right more menu. The
-  status dot before the title toggles completion.
+  status icon before the title opens ClickUp's status picker (215 px panel,
+  32 px segmented Status / Task Type tabs, 28 px search field, section headings,
+  28 px option rows with 16 px status icons, and a selected-row check).
+- The list toolbar has a **Filter** pill that opens a 640 px ClickUp-style panel
+  with a `Filters` header, Saved filters, a `Select filter` search field, inline
+  field picker, and condition rows. Status, Priority, and Due date conditions
+  are supported, with chips in the toolbar and a Clear all action. Existing
+  assignee/tag/closed controls remain separate. Reference captures:
+  `target/ui-lab/filter-panel.png`, `filter-add-inline.png`,
+  `filter-status-added.png`, and `filter-priority.png`.
+- Task names rename in place from the row pencil. The static and editable text
+  share the same 500-weight 14 px face and baseline, and the editor is rendered
+  in a child UI that cannot advance the row cursor, so row height and text
+  position stay fixed entering and leaving edit mode.
 - Checklists are stored in frontmatter (`checklists:`), shown in the task panel
   with per-item checkboxes, add/delete item actions, and done/total progress.
   Rename, reorder, item assignees/dates, and templates are still open.
-- Subtasks are real child tasks in the same list (`parent:` in frontmatter);
-  the panel lists them, opens them, toggles done, and adds new ones. Deleting a
-  parent deletes its descendants.
+- Subtasks are real child tasks in the same list (`parent:` in frontmatter).
+  The list nests them recursively with 22 px per level, expand/collapse
+  chevrons, direct-child counts, and a **Subtasks** toolbar toggle. The panel
+  also lists the full recursive tree, opens tasks, toggles done, and adds new
+  ones. The row **+** action opens a persistent inline subtask input and
+  expands the parent. Deleting a parent deletes all descendants.
+- Verified table row metrics match ClickUp: 36 px rows, 40 px system cell,
+  14 px selection box at +23, status icon at +64 (16 px), title at +92,
+  22 px subtask indent, and a 52 px header label indent. Titles use 500-weight
+  14 px text. The row pencil action opens an in-place, borderless rename input
+  spanning the name column; Enter/blur commits, Escape cancels.
+- Attachments are copied into `tasks/.maham/assets/`, stored as
+  `attachments:` frontmatter, and listed in the panel with size, remove, and
+  cover-assignment actions. Native file picking and drag/drop are supported.
+- Time tracking stores `time_estimate:` seconds and `time_entries:` with
+  `start`, `end`, `duration`, `description`, `billable`, and `tags`. The panel
+  has an inline estimate editor, a start/stop timer, progress against the
+  estimate, an "incl. subtasks" rollup, and editable/deletable entries. Manual
+  entries use a centered dialog. The list has **Time estimate** (inline
+  editable) and **Tracked** columns; both are off by default in the column
+  manager.
+  Images get thumbnails and a full-width cover banner; image and text
+  attachments open in a preview window.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows
   waiting-on and derived blocking tasks, with add and remove actions.
 - Window footer: 6 px status strip plus the rail's Invite item and the
@@ -332,8 +365,18 @@ teams, assign-me, and bulk assignment are still TODO.
   bottom, plus the three-slot tool rail (properties, comments, expand).
   Clicking the list's comment count opens that tab. Add/delete are engine
   commands; no account or database.
+- Comment interactions: one-level threads with a reply composer, emoji reaction
+  chips, edit with an `edited` marker, resolve/reopen, local assignee chips with
+  clear, and cascading delete. The hover toolbar exposes reply, reaction, and an
+  overflow menu (edit, assign, resolve, delete). The header search filters the
+  feed as you type, and the filter menu switches All / Open / Resolved.
+  New fields round-trip through `comments:` frontmatter
+  (`parent`, `edited_at`, `reactions`, `assigned_to`, `resolved`).
   Reference: `target/clickup/comments-tab3.png` (real ClickUp) and
-  `target/ui-lab/clickup/comments-tab/00-comments-tab.png` (Maham).
+  `target/ui-lab/clickup/comments-tab/00-comments-tab.png` (Maham). New
+  interaction captures: `target/ui-lab/comments-final.png`,
+  `comments-hover-tools.png`, `comments-reaction.png`, `comment-search.png`,
+  `comment-filter-menu.png`, and `comment-edit-open.png`.
 - Removed at the user's request: Teams and Forms rail sections, the Form and
   Google Sheets views, the Channel view, the Assignee table column, the gift
   action beside the workspace switcher, the Replies / Assigned Comments /

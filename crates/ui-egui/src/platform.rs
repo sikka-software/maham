@@ -13,6 +13,11 @@ pub trait Platform: 'static {
         None
     }
 
+    /// Native shells pick local files for task attachments.
+    fn pick_files(&mut self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     fn last_workspace(&mut self) -> Option<PathBuf> {
         None
     }

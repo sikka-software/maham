@@ -21,6 +21,13 @@ impl Platform for DesktopPlatform {
             .pick_folder()
     }
 
+    fn pick_files(&mut self) -> Vec<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("Attach files")
+            .pick_files()
+            .unwrap_or_default()
+    }
+
     fn last_workspace(&mut self) -> Option<PathBuf> {
         self.initial_workspace.take().or_else(read_last_workspace)
     }

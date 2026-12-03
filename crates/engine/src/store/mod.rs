@@ -67,6 +67,8 @@ pub enum StoreError {
     },
     #[error("could not parse {path}: {message}")]
     Parse { path: String, message: String },
+    #[error("{0}")]
+    Unsupported(String),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -139,5 +141,24 @@ pub trait TaskStore: Send {
     /// Returns `None` for stores without an external change source.
     fn take_watch_events(&mut self) -> Option<Receiver<()>> {
         None
+    }
+
+    /// Stores attachment bytes and returns a path relative to `tasks/`.
+    fn save_asset(&mut self, _name: &str, _bytes: &[u8]) -> Result<String, StoreError> {
+        Err(StoreError::Unsupported(
+            "This store does not support attachments".to_owned(),
+        ))
+    }
+
+    fn read_asset(&self, _path: &str) -> Result<Vec<u8>, StoreError> {
+        Err(StoreError::Unsupported(
+            "This store does not support attachments".to_owned(),
+        ))
+    }
+
+    fn delete_asset(&mut self, _path: &str) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "This store does not support attachments".to_owned(),
+        ))
     }
 }

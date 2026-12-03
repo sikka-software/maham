@@ -6,9 +6,10 @@ use egui::{
     RichText, TextEdit, Ui,
 };
 use maham_engine::{
-    field_id_from_column, ColumnConfig, Engine, FieldDef, FieldKind, FieldValue, Priority, Status,
-    TaskPatch, WorkspaceConfig, COL_ASSIGNEE, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY,
-    COL_STATUS, COL_TAGS, COL_TITLE,
+    field_id_from_column, format_duration, parse_duration, ColumnConfig, Engine, FieldDef,
+    FieldKind, FieldValue, Priority, Status, TaskPatch, WorkspaceConfig, COL_ASSIGNEE,
+    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE,
+    COL_TITLE,
 };
 
 use crate::fonts;
@@ -156,13 +157,13 @@ impl ColumnManagerState {
 
                                     ui.horizontal(|ui| {
                                         let mut visible = column.visible;
-                                        if ui
-                                            .add_enabled(
-                                                !is_title,
-                                                egui::Checkbox::new(&mut visible, ""),
-                                            )
-                                            .changed()
-                                        {
+                                        let toggle = ui.add_enabled(
+                                            !is_title,
+                                            egui::Checkbox::new(&mut visible, ""),
+                                        );
+                                        let toggle = toggle
+                                            .accessible_name(format!("Show {title} column"));
+                                        if toggle.changed() {
                                             column.visible = visible;
                                             columns[index].visible = visible;
                                             changed = true;
@@ -466,6 +467,7 @@ pub struct CellEditorState {
     pos: egui::Pos2,
     draft: String,
     error: Option<String>,
+    focus: bool,
 }
 
 impl CellEditorState {
@@ -481,6 +483,7 @@ impl CellEditorState {
             COL_TAGS => task.tags.join(", "),
             COL_ASSIGNEE => task.assignees.join(", "),
             COL_LIST => task.list.clone().unwrap_or_default(),
+            COL_TIME_ESTIMATE => task.time_estimate.map(format_duration).unwrap_or_default(),
             COL_STATUS | COL_PRIORITY | COL_CREATED_AT => String::new(),
             _ => match field {
                 Some(field) => field_value_text(task, field),
@@ -494,6 +497,7 @@ impl CellEditorState {
             pos: pos2(request.rect.left(), request.rect.bottom() + 4.0),
             draft,
             error: None,
+            focus: true,
         })
     }
 
@@ -519,6 +523,8 @@ impl CellEditorState {
 
         let mut action = None;
         let mut close = false;
+        let focus_editor = self.focus;
+        self.focus = false;
         egui::Window::new("cell-editor")
             .id(Id::unique(("maham-cell-editor", &self.key, &self.column)))
             .title_bar(false)
@@ -567,6 +573,44 @@ impl CellEditorState {
                                             ..Default::default()
                                         },
                                     }),
+                                    EditorButtons::Cancel => Some(CellEditorAction::Close),
+                                    EditorButtons::None => None,
+                                };
+                            }
+                            COL_TIME_ESTIMATE => {
+                                let field = self
+                                    .text_input(ui, "2h 30m")
+                                    .accessible_name("Time estimate");
+                                if focus_editor {
+                                    field.request_focus();
+                                }
+                                ui.label(
+                                    RichText::new("Use 2h 30m, 90m, 1.5h, or 1:30.")
+                                        .font(fonts::regular(9.5))
+                                        .color(tokens.text_faint),
+                                );
+                                if let Some(error) = &self.error {
+                                    ui.label(
+                                        RichText::new(error)
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.danger),
+                                    );
+                                }
+                                action = match self.buttons(ui, tokens) {
+                                    EditorButtons::Save => match parse_estimate(&self.draft) {
+                                        Some(value) => Some(CellEditorAction::UpdateTask {
+                                            key: self.key.clone(),
+                                            patch: TaskPatch {
+                                                time_estimate: Some(value),
+                                                ..Default::default()
+                                            },
+                                        }),
+                                        None => {
+                                            self.error =
+                                                Some("Enter a duration like 2h 30m.".to_owned());
+                                            None
+                                        }
+                                    },
                                     EditorButtons::Cancel => Some(CellEditorAction::Close),
                                     EditorButtons::None => None,
                                 };
@@ -905,13 +949,14 @@ impl CellEditorState {
         }
     }
 
-    fn text_input(&mut self, ui: &mut Ui, hint: &str) {
-        ui.add(
+    fn text_input(&mut self, ui: &mut Ui, hint: &str) -> egui::Response {
+        let response = ui.add(
             TextEdit::singleline(&mut self.draft)
                 .hint_text(hint)
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(SPACE_2);
+        response
     }
 
     fn buttons(&self, ui: &mut Ui, tokens: &Tokens) -> EditorButtons {
@@ -932,6 +977,16 @@ enum EditorButtons {
     Save,
     Cancel,
     None,
+}
+
+/// `Some(None)` clears the estimate; `None` means the text was invalid.
+fn parse_estimate(text: &str) -> Option<Option<u64>> {
+    let text = text.trim();
+    if text.is_empty() {
+        Some(None)
+    } else {
+        parse_duration(text).map(Some)
+    }
 }
 
 pub enum CellEditorAction {

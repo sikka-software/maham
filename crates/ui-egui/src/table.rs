@@ -7,13 +7,13 @@
 
 use chrono::Local;
 use egui::{
-    pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Rect, Response, Role, Sense, Stroke,
-    StrokeKind, Ui, WidgetInfo,
+    pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, Rect, Response, Role, Sense, Shape,
+    Stroke, StrokeKind, Ui, WidgetInfo,
 };
 use maham_engine::{
-    FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig, COL_ASSIGNEE,
-    COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
-    COL_TITLE,
+    format_duration, FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig,
+    COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS,
+    COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
 };
 
 use crate::fonts;
@@ -23,9 +23,16 @@ use crate::widgets::{self, Icon};
 pub const HEADER_HEIGHT: f32 = 36.0;
 pub const ROW_HEIGHT: f32 = 36.0;
 pub const GROUP_HEIGHT: f32 = 36.0;
-const CHECKBOX_WIDTH: f32 = 27.0;
+// ClickUp's task table metrics: a 40 px system cell (drag handle plus
+// selection box), then 24 px from the name cell to the status icon, then 28 px
+// to the title. Subtasks add 22 px of indentation per level.
+const CHECKBOX_WIDTH: f32 = 40.0;
 const ADD_COLUMN_WIDTH: f32 = 30.0;
-const CELL_PAD: f32 = 10.0;
+const HEADER_PAD: f32 = 12.0;
+const HEADER_FONT: f32 = 12.0;
+const TITLE_INDENT: f32 = 52.0;
+const STATUS_INSET: f32 = 24.0;
+const SUBTASK_INDENT: f32 = 22.0;
 const TITLE_MIN: f32 = 240.0;
 const TITLE_MAX: f32 = 2400.0;
 
@@ -148,10 +155,10 @@ pub fn header(
             tokens.text_faint
         };
         painter.text(
-            pos2(cell.left() + CELL_PAD, cell.center().y),
+            pos2(cell.left() + HEADER_PAD, cell.center().y),
             Align2::LEFT_CENTER,
             &label,
-            fonts::regular(12.0),
+            fonts::medium(HEADER_FONT),
             text_color,
         );
 
@@ -501,6 +508,32 @@ pub struct RowResponse {
     pub response: Option<Response>,
     pub more: Option<Response>,
     pub quick_subtask: Option<Response>,
+    /// Clicked status circle; the app opens the status picker.
+    pub status_menu: Option<Response>,
+    /// Toggles the expanded subtask list for this row.
+    pub toggle_children: bool,
+    /// Committed inline rename text.
+    pub rename: Option<String>,
+}
+
+/// Tree position supplied by the list view for nested subtasks.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RowTree {
+    pub depth: usize,
+    pub children: usize,
+    pub collapsed: bool,
+}
+
+#[derive(Clone)]
+struct InlineRename {
+    text: String,
+    focus: bool,
+}
+
+impl InlineRename {
+    fn id(key: &str) -> egui::Id {
+        egui::Id::unique(("maham-inline-rename", key))
+    }
 }
 
 pub fn row(
@@ -511,6 +544,7 @@ pub fn row(
     today: chrono::NaiveDate,
     selected: bool,
     bulk_selected: bool,
+    tree: RowTree,
 ) -> RowResponse {
     let width = layout.total_width.max(ui.available_width());
     let (rect, row_response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
@@ -544,8 +578,9 @@ pub fn row(
 
     // Row selection checkbox. Completion lives on the status dot inside the
     // Name cell, matching ClickUp's split between bulk selection and status.
+    // ClickUp puts the 14 px selection box 23 px into the 40 px system cell.
     let check_rect =
-        Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0));
+        Rect::from_center_size(pos2(rect.left() + 30.0, rect.center().y), vec2(14.0, 14.0));
     let check_response = ui.interact(
         check_rect,
         ui.scope_id().with(("task-select", task.key())),
@@ -562,7 +597,7 @@ pub fn row(
     if bulk_selected || hovered || check_response.hovered() {
         painter.rect(
             check_rect,
-            CornerRadius::same(3),
+            CornerRadius::same(4),
             if bulk_selected {
                 tokens.accent
             } else {
@@ -573,7 +608,7 @@ pub fn row(
                 if bulk_selected {
                     tokens.accent
                 } else {
-                    tokens.border_strong
+                    tokens.text_faint.gamma_multiply(1.1)
                 },
             ),
             StrokeKind::Inside,
@@ -630,13 +665,54 @@ pub fn row(
             );
         }
 
-        let inner = cell.shrink2(vec2(CELL_PAD, 0.0));
+        let inner = cell;
         let mut clip = painter.clone();
         clip.set_clip_rect(inner.intersect(ui.clip_rect()));
 
         match slot.id.as_str() {
             COL_TITLE => {
-                let status_center = pos2(inner.left() + 8.0, cell.center().y);
+                let indent = SUBTASK_INDENT * tree.depth as f32;
+                let caret_rect = Rect::from_center_size(
+                    pos2(cell.left() + indent + 10.0, cell.center().y),
+                    vec2(20.0, 20.0),
+                );
+                if tree.children > 0 {
+                    let caret = ui.interact(
+                        caret_rect,
+                        ui.scope_id().with(("row-subtasks", task.key())),
+                        Sense::click(),
+                    );
+                    let label = if tree.collapsed {
+                        "Expand subtasks"
+                    } else {
+                        "Collapse subtasks"
+                    };
+                    caret.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+                    if caret.hovered() {
+                        clip.rect_filled(caret_rect, CornerRadius::same(4), tokens.panel_hover);
+                    }
+                    widgets::paint_icon(
+                        &clip,
+                        caret_rect.shrink(4.0),
+                        if tree.collapsed {
+                            Icon::ChevronRight
+                        } else {
+                            Icon::ChevronDown
+                        },
+                        if caret.hovered() {
+                            tokens.text
+                        } else {
+                            tokens.text_muted
+                        },
+                        Color32::TRANSPARENT,
+                    );
+                    if caret.clicked() {
+                        result.toggle_children = true;
+                    }
+                }
+
+                let status_center =
+                    pos2(cell.left() + indent + STATUS_INSET + 8.0, cell.center().y);
                 let status_rect = Rect::from_center_size(status_center, vec2(16.0, 16.0));
                 let status_response = ui.interact(
                     status_rect,
@@ -650,43 +726,133 @@ pub fn row(
                         format!("Change status for {}", task.title),
                     )
                 });
-                clip.circle_filled(status_center, 6.5, tokens.status_color(task.status));
                 if status_response.hovered() {
-                    clip.circle_stroke(status_center, 8.0, Stroke::new(1.0, tokens.text_muted));
+                    clip.circle_filled(status_center, 9.0, tokens.panel_hover);
                 }
+                paint_task_status(&clip, tokens, status_center, task.status);
                 if status_response.clicked() {
-                    result.toggle = true;
+                    result.status_menu = Some(status_response.clone());
                 }
-                let color = if task.is_done() {
-                    tokens.text_muted
-                } else {
-                    tokens.text
-                };
-                let galley = clip.layout_no_wrap(task.title.clone(), fonts::regular(14.0), color);
-                let title_left = inner.left() + 40.0;
-                let text_pos = pos2(title_left, cell.center().y - galley.size().y / 2.0);
-                let width = galley.size().x;
-                let strike_y = galley
-                    .rows
-                    .first()
-                    .and_then(|row| {
-                        row.row
-                            .glyphs
-                            .first()
-                            .map(|glyph| text_pos.y + row.pos.y + glyph.pos.y)
-                    })
-                    .map_or(cell.center().y, |baseline| baseline - 4.0);
-                clip.galley(text_pos, galley, color);
-                if task.is_done() {
-                    clip.line_segment(
-                        [
-                            pos2(title_left, strike_y),
-                            pos2(title_left + width, strike_y),
-                        ],
-                        Stroke::new(1.0, tokens.text_faint),
+
+                let title_left = cell.left() + indent + TITLE_INDENT;
+                let rename_id = InlineRename::id(&task.key());
+                let mut rename = ui.data(|data| data.get_temp::<InlineRename>(rename_id));
+                if let Some(state) = rename.as_mut() {
+                    // ClickUp's editable text sits on the same baseline as the
+                    // static title. egui's TextEdit draws three pixels higher
+                    // inside the same 24 px box, so nudge the box to compensate.
+                    let rect = Rect::from_min_max(
+                        pos2(title_left, cell.center().y - 9.0),
+                        pos2(cell.right() - 12.0, cell.center().y + 15.0),
                     );
+                    // Use the same 500-weight family as the static title so the
+                    // text neither changes width nor shifts vertically when the
+                    // row enters or leaves rename mode.
+                    let mut layouter =
+                        |ui: &egui::Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
+                            let job = egui::text::LayoutJob::simple_singleline(
+                                text.as_str().to_owned(),
+                                fonts::medium(14.0),
+                                tokens.text,
+                            );
+                            ui.fonts_mut(|fonts| fonts.layout_job(job))
+                        };
+                    // A child UI does not advance the row cursor, so opening or
+                    // closing the editor cannot change the row height.
+                    let mut editor = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(rect)
+                            .layout(egui::Layout::left_to_right(egui::Align::Min))
+                            .id_salt(("inline-rename-ui", task.key())),
+                    );
+                    let response = editor
+                        .add(
+                            egui::TextEdit::singleline(&mut state.text)
+                                .layouter(&mut layouter)
+                                .text_color(tokens.text)
+                                .frame(egui::Frame::NONE)
+                                .margin(egui::Margin::symmetric(0, 4))
+                                .desired_width(rect.width())
+                                .id_salt(("inline-rename", task.key())),
+                        )
+                        .accessible_name("Task name");
+                    if state.focus {
+                        response.request_focus();
+                        state.focus = false;
+                    }
+                    let mut commit = false;
+                    let mut cancel = false;
+                    if response.lost_focus() {
+                        commit = true;
+                    }
+                    if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                    {
+                        commit = true;
+                    }
+                    if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                        cancel = true;
+                    }
+                    if commit {
+                        result.rename = Some(state.text.clone());
+                        ui.data_mut(|data| data.remove::<InlineRename>(rename_id));
+                    } else if cancel {
+                        ui.data_mut(|data| data.remove::<InlineRename>(rename_id));
+                    } else {
+                        ui.data_mut(|data| data.insert_temp(rename_id, state.clone()));
+                    }
+                } else {
+                    let color = if task.is_done() {
+                        tokens.text_muted
+                    } else {
+                        tokens.text
+                    };
+                    let galley =
+                        clip.layout_no_wrap(task.title.clone(), fonts::medium(14.0), color);
+                    let text_pos = pos2(title_left, cell.center().y - galley.size().y / 2.0);
+                    let width = galley.size().x;
+                    let strike_y = galley
+                        .rows
+                        .first()
+                        .and_then(|row| {
+                            row.row
+                                .glyphs
+                                .first()
+                                .map(|glyph| text_pos.y + row.pos.y + glyph.pos.y)
+                        })
+                        .map_or(cell.center().y, |baseline| baseline - 4.0);
+                    clip.galley(text_pos, galley, color);
+                    if task.is_done() {
+                        clip.line_segment(
+                            [
+                                pos2(title_left, strike_y),
+                                pos2(title_left + width, strike_y),
+                            ],
+                            Stroke::new(1.0, tokens.text_faint),
+                        );
+                    }
+                    if tree.children > 0 {
+                        let count = tree.children.to_string();
+                        let count_x = title_left + width + 8.0;
+                        widgets::paint_icon(
+                            &clip,
+                            Rect::from_center_size(
+                                pos2(count_x + 5.0, cell.center().y),
+                                vec2(10.0, 10.0),
+                            ),
+                            Icon::List,
+                            tokens.text_faint,
+                            Color32::TRANSPARENT,
+                        );
+                        clip.text(
+                            pos2(count_x + 14.0, cell.center().y),
+                            Align2::LEFT_CENTER,
+                            count,
+                            fonts::regular(10.5),
+                            tokens.text_faint,
+                        );
+                    }
                 }
-                if cell_response.clicked() {
+                if rename.is_none() && cell_response.clicked() {
                     result.select = true;
                 }
             }
@@ -808,6 +974,70 @@ pub fn row(
                     tokens.text_faint,
                 );
             }
+            COL_TIME_ESTIMATE => {
+                if let Some(estimate) = task.time_estimate {
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        format_duration(estimate),
+                        fonts::regular(11.5),
+                        tokens.text_muted,
+                    );
+                } else {
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        "—",
+                        fonts::regular(11.5),
+                        tokens.text_faint,
+                    );
+                }
+                if cell_response.clicked() {
+                    result.edit = Some(CellEditRequest {
+                        key: task.key(),
+                        column: slot.id.clone(),
+                        rect: cell,
+                    });
+                }
+            }
+            COL_TRACKED_TIME => {
+                let seconds = task.tracked_seconds();
+                if task.running_time_entry().is_some() {
+                    widgets::paint_icon(
+                        &clip,
+                        Rect::from_center_size(
+                            pos2(inner.left() + 4.0, cell.center().y),
+                            vec2(8.0, 8.0),
+                        ),
+                        Icon::Clock,
+                        tokens.accent,
+                        Color32::TRANSPARENT,
+                    );
+                    clip.text(
+                        pos2(inner.left() + 14.0, cell.center().y),
+                        Align2::LEFT_CENTER,
+                        format_duration(seconds),
+                        fonts::regular(11.5),
+                        tokens.accent,
+                    );
+                } else {
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        if seconds == 0 {
+                            "—".to_owned()
+                        } else {
+                            format_duration(seconds)
+                        },
+                        fonts::regular(11.5),
+                        if seconds == 0 {
+                            tokens.text_faint
+                        } else {
+                            tokens.text_muted
+                        },
+                    );
+                }
+            }
             _ => {
                 if let Some(field) = &slot.field {
                     draw_field(
@@ -830,11 +1060,11 @@ pub fn row(
         if let Some(title_slot) = layout.slots.iter().find(|slot| slot.id == COL_TITLE) {
             let title_right = rect.left() + title_slot.x + title_slot.width;
             let rename_rect =
-                Rect::from_center_size(pos2(title_right - 32.0, rect.center().y), vec2(24.0, 24.0));
+                Rect::from_center_size(pos2(title_right - 16.0, rect.center().y), vec2(24.0, 24.0));
             let tags_rect =
-                Rect::from_center_size(pos2(title_right - 60.0, rect.center().y), vec2(24.0, 24.0));
+                Rect::from_center_size(pos2(title_right - 44.0, rect.center().y), vec2(24.0, 24.0));
             let subtask_rect =
-                Rect::from_center_size(pos2(title_right - 88.0, rect.center().y), vec2(24.0, 24.0));
+                Rect::from_center_size(pos2(title_right - 72.0, rect.center().y), vec2(24.0, 24.0));
             let paint_action = |action_rect: Rect, icon: Icon, tip: &str| {
                 let response = ui.interact(
                     action_rect,
@@ -889,10 +1119,14 @@ pub fn row(
                 quick_clicked = true;
             }
             if rename.clicked() {
-                result.edit = Some(CellEditRequest {
-                    key: task.key(),
-                    column: COL_TITLE.to_owned(),
-                    rect,
+                ui.data_mut(|data| {
+                    data.insert_temp(
+                        InlineRename::id(&task.key()),
+                        InlineRename {
+                            text: task.title.clone(),
+                            focus: true,
+                        },
+                    );
                 });
                 quick_clicked = true;
             }
@@ -1274,6 +1508,54 @@ fn draw_field(
     }
 }
 
+/// ClickUp status glyphs: dashed ring for to do, half-filled ring for in
+/// progress, and a filled disc with a check for complete.
+pub(crate) fn paint_task_status(
+    painter: &egui::Painter,
+    tokens: &Tokens,
+    center: egui::Pos2,
+    status: Status,
+) {
+    let color = tokens.status_color(status);
+    let radius = 6.5;
+    match status {
+        Status::Todo => {
+            use std::f32::consts::TAU;
+            let segments = 8;
+            for index in 0..segments {
+                let start = index as f32 * TAU / segments as f32 + 0.10;
+                let end = (index + 1) as f32 * TAU / segments as f32 - 0.10;
+                let mut points = Vec::new();
+                for step in 0..=3 {
+                    let angle = start + (end - start) * step as f32 / 3.0;
+                    points.push(center + vec2(angle.cos(), angle.sin()) * radius);
+                }
+                painter.add(Shape::line(points, Stroke::new(1.5, color)));
+            }
+        }
+        Status::InProgress => {
+            use std::f32::consts::PI;
+            let mut points = Vec::new();
+            for step in 0..=12 {
+                let angle = -PI / 2.0 + PI * step as f32 / 12.0;
+                points.push(center + vec2(angle.cos(), angle.sin()) * radius);
+            }
+            painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+            painter.circle_stroke(center, radius, Stroke::new(1.5, color));
+        }
+        Status::Done => {
+            painter.circle_filled(center, radius, color);
+            widgets::paint_icon(
+                painter,
+                Rect::from_center_size(center, vec2(8.0, 8.0)),
+                Icon::Check,
+                Color32::WHITE,
+                Color32::TRANSPARENT,
+            );
+        }
+    }
+}
+
 fn column_label(slot: &ColumnSlot) -> String {
     column_title(&slot.id, slot.field.as_ref())
 }
@@ -1289,6 +1571,8 @@ pub fn column_title(id: &str, field: Option<&FieldDef>) -> String {
         COL_TAGS => "Tags".to_owned(),
         COL_LIST => "List".to_owned(),
         COL_CREATED_AT => "Created".to_owned(),
+        COL_TIME_ESTIMATE => "Time estimate".to_owned(),
+        COL_TRACKED_TIME => "Tracked".to_owned(),
         _ => field
             .map(|field| field.name.clone())
             .unwrap_or_else(|| "Field".to_owned()),
