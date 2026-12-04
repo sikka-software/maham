@@ -144,6 +144,8 @@ pub struct MahamApp {
     doc_dirty: bool,
     doc_search: String,
     comment_page: Option<CommentPage>,
+    goals_view: bool,
+    new_goal_name: String,
     calendar_month: NaiveDate,
     calendar_anchor: NaiveDate,
     calendar_mode: CalendarMode,
@@ -291,6 +293,8 @@ impl MahamApp {
             doc_dirty: false,
             doc_search: String::new(),
             comment_page: None,
+            goals_view: false,
+            new_goal_name: String::new(),
             calendar_month: {
                 let today = chrono::Local::now().date_naive();
                 NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today)
@@ -979,6 +983,8 @@ impl MahamApp {
                         },
                         self.workspace_label()
                     )
+                } else if self.goals_view {
+                    format!("Goals | {}", self.workspace_label())
                 } else {
                     format!(
                         "{} | {} ({})",
@@ -1609,11 +1615,8 @@ impl MahamApp {
 
     fn show_nav_rail(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
-        let board_active = self.prefs.board_view;
-        let filter = self.engine.filter();
         let home_active = !self.prefs.spaces_sidebar;
         let spaces_active = self.prefs.spaces_sidebar;
-        let done_active = !board_active && filter == Filter::Done;
         let open_count = self
             .engine
             .tasks()
@@ -1702,14 +1705,10 @@ impl MahamApp {
                     {
                         self.open_dashboard();
                     }
-                    if rail_item(ui, &tokens, Icon::Trophy, "Goals", done_active, None).clicked() {
-                        let _ = self.engine.execute(Command::SetFilter {
-                            filter: Filter::Done,
-                        });
-                        let _ = self.engine.execute(Command::SetListFilter {
-                            list: ListFilter::Any,
-                        });
-                        self.prefs.board_view = false;
+                    if rail_item(ui, &tokens, Icon::Trophy, "Goals", self.goals_view, None)
+                        .clicked()
+                    {
+                        self.open_goals();
                     }
                     if rail_item(ui, &tokens, Icon::More, "More", false, None).clicked() {
                         self.palette.open();
@@ -3419,6 +3418,224 @@ impl MahamApp {
             });
     }
 
+    fn open_goals(&mut self) {
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.comment_page = None;
+        self.goals_view = true;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self.engine.execute(Command::SetListFilter {
+            list: ListFilter::Any,
+        });
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+    }
+
+    fn show_goals(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let goals = self.engine.goals().to_vec();
+        ui.add_space(18.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Goals")
+                        .font(fonts::semibold(20.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(format!(
+                        "{} goal{}",
+                        goals.len(),
+                        if goals.len() == 1 { "" } else { "s" }
+                    ))
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, tokens, "Add goal", ButtonStyle::Primary, false).clicked() {
+                    let name = self.new_goal_name.trim().to_owned();
+                    if name.is_empty() {
+                        self.toast.error("Name the goal first");
+                    } else {
+                        match self.engine.execute(Command::CreateGoal { name }) {
+                            Ok(_) => self.new_goal_name.clear(),
+                            Err(err) => self.toast.error(format!("Could not add goal: {err}")),
+                        }
+                    }
+                }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_goal_name)
+                        .hint_text("New goal name")
+                        .font(fonts::regular(12.0))
+                        .desired_width(180.0)
+                        .id_salt("new-goal-name"),
+                )
+                .accessible_name("New goal name");
+            });
+        });
+        ui.add_space(14.0);
+
+        if goals.is_empty() {
+            ui.add_space(50.0);
+            ui.vertical_centered(|ui| {
+                home_icon(ui, tokens, Icon::Trophy, 38.0);
+                ui.add_space(12.0);
+                ui.label(
+                    RichText::new("Set a goal and track its targets")
+                        .font(fonts::semibold(14.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Add a goal above, then add measurable targets.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                );
+            });
+            return;
+        }
+
+        let gap = 10.0;
+        let column_width = ((ui.available_width() - gap) / 2.0).max(260.0);
+        egui::Grid::new("goals-grid")
+            .num_columns(2)
+            .spacing([gap, gap])
+            .show(ui, |ui| {
+                for (index, goal) in goals.iter().enumerate() {
+                    self.goal_card(ui, tokens, goal, column_width);
+                    if index % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+                if goals.len() % 2 == 1 {
+                    ui.end_row();
+                }
+            });
+    }
+
+    fn goal_card(&mut self, ui: &mut Ui, tokens: &Tokens, goal: &maham_engine::Goal, width: f32) {
+        Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(14))
+            .show(ui, |ui| {
+                ui.set_width(width - 28.0);
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(&goal.name)
+                                .font(fonts::semibold(13.5))
+                                .color(tokens.text),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::icon_button_sized(
+                                ui,
+                                tokens,
+                                Icon::Trash,
+                                "Delete goal",
+                                false,
+                                20.0,
+                            )
+                            .clicked()
+                            {
+                                if let Err(err) = self.engine.execute(Command::DeleteGoal {
+                                    id: goal.id.clone(),
+                                }) {
+                                    self.toast.error(format!("Could not delete goal: {err}"));
+                                }
+                            }
+                        });
+                    });
+                    if let Some(due) = goal.due_date {
+                        ui.label(
+                            RichText::new(format!("Due {}", due.format("%b %-d, %Y")))
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    ui.add_space(8.0);
+                    let progress = goal.progress();
+                    let (rect, _) = ui
+                        .allocate_exact_size(egui::vec2(ui.available_width(), 8.0), Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(4), tokens.panel_alt);
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(
+                            rect.min,
+                            egui::vec2(rect.width() * progress, rect.height()),
+                        ),
+                        CornerRadius::same(4),
+                        tokens.accent,
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{:.0}%", progress * 100.0))
+                                .font(fonts::medium(11.0))
+                                .color(tokens.text_muted),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::button(ui, tokens, "Add target", ButtonStyle::Ghost, false)
+                                .clicked()
+                            {
+                                if let Err(err) = self.engine.execute(Command::AddGoalTarget {
+                                    goal: goal.id.clone(),
+                                    name: "Target".to_owned(),
+                                    target: 100.0,
+                                }) {
+                                    self.toast.error(format!("Could not add target: {err}"));
+                                }
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                    for target in &goal.targets {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&target.name)
+                                    .font(fonts::regular(11.5))
+                                    .color(tokens.text_muted),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{:.0}/{:.0}",
+                                        target.current, target.target
+                                    ))
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_faint),
+                                );
+                                let mut current = target.current;
+                                let response = ui.add(
+                                    egui::DragValue::new(&mut current)
+                                        .speed(1.0)
+                                        .range(0.0..=target.target)
+                                        .fixed_decimals(0),
+                                );
+                                if response.changed() {
+                                    let _ = self.engine.execute(Command::SetGoalTarget {
+                                        goal: goal.id.clone(),
+                                        target: target.id.clone(),
+                                        current,
+                                    });
+                                }
+                            });
+                        });
+                    }
+                });
+            });
+    }
+
     fn open_docs(&mut self) {
         self.home_view = false;
         self.inbox_view = false;
@@ -4654,6 +4871,19 @@ impl MahamApp {
             self.save_doc();
             self.docs_view = false;
         }
+        if self.goals_view
+            && (self.home_view
+                || self.inbox_view
+                || self.dashboard_view
+                || self.docs_view
+                || self.comment_page.is_some()
+                || self.engine.list_filter().is_active()
+                || self.engine.filter() != Filter::All
+                || self.prefs.board_view
+                || self.prefs.calendar_view)
+        {
+            self.goals_view = false;
+        }
         if self.dashboard_view
             && (self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
@@ -4686,6 +4916,7 @@ impl MahamApp {
             || self.inbox_view
             || self.dashboard_view
             || self.docs_view
+            || self.goals_view
             || self.comment_page.is_some()
             || self.prefs.calendar_view
             || self.prefs.board_view
@@ -4718,6 +4949,10 @@ impl MahamApp {
                 }
                 if let Some(page) = self.comment_page {
                     self.show_comment_page(ui, &tokens, page);
+                    return;
+                }
+                if self.goals_view {
+                    self.show_goals(ui, &tokens);
                     return;
                 }
                 let include_subtasks = self.prefs.show_subtasks && !self.prefs.board_view;
@@ -10258,6 +10493,7 @@ impl eframe::App for MahamApp {
             && !self.inbox_view
             && !self.dashboard_view
             && !self.docs_view
+            && !self.goals_view
             && self.comment_page.is_none()
         {
             self.show_recent_strip(ui);

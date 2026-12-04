@@ -341,6 +341,9 @@ teams, assign-me, and bulk assignment are still TODO.
   threads. Each feed shows author, body, task/list context, timestamps, and the
   assigned person; clicking opens the task panel on its Comments tab. Reference:
   `target/ui-lab/replies-page.png` and `assigned-comments-page.png`.
+- The Goals rail opens a Goals page with create/delete, persisted
+  `tasks/.maham-goals.yaml` storage, measurable targets, manual progress values,
+  percent bars, and due dates. Reference: `target/ui-lab/goals-target.png`.
 - The nav rail Docs opens a working Docs hub backed by
   `tasks/.maham-docs/*.md`: searchable nested page tree, Markdown editor,
   Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. Reference:

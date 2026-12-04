@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
-use crate::model::{DocPatch, FieldValue, TaskKey, TaskPatch};
+use crate::model::{DocPatch, FieldValue, GoalPatch, TaskKey, TaskPatch};
 use crate::view::{ColumnConfig, FieldKind, ViewKind};
 
 #[derive(Debug, Clone)]
@@ -27,6 +27,26 @@ pub enum Command {
     },
     DeleteDoc {
         id: String,
+    },
+    CreateGoal {
+        name: String,
+    },
+    UpdateGoal {
+        id: String,
+        patch: GoalPatch,
+    },
+    DeleteGoal {
+        id: String,
+    },
+    AddGoalTarget {
+        goal: String,
+        name: String,
+        target: f64,
+    },
+    SetGoalTarget {
+        goal: String,
+        target: String,
+        current: f64,
     },
     /// Creates a child task in the parent's list.
     CreateSubtask {
@@ -313,6 +333,8 @@ pub struct Outcome {
     pub view: Option<String>,
     /// Id of the Doc created or updated by this command, if any.
     pub doc: Option<String>,
+    /// Id of the Goal created or updated by this command, if any.
+    pub goal: Option<String>,
     pub notice: Option<String>,
 }
 
@@ -327,6 +349,7 @@ impl Outcome {
             task: Some(key),
             view: None,
             doc: None,
+            goal: None,
             notice: None,
         }
     }
@@ -337,6 +360,7 @@ impl Outcome {
             task: Some(key),
             view: None,
             doc: None,
+            goal: None,
             notice: None,
         }
     }
@@ -347,6 +371,7 @@ impl Outcome {
             task: Some(key),
             view: None,
             doc: None,
+            goal: None,
             notice: Some(message.into()),
         }
     }
@@ -358,12 +383,20 @@ impl Outcome {
         }
     }
 
+    pub fn goal(id: impl Into<String>) -> Self {
+        Self {
+            goal: Some(id.into()),
+            ..Self::default()
+        }
+    }
+
     pub fn notice(message: impl Into<String>) -> Self {
         Self {
             created: None,
             task: None,
             view: None,
             doc: None,
+            goal: None,
             notice: Some(message.into()),
         }
     }

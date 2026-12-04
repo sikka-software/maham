@@ -816,6 +816,107 @@ pub struct DocPatch {
     pub favorite: Option<bool>,
 }
 
+/// A target inside a Goal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GoalTarget {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default)]
+    pub start: f64,
+    pub target: f64,
+    #[serde(default)]
+    pub current: f64,
+}
+
+impl GoalTarget {
+    pub fn new(name: impl Into<String>, target: f64) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "gt{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: name.into(),
+            unit: String::new(),
+            start: 0.0,
+            target,
+            current: 0.0,
+        }
+    }
+
+    pub fn progress(&self) -> f32 {
+        let span = self.target - self.start;
+        if span.abs() < f64::EPSILON {
+            return if self.current >= self.target {
+                1.0
+            } else {
+                0.0
+            };
+        }
+        ((self.current - self.start) / span).clamp(0.0, 1.0) as f32
+    }
+}
+
+/// A local Goal with one or more measurable targets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Goal {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub owner: Option<String>,
+    #[serde(default)]
+    pub due_date: Option<NaiveDate>,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub targets: Vec<GoalTarget>,
+    #[serde(default = "Utc::now")]
+    pub created_at: DateTime<Utc>,
+    #[serde(default = "Utc::now")]
+    pub updated_at: DateTime<Utc>,
+}
+
+impl Goal {
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        let now = Utc::now();
+        Self {
+            id: id.into(),
+            name: name.into().trim().to_owned(),
+            description: String::new(),
+            owner: None,
+            due_date: None,
+            archived: false,
+            targets: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    pub fn progress(&self) -> f32 {
+        if self.targets.is_empty() {
+            return 0.0;
+        }
+        self.targets.iter().map(GoalTarget::progress).sum::<f32>() / self.targets.len() as f32
+    }
+}
+
+/// Partial update to a Goal.
+#[derive(Debug, Clone, Default)]
+pub struct GoalPatch {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub owner: Option<Option<String>>,
+    pub due_date: Option<Option<NaiveDate>>,
+    pub archived: Option<bool>,
+}
+
 /// Partial update to a task. `due_date: Some(None)` explicitly clears the date.
 #[derive(Debug, Clone, Default)]
 pub struct TaskPatch {

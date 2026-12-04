@@ -21,7 +21,7 @@ use crate::markdown::{parse_doc, serialize_doc, serialize_task};
 use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
     split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment, Doc,
-    DocPatch, FieldValue, Task, TaskKey, TaskPatch,
+    DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Task, TaskKey, TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -64,6 +64,7 @@ pub struct Engine {
     workspace: Option<WorkspaceInfo>,
     tasks: Vec<Task>,
     docs: Vec<Doc>,
+    goals: Vec<Goal>,
     lists: Vec<String>,
     folders: Vec<String>,
     spaces: Vec<String>,
@@ -98,6 +99,7 @@ impl Engine {
             workspace: None,
             tasks: Vec::new(),
             docs: Vec::new(),
+            goals: Vec::new(),
             lists: Vec::new(),
             folders: Vec::new(),
             spaces: Vec::new(),
@@ -139,6 +141,7 @@ impl Engine {
             }),
             tasks,
             docs: Vec::new(),
+            goals: Vec::new(),
             lists,
             folders,
             spaces,
@@ -204,6 +207,7 @@ impl Engine {
             workspace: Some(workspace),
             tasks,
             docs: Vec::new(),
+            goals: Vec::new(),
             lists,
             folders,
             spaces,
@@ -246,6 +250,15 @@ impl Engine {
 
     pub fn doc(&self, id: &str) -> Option<&Doc> {
         self.docs.iter().find(|doc| doc.id == id)
+    }
+
+    /// All Goals, newest update first.
+    pub fn goals(&self) -> &[Goal] {
+        &self.goals
+    }
+
+    pub fn goal(&self, id: &str) -> Option<&Goal> {
+        self.goals.iter().find(|goal| goal.id == id)
     }
 
     pub fn lists(&self) -> &[String] {
@@ -562,6 +575,7 @@ impl Engine {
             self.workspace = Some(workspace);
             self.tasks = tasks;
             self.docs = root.as_deref().map(load_docs).unwrap_or_default();
+            self.goals = root.as_deref().map(load_goals).unwrap_or_default();
             self.lists = lists;
             self.folders = folders;
             self.spaces = spaces;
@@ -607,6 +621,17 @@ impl Engine {
             Command::CreateDoc { title, parent } => self.create_doc(title, parent),
             Command::UpdateDoc { id, patch } => self.update_doc(&id, patch),
             Command::DeleteDoc { id } => self.delete_doc(&id),
+            Command::CreateGoal { name } => self.create_goal(name),
+            Command::UpdateGoal { id, patch } => self.update_goal(&id, patch),
+            Command::DeleteGoal { id } => self.delete_goal(&id),
+            Command::AddGoalTarget { goal, name, target } => {
+                self.add_goal_target(&goal, name, target)
+            }
+            Command::SetGoalTarget {
+                goal,
+                target,
+                current,
+            } => self.set_goal_target(&goal, &target, current),
             Command::CreateSubtask { parent, title } => self.create_subtask(&parent, title),
             Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
             Command::DuplicateTask { key } => self.duplicate_task(&key),
@@ -971,6 +996,127 @@ impl Engine {
                     "Could not delete Doc: {err}"
                 ))),
             }
+        }
+    }
+
+    fn create_goal(&mut self, name: String) -> Result<Outcome, EngineError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A Goal name cannot be empty".to_owned(),
+            ));
+        }
+        let id = format!(
+            "g{}-{}",
+            Utc::now().timestamp_millis(),
+            crate::model::slugify(name)
+        );
+        let goal = Goal::new(id, name);
+        self.goals.push(goal.clone());
+        self.save_goals()?;
+        Ok(Outcome::goal(goal.id))
+    }
+
+    fn update_goal(&mut self, id: &str, patch: GoalPatch) -> Result<Outcome, EngineError> {
+        let index = self
+            .goals
+            .iter()
+            .position(|goal| goal.id == id)
+            .ok_or_else(|| EngineError::TaskNotFound(id.to_owned()))?;
+        let mut goal = self.goals[index].clone();
+        if let Some(name) = patch.name {
+            let name = name.trim().to_owned();
+            if name.is_empty() {
+                return Err(EngineError::InvalidTask(
+                    "A Goal name cannot be empty".to_owned(),
+                ));
+            }
+            goal.name = name;
+        }
+        if let Some(description) = patch.description {
+            goal.description = description;
+        }
+        if let Some(owner) = patch.owner {
+            goal.owner = owner.filter(|owner| !owner.trim().is_empty());
+        }
+        if let Some(due) = patch.due_date {
+            goal.due_date = due;
+        }
+        if let Some(archived) = patch.archived {
+            goal.archived = archived;
+        }
+        goal.updated_at = Utc::now();
+        self.goals[index] = goal;
+        self.save_goals()?;
+        Ok(Outcome::goal(id.to_owned()))
+    }
+
+    fn delete_goal(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.goals.retain(|goal| goal.id != id);
+        self.save_goals()?;
+        Ok(Outcome::notice("Goal deleted"))
+    }
+
+    fn add_goal_target(
+        &mut self,
+        goal_id: &str,
+        name: String,
+        target: f64,
+    ) -> Result<Outcome, EngineError> {
+        let index = self
+            .goals
+            .iter()
+            .position(|goal| goal.id == goal_id)
+            .ok_or_else(|| EngineError::TaskNotFound(goal_id.to_owned()))?;
+        let target = GoalTarget::new(name, target.max(1.0));
+        self.goals[index].targets.push(target);
+        self.goals[index].updated_at = Utc::now();
+        self.save_goals()?;
+        Ok(Outcome::goal(goal_id.to_owned()))
+    }
+
+    fn set_goal_target(
+        &mut self,
+        goal_id: &str,
+        target_id: &str,
+        current: f64,
+    ) -> Result<Outcome, EngineError> {
+        let index = self
+            .goals
+            .iter()
+            .position(|goal| goal.id == goal_id)
+            .ok_or_else(|| EngineError::TaskNotFound(goal_id.to_owned()))?;
+        let Some(target) = self.goals[index]
+            .targets
+            .iter_mut()
+            .find(|target| target.id == target_id)
+        else {
+            return Ok(Outcome::none());
+        };
+        target.current = current.max(0.0);
+        self.goals[index].updated_at = Utc::now();
+        self.save_goals()?;
+        Ok(Outcome::goal(goal_id.to_owned()))
+    }
+
+    fn save_goals(&self) -> Result<(), EngineError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let root = self
+                .workspace
+                .as_ref()
+                .and_then(|workspace| workspace.root.as_deref())
+                .ok_or(EngineError::NoWorkspace)?;
+            let path = root.join("tasks").join(".maham-goals.yaml");
+            let text = serde_yaml_ng::to_string(&self.goals).map_err(|err| {
+                EngineError::InvalidTask(format!("Could not serialize Goals: {err}"))
+            })?;
+            std::fs::write(path, text)
+                .map_err(|err| EngineError::InvalidTask(format!("Could not save Goals: {err}")))
         }
     }
 
@@ -2921,6 +3067,15 @@ fn compare_field_value(kind: FieldKind, a: &FieldValue, b: &FieldValue) -> std::
             .to_lowercase()
             .cmp(&b.as_text().unwrap_or("").to_lowercase()),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_goals(root: &std::path::Path) -> Vec<Goal> {
+    let path = root.join("tasks").join(".maham-goals.yaml");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_yaml_ng::from_str::<Vec<Goal>>(&text).unwrap_or_default()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
