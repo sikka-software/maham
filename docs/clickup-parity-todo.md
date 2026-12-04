@@ -130,7 +130,7 @@ re-plan them, not because they are at full ClickUp parity.
 | Knowledge | Markdown Docs hub and local Whiteboards | Rich Docs, wikis, Notepad, Sheets |
 | Dashboards, Goals, Forms | Live dashboard and basic Goals | Full reporting, goals, and intake surfaces |
 | Sprints, time, scheduling | Time tracking and calendar scheduling | Complete agile, timesheet, and capacity features |
-| Automations | None | Rules, triggers, actions, webhooks, recipes |
+| Automations | Local single-trigger/single-action rules | Conditions, multi-action rules, webhooks, recipes |
 | People, permissions, admin | None | Local people, teams, roles, ACLs, audit |
 | Integrations | Git/GitHub/CLI | App Center, importers, syncs, API, webhooks |
 | Platform | Desktop and web builds | Notifications, tray, updates, offline, mobile |
@@ -216,8 +216,8 @@ building more screens.
       owners, dates, updates, linked tasks/lists.
 - [ ] Add Docs, Doc pages, Notepad notes, Sheets, Whiteboards, Dashboards,
       Forms, Chat channels/messages, Views, Templates, Automations, and
-      notifications as engine-owned models. Whiteboards are done; the rest
-      remain.
+      notifications as engine-owned models. Whiteboards and automations are
+      done; the rest remain.
 - [ ] Add favourites, recents, pins/tray, and sidebar custom sections.
 - [ ] Add trash/archive metadata and retention for every entity.
 - [ ] Add workspace settings: timezone, week start, date/time formats, working
@@ -1231,32 +1231,30 @@ Implement every non-AI ClickUp card:
 
 ### 14.1 Automation engine
 
-- [ ] Rule model: location scope, trigger, conditions, actions, enabled state,
-      run-as identity, limits, and audit metadata.
-- [ ] Trigger catalogue: task created/updated/status changed/priority changed/
-      assignee changed/date changed/comment added/attachment added/checklist
-      completed/dependency resolved; scheduled; recurring; webhook; form
-      submitted; Doc/Whiteboard/Dashboard created; Chat message posted.
+- [x] **Partial:** local manager in `automations:` with one trigger and one
+      action per rule, enable/disable, edit/delete, activity attribution, and
+      engine execution on create, status/priority changes, assignee added,
+      due date set, and comment added. Actions cover status, priority,
+      assignee, tag, due date offset, and comment.
+- [ ] Add location scope, conditions, multiple actions, run-as identity, limits,
+      and audit metadata.
+- [ ] Trigger catalogue: task updated/attachment added/checklist completed/
+      dependency resolved; scheduled; recurring; webhook; form submitted;
+      Doc/Whiteboard/Dashboard created; Chat message posted.
 - [ ] Condition catalogue: field equals/not equals/contains/is empty/date
       relative/status group/assignee/creator/tag/type; AND/OR groups.
-- [ ] Action catalogue: set status/priority/assignee/dates/fields/tags; add/
-      remove watchers; post comment; create task/subtask/checklist item;
-      create Doc; move/copy task; archive/delete; send notification/email;
-      call webhook; create List from template; assign comment; resolve comment;
-      post a Chat message, DM a person, or send a Chat webhook.
-- [ ] Multiple actions per rule and multiple conditions.
-- [ ] Delay/wait steps and scheduled actions.
-- [ ] Loop/limit protection, recursion guard, and run timeouts.
+- [ ] Action catalogue: set fields/dates; add/remove watchers; create task/
+      subtask/checklist item; create Doc; move/copy task; archive/delete; send
+      notification/email/chat actions.
+- [ ] Delay/wait steps, scheduled actions, loop protection, and timeouts.
 - [ ] Run history with trigger, conditions, actions, result, errors, and actor.
-- [ ] Pause/resume/delete rules; duplicate; export/import.
+- [ ] Duplicate; export/import rules.
 - [ ] Suggested automations based on location data.
 - [ ] Task-level automations.
-- [ ] ClickBot attribution in activity.
-- [ ] Automation templates and a manager.
-- [ ] Test mode/dry run.
-- [ ] Webhook signing, retries, and delivery logs.
-- [ ] Email and integration actions via the integration framework.
-- [ ] Automation permissions and quotas (local limits are configurable).
+- [x] ClickBot-style attribution in the activity feed and comments authored by
+      "Automation".
+- [ ] Automation templates, test mode/dry run, webhooks, email/integration
+      actions, permissions, and quotas.
 
 ### 14.2 Recurring tasks and reminders
 

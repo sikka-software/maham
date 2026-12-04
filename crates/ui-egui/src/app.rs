@@ -16,6 +16,7 @@ use maham_engine::{
     StatusDef, Task, TaskPatch, Theme, ViewKind, ViewSettings, COL_TITLE,
 };
 
+use crate::automations::AutomationsPage;
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
 use crate::docs_format::FormatAction;
 use crate::editor::EditorState;
@@ -179,6 +180,8 @@ pub struct MahamApp {
     goals_view: bool,
     whiteboards_view: bool,
     whiteboards_page: WhiteboardsPage,
+    automations_view: bool,
+    automations_page: AutomationsPage,
     new_goal_name: String,
     calendar_month: NaiveDate,
     calendar_anchor: NaiveDate,
@@ -348,6 +351,8 @@ impl MahamApp {
             goals_view: false,
             whiteboards_view: false,
             whiteboards_page: WhiteboardsPage::new(),
+            automations_view: false,
+            automations_page: AutomationsPage::new(),
             new_goal_name: String::new(),
             calendar_month: {
                 let today = chrono::Local::now().date_naive();
@@ -557,6 +562,12 @@ impl MahamApp {
             notes,
         } = draft;
 
+        let default_status = self
+            .engine
+            .config()
+            .default_status_for_list(list.as_deref())
+            .id
+            .clone();
         match self.engine.execute(Command::CreateTask { title, list }) {
             Ok(outcome) => {
                 let Some(key) = outcome.task else {
@@ -565,10 +576,10 @@ impl MahamApp {
                     return;
                 };
                 let patch = TaskPatch {
-                    status: Some(status),
-                    priority: Some(priority),
-                    due_date: Some(due_date),
-                    tags: Some(tags),
+                    status: (status != default_status).then_some(status),
+                    priority: (priority != Priority::None).then_some(priority),
+                    due_date: due_date.map(Some),
+                    tags: (!tags.is_empty()).then_some(tags),
                     body: if notes.trim().is_empty() {
                         None
                     } else {
@@ -882,6 +893,9 @@ impl MahamApp {
             PaletteAction::Whiteboards => {
                 self.open_whiteboards();
             }
+            PaletteAction::Automations => {
+                self.open_automations();
+            }
             PaletteAction::Refresh => match self.engine.execute(Command::Refresh) {
                 Ok(outcome) => {
                     if let Some(notice) = outcome.notice {
@@ -1146,6 +1160,8 @@ impl MahamApp {
                     format!("Goals | {}", self.workspace_label())
                 } else if self.whiteboards_view {
                     format!("Whiteboards | {}", self.workspace_label())
+                } else if self.automations_view {
+                    format!("Automations | {}", self.workspace_label())
                 } else if self.people_view {
                     format!("People | {}", self.workspace_label())
                 } else {
@@ -2415,6 +2431,18 @@ impl MahamApp {
                         .clicked()
                     {
                         self.open_people();
+                    }
+                    if rail_item(
+                        ui,
+                        &tokens,
+                        Icon::Sparkles,
+                        "Automations",
+                        self.automations_view,
+                        None,
+                    )
+                    .clicked()
+                    {
+                        self.open_automations();
                     }
                     if rail_item(ui, &tokens, Icon::More, "More", false, None).clicked() {
                         self.palette.open();
@@ -4110,6 +4138,7 @@ impl MahamApp {
         self.goals_view = false;
         self.people_view = false;
         self.whiteboards_view = false;
+        self.automations_view = false;
         self.comment_page = None;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
@@ -4117,6 +4146,36 @@ impl MahamApp {
             filter: Filter::All,
         });
         let _ = self.engine.execute(Command::SetListFilter { list });
+    }
+
+    fn open_automations(&mut self) {
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.goals_view = false;
+        self.people_view = false;
+        self.whiteboards_view = false;
+        self.whiteboards_page.close_board();
+        self.automations_view = true;
+        self.comment_page = None;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self
+            .engine
+            .execute(Command::SetStatusFilter { status: None });
+        let _ = self.engine.execute(Command::SetListFilter {
+            list: ListFilter::Any,
+        });
     }
 
     fn open_whiteboards(&mut self) {
@@ -6184,6 +6243,7 @@ impl MahamApp {
                 || self.docs_view
                 || self.people_view
                 || self.whiteboards_view
+                || self.automations_view
                 || self.comment_page.is_some()
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
@@ -6199,6 +6259,7 @@ impl MahamApp {
                 || self.docs_view
                 || self.goals_view
                 || self.whiteboards_view
+                || self.automations_view
                 || self.comment_page.is_some()
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
@@ -6214,6 +6275,7 @@ impl MahamApp {
                 || self.docs_view
                 || self.goals_view
                 || self.people_view
+                || self.automations_view
                 || self.comment_page.is_some()
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
@@ -6221,6 +6283,22 @@ impl MahamApp {
                 || self.prefs.calendar_view)
         {
             self.whiteboards_view = false;
+        }
+        if self.automations_view
+            && (self.home_view
+                || self.inbox_view
+                || self.dashboard_view
+                || self.docs_view
+                || self.goals_view
+                || self.people_view
+                || self.whiteboards_view
+                || self.comment_page.is_some()
+                || self.engine.list_filter().is_active()
+                || self.engine.filter() != Filter::All
+                || self.prefs.board_view
+                || self.prefs.calendar_view)
+        {
+            self.automations_view = false;
         }
         if self.dashboard_view
             && (self.engine.list_filter().is_active()
@@ -6257,6 +6335,7 @@ impl MahamApp {
             || self.goals_view
             || self.people_view
             || self.whiteboards_view
+            || self.automations_view
             || self.comment_page.is_some()
             || self.prefs.calendar_view
             || self.prefs.board_view
@@ -6297,6 +6376,11 @@ impl MahamApp {
                 }
                 if self.whiteboards_view {
                     self.whiteboards_page
+                        .show(ui, &tokens, &mut self.engine, &mut self.toast);
+                    return;
+                }
+                if self.automations_view {
+                    self.automations_page
                         .show(ui, &tokens, &mut self.engine, &mut self.toast);
                     return;
                 }
@@ -12242,6 +12326,7 @@ impl eframe::App for MahamApp {
             && !self.goals_view
             && !self.people_view
             && !self.whiteboards_view
+            && !self.automations_view
             && self.comment_page.is_none()
         {
             self.show_recent_strip(ui);

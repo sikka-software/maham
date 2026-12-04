@@ -373,6 +373,16 @@ still TODO.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
   workload, and recent activity. Reference: `target/ui-lab/dashboard.png`.
+- The nav rail **Automations** opens a local manager backed by `automations:`
+  in `tasks/.maham.yaml`. Each rule has one trigger and one action, an enable
+  switch, edit/delete, and activity attribution. Triggers: task created, status
+  changed (optionally to a status), priority changed (optionally to a priority),
+  assignee added, due date set, and comment added. Actions: set status, set
+  priority, assign someone, add a tag, set a due date N days from today, and
+  post a comment. Rules run in the engine and never overwrite fields the user
+  explicitly set in the new-task dialog. Reference:
+  `target/ui-lab/automations/automations-list.png` and
+  `target/ui-lab/automations3/automation-created2.png`.
 - The nav rail **People** opens a local member directory backed by `people:`
   in `tasks/.maham.yaml`: add, edit, and remove people with a title, email,
   avatar colour, and per-person task count. Assignee avatars, chips, filter and

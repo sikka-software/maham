@@ -378,6 +378,102 @@ impl Whiteboard {
     }
 }
 
+/// One local automation: a single trigger and a single action.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Automation {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub trigger: AutomationTrigger,
+    pub action: AutomationAction,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AutomationTrigger {
+    TaskCreated,
+    StatusChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<String>,
+    },
+    PriorityChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        priority: Option<Priority>,
+    },
+    AssigneeAdded,
+    DueDateSet,
+    CommentAdded,
+}
+
+impl AutomationTrigger {
+    pub fn label(&self) -> String {
+        match self {
+            AutomationTrigger::TaskCreated => "Task created".to_owned(),
+            AutomationTrigger::StatusChanged { status } => match status {
+                Some(status) => format!("Status changes to {status}"),
+                None => "Status changes".to_owned(),
+            },
+            AutomationTrigger::PriorityChanged { priority } => match priority {
+                Some(priority) => format!("Priority changes to {}", priority.label()),
+                None => "Priority changes".to_owned(),
+            },
+            AutomationTrigger::AssigneeAdded => "Assignee added".to_owned(),
+            AutomationTrigger::DueDateSet => "Due date set".to_owned(),
+            AutomationTrigger::CommentAdded => "Comment added".to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AutomationAction {
+    SetStatus { status: String },
+    SetPriority { priority: Priority },
+    AddAssignee { person: String },
+    AddTag { tag: String },
+    SetDueDate { offset_days: i64 },
+    AddComment { body: String },
+}
+
+impl AutomationAction {
+    pub fn label(&self) -> String {
+        match self {
+            AutomationAction::SetStatus { status } => format!("Set status to {status}"),
+            AutomationAction::SetPriority { priority } => {
+                format!("Set priority to {}", priority.label())
+            }
+            AutomationAction::AddAssignee { person } => format!("Assign {person}"),
+            AutomationAction::AddTag { tag } => format!("Add tag #{tag}"),
+            AutomationAction::SetDueDate { offset_days } => {
+                format!("Set due date in {offset_days} day(s)")
+            }
+            AutomationAction::AddComment { body } => format!("Comment: {body}"),
+        }
+    }
+}
+
+impl Automation {
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        trigger: AutomationTrigger,
+        action: AutomationAction,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into().trim().to_owned(),
+            enabled: true,
+            trigger,
+            action,
+        }
+    }
+}
+
 /// One checklist item inside a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChecklistItem {

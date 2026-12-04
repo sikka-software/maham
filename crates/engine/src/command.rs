@@ -305,6 +305,25 @@ pub enum Command {
     DeleteWhiteboard {
         id: String,
     },
+    /// Creates an automation with one trigger and one action.
+    AddAutomation {
+        name: String,
+        trigger: crate::model::AutomationTrigger,
+        action: crate::model::AutomationAction,
+    },
+    /// Replaces an automation definition.
+    UpdateAutomation {
+        automation: crate::model::Automation,
+    },
+    /// Enables or pauses an automation.
+    SetAutomationEnabled {
+        id: String,
+        enabled: bool,
+    },
+    /// Deletes an automation.
+    DeleteAutomation {
+        id: String,
+    },
     /// Persists one view's grouping, filter, sort, column, and display state.
     SaveViewSettings {
         id: String,
@@ -408,6 +427,8 @@ pub struct Outcome {
     pub goal: Option<String>,
     /// Id of the whiteboard created or updated by this command, if any.
     pub whiteboard: Option<String>,
+    /// Id of the automation created or updated by this command, if any.
+    pub automation: Option<String>,
     pub notice: Option<String>,
 }
 
@@ -424,6 +445,7 @@ impl Outcome {
             doc: None,
             goal: None,
             whiteboard: None,
+            automation: None,
             notice: None,
         }
     }
@@ -436,6 +458,7 @@ impl Outcome {
             doc: None,
             goal: None,
             whiteboard: None,
+            automation: None,
             notice: None,
         }
     }
@@ -448,6 +471,7 @@ impl Outcome {
             doc: None,
             goal: None,
             whiteboard: None,
+            automation: None,
             notice: Some(message.into()),
         }
     }
@@ -473,6 +497,13 @@ impl Outcome {
         }
     }
 
+    pub fn automation(id: impl Into<String>) -> Self {
+        Self {
+            automation: Some(id.into()),
+            ..Self::default()
+        }
+    }
+
     pub fn notice(message: impl Into<String>) -> Self {
         Self {
             created: None,
@@ -481,6 +512,7 @@ impl Outcome {
             doc: None,
             goal: None,
             whiteboard: None,
+            automation: None,
             notice: Some(message.into()),
         }
     }

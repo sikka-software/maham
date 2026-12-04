@@ -20,9 +20,9 @@ use crate::git::{GitRepoInfo, GitService, GitStatus};
 use crate::markdown::{parse_doc, serialize_doc, serialize_task};
 use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
-    slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment, Doc,
-    DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Person, Status, StatusDef, Task, TaskKey,
-    TaskPatch, Whiteboard,
+    slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment,
+    Automation, AutomationAction, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch,
+    GoalTarget, Person, Status, StatusDef, Task, TaskKey, TaskPatch, Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -401,6 +401,17 @@ impl Engine {
 
     pub fn whiteboard(&self, id: &str) -> Option<&Whiteboard> {
         self.config.whiteboards.iter().find(|board| board.id == id)
+    }
+
+    pub fn automations(&self) -> &[Automation] {
+        &self.config.automations
+    }
+
+    pub fn automation(&self, id: &str) -> Option<&Automation> {
+        self.config
+            .automations
+            .iter()
+            .find(|automation| automation.id == id)
     }
 
     /// Unique assignee names in the workspace, case-insensitively sorted.
@@ -848,6 +859,16 @@ impl Engine {
             Command::CreateWhiteboard { name } => self.create_whiteboard(name),
             Command::UpdateWhiteboard { board } => self.update_whiteboard(board),
             Command::DeleteWhiteboard { id } => self.delete_whiteboard(&id),
+            Command::AddAutomation {
+                name,
+                trigger,
+                action,
+            } => self.add_automation(name, trigger, action),
+            Command::UpdateAutomation { automation } => self.update_automation(automation),
+            Command::SetAutomationEnabled { id, enabled } => {
+                self.set_automation_enabled(&id, enabled)
+            }
+            Command::DeleteAutomation { id } => self.delete_automation(&id),
             Command::AddField { field } => self.add_field(field),
             Command::UpdateField { id, field } => self.update_field(&id, field),
             Command::DeleteField { id } => self.delete_field(&id),
@@ -973,6 +994,7 @@ impl Engine {
         task.list = list.clone();
         task.activity
             .push(ActivityEntry::new("created", "created this task"));
+        self.run_automations(&mut task, &[AutomationEvent::Created]);
         let key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
@@ -1716,6 +1738,7 @@ impl Engine {
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
 
         let mut task = self.tasks[index].clone();
+        let previous = task.clone();
         task.apply_patch(&patch);
         validate_title(&task.title)?;
         if patch.assignees.is_some() {
@@ -1732,7 +1755,7 @@ impl Engine {
         if patch.status.is_some() {
             let requested = task.status.trim().to_owned();
             let canonical = crate::model::canonical_status_key(&requested);
-            let status_id = self
+            let status_def = self
                 .config
                 .statuses_for_list(task.list.as_deref())
                 .iter()
@@ -1742,9 +1765,14 @@ impl Engine {
                         || status.name.eq_ignore_ascii_case(&requested)
                         || status.id == canonical
                 })
-                .map(|status| status.id.clone());
-            match status_id {
-                Some(id) => task.status = id,
+                .cloned();
+            match status_def {
+                Some(status) => {
+                    task.status = status.id;
+                    task.status_kind = status.kind;
+                    task.status_name = status.name;
+                    task.status_color = status.color;
+                }
                 None => {
                     return Err(EngineError::InvalidTask(format!(
                         "Unknown status \"{}\"",
@@ -1753,6 +1781,25 @@ impl Engine {
                 }
             }
         }
+        let mut events = Vec::new();
+        if previous.status != task.status {
+            events.push(AutomationEvent::StatusChanged);
+        }
+        if previous.priority != task.priority {
+            events.push(AutomationEvent::PriorityChanged);
+        }
+        if task.assignees.iter().any(|person| {
+            !previous
+                .assignees
+                .iter()
+                .any(|old| old.eq_ignore_ascii_case(person))
+        }) {
+            events.push(AutomationEvent::AssigneeAdded);
+        }
+        if previous.due_date.is_none() && task.due_date.is_some() {
+            events.push(AutomationEvent::DueDateSet);
+        }
+        self.run_automations(&mut task, &events);
         let key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
@@ -1793,6 +1840,7 @@ impl Engine {
         }
         task.activity
             .push(ActivityEntry::new("comment", "commented on this task"));
+        self.run_automations(&mut task, &[AutomationEvent::CommentAdded]);
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -1832,6 +1880,7 @@ impl Engine {
         {
             task.watchers.push(author);
         }
+        self.run_automations(&mut task, &[AutomationEvent::CommentAdded]);
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -3248,6 +3297,185 @@ impl Engine {
         Ok(Outcome::notice("Whiteboard deleted"))
     }
 
+    fn add_automation(
+        &mut self,
+        name: String,
+        trigger: AutomationTrigger,
+        action: AutomationAction,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_automation_name(name)?;
+        let mut next = self.config.clone();
+        let mut id = slugify(&name);
+        if id.is_empty() {
+            id = "automation".to_owned();
+        }
+        let base = id.clone();
+        let mut suffix = 2;
+        while next
+            .automations
+            .iter()
+            .any(|automation| automation.id == id)
+        {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        next.automations
+            .push(Automation::new(id.clone(), name.clone(), trigger, action));
+        self.replace_config(next)?;
+        let mut outcome = Outcome::automation(id);
+        outcome.notice = Some(format!("Automation '{name}' created"));
+        Ok(outcome)
+    }
+
+    fn update_automation(&mut self, automation: Automation) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let id = automation.id.trim().to_owned();
+        let name = validate_automation_name(automation.name.clone())?;
+        let mut next = self.config.clone();
+        let position = next
+            .automations
+            .iter()
+            .position(|existing| existing.id == id)
+            .ok_or_else(|| EngineError::InvalidField(format!("Automation '{id}' was not found")))?;
+        let mut automation = automation;
+        automation.id = id.clone();
+        automation.name = name;
+        next.automations[position] = automation;
+        self.replace_config(next)?;
+        let mut outcome = Outcome::automation(id);
+        outcome.notice = Some("Automation updated".to_owned());
+        Ok(outcome)
+    }
+
+    fn set_automation_enabled(&mut self, id: &str, enabled: bool) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let automation = next
+            .automations
+            .iter_mut()
+            .find(|automation| automation.id == id)
+            .ok_or_else(|| EngineError::InvalidField(format!("Automation '{id}' was not found")))?;
+        automation.enabled = enabled;
+        self.replace_config(next)?;
+        Ok(Outcome::notice(if enabled {
+            "Automation enabled"
+        } else {
+            "Automation paused"
+        }))
+    }
+
+    fn delete_automation(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let before = next.automations.len();
+        next.automations.retain(|automation| automation.id != id);
+        if next.automations.len() == before {
+            return Err(EngineError::InvalidField(format!(
+                "Automation '{id}' was not found"
+            )));
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Automation deleted"))
+    }
+
+    fn run_automations(&mut self, task: &mut Task, events: &[AutomationEvent]) {
+        if events.is_empty() || self.config.automations.is_empty() {
+            return;
+        }
+        let automations = self.config.automations.clone();
+        for automation in automations {
+            if !automation.enabled || !automation_matches(&automation, task, events) {
+                continue;
+            }
+            let applied = match &automation.action {
+                AutomationAction::SetStatus { status } => {
+                    let next = self
+                        .config
+                        .statuses_for_list(task.list.as_deref())
+                        .iter()
+                        .find(|candidate| {
+                            candidate.id.eq_ignore_ascii_case(status)
+                                || candidate.name.eq_ignore_ascii_case(status)
+                        })
+                        .cloned();
+                    if let Some(next) = next {
+                        if task.status != next.id {
+                            task.status = next.id;
+                            task.status_kind = next.kind;
+                            task.status_name = next.name;
+                            task.status_color = next.color;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                }
+                AutomationAction::SetPriority { priority } => {
+                    if task.priority != *priority {
+                        task.priority = *priority;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                AutomationAction::AddAssignee { person } => {
+                    if !task
+                        .assignees
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(person))
+                    {
+                        task.assignees.push(person.clone());
+                        true
+                    } else {
+                        false
+                    }
+                }
+                AutomationAction::AddTag { tag } => {
+                    if !task
+                        .tags
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(tag))
+                    {
+                        task.tags.push(tag.clone());
+                        true
+                    } else {
+                        false
+                    }
+                }
+                AutomationAction::SetDueDate { offset_days } => {
+                    let next = self
+                        .today()
+                        .checked_add_signed(chrono::Duration::days(*offset_days));
+                    if next.is_some() && task.due_date != next {
+                        task.due_date = next;
+                        true
+                    } else {
+                        false
+                    }
+                }
+                AutomationAction::AddComment { body } => {
+                    let mut comment = crate::model::Comment::new(body);
+                    comment.author = "Automation".to_owned();
+                    task.comments.push(comment);
+                    true
+                }
+            };
+            if applied {
+                task.activity.push(ActivityEntry::new(
+                    "automation",
+                    format!(
+                        "Automation '{}': {}",
+                        automation.name,
+                        automation.action.label()
+                    ),
+                ));
+            }
+        }
+    }
+
     fn add_field(&mut self, spec: FieldSpec) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let name = validate_field_name(spec.name.clone())?;
@@ -3626,6 +3854,52 @@ fn validate_whiteboard_name(name: String) -> Result<String, EngineError> {
     if name.chars().count() > 80 {
         return Err(EngineError::InvalidField(
             "Whiteboard names are limited to 80 characters".to_owned(),
+        ));
+    }
+    Ok(name)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AutomationEvent {
+    Created,
+    StatusChanged,
+    PriorityChanged,
+    AssigneeAdded,
+    DueDateSet,
+    CommentAdded,
+}
+
+fn automation_matches(automation: &Automation, task: &Task, events: &[AutomationEvent]) -> bool {
+    let contains = |event| events.contains(&event);
+    match &automation.trigger {
+        AutomationTrigger::TaskCreated => contains(AutomationEvent::Created),
+        AutomationTrigger::StatusChanged { status } => {
+            contains(AutomationEvent::StatusChanged)
+                && status.as_ref().is_none_or(|status| {
+                    task.status.eq_ignore_ascii_case(status)
+                        || task.status_name.eq_ignore_ascii_case(status)
+                })
+        }
+        AutomationTrigger::PriorityChanged { priority } => {
+            contains(AutomationEvent::PriorityChanged)
+                && priority.is_none_or(|priority| task.priority == priority)
+        }
+        AutomationTrigger::AssigneeAdded => contains(AutomationEvent::AssigneeAdded),
+        AutomationTrigger::DueDateSet => contains(AutomationEvent::DueDateSet),
+        AutomationTrigger::CommentAdded => contains(AutomationEvent::CommentAdded),
+    }
+}
+
+fn validate_automation_name(name: String) -> Result<String, EngineError> {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err(EngineError::InvalidField(
+            "An automation needs a name".to_owned(),
+        ));
+    }
+    if name.chars().count() > 80 {
+        return Err(EngineError::InvalidField(
+            "Automation names are limited to 80 characters".to_owned(),
         ));
     }
     Ok(name)
@@ -5352,6 +5626,84 @@ mod tests {
                 value: Some(FieldValue::Text("you@example.com".to_owned())),
             })
             .unwrap();
+    }
+
+    #[test]
+    fn automations_run_on_create_status_and_comment() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddAutomation {
+                name: "High new tasks".to_owned(),
+                trigger: AutomationTrigger::TaskCreated,
+                action: AutomationAction::SetPriority {
+                    priority: Priority::High,
+                },
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Automated task".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().priority, Priority::High);
+
+        engine
+            .execute(Command::AddAutomation {
+                name: "Tag done".to_owned(),
+                trigger: AutomationTrigger::StatusChanged {
+                    status: Some("done".to_owned()),
+                },
+                action: AutomationAction::AddTag {
+                    tag: "finished".to_owned(),
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    status: Some("done".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(engine
+            .task(&key)
+            .unwrap()
+            .tags
+            .iter()
+            .any(|tag| tag == "finished"));
+
+        engine
+            .execute(Command::AddAutomation {
+                name: "Auto triage".to_owned(),
+                trigger: AutomationTrigger::CommentAdded,
+                action: AutomationAction::AddComment {
+                    body: "Triaged".to_owned(),
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddComment {
+                key: key.clone(),
+                body: "Please review".to_owned(),
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.comments.len(), 2);
+        assert!(task
+            .comments
+            .iter()
+            .any(|comment| comment.author == "Automation" && comment.body == "Triaged"));
+        assert_eq!(engine.automations().len(), 3);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.automations().len(), 3);
+        assert_eq!(reopened.task(&key).unwrap().comments.len(), 2);
     }
 
     #[test]

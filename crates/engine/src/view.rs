@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    list_space, slugify, FieldValue, Person, Priority, Status, StatusDef, Whiteboard,
-    WhiteboardNodeKind,
+    list_space, slugify, Automation, AutomationAction, AutomationTrigger, FieldValue, Person,
+    Priority, Status, StatusDef, Whiteboard, WhiteboardNodeKind,
 };
 
 pub const COL_TITLE: &str = "title";
@@ -324,6 +324,8 @@ pub struct WorkspaceConfig {
     pub people: Vec<Person>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub whiteboards: Vec<Whiteboard>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automations: Vec<Automation>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -341,6 +343,7 @@ impl Default for WorkspaceConfig {
             space_statuses: BTreeMap::new(),
             people: default_people(),
             whiteboards: Vec::new(),
+            automations: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -556,6 +559,73 @@ impl WorkspaceConfig {
                     && seen_edges.insert((edge.from.clone(), edge.to.clone()))
             });
         }
+
+        let mut seen_automation_ids = std::collections::BTreeSet::new();
+        self.automations.retain_mut(|automation| {
+            automation.name = automation.name.trim().to_owned();
+            if automation.name.is_empty() {
+                automation.name = "Untitled automation".to_owned();
+            }
+            automation.id = automation.id.trim().to_owned();
+            if automation.id.is_empty() {
+                automation.id = slugify(&automation.name);
+            }
+            if automation.id.is_empty() {
+                automation.id = "automation".to_owned();
+            }
+            let base = automation.id.clone();
+            let mut suffix = 2;
+            while !seen_automation_ids.insert(automation.id.clone()) {
+                automation.id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            match &mut automation.trigger {
+                AutomationTrigger::StatusChanged { status } => {
+                    if let Some(value) = status {
+                        *value = value.trim().to_owned();
+                        if value.is_empty() {
+                            *status = None;
+                        }
+                    }
+                }
+                AutomationTrigger::PriorityChanged { .. }
+                | AutomationTrigger::TaskCreated
+                | AutomationTrigger::AssigneeAdded
+                | AutomationTrigger::DueDateSet
+                | AutomationTrigger::CommentAdded => {}
+            }
+            match &mut automation.action {
+                AutomationAction::SetStatus { status } => {
+                    *status = status.trim().to_owned();
+                    if status.is_empty() {
+                        return false;
+                    }
+                }
+                AutomationAction::SetPriority { .. } => {}
+                AutomationAction::AddAssignee { person } => {
+                    *person = person.trim().to_owned();
+                    if person.is_empty() {
+                        return false;
+                    }
+                }
+                AutomationAction::AddTag { tag } => {
+                    *tag = tag.trim().trim_start_matches('#').trim().to_owned();
+                    if tag.is_empty() {
+                        return false;
+                    }
+                }
+                AutomationAction::SetDueDate { offset_days } => {
+                    *offset_days = (*offset_days).clamp(-365, 365);
+                }
+                AutomationAction::AddComment { body } => {
+                    *body = body.trim().to_owned();
+                    if body.is_empty() {
+                        return false;
+                    }
+                }
+            }
+            true
+        });
 
         let mut seen_fields = std::collections::BTreeSet::new();
         self.fields.retain_mut(|field| {
