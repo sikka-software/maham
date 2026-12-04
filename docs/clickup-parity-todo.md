@@ -116,16 +116,16 @@ re-plan them, not because they are at full ClickUp parity.
 
 | Area | Today | Target |
 | --- | --- | --- |
-| Home, navigation, command bar | Shell only; many rail items are placeholders | Full ClickUp Home/My Tasks experience |
+| Home, navigation, command bar | Home/My Tasks, Inbox feed, Replies, Assigned Comments, live rail pages | Full ClickUp Home/My Tasks experience |
 | Spaces, folders, lists | Basic CRUD and drag | Metadata, privacy, permissions, templates, archive, multiple locations |
-| Tasks | Title, three statuses, three priorities, due date, tags, body, comments | Full ClickUp task model and every task panel action |
+| Tasks | Title, three statuses, three priorities, due date, tags, body, comments, activity, files, time | Full ClickUp task model and every task panel action |
 | Custom fields | 5 of ~25 types | Complete field platform with formulas, rollups, relationships, calculations |
-| Views | Basic List and Board | All 15+ views and the complete view engine |
+| Views | Grouped List, Board, Calendar month/week/day, Docs, Dashboard, Goals | All 15+ views and the complete view engine |
 | Search | In-place task filter | Global indexed search and command bar |
-| Communication | Task comments | Inbox, notifications, Chat, Clips, email, meetings |
-| Knowledge | None | Docs, wikis, Notepad, Sheets, Whiteboards |
-| Dashboards, Goals, Forms | None | Full reporting and intake surfaces |
-| Sprints, time, scheduling | None | Complete agile, timesheet, and capacity features |
+| Communication | Comments, Inbox feed, Replies, Assigned Comments | Chat, Clips, email, meetings, notifications |
+| Knowledge | Markdown Docs hub | Rich Docs, wikis, Notepad, Sheets, Whiteboards |
+| Dashboards, Goals, Forms | Live dashboard and basic Goals | Full reporting, goals, and intake surfaces |
+| Sprints, time, scheduling | Time tracking and calendar scheduling | Complete agile, timesheet, and capacity features |
 | Automations | None | Rules, triggers, actions, webhooks, recipes |
 | People, permissions, admin | None | Local people, teams, roles, ACLs, audit |
 | Integrations | Git/GitHub/CLI | App Center, importers, syncs, API, webhooks |
