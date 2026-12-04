@@ -59,6 +59,18 @@ pub struct Preferences {
     pub last_inbox_seen: i64,
     /// Enabled Home cards in display order.
     pub home_cards: Vec<String>,
+    /// Enabled Dashboard cards in display order.
+    #[serde(default = "default_dashboard_cards")]
+    pub dashboard_cards: Vec<String>,
+}
+
+fn default_dashboard_cards() -> Vec<String> {
+    [
+        "stats", "status", "priority", "goals", "workload", "activity",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
 }
 
 impl Default for Preferences {
@@ -87,6 +99,7 @@ impl Default for Preferences {
                 "my_work".to_owned(),
                 "assigned".to_owned(),
             ],
+            dashboard_cards: default_dashboard_cards(),
         }
     }
 }
@@ -115,6 +128,13 @@ impl Preferences {
         if self.home_cards.is_empty() {
             self.home_cards = Self::default().home_cards;
         }
+        let mut seen = std::collections::BTreeSet::new();
+        self.dashboard_cards = self
+            .dashboard_cards
+            .into_iter()
+            .map(|card| card.trim().to_owned())
+            .filter(|card| !card.is_empty() && seen.insert(card.clone()))
+            .collect();
         self
     }
 }
@@ -592,6 +612,7 @@ mod tests {
             spaces_sidebar: true,
             last_inbox_seen: 1_234_567,
             home_cards: vec!["recents".to_owned(), "goals".to_owned()],
+            dashboard_cards: vec!["stats".to_owned(), "goals".to_owned()],
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));

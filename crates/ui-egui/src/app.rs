@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, NaiveDate, Timelike};
 
 use egui::{
-    Align, Align2, CentralPanel, Color32, CornerRadius, Frame, Key, Layout, Margin, Modifiers,
-    Panel, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, Frame, Key, Layout, Margin,
+    Modifiers, Panel, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui,
 };
 use maham_engine::{
     list_folder, list_name, list_space, ColumnConfig, Command, DueFilter, Engine, FieldValue,
@@ -56,6 +56,23 @@ const HOME_CARD_DEFS: [(&str, &str, &str); 7] = [
     ("docs", "Docs", "Recently updated Docs"),
     ("goals", "Goals", "Progress on your goals"),
     ("time", "Time tracked", "Recent time entries"),
+];
+
+const DASHBOARD_CARD_DEFS: [(&str, &str, &str); 6] = [
+    ("stats", "Summary", "Total, open, completed, and overdue"),
+    (
+        "status",
+        "Tasks by status",
+        "Distribution across the status catalogue",
+    ),
+    (
+        "priority",
+        "Tasks by priority",
+        "Distribution across priorities",
+    ),
+    ("workload", "Workload", "Open work per person"),
+    ("activity", "Recent activity", "Latest task changes"),
+    ("goals", "Goals", "Progress across active goals"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,6 +176,8 @@ pub struct MahamApp {
     home_view: bool,
     home_task_open: bool,
     home_cards_open: bool,
+    dashboard_cards_open: bool,
+    goal_editor: Option<GoalEditor>,
     task_expanded: bool,
     inbox_view: bool,
     inbox_task_open: bool,
@@ -206,6 +225,61 @@ pub struct MahamApp {
 struct RenameViewState {
     id: String,
     name: String,
+}
+
+#[derive(Debug, Clone, Default)]
+struct GoalEditor {
+    id: Option<String>,
+    name: String,
+    description: String,
+    owner: Option<String>,
+    due_text: String,
+    targets: Vec<GoalTargetDraft>,
+    focus: bool,
+    error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct GoalTargetDraft {
+    id: Option<String>,
+    name: String,
+    target: String,
+    current: String,
+}
+
+impl GoalEditor {
+    fn new() -> Self {
+        Self {
+            focus: true,
+            ..Default::default()
+        }
+    }
+
+    fn edit(goal: &maham_engine::Goal) -> Self {
+        let targets = goal
+            .targets
+            .iter()
+            .map(|target| GoalTargetDraft {
+                id: Some(target.id.clone()),
+                name: target.name.clone(),
+                target: format!("{:.0}", target.target),
+                current: format!("{:.0}", target.current),
+            })
+            .collect();
+        Self {
+            id: Some(goal.id.clone()),
+            name: goal.name.clone(),
+            description: goal.description.clone(),
+            owner: goal.owner.clone(),
+            due_text: goal
+                .due_date
+                .map(|date| date.format("%Y-%m-%d").to_string())
+                .unwrap_or_default(),
+            targets,
+            focus: true,
+            error: None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -330,6 +404,8 @@ impl MahamApp {
             home_view: true,
             home_task_open: false,
             home_cards_open: false,
+            dashboard_cards_open: false,
+            goal_editor: None,
             task_expanded: false,
             inbox_view: false,
             inbox_task_open: false,
@@ -4298,6 +4374,9 @@ impl MahamApp {
                         .id_salt("new-goal-name"),
                 )
                 .accessible_name("New goal name");
+                if widgets::icon_button(ui, tokens, Icon::Plus, "New goal", false).clicked() {
+                    self.goal_editor = Some(GoalEditor::new());
+                }
             });
         });
         ui.add_space(14.0);
@@ -4319,9 +4398,9 @@ impl MahamApp {
                         .color(tokens.text_faint),
                 );
             });
+            self.show_goal_editor(ui.ctx(), tokens);
             return;
         }
-
         let gap = 10.0;
         let column_width = ((ui.available_width() - gap) / 2.0).max(260.0);
         egui::Grid::new("goals-grid")
@@ -4338,6 +4417,7 @@ impl MahamApp {
                     ui.end_row();
                 }
             });
+        self.show_goal_editor(ui.ctx(), tokens);
     }
 
     fn goal_card(&mut self, ui: &mut Ui, tokens: &Tokens, goal: &maham_engine::Goal, width: f32) {
@@ -4372,6 +4452,18 @@ impl MahamApp {
                                     self.toast.error(format!("Could not delete goal: {err}"));
                                 }
                             }
+                            if widgets::icon_button_sized(
+                                ui,
+                                tokens,
+                                Icon::Pencil,
+                                &format!("Edit {}", goal.name),
+                                false,
+                                20.0,
+                            )
+                            .clicked()
+                            {
+                                self.goal_editor = Some(GoalEditor::edit(goal));
+                            }
                         });
                     });
                     if let Some(due) = goal.due_date {
@@ -4379,6 +4471,33 @@ impl MahamApp {
                             RichText::new(format!("Due {}", due.format("%b %-d, %Y")))
                                 .font(fonts::regular(10.5))
                                 .color(tokens.text_faint),
+                        );
+                    }
+                    if let Some(owner) = &goal.owner {
+                        ui.horizontal(|ui| {
+                            let (avatar, _) =
+                                ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+                            ui.painter()
+                                .circle_filled(avatar.center(), 8.0, tokens.accent);
+                            ui.painter().text(
+                                avatar.center(),
+                                Align2::CENTER_CENTER,
+                                person_initials(owner),
+                                fonts::semibold(8.0),
+                                Color32::WHITE,
+                            );
+                            ui.label(
+                                RichText::new(owner)
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_muted),
+                            );
+                        });
+                    }
+                    if !goal.description.trim().is_empty() {
+                        ui.label(
+                            RichText::new(truncate_text(&goal.description, 110))
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_muted),
                         );
                     }
                     ui.add_space(8.0);
@@ -4406,13 +4525,14 @@ impl MahamApp {
                             if widgets::button(ui, tokens, "Add target", ButtonStyle::Ghost, false)
                                 .clicked()
                             {
-                                if let Err(err) = self.engine.execute(Command::AddGoalTarget {
-                                    goal: goal.id.clone(),
-                                    name: "Target".to_owned(),
-                                    target: 100.0,
-                                }) {
-                                    self.toast.error(format!("Could not add target: {err}"));
-                                }
+                                let mut editor = GoalEditor::edit(goal);
+                                editor.targets.push(GoalTargetDraft {
+                                    name: String::new(),
+                                    target: "100".to_owned(),
+                                    current: "0".to_owned(),
+                                    ..Default::default()
+                                });
+                                self.goal_editor = Some(editor);
                             }
                         });
                     });
@@ -4452,6 +4572,365 @@ impl MahamApp {
                     }
                 });
             });
+    }
+
+    fn show_goal_editor(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+        let Some(mut editor) = self.goal_editor.clone() else {
+            return;
+        };
+        let people = self.engine.assignees();
+        let mut close = false;
+        let mut save = false;
+        let mut add_target = false;
+        let mut remove_target: Option<usize> = None;
+        let modal = egui::Modal::new(egui::Id::unique("goal-editor"))
+            .backdrop_color(tokens.overlay)
+            .frame(
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_XL))
+                    .inner_margin(Margin::same(20))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 16],
+                        blur: 48,
+                        spread: 0,
+                        color: tokens.shadow,
+                    }),
+            )
+            .area(
+                egui::Modal::default_area(egui::Id::unique("goal-editor"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            );
+        modal.show(ctx, |ui| {
+            ui.set_width(540.0);
+            ui.label(
+                RichText::new(if editor.id.is_some() {
+                    "Edit goal"
+                } else {
+                    "New goal"
+                })
+                .font(fonts::semibold(18.0))
+                .color(tokens.text),
+            );
+            ui.add_space(SPACE_3);
+            ui.label(
+                RichText::new("Name")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let name = ui.add(
+                TextEdit::singleline(&mut editor.name)
+                    .font(fonts::regular(13.0))
+                    .hint_text("Grow revenue")
+                    .margin(Margin::symmetric(10, 8))
+                    .desired_width(f32::INFINITY)
+                    .id_salt("goal-name"),
+            );
+            name.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Goal name")
+            });
+            if editor.focus {
+                name.request_focus();
+                editor.focus = false;
+            }
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Description")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.add(
+                TextEdit::multiline(&mut editor.description)
+                    .font(fonts::regular(12.5))
+                    .hint_text("Why this goal matters")
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(2)
+                    .margin(Margin::symmetric(10, 8))
+                    .id_salt("goal-description"),
+            );
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Owner")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ComboBox::from_id_salt("goal-owner")
+                        .selected_text(
+                            editor
+                                .owner
+                                .clone()
+                                .unwrap_or_else(|| "Unassigned".to_owned()),
+                        )
+                        .width(180.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut editor.owner, None, "Unassigned");
+                            for person in &people {
+                                ui.selectable_value(
+                                    &mut editor.owner,
+                                    Some(person.clone()),
+                                    person,
+                                );
+                            }
+                        });
+                });
+                ui.add_space(SPACE_3);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Due date")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut editor.due_text)
+                            .font(fonts::regular(12.5))
+                            .hint_text("YYYY-MM-DD")
+                            .desired_width(140.0)
+                            .margin(Margin::symmetric(10, 7))
+                            .id_salt("goal-due"),
+                    );
+                });
+            });
+            ui.add_space(SPACE_3);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Targets")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button(ui, tokens, "Add target", ButtonStyle::Ghost, false)
+                        .clicked()
+                    {
+                        add_target = true;
+                    }
+                });
+            });
+            ui.add_space(SPACE_1);
+            if editor.targets.is_empty() {
+                ui.label(
+                    RichText::new("Add one or more measurable targets.")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            }
+            for (index, target) in editor.targets.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        TextEdit::singleline(&mut target.name)
+                            .font(fonts::regular(12.0))
+                            .hint_text("Target name")
+                            .desired_width(200.0)
+                            .margin(Margin::symmetric(8, 6))
+                            .id_salt(("goal-target-name", index)),
+                    )
+                    .accessible_name("Target name");
+                    ui.label(
+                        RichText::new("Goal")
+                            .font(fonts::regular(10.0))
+                            .color(tokens.text_faint),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut target.target)
+                            .font(fonts::regular(12.0))
+                            .desired_width(54.0)
+                            .margin(Margin::symmetric(6, 6))
+                            .id_salt(("goal-target-value", index)),
+                    )
+                    .accessible_name("Target value");
+                    ui.label(
+                        RichText::new("Current")
+                            .font(fonts::regular(10.0))
+                            .color(tokens.text_faint),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut target.current)
+                            .font(fonts::regular(12.0))
+                            .desired_width(54.0)
+                            .margin(Margin::symmetric(6, 6))
+                            .id_salt(("goal-target-current", index)),
+                    )
+                    .accessible_name("Current value");
+                    if widgets::icon_button_sized(
+                        ui,
+                        tokens,
+                        Icon::Trash,
+                        "Remove target",
+                        false,
+                        22.0,
+                    )
+                    .clicked()
+                    {
+                        remove_target = Some(index);
+                    }
+                });
+            }
+            if let Some(error) = &editor.error {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(error)
+                        .font(fonts::regular(11.0))
+                        .color(tokens.danger),
+                );
+            }
+            ui.add_space(SPACE_3);
+            ui.horizontal(|ui| {
+                if widgets::button(
+                    ui,
+                    tokens,
+                    if editor.id.is_some() {
+                        "Save"
+                    } else {
+                        "Create goal"
+                    },
+                    ButtonStyle::Primary,
+                    false,
+                )
+                .clicked()
+                {
+                    save = true;
+                }
+                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                    close = true;
+                }
+            });
+        });
+
+        if add_target {
+            editor.targets.push(GoalTargetDraft {
+                target: "100".to_owned(),
+                current: "0".to_owned(),
+                ..Default::default()
+            });
+            self.goal_editor = Some(editor);
+            return;
+        }
+        if let Some(index) = remove_target {
+            if index < editor.targets.len() {
+                editor.targets.remove(index);
+            }
+            self.goal_editor = Some(editor);
+            return;
+        }
+        if close {
+            self.goal_editor = None;
+            return;
+        }
+        if save {
+            let was_new = editor.id.is_none();
+            match self.save_goal_editor(&mut editor) {
+                Ok(()) => {
+                    self.goal_editor = None;
+                    self.toast.success(if was_new {
+                        "Goal created"
+                    } else {
+                        "Goal updated"
+                    });
+                }
+                Err(err) => {
+                    editor.error = Some(err);
+                    self.goal_editor = Some(editor);
+                }
+            }
+        } else {
+            self.goal_editor = Some(editor);
+        }
+    }
+
+    fn save_goal_editor(&mut self, editor: &mut GoalEditor) -> Result<(), String> {
+        let name = editor.name.trim().to_owned();
+        if name.is_empty() {
+            return Err("A goal needs a name".to_owned());
+        }
+        let due_date = if editor.due_text.trim().is_empty() {
+            Some(None)
+        } else {
+            chrono::NaiveDate::parse_from_str(editor.due_text.trim(), "%Y-%m-%d")
+                .map(|date| Some(Some(date)))
+                .map_err(|_| "Use YYYY-MM-DD for the due date".to_owned())?
+        };
+        let goal_id = if let Some(id) = &editor.id {
+            self.engine
+                .execute(Command::UpdateGoal {
+                    id: id.clone(),
+                    patch: maham_engine::GoalPatch {
+                        name: Some(name),
+                        description: Some(editor.description.trim().to_owned()),
+                        owner: Some(editor.owner.clone()),
+                        due_date,
+                        archived: None,
+                    },
+                })
+                .map_err(|err| err.to_string())?;
+            id.clone()
+        } else {
+            let outcome = self
+                .engine
+                .execute(Command::CreateGoal { name: name.clone() })
+                .map_err(|err| err.to_string())?;
+            let id = outcome
+                .goal
+                .ok_or_else(|| "Goal was not created".to_owned())?;
+            editor.id = Some(id.clone());
+            self.engine
+                .execute(Command::UpdateGoal {
+                    id: id.clone(),
+                    patch: maham_engine::GoalPatch {
+                        description: Some(editor.description.trim().to_owned()),
+                        owner: Some(editor.owner.clone()),
+                        due_date,
+                        ..Default::default()
+                    },
+                })
+                .map_err(|err| err.to_string())?;
+            id
+        };
+
+        let existing = self.engine.goal(&goal_id).cloned();
+        let mut targets = Vec::new();
+        for draft in &editor.targets {
+            let target_name = draft.name.trim();
+            if target_name.is_empty() {
+                continue;
+            }
+            let target_value = draft
+                .target
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| format!("Target '{target_name}' needs a number"))?
+                .max(1.0);
+            let current = draft
+                .current
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| format!("Current value for '{target_name}' needs a number"))?
+                .max(0.0);
+            let mut target = draft
+                .id
+                .as_ref()
+                .and_then(|id| {
+                    existing
+                        .as_ref()
+                        .and_then(|goal| goal.targets.iter().find(|target| &target.id == id))
+                })
+                .cloned()
+                .unwrap_or_else(|| {
+                    maham_engine::GoalTarget::new(target_name.to_owned(), target_value)
+                });
+            target.name = target_name.to_owned();
+            target.target = target_value;
+            target.current = current;
+            targets.push(target);
+        }
+        self.engine
+            .execute(Command::SetGoalTargets {
+                goal: goal_id,
+                targets,
+            })
+            .map_err(|err| err.to_string())?;
+        Ok(())
     }
 
     fn open_docs(&mut self) {
@@ -4993,21 +5472,15 @@ impl MahamApp {
     }
 
     fn show_dashboard(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        let tasks = self.engine.tasks();
+        let tasks = self.engine.tasks().to_vec();
         let today = self.engine.today();
-        let total = tasks.len();
-        let open = tasks.iter().filter(|task| !task.is_done()).count();
-        let done = tasks.iter().filter(|task| task.is_done()).count();
-        let overdue = tasks
+        let cards: Vec<String> = self
+            .prefs
+            .dashboard_cards
             .iter()
-            .filter(|task| !task.is_done() && task.due_date.is_some_and(|date| date < today))
-            .count();
-        let high = tasks
-            .iter()
-            .filter(|task| {
-                !task.is_done() && matches!(task.priority, Priority::Urgent | Priority::High)
-            })
-            .count();
+            .filter(|card| DASHBOARD_CARD_DEFS.iter().any(|(id, _, _)| id == card))
+            .cloned()
+            .collect();
 
         ui.add_space(18.0);
         ui.horizontal(|ui| {
@@ -5019,66 +5492,417 @@ impl MahamApp {
                 );
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new("Workspace overview")
-                        .font(fonts::regular(12.0))
-                        .color(tokens.text_muted),
+                    RichText::new(format!(
+                        "Workspace overview · {} live task{}",
+                        tasks.len(),
+                        if tasks.len() == 1 { "" } else { "s" }
+                    ))
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
                 );
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::button(ui, tokens, "Add card", ButtonStyle::Primary, false).clicked() {
-                    self.toast
-                        .info("Dashboard card configuration is coming next");
+                if widgets::button(ui, tokens, "Manage cards", ButtonStyle::Secondary, false)
+                    .clicked()
+                {
+                    self.dashboard_cards_open = true;
                 }
             });
         });
         ui.add_space(14.0);
 
-        let gap = 10.0;
-        let stat_width = ((ui.available_width() - gap * 3.0) / 4.0).max(120.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for (label, value, color) in [
-                ("Total tasks", total, tokens.text),
-                ("Open", open, tokens.accent),
-                ("Completed", done, tokens.success),
-                ("Overdue", overdue, tokens.danger),
-            ] {
-                dashboard_stat(ui, tokens, stat_width, label, value, color);
-            }
-        });
-        if high > 0 {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(format!("{high} high-priority tasks are still open"))
+        let mut open_goals = false;
+        egui::ScrollArea::vertical()
+            .id_salt("dashboard-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if cards.is_empty() {
+                    ui.add_space(42.0);
+                    ui.vertical_centered(|ui| {
+                        home_icon(ui, tokens, Icon::Chart, 36.0);
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new("This dashboard is empty")
+                                .font(fonts::semibold(14.0))
+                                .color(tokens.text),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                    RichText::new(
+                        "Add a summary, status, priority, workload, activity, or goals card.",
+                    )
                     .font(fonts::regular(11.5))
                     .color(tokens.text_faint),
-            );
+                );
+                        ui.add_space(10.0);
+                        if widgets::button(ui, tokens, "Add card", ButtonStyle::Primary, false)
+                            .clicked()
+                        {
+                            self.dashboard_cards_open = true;
+                        }
+                    });
+                } else {
+                    let gap = 10.0;
+                    let mut pending: Option<String> = None;
+                    for card in &cards {
+                        if card == "stats" {
+                            if let Some(other) = pending.take() {
+                                let column_width = ui.available_width();
+                                self.dashboard_card_by_id(
+                                    ui,
+                                    tokens,
+                                    &other,
+                                    &tasks,
+                                    column_width,
+                                    &mut open_goals,
+                                );
+                            }
+                            let high = tasks
+                                .iter()
+                                .filter(|task| {
+                                    !task.is_done()
+                                        && matches!(
+                                            task.priority,
+                                            Priority::Urgent | Priority::High
+                                        )
+                                })
+                                .count();
+                            let total = tasks.len();
+                            let open = tasks.iter().filter(|task| !task.is_done()).count();
+                            let done = tasks.iter().filter(|task| task.is_done()).count();
+                            let overdue = tasks
+                                .iter()
+                                .filter(|task| {
+                                    !task.is_done()
+                                        && task.due_date.is_some_and(|date| date < today)
+                                })
+                                .count();
+                            let stat_gap = 10.0;
+                            let stat_width =
+                                ((ui.available_width() - stat_gap * 3.0) / 4.0).max(120.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = stat_gap;
+                                for (label, value, color) in [
+                                    ("Total tasks", total, tokens.text),
+                                    ("Open", open, tokens.accent),
+                                    ("Completed", done, tokens.success),
+                                    ("Overdue", overdue, tokens.danger),
+                                ] {
+                                    dashboard_stat(ui, tokens, stat_width, label, value, color);
+                                }
+                            });
+                            if high > 0 {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{high} high-priority tasks are still open"
+                                    ))
+                                    .font(fonts::regular(11.5))
+                                    .color(tokens.text_faint),
+                                );
+                            }
+                            ui.add_space(12.0);
+                        } else if pending.is_none() {
+                            pending = Some(card.clone());
+                        } else {
+                            let first = pending.take().unwrap_or_default();
+                            let column_width = ((ui.available_width() - gap) / 2.0).max(240.0);
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(column_width, 0.0),
+                                    Layout::top_down(Align::Min),
+                                    |ui| {
+                                        self.dashboard_card_by_id(
+                                            ui,
+                                            tokens,
+                                            &first,
+                                            &tasks,
+                                            column_width,
+                                            &mut open_goals,
+                                        );
+                                    },
+                                );
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(column_width, 0.0),
+                                    Layout::top_down(Align::Min),
+                                    |ui| {
+                                        self.dashboard_card_by_id(
+                                            ui,
+                                            tokens,
+                                            card,
+                                            &tasks,
+                                            column_width,
+                                            &mut open_goals,
+                                        );
+                                    },
+                                );
+                            });
+                            ui.add_space(gap);
+                        }
+                    }
+                    if let Some(card) = pending {
+                        let column_width = ((ui.available_width() - gap) / 2.0).max(240.0);
+                        self.dashboard_card_by_id(
+                            ui,
+                            tokens,
+                            &card,
+                            &tasks,
+                            column_width,
+                            &mut open_goals,
+                        );
+                    }
+                    ui.add_space(18.0);
+                }
+            });
+        if open_goals {
+            self.open_goals();
         }
-        ui.add_space(12.0);
 
-        let column_width = ((ui.available_width() - gap) / 2.0).max(240.0);
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            ui.allocate_ui_with_layout(
-                egui::vec2(column_width, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    self.dashboard_status_card(ui, tokens, tasks);
-                    ui.add_space(gap);
-                    self.dashboard_workload_card(ui, tokens, tasks);
-                },
+        if self.dashboard_cards_open {
+            self.show_dashboard_cards(ui.ctx(), tokens);
+        }
+    }
+
+    fn dashboard_card_by_id(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        card: &str,
+        tasks: &[Task],
+        width: f32,
+        open_goals: &mut bool,
+    ) {
+        let _ = width;
+        match card {
+            "status" => self.dashboard_status_card(ui, tokens, tasks),
+            "priority" => self.dashboard_priority_card(ui, tokens, tasks),
+            "workload" => self.dashboard_workload_card(ui, tokens, tasks),
+            "activity" => self.dashboard_activity_card(ui, tokens, tasks),
+            "goals" => self.dashboard_goals_card(ui, tokens, open_goals),
+            _ => {}
+        }
+    }
+
+    fn show_dashboard_cards(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+        enum CardAction {
+            Move(usize, isize),
+            Remove(usize),
+            Add(String),
+            Close,
+        }
+        let enabled: Vec<String> = self
+            .prefs
+            .dashboard_cards
+            .iter()
+            .filter(|card| DASHBOARD_CARD_DEFS.iter().any(|(id, _, _)| id == card))
+            .cloned()
+            .collect();
+        let disabled: Vec<(&str, &str, &str)> = DASHBOARD_CARD_DEFS
+            .iter()
+            .filter(|(id, _, _)| !enabled.iter().any(|card| card == id))
+            .copied()
+            .collect();
+        let mut action = None;
+
+        let modal = egui::Modal::new(egui::Id::unique("dashboard-cards"))
+            .backdrop_color(tokens.overlay)
+            .frame(
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_XL))
+                    .inner_margin(Margin::same(20))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 16],
+                        blur: 48,
+                        spread: 0,
+                        color: tokens.shadow,
+                    }),
+            )
+            .area(
+                egui::Modal::default_area(egui::Id::unique("dashboard-cards"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
             );
-            ui.allocate_ui_with_layout(
-                egui::vec2(column_width, 0.0),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    self.dashboard_priority_card(ui, tokens, tasks);
-                    ui.add_space(gap);
-                    self.dashboard_activity_card(ui, tokens, tasks);
-                },
+        modal.show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Manage dashboard cards")
+                        .font(fonts::semibold(18.0))
+                        .color(tokens.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(ui, tokens, Icon::Close, "Close", false).clicked() {
+                        action = Some(CardAction::Close);
+                    }
+                });
+            });
+            ui.label(
+                RichText::new("Choose which cards appear and their order.")
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
             );
+            ui.add_space(SPACE_3);
+            ui.label(
+                RichText::new("Shown")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_faint),
+            );
+            ui.add_space(SPACE_1);
+            for (index, id) in enabled.iter().enumerate() {
+                let Some((_, title, description)) = DASHBOARD_CARD_DEFS
+                    .iter()
+                    .find(|(candidate, _, _)| candidate == id)
+                else {
+                    continue;
+                };
+                Frame::NONE
+                    .fill(tokens.panel_alt)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_SM))
+                    .inner_margin(Margin::symmetric(10, 7))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            widgets::paint_icon(
+                                ui.painter(),
+                                Rect::from_center_size(
+                                    ui.cursor().min + egui::vec2(7.0, 7.0),
+                                    egui::vec2(13.0, 13.0),
+                                ),
+                                Icon::Chart,
+                                tokens.text_muted,
+                                Color32::TRANSPARENT,
+                            );
+                            ui.add_space(18.0);
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new(*title)
+                                        .font(fonts::medium(12.0))
+                                        .color(tokens.text),
+                                );
+                                ui.label(
+                                    RichText::new(*description)
+                                        .font(fonts::regular(10.0))
+                                        .color(tokens.text_faint),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if widgets::icon_button_sized(
+                                    ui,
+                                    tokens,
+                                    Icon::Close,
+                                    &format!("Remove {title}"),
+                                    false,
+                                    24.0,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(CardAction::Remove(index));
+                                }
+                                if widgets::icon_button_sized(
+                                    ui,
+                                    tokens,
+                                    Icon::ChevronDown,
+                                    &format!("Move {title} down"),
+                                    false,
+                                    24.0,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(CardAction::Move(index, 1));
+                                }
+                                if widgets::icon_button_sized(
+                                    ui,
+                                    tokens,
+                                    Icon::ChevronUp,
+                                    &format!("Move {title} up"),
+                                    false,
+                                    24.0,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(CardAction::Move(index, -1));
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+            if enabled.is_empty() {
+                ui.label(
+                    RichText::new("No cards yet.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                );
+            }
+            ui.add_space(SPACE_3);
+            if !disabled.is_empty() {
+                ui.label(
+                    RichText::new("Available cards")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_faint),
+                );
+                ui.add_space(SPACE_1);
+                for (id, title, description) in &disabled {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(*title)
+                                    .font(fonts::medium(12.0))
+                                    .color(tokens.text_muted),
+                            );
+                            ui.label(
+                                RichText::new(*description)
+                                    .font(fonts::regular(10.0))
+                                    .color(tokens.text_faint),
+                            );
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::button(
+                                ui,
+                                tokens,
+                                &format!("Add {title}"),
+                                ButtonStyle::Ghost,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                action = Some(CardAction::Add((*id).to_owned()));
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+            }
         });
-        ui.add_space(18.0);
+
+        match action {
+            Some(CardAction::Move(index, offset)) => {
+                let target = (index as isize + offset)
+                    .clamp(0, self.prefs.dashboard_cards.len() as isize - 1)
+                    as usize;
+                if target != index && index < self.prefs.dashboard_cards.len() {
+                    let card = self.prefs.dashboard_cards.remove(index);
+                    self.prefs.dashboard_cards.insert(target, card);
+                }
+            }
+            Some(CardAction::Remove(index)) => {
+                if index < self.prefs.dashboard_cards.len() {
+                    self.prefs.dashboard_cards.remove(index);
+                }
+            }
+            Some(CardAction::Add(id)) => {
+                if !self.prefs.dashboard_cards.contains(&id) {
+                    self.prefs.dashboard_cards.push(id);
+                }
+            }
+            Some(CardAction::Close) => self.dashboard_cards_open = false,
+            None => {}
+        }
+        if ctx.input(|input| input.key_pressed(Key::Escape)) {
+            self.dashboard_cards_open = false;
+        }
     }
 
     fn dashboard_status_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task]) {
@@ -5168,6 +5992,77 @@ impl MahamApp {
                 .max(1);
             for (name, count) in rows.into_iter().take(6) {
                 dashboard_bar(ui, tokens, &name, count, max, tokens.accent);
+            }
+        });
+    }
+
+    fn dashboard_goals_card(&self, ui: &mut Ui, tokens: &Tokens, open_goals: &mut bool) {
+        dashboard_card(ui, tokens, "Goals", |ui| {
+            let mut goals: Vec<&maham_engine::Goal> = self
+                .engine
+                .goals()
+                .iter()
+                .filter(|goal| !goal.archived)
+                .collect();
+            goals.sort_by_key(|goal| {
+                (
+                    std::cmp::Reverse((goal.progress() * 100.0) as i32),
+                    goal.due_date,
+                )
+            });
+            if goals.is_empty() {
+                ui.label(
+                    RichText::new("No goals yet. Create one from the Goals page.")
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_faint),
+                );
+            } else {
+                for goal in goals.into_iter().take(5) {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(&goal.name)
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{:.0}%", goal.progress() * 100.0))
+                                    .font(fonts::medium(10.5))
+                                    .color(tokens.text_muted),
+                            );
+                        });
+                    });
+                    let (rect, _) = ui
+                        .allocate_exact_size(egui::vec2(ui.available_width(), 5.0), Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(3), tokens.panel_alt);
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(
+                            rect.min,
+                            egui::vec2(rect.width() * goal.progress(), rect.height()),
+                        ),
+                        CornerRadius::same(3),
+                        tokens.accent,
+                    );
+                    let meta = match (goal.owner.as_deref(), goal.due_date) {
+                        (Some(owner), Some(due)) => {
+                            format!("{owner} · due {}", due.format("%b %-d"))
+                        }
+                        (Some(owner), None) => owner.to_owned(),
+                        (None, Some(due)) => format!("Due {}", due.format("%b %-d")),
+                        (None, None) => "No owner or due date".to_owned(),
+                    };
+                    ui.label(
+                        RichText::new(meta)
+                            .font(fonts::regular(10.0))
+                            .color(tokens.text_faint),
+                    );
+                    ui.add_space(7.0);
+                }
+            }
+            ui.add_space(2.0);
+            if widgets::button(ui, tokens, "View all goals", ButtonStyle::Ghost, false).clicked() {
+                *open_goals = true;
             }
         });
     }
@@ -12800,6 +13695,19 @@ fn search_kind_icon(kind: SearchKind) -> Icon {
         SearchKind::Space => Icon::Folder,
         SearchKind::Goal => Icon::Trophy,
         SearchKind::Whiteboard => Icon::Board,
+    }
+}
+
+fn person_initials(name: &str) -> String {
+    let mut words = name.split_whitespace();
+    let first = words.next().and_then(|word| word.chars().next());
+    let second = words.next().and_then(|word| word.chars().next());
+    match (first, second) {
+        (Some(first), Some(second)) => {
+            format!("{}{}", first.to_uppercase(), second.to_uppercase())
+        }
+        (Some(first), None) => first.to_uppercase().to_string(),
+        _ => "?".to_owned(),
     }
 }
 

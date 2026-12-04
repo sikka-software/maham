@@ -128,7 +128,7 @@ re-plan them, not because they are at full ClickUp parity.
 | Search | Workspace search overlay across tasks, Docs, Lists, Spaces, and Goals | Persistent index, saved searches, operators, detailed previews |
 | Communication | Comments, Inbox feed, Replies, Assigned Comments | Chat, Clips, email, meetings, notifications |
 | Knowledge | Markdown Docs hub and local Whiteboards | Rich Docs, wikis, Notepad, Sheets |
-| Dashboards, Goals, Forms | Live dashboard and basic Goals | Full reporting, goals, and intake surfaces |
+| Dashboards, Goals, Forms | Configurable live dashboard and goals with metadata/targets | Full reporting, folders, key results, and intake surfaces |
 | Sprints, time, scheduling | Time tracking and calendar scheduling | Complete agile, timesheet, and capacity features |
 | Automations | Local single-trigger/single-action rules | Conditions, multi-action rules, webhooks, recipes |
 | People, permissions, admin | None | Local people, teams, roles, ACLs, audit |
@@ -213,7 +213,9 @@ building more screens.
       rename/merge support; keep plain strings in frontmatter for portability.
 - [ ] Add milestones and sprint membership/points.
 - [ ] Add goals: Goal Folders, goals, number/currency/boolean/task targets,
-      owners, dates, updates, linked tasks/lists.
+      owners, dates, updates, linked tasks/lists. Goals have metadata, owners,
+      dates, and editable targets; folders, task-derived targets, updates, and
+      links remain.
 - [ ] Add Docs, Doc pages, Notepad notes, Sheets, Whiteboards, Dashboards,
       Forms, Chat channels/messages, Views, Templates, Automations, and
       notifications as engine-owned models. Whiteboards and automations are
@@ -1123,12 +1125,15 @@ Implement every non-AI ClickUp field type:
 
 ### 10.1 Dashboard platform
 
-- [ ] **Partial:** a live Dashboard view shows total/open/completed/overdue
-      stats, tasks by status and priority, assignee workload, and recent
-      activity. Card configuration, resizing, persisted layouts, filters,
-      exports, and public dashboards remain.
+- [x] **Partial:** a live, scrollable Dashboard with a configurable card set
+      (Summary, Status, Priority, Goals, Workload, Activity), add/remove/reorder
+      persisted in preferences, and live figures. Dashboard filters, resizing,
+      per-card configuration, exports, public dashboards, and scheduled reports
+      remain.
 - [ ] Dashboard view inside a Space/Folder/List.
-- [ ] Card layout grid: add, remove, resize, move, duplicate, configure.
+- [x] Card layout grid: add, remove, reorder, and configure the available
+      cards.
+- [ ] Card resizing, duplication, and drag positioning.
 - [ ] Dashboard-level filters and per-card filters.
 - [ ] Dashboard permissions and public links.
 - [ ] Save/export as PDF, PNG, JPEG, SVG; export card data as CSV.
@@ -1170,20 +1175,20 @@ Implement every non-AI ClickUp card:
 
 ## 11. Goals
 
-- [ ] **Partial:** Goals page with create/delete, persisted `.maham-goals.yaml`
-      storage, targets, manual current progress, percent bars, and due dates.
-      Folders, owners, key results, task-derived targets, charts, and sharing
-      remain.
-
+- [x] **Partial:** Goals page with create/delete, persisted `.maham-goals.yaml`
+      storage, descriptions, owners, due dates, targets, an editor for metadata
+      and target names/values/current progress, percent bars, and a Dashboard
+      Goals card. Folders, key results, task-derived targets, charts, and
+      sharing remain.
 - [ ] Goals Hub with folders, search, filter, favourite, archive, and share.
 - [ ] Goal Folders for teams/periods.
 - [ ] Goal targets: number, currency, true/false, task completion.
-- [ ] Goal owners, start/due dates, description, and status.
+- [x] Goal owners, start/due dates, description, and target editing.
 - [ ] Key results and sub-goals.
 - [ ] Progress calculation from linked tasks, lists, fields, or manual updates.
 - [ ] Goal updates feed with comments and history.
 - [ ] Goal permissions and sharing.
-- [ ] Goals card on Dashboards.
+- [x] Goals card on Dashboards.
 - [ ] Link tasks/Lists to goals; show goal progress in task panels.
 - [ ] Goal templates and recurring goals.
 - [ ] Goal reporting and progress-over-time chart.

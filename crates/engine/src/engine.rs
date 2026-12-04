@@ -730,6 +730,7 @@ impl Engine {
                 target,
                 current,
             } => self.set_goal_target(&goal, &target, current),
+            Command::SetGoalTargets { goal, targets } => self.set_goal_targets(&goal, targets),
             Command::CreateSubtask { parent, title } => self.create_subtask(&parent, title),
             Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
             Command::DuplicateTask { key } => self.duplicate_task(&key),
@@ -1241,6 +1242,47 @@ impl Engine {
             return Ok(Outcome::none());
         };
         target.current = current.max(0.0);
+        self.goals[index].updated_at = Utc::now();
+        self.save_goals()?;
+        Ok(Outcome::goal(goal_id.to_owned()))
+    }
+
+    fn set_goal_targets(
+        &mut self,
+        goal_id: &str,
+        targets: Vec<GoalTarget>,
+    ) -> Result<Outcome, EngineError> {
+        let index = self
+            .goals
+            .iter()
+            .position(|goal| goal.id == goal_id)
+            .ok_or_else(|| EngineError::TaskNotFound(goal_id.to_owned()))?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut normalized = Vec::new();
+        for mut target in targets {
+            target.name = target.name.trim().to_owned();
+            if target.name.is_empty() {
+                continue;
+            }
+            target.target = target.target.max(1.0);
+            target.start = if target.start.is_finite() {
+                target.start
+            } else {
+                0.0
+            };
+            target.current = if target.current.is_finite() {
+                target.current.max(0.0)
+            } else {
+                0.0
+            };
+            target.id = target.id.trim().to_owned();
+            if target.id.is_empty() || !seen.insert(target.id.clone()) {
+                target.id = GoalTarget::new(&target.name, target.target).id;
+                seen.insert(target.id.clone());
+            }
+            normalized.push(target);
+        }
+        self.goals[index].targets = normalized;
         self.goals[index].updated_at = Utc::now();
         self.save_goals()?;
         Ok(Outcome::goal(goal_id.to_owned()))
@@ -5626,6 +5668,52 @@ mod tests {
                 value: Some(FieldValue::Text("you@example.com".to_owned())),
             })
             .unwrap();
+    }
+
+    #[test]
+    fn goal_metadata_and_targets_round_trip() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = engine
+            .execute(Command::CreateGoal {
+                name: "Grow revenue".to_owned(),
+            })
+            .unwrap()
+            .goal
+            .unwrap();
+        engine
+            .execute(Command::UpdateGoal {
+                id: id.clone(),
+                patch: GoalPatch {
+                    name: Some("Grow revenue to 100k".to_owned()),
+                    description: Some("Quarterly revenue goal".to_owned()),
+                    owner: Some(Some("You".to_owned())),
+                    due_date: Some(NaiveDate::from_ymd_opt(2026, 12, 31)),
+                    archived: None,
+                },
+            })
+            .unwrap();
+        let mut first = GoalTarget::new("Revenue", 100_000.0);
+        first.current = 25_000.0;
+        let mut second = GoalTarget::new("Customers", 40.0);
+        second.current = 10.0;
+        engine
+            .execute(Command::SetGoalTargets {
+                goal: id.clone(),
+                targets: vec![first, second],
+            })
+            .unwrap();
+        let goal = engine.goal(&id).unwrap();
+        assert_eq!(goal.name, "Grow revenue to 100k");
+        assert_eq!(goal.owner.as_deref(), Some("You"));
+        assert_eq!(goal.description, "Quarterly revenue goal");
+        assert_eq!(goal.targets.len(), 2);
+        assert!((goal.progress() - 0.25).abs() < 0.01);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let goal = reopened.goal(&id).unwrap();
+        assert_eq!(goal.targets.len(), 2);
+        assert_eq!(goal.targets[0].current, 25_000.0);
     }
 
     #[test]

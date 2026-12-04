@@ -48,6 +48,11 @@ pub enum Command {
         target: String,
         current: f64,
     },
+    /// Replaces a goal's target list (used by the goal editor).
+    SetGoalTargets {
+        goal: String,
+        targets: Vec<crate::model::GoalTarget>,
+    },
     /// Creates a child task in the parent's list.
     CreateSubtask {
         parent: TaskKey,

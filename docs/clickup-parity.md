@@ -359,7 +359,11 @@ still TODO.
   `target/ui-lab/replies-page.png` and `assigned-comments-page.png`.
 - The Goals rail opens a Goals page with create/delete, persisted
   `tasks/.maham-goals.yaml` storage, measurable targets, manual progress values,
-  percent bars, and due dates. Reference: `target/ui-lab/goals-target.png`.
+  percent bars, due dates, description, owner, and a full editor for metadata
+  and target names/values/current progress. Add target and the row pencil open
+  the editor; targets can be added or removed, and the dashboard Goals card
+  summarises progress. Reference: `target/ui-lab/goals-target.png` and
+  `target/ui-lab/dashboard-goals3/goal-edit.png`.
 - The nav rail Docs opens a working Docs hub backed by
   `tasks/.maham-docs/*.md`: searchable nested page tree, Markdown editor,
   Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. The editor adds
@@ -372,7 +376,11 @@ still TODO.
   `target/ui-lab/docs-format5/docs-select-all-preview.png`.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
-  workload, and recent activity. Reference: `target/ui-lab/dashboard.png`.
+  workload, recent activity, and a Goals card. **Manage cards** adds, removes,
+  and reorders Summary, Status, Priority, Goals, Workload, and Activity cards,
+  persisted in preferences; the page scrolls when enough cards are enabled.
+  Reference: `target/ui-lab/dashboard-goals2/dashboard-goals-visible.png` and
+  `target/ui-lab/dashboard-goals/dashboard-default.png`.
 - The nav rail **Automations** opens a local manager backed by `automations:`
   in `tasks/.maham.yaml`. Each rule has one trigger and one action, an enable
   switch, edit/delete, and activity attribution. Triggers: task created, status
