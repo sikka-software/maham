@@ -544,6 +544,26 @@ impl Engine {
             &self.lists,
             &self.spaces,
             &self.goals,
+            &crate::search::SearchFilters::default(),
+            limit,
+        )
+    }
+
+    /// Workspace search restricted to tasks that match the given filters.
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        filters: &crate::search::SearchFilters,
+        limit: usize,
+    ) -> crate::search::SearchResults {
+        crate::search::search_workspace(
+            query,
+            &self.tasks,
+            &self.docs,
+            &self.lists,
+            &self.spaces,
+            &self.goals,
+            filters,
             limit,
         )
     }

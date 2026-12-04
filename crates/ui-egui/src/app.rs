@@ -12,8 +12,8 @@ use egui::{
 };
 use maham_engine::{
     list_folder, list_name, list_space, ColumnConfig, Command, DueFilter, Engine, FieldValue,
-    Filter, GitStatus, ListFilter, Priority, SearchHit, SearchKind, Status, StatusDef, Task,
-    TaskPatch, Theme, ViewKind, ViewSettings, COL_TITLE,
+    Filter, GitStatus, ListFilter, Priority, SearchFilters, SearchHit, SearchKind, Status,
+    StatusDef, Task, TaskPatch, Theme, ViewKind, ViewSettings, COL_TITLE,
 };
 
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
@@ -123,6 +123,7 @@ pub struct MahamApp {
     search_open: bool,
     global_query: String,
     global_filter: Option<SearchKind>,
+    global_task_filters: SearchFilters,
     global_selected: usize,
     global_focus: bool,
     group_add: Option<GroupAddState>,
@@ -285,6 +286,7 @@ impl MahamApp {
             search_open: false,
             global_query: String::new(),
             global_filter: None,
+            global_task_filters: SearchFilters::default(),
             global_selected: 0,
             global_focus: false,
             group_add: None,
@@ -1701,6 +1703,7 @@ impl MahamApp {
         self.search_open = true;
         self.global_query = query.unwrap_or_default();
         self.global_filter = None;
+        self.global_task_filters = SearchFilters::default();
         self.global_selected = 0;
         self.global_focus = true;
     }
@@ -1759,13 +1762,28 @@ impl MahamApp {
         if !self.search_open {
             return;
         }
-        let results = self.engine.search(&self.global_query, 120);
+        let mut task_filters = self.global_task_filters.clone();
+        let results = self
+            .engine
+            .search_filtered(&self.global_query, &task_filters, 120);
         let filtered: Vec<SearchHit> = results
             .hits
             .iter()
             .filter(|hit| self.global_filter.is_none_or(|kind| hit.kind == kind))
             .cloned()
             .collect();
+        let assignees = self.engine.assignees();
+        let tags = self.engine.tags();
+        let lists = self.engine.list_summaries();
+        let mut statuses: Vec<String> = self
+            .engine
+            .tasks()
+            .iter()
+            .map(|task| task.status_name.clone())
+            .filter(|name| !name.is_empty())
+            .collect();
+        statuses.sort_by_key(|name| name.to_lowercase());
+        statuses.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
         if filtered.is_empty() {
             self.global_selected = 0;
         } else {
@@ -1877,6 +1895,160 @@ impl MahamApp {
                     .clicked()
                     {
                         filter_change = Some(Some(kind));
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let active = !task_filters.is_empty();
+                let filter_button =
+                    toolbar_pill(ui, tokens, Icon::Sliders, "Filters", active, false);
+                egui::Popup::menu(&filter_button).show(|ui| {
+                    ui.set_min_width(200.0);
+                    widgets::menu_ui(ui, tokens);
+                    ui.menu_button("Assignee", |ui| {
+                        widgets::menu_ui(ui, tokens);
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::Users,
+                            "Anyone",
+                            tokens.text_muted,
+                            task_filters.assignee.is_none(),
+                        )
+                        .clicked()
+                        {
+                            task_filters.assignee = None;
+                            ui.close();
+                        }
+                        for name in &assignees {
+                            if widgets::menu_item_selected(
+                                ui,
+                                tokens,
+                                Icon::Users,
+                                name,
+                                tokens.text,
+                                task_filters.assignee.as_deref() == Some(name.as_str()),
+                            )
+                            .clicked()
+                            {
+                                task_filters.assignee = Some(name.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.menu_button("Status", |ui| {
+                        widgets::menu_ui(ui, tokens);
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::Circle,
+                            "Any status",
+                            tokens.text_muted,
+                            task_filters.status.is_none(),
+                        )
+                        .clicked()
+                        {
+                            task_filters.status = None;
+                            ui.close();
+                        }
+                        for name in &statuses {
+                            if widgets::menu_item_selected(
+                                ui,
+                                tokens,
+                                Icon::Circle,
+                                name,
+                                tokens.text,
+                                task_filters.status.as_deref() == Some(name.as_str()),
+                            )
+                            .clicked()
+                            {
+                                task_filters.status = Some(name.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.menu_button("Tag", |ui| {
+                        widgets::menu_ui(ui, tokens);
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::Tag,
+                            "Any tag",
+                            tokens.text_muted,
+                            task_filters.tag.is_none(),
+                        )
+                        .clicked()
+                        {
+                            task_filters.tag = None;
+                            ui.close();
+                        }
+                        for name in &tags {
+                            if widgets::menu_item_selected(
+                                ui,
+                                tokens,
+                                Icon::Tag,
+                                name,
+                                tokens.text,
+                                task_filters.tag.as_deref() == Some(name.as_str()),
+                            )
+                            .clicked()
+                            {
+                                task_filters.tag = Some(name.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.menu_button("List", |ui| {
+                        widgets::menu_ui(ui, tokens);
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::List,
+                            "Any list",
+                            tokens.text_muted,
+                            task_filters.list.is_none(),
+                        )
+                        .clicked()
+                        {
+                            task_filters.list = None;
+                            ui.close();
+                        }
+                        for (key, _) in &lists {
+                            if widgets::menu_item_selected(
+                                ui,
+                                tokens,
+                                Icon::List,
+                                list_name(key),
+                                tokens.text,
+                                task_filters.list.as_deref() == Some(key.as_str()),
+                            )
+                            .clicked()
+                            {
+                                task_filters.list = Some(key.clone());
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                if let Some(name) = &task_filters.assignee {
+                    if filter_token(ui, tokens, &format!("Assignee: {name}")).clicked() {
+                        task_filters.assignee = None;
+                    }
+                }
+                if let Some(name) = &task_filters.status {
+                    if filter_token(ui, tokens, &format!("Status: {name}")).clicked() {
+                        task_filters.status = None;
+                    }
+                }
+                if let Some(name) = &task_filters.tag {
+                    if filter_token(ui, tokens, &format!("Tag: {name}")).clicked() {
+                        task_filters.tag = None;
+                    }
+                }
+                if let Some(key) = &task_filters.list {
+                    if filter_token(ui, tokens, &format!("List: {}", list_name(key))).clicked() {
+                        task_filters.list = None;
                     }
                 }
             });
@@ -2011,6 +2183,13 @@ impl MahamApp {
             );
         });
 
+        if task_filters != self.global_task_filters {
+            if !task_filters.is_empty() {
+                self.global_filter = None;
+            }
+            self.global_task_filters = task_filters;
+            self.global_selected = 0;
+        }
         if let Some(filter) = filter_change {
             self.global_filter = filter;
             self.global_selected = 0;

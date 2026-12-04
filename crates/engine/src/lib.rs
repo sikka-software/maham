@@ -32,7 +32,7 @@ pub use model::{
     ChecklistItem, Comment, Doc, DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Person,
     Priority, Reaction, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch, TimeEntry,
 };
-pub use search::{search_workspace, SearchHit, SearchKind, SearchResults};
+pub use search::{search_workspace, SearchFilters, SearchHit, SearchKind, SearchResults};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::FsTaskStore;
 pub use store::{MemoryTaskStore, StoreError, StoreKind, TaskStore};

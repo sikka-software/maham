@@ -396,8 +396,9 @@ building more screens.
       Chat, plus action commands and navigation commands.
 - [ ] Add sections, recent commands, keyboard hints, previews, and empty/error
       states.
-- [ ] Add search operators (`assignee:me`, `due:today`, `status:active`,
-      `list:...`, `tag:...`, `created:...`).
+- [ ] **Partial:** search supports Assignee, Status, Tag, and List chips;
+      search operators (`assignee:me`, `due:today`, `status:active`,
+      `list:...`, `tag:...`, `created:...`) remain.
 - [ ] Add create actions: task, subtask, Doc, Whiteboard, Dashboard, List,
       Folder, Space, Form, Goal, reminder, Chat channel.
 - [ ] Add task actions: complete, assign, set status/priority/date, move, copy
@@ -974,8 +975,9 @@ Implement every non-AI ClickUp field type:
       live in-memory scan. A persistent index remains.
 - [x] Global search overlay with ranked results, type filters, and keyboard
       navigation. Section previews and per-result previews remain.
-- [ ] Search filters for location, assignee, status, dates, tags, and custom
-      fields.
+- [ ] **Partial:** search filters cover Assignee, Status, Tag, and List with
+      removable chips. Dates, custom fields, location groups, and multi-value
+      filters remain.
 - [ ] Search operators and natural phrases.
 - [ ] Recent searches and saved searches.
 - [ ] Search within the current view and within comments.

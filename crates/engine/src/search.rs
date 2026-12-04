@@ -48,6 +48,61 @@ impl SearchResults {
     }
 }
 
+/// Task-level filters for workspace search. Empty fields mean "any".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchFilters {
+    pub assignee: Option<String>,
+    /// A status id or display name.
+    pub status: Option<String>,
+    pub tag: Option<String>,
+    /// Exact list key, such as `Work/Design`.
+    pub list: Option<String>,
+}
+
+impl SearchFilters {
+    pub fn is_empty(&self) -> bool {
+        self.assignee.is_none()
+            && self.status.is_none()
+            && self.tag.is_none()
+            && self.list.is_none()
+    }
+
+    fn matches_task(&self, task: &Task) -> bool {
+        if let Some(assignee) = &self.assignee {
+            if !task
+                .assignees
+                .iter()
+                .any(|person| person.eq_ignore_ascii_case(assignee))
+            {
+                return false;
+            }
+        }
+        if let Some(status) = &self.status {
+            if !task.status.eq_ignore_ascii_case(status)
+                && !task.status_name.eq_ignore_ascii_case(status)
+            {
+                return false;
+            }
+        }
+        if let Some(tag) = &self.tag {
+            if !task
+                .tags
+                .iter()
+                .any(|value| value.eq_ignore_ascii_case(tag))
+            {
+                return false;
+            }
+        }
+        if let Some(list) = &self.list {
+            if task.list.as_deref() != Some(list.as_str()) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn search_workspace(
     query: &str,
     tasks: &[Task],
@@ -55,6 +110,7 @@ pub fn search_workspace(
     lists: &[String],
     spaces: &[String],
     goals: &[Goal],
+    filters: &SearchFilters,
     limit: usize,
 ) -> SearchResults {
     let query = query.trim().to_lowercase();
@@ -65,6 +121,9 @@ pub fn search_workspace(
     let mut hits = Vec::new();
 
     for task in tasks {
+        if !filters.matches_task(task) {
+            continue;
+        }
         let title = task.title.to_lowercase();
         let body_haystack = task_haystack(task);
         if !terms
@@ -94,6 +153,18 @@ pub fn search_workspace(
             snippet,
             score,
         });
+    }
+
+    // Assignee, status, tag, and list are task filters; other result types
+    // have no equivalent metadata, so filtered searches return tasks only.
+    if !filters.is_empty() {
+        hits.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        });
+        hits.truncate(limit);
+        return SearchResults { hits };
     }
 
     for doc in docs {
@@ -291,13 +362,75 @@ mod tests {
             &["Work/Design".to_owned()],
             &["Work".to_owned()],
             &goals,
+            &SearchFilters::default(),
             10,
         );
         let titles: Vec<&str> = results.hits.iter().map(|hit| hit.title.as_str()).collect();
         assert!(titles.contains(&"Buy groceries"));
         assert!(titles.contains(&"Groceries every week"));
-        let metadata = search_workspace("errands", &[tagged], &[], &[], &[], &[], 10);
+        let metadata = search_workspace(
+            "errands",
+            &[tagged],
+            &[],
+            &[],
+            &[],
+            &[],
+            &SearchFilters::default(),
+            10,
+        );
         assert_eq!(metadata.count(SearchKind::Task), 1);
+    }
+
+    #[test]
+    fn filters_tasks_by_assignee_status_tag_and_list() {
+        let mut design = Task::new("2026-12-04-review-design", "Review the design", Utc::now());
+        design.assignees = vec!["Layla".to_owned()];
+        design.tags = vec!["review".to_owned()];
+        design.status = "in_progress".to_owned();
+        design.status_name = "in progress".to_owned();
+        design.list = Some("Work/Design".to_owned());
+        let mut plan = Task::new("2026-12-04-review-plan", "Review the plan", Utc::now());
+        plan.assignees = vec!["You".to_owned()];
+        plan.tags = vec!["planning".to_owned()];
+        plan.status = "to_do".to_owned();
+        plan.status_name = "to do".to_owned();
+        plan.list = Some("Work/Planning".to_owned());
+        let tasks = [design, plan];
+
+        let all = search_workspace(
+            "review",
+            &tasks,
+            &[],
+            &[],
+            &[],
+            &[],
+            &SearchFilters::default(),
+            10,
+        );
+        assert_eq!(all.count(SearchKind::Task), 2);
+
+        for filters in [
+            SearchFilters {
+                assignee: Some("layla".to_owned()),
+                ..Default::default()
+            },
+            SearchFilters {
+                status: Some("IN PROGRESS".to_owned()),
+                ..Default::default()
+            },
+            SearchFilters {
+                tag: Some("Review".to_owned()),
+                ..Default::default()
+            },
+            SearchFilters {
+                list: Some("Work/Design".to_owned()),
+                ..Default::default()
+            },
+        ] {
+            let results = search_workspace("review", &tasks, &[], &[], &[], &[], &filters, 10);
+            assert_eq!(results.count(SearchKind::Task), 1);
+            assert_eq!(results.hits[0].title, "Review the design");
+        }
     }
 
     #[test]
@@ -309,6 +442,7 @@ mod tests {
             &["Work/Design".to_owned()],
             &["Design".to_owned()],
             &[],
+            &SearchFilters::default(),
             10,
         );
         assert_eq!(results.count(SearchKind::List), 1);

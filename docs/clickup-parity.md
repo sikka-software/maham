@@ -431,10 +431,12 @@ still TODO.
   `filter-assignee2.png`, and `filter-fields2.png`.
 - The rail **Search** item, `Ctrl/Cmd + J`, `Ctrl/Cmd + F`, `/`, the command
   palette, or Enter in the top search field opens a global search overlay.
-  It ranks tasks, Docs, Lists, Spaces, and Goals, filters by type, supports
-  arrow-key navigation and Enter to open, and closes with Escape. Reference:
-  `target/ui-lab/search2/search-results.png` and
-  `target/ui-lab/search4/search-sections.png`.
+  It ranks tasks, Docs, Lists, Spaces, and Goals, filters by type, and adds
+  task filters for Assignee, Status, Tag, and List with removable chips. It
+  supports arrow-key navigation and Enter to open, and closes with Escape.
+  Reference: `target/ui-lab/search2/search-results.png`,
+  `target/ui-lab/search4/search-sections.png`, and
+  `target/ui-lab/search7/search-assignee-filter.png`.
 - Task names rename in place from the row pencil. The static and editable text
   share the same 500-weight 14 px face and baseline, and the editor is rendered
   in a child UI that cannot advance the row cursor, so row height and text
