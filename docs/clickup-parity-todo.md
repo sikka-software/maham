@@ -965,13 +965,15 @@ Implement every non-AI ClickUp field type:
 
 ### 8.1 Inbox and notifications
 
-- [ ] Replace the task "Inbox" alias with ClickUp's notification Inbox while
-      keeping a separate task Inbox for unfiled work.
-- [ ] Notification model: actor, event, task/Doc/comment, location, timestamp,
-      read/unread, cleared, snoozed-until, priority.
-- [ ] Inbox tabs: Primary/Other; filters for mentions, assigned items,
-      assigned comments, unread, reminders, and requests.
-- [ ] Clear/unclear notifications, mark read/unread, snooze, and bulk actions.
+- [x] Replace the task "Inbox" alias with ClickUp's notification Inbox while
+      keeping unfiled tasks visible in All Tasks.
+- [ ] **Partial:** local activity entries provide actor, event, task, timestamp,
+      and read/unread via a persisted last-seen timestamp. Snooze, clear, and
+      priority remain.
+- [ ] **Partial:** All/Assigned/Comments/Updates tabs are implemented. Mentions,
+      reminders, and requests remain.
+- [ ] **Partial:** Mark all read is implemented. Clear/unclear, per-item read,
+      snooze, and bulk actions remain.
 - [ ] Follow/unfollow tasks and Docs; manage followers.
 - [ ] Notification settings per event and per channel: in-app, desktop,
       browser, email.
@@ -979,7 +981,7 @@ Implement every non-AI ClickUp field type:
 - [ ] Desktop and browser push notifications.
 - [ ] Email notifications and reply-by-email.
 - [ ] Request access notifications and approvals.
-- [ ] Unread badges on the rail, inbox, and relevant items.
+- [x] Unread badges on the rail, Inbox, and sidebar Inbox row.
 
 ### 8.2 Chat
 

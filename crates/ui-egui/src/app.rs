@@ -41,6 +41,14 @@ const MENU_PURPLE: Color32 = Color32::from_rgb(168, 85, 247);
 const MENU_ORANGE: Color32 = Color32::from_rgb(249, 115, 22);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum InboxFilter {
+    All,
+    Assigned,
+    Comments,
+    Updates,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ChromeAction {
     NewTask,
     NewList,
@@ -112,6 +120,9 @@ pub struct MahamApp {
     collapsed_spaces: HashSet<String>,
     home_view: bool,
     home_task_open: bool,
+    inbox_view: bool,
+    inbox_task_open: bool,
+    inbox_filter: InboxFilter,
     calendar_month: NaiveDate,
     calendar_show_weekends: bool,
     last_tabs_bottom: f32,
@@ -246,6 +257,9 @@ impl MahamApp {
             collapsed_spaces,
             home_view: true,
             home_task_open: false,
+            inbox_view: false,
+            inbox_task_open: false,
+            inbox_filter: InboxFilter::All,
             calendar_month: {
                 let today = chrono::Local::now().date_naive();
                 NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today)
@@ -913,6 +927,8 @@ impl MahamApp {
                 };
                 let title = if self.home_view {
                     format!("My Tasks | {}", self.workspace_label())
+                } else if self.inbox_view {
+                    format!("Inbox | {}", self.workspace_label())
                 } else {
                     format!(
                         "{} | {} ({})",
@@ -1256,16 +1272,19 @@ impl MahamApp {
                 self.prefs.board_view = false;
                 self.prefs.calendar_view = false;
                 self.home_view = false;
+                self.inbox_view = false;
             }
             Some(ChromeAction::BoardView) => {
                 self.prefs.board_view = true;
                 self.prefs.calendar_view = false;
                 self.home_view = false;
+                self.inbox_view = false;
             }
             Some(ChromeAction::CalendarView) => {
                 self.prefs.board_view = false;
                 self.prefs.calendar_view = true;
                 self.home_view = false;
+                self.inbox_view = false;
             }
             Some(ChromeAction::ToggleGrouping) => {
                 self.prefs.group_by = if self.prefs.group_by == "none" {
@@ -1476,15 +1495,7 @@ impl MahamApp {
                     if response.on_hover_text(tip).clicked() {
                         match icon {
                             Icon::CheckCircle => self.open_new_task(),
-                            Icon::Inbox => {
-                                let _ = self.engine.execute(Command::SetFilter {
-                                    filter: Filter::All,
-                                });
-                                let _ = self.engine.execute(Command::SetListFilter {
-                                    list: ListFilter::Inbox,
-                                });
-                                self.prefs.board_view = false;
-                            }
+                            Icon::Inbox => self.open_inbox(),
                             Icon::Calendar => {
                                 let _ = self.engine.execute(Command::SetFilter {
                                     filter: Filter::Today,
@@ -1604,6 +1615,7 @@ impl MahamApp {
                             self.prefs.board_view = false;
                             self.prefs.calendar_view = false;
                             self.home_view = true;
+                            self.inbox_view = false;
                             self.home_task_open = false;
                             let _ = self.engine.execute(Command::SelectTask { key: None });
                         }
@@ -1856,6 +1868,7 @@ impl MahamApp {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let all_selected = !self.home_view
+                            && !self.inbox_view
                             && !self.prefs.board_view
                             && active_filter == Filter::All
                             && matches!(active_list, ListFilter::Any);
@@ -1864,26 +1877,19 @@ impl MahamApp {
                         {
                             create_task = true;
                         }
-                        let inbox_selected =
-                            !self.prefs.board_view && matches!(active_list, ListFilter::Inbox);
+                        let inbox_selected = self.inbox_view;
                         if sidebar_row_icon(
                             ui,
                             &tokens,
                             Icon::Inbox,
                             "Inbox",
-                            self.engine.inbox_count(),
+                            self.unread_inbox_count(),
                             inbox_selected,
                             None,
                         )
                         .clicked()
                         {
-                            let _ = self.engine.execute(Command::SetFilter {
-                                filter: Filter::All,
-                            });
-                            let _ = self.engine.execute(Command::SetListFilter {
-                                list: ListFilter::Inbox,
-                            });
-                            self.prefs.board_view = false;
+                            self.open_inbox();
                         }
                         if sidebar_row_icon(ui, &tokens, Icon::Planet, "All Spaces", 0, false, None)
                             .clicked()
@@ -1895,6 +1901,8 @@ impl MahamApp {
                                 list: ListFilter::Any,
                             });
                             self.prefs.board_view = false;
+                            self.home_view = false;
+                            self.inbox_view = false;
                         }
                         if sidebar_row_icon(
                             ui,
@@ -1916,6 +1924,7 @@ impl MahamApp {
                             self.prefs.board_view = false;
                             self.prefs.calendar_view = false;
                             self.home_view = false;
+                            self.inbox_view = false;
                         }
                         if sidebar_row_icon(
                             ui,
@@ -1937,6 +1946,7 @@ impl MahamApp {
                             self.prefs.board_view = false;
                             self.prefs.calendar_view = false;
                             self.home_view = true;
+                            self.inbox_view = false;
                             self.home_task_open = false;
                             let _ = self.engine.execute(Command::SelectTask { key: None });
                         }
@@ -1958,6 +1968,8 @@ impl MahamApp {
                                 list: ListFilter::Any,
                             });
                             self.prefs.board_view = false;
+                            self.home_view = false;
+                            self.inbox_view = false;
                         }
                         let personal_selected = personal
                             .as_ref()
@@ -1981,6 +1993,8 @@ impl MahamApp {
                                     list: ListFilter::List(name.clone()),
                                 });
                                 self.prefs.board_view = false;
+                                self.home_view = false;
+                                self.inbox_view = false;
                             } else {
                                 self.toast.info("No Personal list yet");
                             }
@@ -2014,6 +2028,8 @@ impl MahamApp {
                                 list: ListFilter::Any,
                             });
                             self.prefs.board_view = false;
+                            self.home_view = false;
+                            self.inbox_view = false;
                         }
 
                         ui.add_space(8.0);
@@ -2044,6 +2060,7 @@ impl MahamApp {
                             self.prefs.board_view = false;
                             self.prefs.calendar_view = false;
                             self.home_view = false;
+                            self.inbox_view = false;
                         }
 
                         let summaries = self.engine.list_summaries();
@@ -3094,6 +3111,300 @@ impl MahamApp {
         }
     }
 
+    fn unread_inbox_count(&self) -> usize {
+        let since = self.prefs.last_inbox_seen;
+        self.engine
+            .tasks()
+            .iter()
+            .flat_map(|task| task.activity.iter())
+            .filter(|entry| entry.created_at.timestamp_millis() > since)
+            .count()
+    }
+
+    fn open_inbox(&mut self) {
+        self.home_view = false;
+        self.inbox_view = true;
+        self.inbox_task_open = false;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self.engine.execute(Command::SetListFilter {
+            list: ListFilter::Any,
+        });
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+    }
+
+    fn show_inbox(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let mut items: Vec<InboxItem> = self
+            .engine
+            .tasks()
+            .iter()
+            .flat_map(|task| {
+                task.activity.iter().map(move |entry| InboxItem {
+                    key: task.key(),
+                    title: task.title.clone(),
+                    list: task
+                        .list
+                        .as_deref()
+                        .map(maham_engine::list_name)
+                        .unwrap_or("Inbox")
+                        .to_owned(),
+                    entry: entry.clone(),
+                })
+            })
+            .collect();
+        items.sort_by_key(|item| std::cmp::Reverse(item.entry.created_at));
+        let unread = self.unread_inbox_count();
+        let marked = self.prefs.last_inbox_seen;
+
+        ui.add_space(18.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Inbox")
+                        .font(fonts::semibold(20.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(if unread == 0 {
+                        "You're all caught up".to_owned()
+                    } else {
+                        format!(
+                            "{unread} unread update{}",
+                            if unread == 1 { "" } else { "s" }
+                        )
+                    })
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, tokens, "Mark all read", ButtonStyle::Ghost, false).clicked()
+                {
+                    self.prefs.last_inbox_seen = chrono::Utc::now().timestamp_millis();
+                }
+            });
+        });
+        ui.add_space(14.0);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let counts = [
+                items.len(),
+                items
+                    .iter()
+                    .filter(|item| item.entry.kind == "assignees")
+                    .count(),
+                items
+                    .iter()
+                    .filter(|item| item.entry.kind == "comment")
+                    .count(),
+                items
+                    .iter()
+                    .filter(|item| item.entry.kind != "assignees" && item.entry.kind != "comment")
+                    .count(),
+            ];
+            for (index, (filter, label)) in [
+                (InboxFilter::All, "All"),
+                (InboxFilter::Assigned, "Assigned"),
+                (InboxFilter::Comments, "Comments"),
+                (InboxFilter::Updates, "Updates"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let active = self.inbox_filter == filter;
+                let text = format!("{label} {}", counts[index]);
+                let galley = ui.painter().layout_no_wrap(
+                    text,
+                    fonts::medium(12.5),
+                    if active {
+                        tokens.text
+                    } else {
+                        tokens.text_muted
+                    },
+                );
+                let (rect, response) = ui
+                    .allocate_exact_size(egui::vec2(galley.size().x + 20.0, 30.0), Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, active, label)
+                });
+                if response.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(6), tokens.panel_hover);
+                }
+                ui.painter().galley(
+                    egui::pos2(
+                        rect.center().x - galley.size().x / 2.0,
+                        rect.center().y - 8.0,
+                    ),
+                    galley,
+                    tokens.text,
+                );
+                if active {
+                    ui.painter().hline(
+                        (rect.left() + 8.0)..=(rect.right() - 8.0),
+                        rect.bottom() - 2.0,
+                        Stroke::new(2.0, tokens.accent),
+                    );
+                }
+                if response.clicked() {
+                    self.inbox_filter = filter;
+                }
+            }
+        });
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            ui.cursor().top(),
+            Stroke::new(1.0, tokens.border),
+        );
+        ui.add_space(2.0);
+
+        let filtered: Vec<InboxItem> = items
+            .into_iter()
+            .filter(|item| match self.inbox_filter {
+                InboxFilter::All => true,
+                InboxFilter::Assigned => item.entry.kind == "assignees",
+                InboxFilter::Comments => item.entry.kind == "comment",
+                InboxFilter::Updates => {
+                    item.entry.kind != "assignees" && item.entry.kind != "comment"
+                }
+            })
+            .collect();
+
+        egui::ScrollArea::vertical()
+            .id_salt("inbox-feed")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if filtered.is_empty() {
+                    ui.add_space(60.0);
+                    ui.vertical_centered(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(42.0, 42.0), Sense::hover());
+                        widgets::paint_icon(
+                            ui.painter(),
+                            rect,
+                            Icon::Inbox,
+                            tokens.text_faint,
+                            Color32::TRANSPARENT,
+                        );
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new("Nothing here yet")
+                                .font(fonts::regular(13.0))
+                                .color(tokens.text_muted),
+                        );
+                        ui.label(
+                            RichText::new("Task changes and comments will appear in your Inbox.")
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_faint),
+                        );
+                    });
+                    return;
+                }
+                let mut chosen: Option<String> = None;
+                for item in filtered {
+                    let unread = item.entry.created_at.timestamp_millis() > marked;
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 58.0),
+                        Sense::click(),
+                    );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            true,
+                            format!("{} {}", item.entry.author, item.entry.message),
+                        )
+                    });
+                    if response.hovered() {
+                        ui.painter().rect_filled(
+                            rect.shrink2(egui::vec2(2.0, 1.0)),
+                            CornerRadius::same(7),
+                            tokens.panel_hover,
+                        );
+                    }
+                    let avatar_center = egui::pos2(rect.left() + 22.0, rect.center().y - 4.0);
+                    ui.painter()
+                        .circle_filled(avatar_center, 12.0, tokens.accent);
+                    ui.painter().text(
+                        avatar_center,
+                        Align2::CENTER_CENTER,
+                        item.entry
+                            .author
+                            .chars()
+                            .next()
+                            .unwrap_or('Y')
+                            .to_uppercase()
+                            .to_string(),
+                        fonts::medium(10.0),
+                        Color32::WHITE,
+                    );
+                    if unread {
+                        ui.painter().circle_filled(
+                            egui::pos2(rect.left() + 40.0, rect.top() + 11.0),
+                            3.0,
+                            tokens.accent,
+                        );
+                    }
+                    let text_left = rect.left() + 44.0;
+                    ui.painter().text(
+                        egui::pos2(text_left, rect.top() + 13.0),
+                        Align2::LEFT_TOP,
+                        format!("{} {}", item.entry.author, item.entry.message),
+                        if unread {
+                            fonts::medium(13.0)
+                        } else {
+                            fonts::regular(13.0)
+                        },
+                        tokens.text,
+                    );
+                    let task_label = format!("{} · {}", item.title, item.list);
+                    let mut clip = ui.painter().clone();
+                    clip.set_clip_rect(Rect::from_min_max(
+                        egui::pos2(text_left, rect.top() + 30.0),
+                        egui::pos2(rect.right() - 120.0, rect.bottom()),
+                    ));
+                    clip.text(
+                        egui::pos2(text_left, rect.top() + 32.0),
+                        Align2::LEFT_TOP,
+                        task_label,
+                        fonts::regular(11.5),
+                        tokens.text_muted,
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.right() - 10.0, rect.top() + 14.0),
+                        Align2::RIGHT_TOP,
+                        item.entry
+                            .created_at
+                            .with_timezone(&chrono::Local)
+                            .format("%b %-d, %H:%M")
+                            .to_string(),
+                        fonts::regular(10.5),
+                        tokens.text_faint,
+                    );
+                    ui.painter().hline(
+                        rect.x_range(),
+                        rect.bottom(),
+                        Stroke::new(1.0, tokens.border),
+                    );
+                    if response.clicked() {
+                        chosen = Some(item.key);
+                    }
+                }
+                if let Some(key) = chosen {
+                    self.inbox_task_open = true;
+                    let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+                }
+            });
+    }
+
     fn show_home(&mut self, ui: &mut Ui, tokens: &Tokens) {
         if !self.home_task_open && self.engine.selected_key().is_some() {
             let _ = self.engine.execute(Command::SelectTask { key: None });
@@ -3397,13 +3708,22 @@ impl MahamApp {
     }
 
     fn show_central(&mut self, ui: &mut Ui) {
+        if self.inbox_view
+            && (self.engine.list_filter().is_active()
+                || self.engine.filter() != Filter::All
+                || self.prefs.board_view
+                || self.prefs.calendar_view)
+        {
+            self.inbox_view = false;
+        }
         if self.home_view
             && (self.engine.list_filter().is_active() || self.engine.filter() != Filter::All)
         {
             self.home_view = false;
+            self.inbox_view = false;
         }
         let tokens = self.tokens;
-        if self.home_view || self.prefs.calendar_view || self.prefs.board_view {
+        if self.home_view || self.inbox_view || self.prefs.calendar_view || self.prefs.board_view {
             self.customize_view_open = false;
         }
         CentralPanel::default()
@@ -3416,6 +3736,10 @@ impl MahamApp {
             .show(ui, |ui| {
                 if self.home_view {
                     self.show_home(ui, &tokens);
+                    return;
+                }
+                if self.inbox_view {
+                    self.show_inbox(ui, &tokens);
                     return;
                 }
                 let include_subtasks = self.prefs.show_subtasks && !self.prefs.board_view;
@@ -6989,6 +7313,7 @@ impl MahamApp {
                                     self.prefs.calendar_view = false;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
+                                    self.inbox_view = false;
                                     self.column_manager.close();
                                 }
                                 ViewKind::List => {
@@ -6996,12 +7321,14 @@ impl MahamApp {
                                     self.prefs.calendar_view = false;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
+                                    self.inbox_view = false;
                                 }
                                 ViewKind::Calendar => {
                                     self.prefs.board_view = false;
                                     self.prefs.calendar_view = true;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
+                                    self.inbox_view = false;
                                     self.column_manager.close();
                                 }
                             }
@@ -8564,7 +8891,7 @@ impl eframe::App for MahamApp {
         self.editor.sync(&mut self.engine, &mut self.toast);
 
         self.show_chrome(ui);
-        if !self.home_view {
+        if !self.home_view && !self.inbox_view {
             self.show_recent_strip(ui);
         }
         if self.settings.is_open() {
@@ -8574,7 +8901,10 @@ impl eframe::App for MahamApp {
             if !self.sidebar_collapsed {
                 self.show_sidebar(ui);
             }
-            if self.engine.selected_key().is_some() && (!self.home_view || self.home_task_open) {
+            if self.engine.selected_key().is_some()
+                && (!self.home_view || self.home_task_open)
+                && (!self.inbox_view || self.inbox_task_open)
+            {
                 self.show_inspector(ui);
             }
             self.show_central(ui);
@@ -8730,6 +9060,13 @@ struct GroupAddState {
     group: String,
     draft: String,
     focus: bool,
+}
+
+struct InboxItem {
+    key: String,
+    title: String,
+    list: String,
+    entry: maham_engine::ActivityEntry,
 }
 
 fn due_date_for_bucket(label: &str, today: NaiveDate) -> Option<NaiveDate> {

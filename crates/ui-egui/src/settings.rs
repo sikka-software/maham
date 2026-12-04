@@ -55,6 +55,8 @@ pub struct Preferences {
     pub collapsed_folders: Vec<String>,
     /// Show the hierarchy-only Spaces sidebar instead of the Home sidebar.
     pub spaces_sidebar: bool,
+    /// Millisecond timestamp of the last time the Inbox was marked read.
+    pub last_inbox_seen: i64,
 }
 
 impl Default for Preferences {
@@ -76,6 +78,7 @@ impl Default for Preferences {
             collapsed_spaces: Vec::new(),
             collapsed_folders: Vec::new(),
             spaces_sidebar: false,
+            last_inbox_seen: 0,
         }
     }
 }
@@ -569,6 +572,7 @@ mod tests {
             collapsed_spaces: vec!["Work".to_owned()],
             collapsed_folders: vec!["Work/Website".to_owned()],
             spaces_sidebar: true,
+            last_inbox_seen: 1_234_567,
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));
