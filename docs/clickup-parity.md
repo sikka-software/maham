@@ -334,6 +334,10 @@ teams, assign-me, and bulk assignment are still TODO.
   logged time. Files owns attachments and Time owns estimates and entries.
   Reference: `target/ui-lab/editor-activity-filled.png`, `editor-files.png`, and
   `editor-time.png`.
+- The Board has status columns with counts, header add buttons, draggable cards,
+  card status/list/tag/priority/due data, comment and attachment counts,
+  assignee avatars, and a sticky per-column Add task row. Reference:
+  `target/ui-lab/board-enhanced.png`.
 - The sidebar/top-bar Inbox now opens a notification feed instead of unfiled
   tasks. It has All/Assigned/Comments/Updates tabs, unread dots and counts,
   relative timestamps, task/list context, Mark all read, and a persisted

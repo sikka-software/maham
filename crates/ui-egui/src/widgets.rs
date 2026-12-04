@@ -856,6 +856,97 @@ pub struct ListDrag {
     pub key: String,
 }
 
+pub fn board_add_card(ui: &mut Ui, tokens: &Tokens, highlight: bool) -> Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add task"));
+    if response.hovered() || highlight {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(RADIUS_SM),
+            if highlight {
+                tokens.accent_soft
+            } else {
+                tokens.panel_hover
+            },
+        );
+    }
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(12.0, 12.0)),
+        Icon::Plus,
+        if response.hovered() {
+            tokens.text
+        } else {
+            tokens.text_faint
+        },
+        Color32::TRANSPARENT,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 24.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "Add task",
+        fonts::regular(12.0),
+        if response.hovered() {
+            tokens.text
+        } else {
+            tokens.text_muted
+        },
+    );
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn board_person_avatar(ui: &mut Ui, tokens: &Tokens, name: &str) {
+    let (rect, response) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+    ui.painter()
+        .circle_filled(rect.center(), 10.0, board_person_color(name));
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        board_person_initials(name),
+        fonts::medium(8.0),
+        Color32::WHITE,
+    );
+    response
+        .on_hover_text(name)
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let _ = tokens;
+}
+
+fn board_person_initials(name: &str) -> String {
+    let mut parts = name.split_whitespace();
+    let first = parts.next().unwrap_or("?");
+    let second = parts.next();
+    let mut initials = first
+        .chars()
+        .next()
+        .unwrap_or('?')
+        .to_uppercase()
+        .to_string();
+    if let Some(second) = second {
+        if let Some(ch) = second.chars().next() {
+            initials.push(ch.to_uppercase().next().unwrap_or(ch));
+        }
+    }
+    initials
+}
+
+fn board_person_color(name: &str) -> Color32 {
+    const COLORS: [Color32; 6] = [
+        Color32::from_rgb(124, 77, 255),
+        Color32::from_rgb(41, 148, 255),
+        Color32::from_rgb(26, 168, 110),
+        Color32::from_rgb(255, 143, 61),
+        Color32::from_rgb(229, 72, 77),
+        Color32::from_rgb(0, 169, 190),
+    ];
+    let mut hash = 0u32;
+    for byte in name.bytes() {
+        hash = hash.wrapping_mul(31).wrapping_add(byte as u32);
+    }
+    COLORS[hash as usize % COLORS.len()]
+}
+
 pub fn board_card(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -927,6 +1018,58 @@ pub fn board_card(
                     }
                 });
             });
+
+            if !task.comments.is_empty()
+                || !task.attachments.is_empty()
+                || !task.assignees.is_empty()
+            {
+                ui.add_space(7.0);
+                ui.horizontal(|ui| {
+                    if !task.comments.is_empty() {
+                        paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                pos2(ui.cursor().left() + 6.0, ui.cursor().top() + 7.0),
+                                vec2(11.0, 11.0),
+                            ),
+                            Icon::Comment,
+                            tokens.text_faint,
+                            Color32::TRANSPARENT,
+                        );
+                        ui.add_space(14.0);
+                        ui.label(
+                            RichText::new(task.comments.len().to_string())
+                                .font(fonts::regular(10.0))
+                                .color(tokens.text_faint),
+                        );
+                        ui.add_space(6.0);
+                    }
+                    if !task.attachments.is_empty() {
+                        paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                pos2(ui.cursor().left() + 6.0, ui.cursor().top() + 7.0),
+                                vec2(11.0, 11.0),
+                            ),
+                            Icon::Paperclip,
+                            tokens.text_faint,
+                            Color32::TRANSPARENT,
+                        );
+                        ui.add_space(14.0);
+                        ui.label(
+                            RichText::new(task.attachments.len().to_string())
+                                .font(fonts::regular(10.0))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        for person in task.assignees.iter().rev().take(3) {
+                            board_person_avatar(ui, tokens, person);
+                            ui.add_space(2.0);
+                        }
+                    });
+                });
+            }
         });
     });
 

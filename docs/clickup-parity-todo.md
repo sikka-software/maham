@@ -836,9 +836,11 @@ Implement every non-AI ClickUp field type:
 
 #### Board
 
-- [ ] Group by any field, not only status.
-- [ ] Card anatomy: cover, title, ID, status, priority, assignees, dates, tags,
-      fields, subtasks, comments, attachments, checklist progress.
+- [ ] **Partial:** status columns with counts, header add buttons, draggable
+      cards, title, list/tag chips, priority, due date, comment/attachment
+      counts, assignee avatars, and a sticky per-column Add task row. Covers,
+      subtask/checklist progress, custom fields, swimlanes, WIP limits, card
+      density, and within-column reorder remain.
 - [ ] Column headers with colour, count, WIP limit, add button, and collapse.
 - [ ] Swimlanes/subgroups.
 - [ ] Drag cards between columns and lanes; drag within a column to reorder.

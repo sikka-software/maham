@@ -6369,6 +6369,19 @@ impl MahamApp {
                                                 .font(fonts::medium(11.0))
                                                 .color(tokens.text_faint),
                                         );
+                                        if widgets::icon_button_sized(
+                                            ui,
+                                            tokens,
+                                            Icon::Plus,
+                                            "Add task",
+                                            false,
+                                            20.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.new_task
+                                                .open_with_status(self.default_list(), status);
+                                        }
                                     });
                                 });
                                 ui.add_space(SPACE_2);
@@ -6383,6 +6396,7 @@ impl MahamApp {
                                 egui::ScrollArea::vertical()
                                     .id_salt(("board-column", status.label()))
                                     .auto_shrink([false, false])
+                                    .max_height((ui.available_height() - 38.0).max(80.0))
                                     .show(ui, |ui| {
                                         ui.spacing_mut().item_spacing.y = SPACE_2;
                                         if tasks.is_empty() {
@@ -6400,6 +6414,10 @@ impl MahamApp {
                                         }
                                         ui.add_space(SPACE_2);
                                     });
+                                ui.add_space(SPACE_2);
+                                if widgets::board_add_card(ui, tokens, drop_target).clicked() {
+                                    self.new_task.open_with_status(self.default_list(), status);
+                                }
                             });
                     },
                 );
