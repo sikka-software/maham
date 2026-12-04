@@ -22,7 +22,7 @@ use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
     slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment, Doc,
     DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Person, Status, StatusDef, Task, TaskKey,
-    TaskPatch,
+    TaskPatch, Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -393,6 +393,14 @@ impl Engine {
             .iter()
             .find(|person| person.id == "you" && !person.archived)
             .or_else(|| self.config.people.iter().find(|person| !person.archived))
+    }
+
+    pub fn whiteboards(&self) -> &[Whiteboard] {
+        &self.config.whiteboards
+    }
+
+    pub fn whiteboard(&self, id: &str) -> Option<&Whiteboard> {
+        self.config.whiteboards.iter().find(|board| board.id == id)
     }
 
     /// Unique assignee names in the workspace, case-insensitively sorted.
@@ -835,6 +843,9 @@ impl Engine {
                 color,
             } => self.update_person(&id, name, email, title, color),
             Command::DeletePerson { id } => self.delete_person(&id),
+            Command::CreateWhiteboard { name } => self.create_whiteboard(name),
+            Command::UpdateWhiteboard { board } => self.update_whiteboard(board),
+            Command::DeleteWhiteboard { id } => self.delete_whiteboard(&id),
             Command::AddField { field } => self.add_field(field),
             Command::UpdateField { id, field } => self.update_field(&id, field),
             Command::DeleteField { id } => self.delete_field(&id),
@@ -3139,6 +3150,66 @@ impl Engine {
         Ok(Outcome::notice("Person removed"))
     }
 
+    fn create_whiteboard(&mut self, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_whiteboard_name(name)?;
+        let mut next = self.config.clone();
+        let mut id = slugify(&name);
+        if id.is_empty() {
+            id = "whiteboard".to_owned();
+        }
+        let base = id.clone();
+        let mut suffix = 2;
+        while next.whiteboards.iter().any(|board| board.id == id) {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        next.whiteboards
+            .push(Whiteboard::new(id.clone(), name.clone()));
+        self.replace_config(next)?;
+        let mut outcome = Outcome::whiteboard(id);
+        outcome.notice = Some(format!("Whiteboard '{name}' created"));
+        Ok(outcome)
+    }
+
+    fn update_whiteboard(&mut self, board: Whiteboard) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let id = board.id.trim().to_owned();
+        let position = self
+            .config
+            .whiteboards
+            .iter()
+            .position(|existing| existing.id == id)
+            .ok_or_else(|| EngineError::InvalidField(format!("Whiteboard '{id}' was not found")))?;
+        let name = validate_whiteboard_name(board.name.clone())?;
+        let mut next = self.config.clone();
+        let created_at = next.whiteboards[position].created_at;
+        let mut board = board;
+        board.id = id.clone();
+        board.name = name;
+        board.created_at = created_at;
+        board.updated_at = Utc::now();
+        next.whiteboards[position] = board;
+        self.replace_config(next)?;
+        let mut outcome = Outcome::whiteboard(id);
+        outcome.notice = Some("Whiteboard saved".to_owned());
+        Ok(outcome)
+    }
+
+    fn delete_whiteboard(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let before = next.whiteboards.len();
+        next.whiteboards.retain(|board| board.id != id);
+        if next.whiteboards.len() == before {
+            return Err(EngineError::InvalidField(format!(
+                "Whiteboard '{id}' was not found"
+            )));
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Whiteboard deleted"))
+    }
+
     fn add_field(&mut self, spec: FieldSpec) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let name = validate_field_name(spec.name.clone())?;
@@ -3502,6 +3573,21 @@ fn validate_status_name(name: String) -> Result<String, EngineError> {
     if name.chars().count() > 40 {
         return Err(EngineError::InvalidStatus(
             "Status names are limited to 40 characters".to_owned(),
+        ));
+    }
+    Ok(name)
+}
+
+fn validate_whiteboard_name(name: String) -> Result<String, EngineError> {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err(EngineError::InvalidField(
+            "A whiteboard needs a name".to_owned(),
+        ));
+    }
+    if name.chars().count() > 80 {
+        return Err(EngineError::InvalidField(
+            "Whiteboard names are limited to 80 characters".to_owned(),
         ));
     }
     Ok(name)
@@ -5213,6 +5299,48 @@ mod tests {
                 value: Some(FieldValue::Text("you@example.com".to_owned())),
             })
             .unwrap();
+    }
+
+    #[test]
+    fn whiteboards_create_update_and_persist() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = engine
+            .execute(Command::CreateWhiteboard {
+                name: "Sprint map".to_owned(),
+            })
+            .unwrap()
+            .whiteboard
+            .unwrap();
+        assert_eq!(engine.whiteboard(&id).unwrap().name, "Sprint map");
+        assert_eq!(engine.whiteboards().len(), 1);
+
+        let mut board = engine.whiteboard(&id).unwrap().clone();
+        board.name = "Sprint map v2".to_owned();
+        board.background = "grid".to_owned();
+        let mut node = crate::model::WhiteboardNode::new(
+            "n1",
+            crate::model::WhiteboardNodeKind::Sticky,
+            40.0,
+            60.0,
+            200.0,
+            160.0,
+        );
+        node.text = "Ship it".to_owned();
+        board.nodes.push(node);
+        engine.execute(Command::UpdateWhiteboard { board }).unwrap();
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let board = reopened.whiteboard(&id).unwrap();
+        assert_eq!(board.name, "Sprint map v2");
+        assert_eq!(board.background, "grid");
+        assert_eq!(board.nodes.len(), 1);
+        assert_eq!(board.nodes[0].text, "Ship it");
+
+        reopened
+            .execute(Command::DeleteWhiteboard { id: id.clone() })
+            .unwrap();
+        assert!(reopened.whiteboard(&id).is_none());
     }
 
     #[test]

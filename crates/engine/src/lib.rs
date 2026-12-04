@@ -30,7 +30,8 @@ pub use model::{
     list_space, normalize_assignees, normalize_tags, parse_duration, slugify, split_list_key,
     split_task_key, task_id_for, task_key, title_from_id, ActivityEntry, Attachment, Checklist,
     ChecklistItem, Comment, Doc, DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Person,
-    Priority, Reaction, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch, TimeEntry,
+    Priority, Reaction, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch, TimeEntry, Whiteboard,
+    WhiteboardNode, WhiteboardNodeKind,
 };
 pub use search::{search_workspace, SearchFilters, SearchHit, SearchKind, SearchResults};
 #[cfg(not(target_arch = "wasm32"))]

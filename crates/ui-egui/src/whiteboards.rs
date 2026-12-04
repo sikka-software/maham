@@ -1,0 +1,1410 @@
+//! Whiteboards: a local hub and an infinite canvas of sticky notes, shapes,
+//! and text. Boards live in `whiteboards:` inside `tasks/.maham.yaml` so they
+//! travel with the workspace on every store (folder, memory, and GitHub).
+
+use std::cmp::Reverse;
+
+use egui::{
+    Align2, Color32, CornerRadius, Frame, Id, Layout, Margin, Modal, PointerButton, Pos2, Rect,
+    RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
+};
+use maham_engine::{Command, Engine, Whiteboard, WhiteboardNode, WhiteboardNodeKind};
+
+use crate::fonts;
+use crate::theme::{Tokens, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3};
+use crate::widgets::{self, ButtonStyle, Icon, ToastState};
+
+const NODE_COLORS: [&str; 8] = [
+    "#FFD166", "#FF9E49", "#FF7A7A", "#B36BFF", "#7B68EE", "#4A9EFF", "#2ECC71", "#87909E",
+];
+
+const DEFAULT_STICKY: &str = "#FFD166";
+const DEFAULT_SHAPE: &str = "#7B68EE";
+const DEFAULT_TEXT: &str = "#EEEEEE";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Tool {
+    #[default]
+    Select,
+    Hand,
+    Sticky,
+    Rectangle,
+    Ellipse,
+    Text,
+}
+
+impl Tool {
+    fn label(self) -> &'static str {
+        match self {
+            Tool::Select => "Select",
+            Tool::Hand => "Hand",
+            Tool::Sticky => "Sticky note",
+            Tool::Rectangle => "Rectangle",
+            Tool::Ellipse => "Ellipse",
+            Tool::Text => "Text",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Tool::Select => Icon::Cursor,
+            Tool::Hand => Icon::Hand,
+            Tool::Sticky => Icon::Sticky,
+            Tool::Rectangle => Icon::Square,
+            Tool::Ellipse => Icon::Circle,
+            Tool::Text => Icon::Doc,
+        }
+    }
+
+    fn node_kind(self) -> Option<WhiteboardNodeKind> {
+        match self {
+            Tool::Sticky => Some(WhiteboardNodeKind::Sticky),
+            Tool::Rectangle => Some(WhiteboardNodeKind::Rectangle),
+            Tool::Ellipse => Some(WhiteboardNodeKind::Ellipse),
+            Tool::Text => Some(WhiteboardNodeKind::Text),
+            Tool::Select | Tool::Hand => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct NodeDrag {
+    id: String,
+    pointer: Pos2,
+    origin: Pos2,
+}
+
+#[derive(Debug, Clone)]
+struct PanDrag {
+    pointer: Pos2,
+    origin: Vec2,
+}
+
+#[derive(Default)]
+pub struct WhiteboardsPage {
+    create_open: bool,
+    create_name: String,
+    create_focus: bool,
+    delete: Option<String>,
+    error: Option<String>,
+    board: Option<Whiteboard>,
+    tool: Tool,
+    selected: Option<String>,
+    color: String,
+    pan: Vec2,
+    zoom: f32,
+    node_drag: Option<NodeDrag>,
+    pan_drag: Option<PanDrag>,
+    editing: Option<String>,
+    edit_text: String,
+    edit_focus: bool,
+    rename_focus: bool,
+}
+
+impl WhiteboardsPage {
+    pub fn new() -> Self {
+        Self {
+            color: DEFAULT_STICKY.to_owned(),
+            zoom: 1.0,
+            pan: egui::vec2(80.0, 80.0),
+            ..Default::default()
+        }
+    }
+
+    pub fn close_board(&mut self) {
+        self.board = None;
+        self.selected = None;
+        self.editing = None;
+        self.node_drag = None;
+        self.pan_drag = None;
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        if self.board.is_some() {
+            self.show_editor(ui, tokens, engine, toast);
+        } else {
+            self.show_hub(ui, tokens, engine, toast);
+        }
+    }
+
+    fn open(&mut self, engine: &Engine, id: &str) {
+        if let Some(board) = engine.whiteboard(id).cloned() {
+            self.board = Some(board);
+            self.pan = egui::vec2(80.0, 80.0);
+            self.zoom = 1.0;
+            self.tool = Tool::Select;
+            self.selected = None;
+            self.editing = None;
+            self.node_drag = None;
+            self.pan_drag = None;
+            self.color = DEFAULT_STICKY.to_owned();
+        }
+    }
+
+    fn commit(&self, engine: &mut Engine, toast: &mut ToastState, board: &Whiteboard) {
+        if let Err(err) = engine.execute(Command::UpdateWhiteboard {
+            board: board.clone(),
+        }) {
+            toast.error(format!("Could not save whiteboard: {err}"));
+        }
+    }
+
+    // ---------------------------------------------------------------- hub
+
+    fn show_hub(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let mut boards = engine.whiteboards().to_vec();
+        boards.sort_by_key(|board| Reverse(board.updated_at));
+
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Whiteboards")
+                        .font(fonts::semibold(20.0))
+                        .color(tokens.text),
+                );
+                ui.label(
+                    RichText::new("Sketch, map, and plan on an infinite canvas.")
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_muted),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, tokens, "New whiteboard", ButtonStyle::Primary, false)
+                    .clicked()
+                {
+                    self.create_open = true;
+                    self.create_name.clear();
+                    self.create_focus = true;
+                    self.error = None;
+                }
+            });
+        });
+        ui.add_space(SPACE_3);
+
+        if let Some(id) = self.delete.clone() {
+            if let Some(board) = engine.whiteboards().iter().find(|board| board.id == id) {
+                let name = board.name.clone();
+                let mut cancel = false;
+                let mut confirm = false;
+                Frame::NONE
+                    .fill(tokens.danger_soft)
+                    .stroke(Stroke::new(1.0, tokens.danger_border))
+                    .corner_radius(CornerRadius::same(RADIUS_SM))
+                    .inner_margin(Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("Delete {name}?"))
+                                .font(fonts::semibold(12.5))
+                                .color(tokens.text),
+                        );
+                        ui.label(
+                            RichText::new("This removes every note and shape on the board.")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_muted),
+                        );
+                        ui.add_space(SPACE_2);
+                        ui.horizontal(|ui| {
+                            if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                                .clicked()
+                            {
+                                cancel = true;
+                            }
+                            if widgets::button(ui, tokens, "Delete", ButtonStyle::Danger, false)
+                                .clicked()
+                            {
+                                confirm = true;
+                            }
+                        });
+                    });
+                ui.add_space(SPACE_3);
+                if cancel {
+                    self.delete = None;
+                }
+                if confirm {
+                    match engine.execute(Command::DeleteWhiteboard { id: id.clone() }) {
+                        Ok(_) => {
+                            self.delete = None;
+                            toast.success("Whiteboard deleted");
+                        }
+                        Err(err) => {
+                            self.delete = None;
+                            toast.error(format!("Could not delete whiteboard: {err}"));
+                        }
+                    }
+                    boards.retain(|board| board.id != id);
+                }
+            } else {
+                self.delete = None;
+            }
+        }
+
+        if boards.is_empty() {
+            self.empty_hub(ui, tokens);
+        } else {
+            let gap = SPACE_3;
+            let columns = (((ui.available_width() + gap) / 268.0).floor() as usize).clamp(1, 4);
+            let card_width =
+                ((ui.available_width() - gap * (columns as f32 - 1.0)) / columns as f32).max(220.0);
+            let mut open_id = None;
+            let mut delete_id = None;
+            egui::ScrollArea::vertical()
+                .id_salt("whiteboards-hub")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for row in boards.chunks(columns) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for board in row {
+                                let (rect, response) = ui.allocate_exact_size(
+                                    egui::vec2(card_width, 176.0),
+                                    Sense::click(),
+                                );
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::Role::Button,
+                                        true,
+                                        format!("Open {}", board.name),
+                                    )
+                                });
+                                let hovered = response.hovered();
+                                let border = if hovered {
+                                    tokens.border_strong
+                                } else {
+                                    tokens.border
+                                };
+                                ui.painter().rect(
+                                    rect,
+                                    CornerRadius::same(RADIUS_LG),
+                                    if hovered {
+                                        tokens.panel_hover
+                                    } else {
+                                        tokens.card
+                                    },
+                                    Stroke::new(1.0, border),
+                                    StrokeKind::Inside,
+                                );
+                                paint_board_preview(ui, tokens, board, rect);
+                                let text_rect = Rect::from_min_max(
+                                    egui::pos2(rect.left() + 14.0, rect.bottom() - 42.0),
+                                    egui::pos2(rect.right() - 40.0, rect.bottom() - 10.0),
+                                );
+                                ui.painter().text(
+                                    egui::pos2(text_rect.left(), text_rect.top()),
+                                    Align2::LEFT_TOP,
+                                    &board.name,
+                                    fonts::medium(13.0),
+                                    tokens.text,
+                                );
+                                let meta = match board.nodes.len() {
+                                    0 => "Empty board".to_owned(),
+                                    1 => "1 item".to_owned(),
+                                    count => format!("{count} items"),
+                                };
+                                ui.painter().text(
+                                    egui::pos2(text_rect.left(), text_rect.top() + 20.0),
+                                    Align2::LEFT_TOP,
+                                    format!("{meta} · {}", board.updated_at.format("%b %d")),
+                                    fonts::regular(10.5),
+                                    tokens.text_faint,
+                                );
+                                let mut child = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(rect.shrink2(egui::vec2(6.0, 6.0)))
+                                        .layout(Layout::right_to_left(egui::Align::Min)),
+                                );
+                                if widgets::icon_button_sized(
+                                    &mut child,
+                                    tokens,
+                                    Icon::Trash,
+                                    &format!("Delete {}", board.name),
+                                    false,
+                                    26.0,
+                                )
+                                .clicked()
+                                {
+                                    delete_id = Some(board.id.clone());
+                                }
+                                if response.clicked() && delete_id.is_none() {
+                                    open_id = Some(board.id.clone());
+                                }
+                            }
+                        });
+                        ui.add_space(gap);
+                    }
+                });
+            if let Some(id) = delete_id {
+                self.delete = Some(id);
+            }
+            if let Some(id) = open_id {
+                self.open(engine, &id);
+            }
+        }
+
+        self.show_create_modal(ui, tokens, engine);
+    }
+
+    fn empty_hub(&self, ui: &mut Ui, tokens: &Tokens) {
+        ui.add_space(48.0);
+        ui.vertical_centered(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(56.0, 56.0), Sense::hover());
+            ui.painter().rect(
+                rect,
+                CornerRadius::same(RADIUS_LG),
+                tokens.panel_alt,
+                Stroke::new(1.0, tokens.border),
+                StrokeKind::Inside,
+            );
+            widgets::paint_icon(
+                ui.painter(),
+                Rect::from_center_size(rect.center(), egui::vec2(24.0, 24.0)),
+                Icon::Board,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            ui.add_space(SPACE_3);
+            ui.label(
+                RichText::new("No whiteboards yet")
+                    .font(fonts::semibold(15.0))
+                    .color(tokens.text),
+            );
+            ui.label(
+                RichText::new("Start with sticky notes, shapes, and text on an endless canvas.")
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
+            );
+        });
+    }
+
+    fn show_create_modal(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &mut Engine) {
+        if !self.create_open {
+            return;
+        }
+        let mut close = false;
+        let mut create = false;
+        let modal = Modal::new(Id::unique("whiteboard-create"))
+            .backdrop_color(tokens.overlay)
+            .frame(
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_XL))
+                    .inner_margin(Margin::same(20))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 16],
+                        blur: 48,
+                        spread: 0,
+                        color: tokens.shadow,
+                    }),
+            )
+            .area(
+                Modal::default_area(Id::unique("whiteboard-create"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            );
+        modal.show(ui.ctx(), |ui| {
+            ui.set_width(360.0);
+            ui.label(
+                RichText::new("New whiteboard")
+                    .font(fonts::semibold(17.0))
+                    .color(tokens.text),
+            );
+            ui.add_space(SPACE_3);
+            ui.label(
+                RichText::new("Name")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let response = ui.add(
+                TextEdit::singleline(&mut self.create_name)
+                    .font(fonts::regular(13.0))
+                    .hint_text("Sprint planning")
+                    .margin(Margin::symmetric(10, 8))
+                    .desired_width(f32::INFINITY)
+                    .id_salt("whiteboard-create-name"),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Whiteboard name")
+            });
+            if self.create_focus {
+                response.request_focus();
+                self.create_focus = false;
+            }
+            if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                create = true;
+            }
+            if let Some(error) = &self.error {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(error)
+                        .font(fonts::regular(11.0))
+                        .color(tokens.danger),
+                );
+            }
+            ui.add_space(SPACE_3);
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "Create", ButtonStyle::Primary, false).clicked() {
+                    create = true;
+                }
+                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if create {
+            match engine.execute(Command::CreateWhiteboard {
+                name: self.create_name.clone(),
+            }) {
+                Ok(outcome) => {
+                    if let Some(id) = outcome.whiteboard {
+                        self.create_open = false;
+                        self.create_name.clear();
+                        self.error = None;
+                        self.open(engine, &id);
+                    }
+                }
+                Err(err) => self.error = Some(err.to_string()),
+            }
+        } else if close {
+            self.create_open = false;
+            self.error = None;
+        }
+    }
+
+    // ------------------------------------------------------------- editor
+
+    fn show_editor(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let Some(mut board) = self.board.clone() else {
+            return;
+        };
+        let mut back = false;
+        let mut save = false;
+        let mut background_change = None;
+        let mut zoom_by = 0.0f32;
+        let mut reset_view = false;
+        let mut share = false;
+
+        ui.add_space(2.0);
+        let header_height = 46.0;
+        let (header, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), header_height),
+            Sense::hover(),
+        );
+        ui.painter().hline(
+            header.x_range(),
+            header.bottom() - 0.5,
+            Stroke::new(1.0, tokens.border),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(header.shrink2(egui::vec2(0.0, 4.0)))
+                .layout(Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                ui.add_space(2.0);
+                if widgets::icon_button(ui, tokens, Icon::ArrowLeft, "Back to Whiteboards", false)
+                    .clicked()
+                {
+                    back = true;
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Whiteboards")
+                        .font(fonts::medium(12.0))
+                        .color(tokens.text_faint),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("/")
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_faint),
+                );
+                ui.add_space(6.0);
+                let name = ui.add(
+                    TextEdit::singleline(&mut board.name)
+                        .font(fonts::semibold(14.0))
+                        .text_color(tokens.text)
+                        .frame(Frame::NONE)
+                        .margin(Margin::ZERO)
+                        .desired_width(340.0)
+                        .id_salt("whiteboard-name"),
+                );
+                name.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Whiteboard name")
+                });
+                if self.rename_focus {
+                    name.request_focus();
+                    self.rename_focus = false;
+                }
+                if name.changed() {
+                    save = true;
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new("Saved")
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                );
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(2.0);
+                    if widgets::button(ui, tokens, "Share", ButtonStyle::Ghost, false).clicked() {
+                        share = true;
+                    }
+                    ui.add_space(6.0);
+                    if widgets::icon_button_sized(
+                        ui,
+                        tokens,
+                        Icon::Grid,
+                        "Canvas background",
+                        false,
+                        28.0,
+                    )
+                    .clicked()
+                    {
+                        background_change = Some(match board.background.as_str() {
+                            "dots" => "grid",
+                            "grid" => "plain",
+                            _ => "dots",
+                        });
+                    }
+                    ui.add_space(4.0);
+                    if small_pill(ui, tokens, "+", "Zoom in").clicked() {
+                        zoom_by = 0.2;
+                    }
+                    let zoom_label = format!("{}%", (self.zoom * 100.0).round() as i32);
+                    ui.label(
+                        RichText::new(zoom_label)
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    if small_pill(ui, tokens, "−", "Zoom out").clicked() {
+                        zoom_by = -0.2;
+                    }
+                    if widgets::icon_button_sized(
+                        ui,
+                        tokens,
+                        Icon::Maximize,
+                        "Reset view",
+                        false,
+                        28.0,
+                    )
+                    .clicked()
+                    {
+                        reset_view = true;
+                    }
+                });
+            },
+        );
+
+        if let Some(background) = background_change {
+            board.background = background.to_owned();
+            save = true;
+            self.pan = egui::vec2(80.0, 80.0);
+            self.zoom = 1.0;
+        }
+        if zoom_by != 0.0 {
+            self.zoom_at(zoom_by);
+        }
+        if reset_view {
+            self.pan = egui::vec2(80.0, 80.0);
+            self.zoom = 1.0;
+        }
+        if share {
+            toast.info("Sharing whiteboards isn't part of Maham yet");
+        }
+
+        ui.add_space(6.0);
+        let canvas_rect = ui.available_rect_before_wrap();
+        if canvas_rect.width() > 10.0 && canvas_rect.height() > 10.0 {
+            self.show_canvas(ui, tokens, &mut board, canvas_rect, &mut save);
+        }
+
+        if back {
+            if save {
+                self.commit(engine, toast, &board);
+            }
+            self.board = None;
+            self.selected = None;
+            self.editing = None;
+            return;
+        }
+        if save {
+            self.commit(engine, toast, &board);
+        }
+        self.board = Some(board);
+    }
+
+    fn show_canvas(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        board: &mut Whiteboard,
+        canvas: Rect,
+        save: &mut bool,
+    ) {
+        let painter = ui.painter().clone();
+        painter.rect_filled(canvas, CornerRadius::ZERO, board_canvas_color(tokens));
+        paint_canvas_background(&painter, tokens, board, canvas, self.pan, self.zoom);
+
+        let canvas_response = ui.interact(
+            canvas,
+            Id::unique(("whiteboard-canvas", board.id.clone())),
+            Sense::click_and_drag(),
+        );
+        canvas_response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, "Whiteboard canvas")
+        });
+        let pointer = ui.input(|input| input.pointer.interact_pos());
+
+        // Floating tool rail.
+        let toolbar = Rect::from_min_size(
+            egui::pos2(canvas.left() + 14.0, canvas.top() + 14.0),
+            egui::vec2(42.0, 6.0 * 40.0 + 8.0),
+        );
+        let mut chosen_tool = None;
+        painter.rect(
+            toolbar,
+            CornerRadius::same(RADIUS_LG),
+            tokens.card,
+            Stroke::new(1.0, tokens.border),
+            StrokeKind::Inside,
+        );
+        for (index, tool) in [
+            Tool::Select,
+            Tool::Hand,
+            Tool::Sticky,
+            Tool::Rectangle,
+            Tool::Ellipse,
+            Tool::Text,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rect = Rect::from_min_size(
+                egui::pos2(
+                    toolbar.left() + 5.0,
+                    toolbar.top() + 4.0 + index as f32 * 40.0,
+                ),
+                egui::vec2(32.0, 32.0),
+            );
+            let response = ui.interact(
+                rect,
+                Id::unique(("whiteboard-tool", board.id.clone(), index)),
+                Sense::click(),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::Role::Button,
+                    true,
+                    self.tool == tool,
+                    tool.label(),
+                )
+            });
+            if response.clicked() {
+                chosen_tool = Some(tool);
+            }
+            if response.hovered() {
+                painter.rect_filled(rect, CornerRadius::same(RADIUS_MD), tokens.panel_hover);
+            }
+            if self.tool == tool {
+                painter.rect_filled(rect, CornerRadius::same(RADIUS_MD), tokens.accent_soft);
+            }
+            widgets::paint_icon(
+                &painter,
+                Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0)),
+                tool.icon(),
+                if self.tool == tool {
+                    tokens.accent
+                } else {
+                    tokens.text_muted
+                },
+                Color32::TRANSPARENT,
+            );
+            response.on_hover_text(tool.label());
+        }
+        if let Some(tool) = chosen_tool {
+            self.tool = tool;
+            if let Some(kind) = tool.node_kind() {
+                self.color = default_color(kind).to_owned();
+            }
+            self.editing = None;
+        }
+
+        // Color palette for the current tool or selection.
+        let palette_visible = self.selected.is_some() || self.tool.node_kind().is_some();
+        let palette = if palette_visible {
+            Rect::from_center_size(
+                egui::pos2(canvas.center().x, canvas.bottom() - 34.0),
+                egui::vec2(NODE_COLORS.len() as f32 * 34.0 + 20.0, 40.0),
+            )
+        } else {
+            Rect::NOTHING
+        };
+        let mut chosen_color = None;
+        if palette_visible {
+            painter.rect(
+                palette,
+                CornerRadius::same(RADIUS_LG),
+                tokens.card,
+                Stroke::new(1.0, tokens.border),
+                StrokeKind::Inside,
+            );
+            for (index, hex) in NODE_COLORS.iter().enumerate() {
+                let center = egui::pos2(
+                    palette.left() + 19.0 + index as f32 * 34.0,
+                    palette.center().y,
+                );
+                let rect = Rect::from_center_size(center, egui::vec2(24.0, 24.0));
+                let response = ui.interact(
+                    rect,
+                    Id::unique(("whiteboard-color", board.id.clone(), index)),
+                    Sense::click(),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::Button,
+                        true,
+                        self.color.eq_ignore_ascii_case(hex),
+                        format!("Colour {hex}"),
+                    )
+                });
+                let color = crate::theme::parse_color(hex).unwrap_or(tokens.text_muted);
+                if self.color.eq_ignore_ascii_case(hex) {
+                    painter.circle_stroke(center, 13.0, Stroke::new(2.0, tokens.text));
+                }
+                painter.circle_filled(center, 10.0, color);
+                if response.clicked() {
+                    chosen_color = Some(*hex);
+                }
+            }
+        }
+        if let Some(hex) = chosen_color {
+            self.color = hex.to_owned();
+            if let Some(id) = &self.selected {
+                if let Some(node) = board.nodes.iter_mut().find(|node| &node.id == id) {
+                    node.color = hex.to_owned();
+                    *save = true;
+                }
+            }
+        }
+
+        let pointer_over_ui =
+            pointer.is_some_and(|pos| toolbar.contains(pos) || palette.contains(pos));
+        let world_pointer = pointer.map(|pos| self.screen_to_world(pos, canvas));
+        let hit = pointer.and_then(|pos| {
+            if pointer_over_ui {
+                return None;
+            }
+            board
+                .nodes
+                .iter()
+                .rev()
+                .find(|node| self.node_screen_rect(node, canvas).contains(pos))
+                .cloned()
+        });
+
+        if ui.rect_contains_pointer(canvas) && !pointer_over_ui {
+            let scroll = ui.input(|input| input.smooth_scroll_delta);
+            if scroll != egui::Vec2::ZERO {
+                if ui.input(|input| input.modifiers.command || input.modifiers.ctrl) {
+                    if let Some(pos) = pointer {
+                        let factor = (scroll.y * 0.0015).exp();
+                        self.zoom_around(pos, canvas, factor);
+                    }
+                } else {
+                    self.pan += scroll;
+                }
+            }
+        }
+
+        // Toolbar and colors sit above the canvas; handle canvas input last.
+        if !pointer_over_ui {
+            if canvas_response.clicked() {
+                if let (Some(tool), Some(world)) = (self.tool.node_kind(), world_pointer) {
+                    let (w, h) = default_size(tool);
+                    let id = next_node_id(board);
+                    let mut node = WhiteboardNode::new(
+                        id.clone(),
+                        tool,
+                        world.x - w / 2.0,
+                        world.y - h / 2.0,
+                        w,
+                        h,
+                    );
+                    node.color = if tool == WhiteboardNodeKind::Text {
+                        DEFAULT_TEXT.to_owned()
+                    } else {
+                        self.color.clone()
+                    };
+                    if tool == WhiteboardNodeKind::Text {
+                        node.text = "Text".to_owned();
+                    }
+                    board.nodes.push(node);
+                    self.selected = Some(id);
+                    self.tool = Tool::Select;
+                    *save = true;
+                } else if self.tool == Tool::Select {
+                    self.selected = hit.as_ref().map(|node| node.id.clone());
+                }
+            }
+            if canvas_response.double_clicked() {
+                if let Some(node) = hit.as_ref() {
+                    self.selected = Some(node.id.clone());
+                    self.editing = Some(node.id.clone());
+                    self.edit_text = node.text.clone();
+                    self.edit_focus = true;
+                }
+            }
+            if canvas_response.drag_started() {
+                let middle = ui.input(|input| input.pointer.button_down(PointerButton::Middle));
+                if self.tool == Tool::Hand || middle {
+                    if let Some(pos) = pointer {
+                        self.pan_drag = Some(PanDrag {
+                            pointer: pos,
+                            origin: self.pan,
+                        });
+                    }
+                } else if self.tool == Tool::Select {
+                    if let (Some(node), Some(pos)) = (hit.as_ref(), pointer) {
+                        self.selected = Some(node.id.clone());
+                        self.node_drag = Some(NodeDrag {
+                            id: node.id.clone(),
+                            pointer: pos,
+                            origin: egui::pos2(node.x, node.y),
+                        });
+                    } else {
+                        self.selected = None;
+                    }
+                }
+            }
+            if canvas_response.dragged() {
+                if let Some(pan) = &mut self.pan_drag {
+                    if let Some(pos) = pointer {
+                        self.pan = pan.origin + (pos - pan.pointer);
+                    }
+                } else if let Some(drag) = &self.node_drag {
+                    if let Some(pos) = pointer {
+                        let offset = (pos - drag.pointer) / self.zoom;
+                        if let Some(node) = board.nodes.iter_mut().find(|node| node.id == drag.id) {
+                            node.x = drag.origin.x + offset.x;
+                            node.y = drag.origin.y + offset.y;
+                        }
+                    }
+                }
+            }
+            if canvas_response.drag_stopped() {
+                if self.node_drag.take().is_some() {
+                    *save = true;
+                }
+                self.pan_drag = None;
+            }
+        }
+
+        // Draw nodes.
+        for node in &board.nodes {
+            let rect = self.node_screen_rect(node, canvas);
+            if !canvas.intersects(rect) {
+                continue;
+            }
+            let node_response = ui.interact(
+                rect,
+                Id::unique(("whiteboard-node", board.id.clone(), node.id.clone())),
+                Sense::hover(),
+            );
+            node_response.widget_info(|| {
+                let text = node.text.trim();
+                let label = if text.is_empty() {
+                    node.kind.label().to_owned()
+                } else {
+                    format!("{}: {text}", node.kind.label())
+                };
+                egui::WidgetInfo::labeled(egui::Role::Button, true, label)
+            });
+            let selected = self.selected.as_deref() == Some(node.id.as_str());
+            paint_node(
+                &painter,
+                tokens,
+                node,
+                rect,
+                self.zoom,
+                selected,
+                self.editing.as_deref() == Some(node.id.as_str()),
+            );
+        }
+
+        // Floating chrome stays above the canvas contents.
+        painter.rect(
+            toolbar,
+            CornerRadius::same(RADIUS_LG),
+            tokens.card,
+            Stroke::new(1.0, tokens.border),
+            StrokeKind::Inside,
+        );
+        for (index, tool) in [
+            Tool::Select,
+            Tool::Hand,
+            Tool::Sticky,
+            Tool::Rectangle,
+            Tool::Ellipse,
+            Tool::Text,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rect = Rect::from_min_size(
+                egui::pos2(
+                    toolbar.left() + 5.0,
+                    toolbar.top() + 4.0 + index as f32 * 40.0,
+                ),
+                egui::vec2(32.0, 32.0),
+            );
+            if self.tool == tool {
+                painter.rect_filled(rect, CornerRadius::same(RADIUS_MD), tokens.accent_soft);
+            } else if ui.rect_contains_pointer(rect) {
+                painter.rect_filled(rect, CornerRadius::same(RADIUS_MD), tokens.panel_hover);
+            }
+            widgets::paint_icon(
+                &painter,
+                Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0)),
+                tool.icon(),
+                if self.tool == tool {
+                    tokens.accent
+                } else {
+                    tokens.text_muted
+                },
+                Color32::TRANSPARENT,
+            );
+        }
+        if palette_visible {
+            painter.rect(
+                palette,
+                CornerRadius::same(RADIUS_LG),
+                tokens.card,
+                Stroke::new(1.0, tokens.border),
+                StrokeKind::Inside,
+            );
+            for (index, hex) in NODE_COLORS.iter().enumerate() {
+                let center = egui::pos2(
+                    palette.left() + 19.0 + index as f32 * 34.0,
+                    palette.center().y,
+                );
+                let color = crate::theme::parse_color(hex).unwrap_or(tokens.text_muted);
+                if self.color.eq_ignore_ascii_case(hex) {
+                    painter.circle_stroke(center, 13.0, Stroke::new(2.0, tokens.text));
+                }
+                painter.circle_filled(center, 10.0, color);
+            }
+        }
+
+        // Inline text editor.
+        if let Some(id) = self.editing.clone() {
+            if let Some(node) = board.nodes.iter().find(|node| node.id == id) {
+                let rect = self.node_screen_rect(node, canvas).shrink(7.0);
+                if rect.width() > 20.0 && rect.height() > 20.0 {
+                    let color = node_color(node, tokens);
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(rect)
+                            .layout(Layout::top_down(egui::Align::Min)),
+                        |ui| {
+                            let response = ui.add(
+                                TextEdit::multiline(&mut self.edit_text)
+                                    .font(fonts::regular(14.0))
+                                    .text_color(text_on(color))
+                                    .frame(Frame::NONE)
+                                    .margin(Margin::ZERO)
+                                    .desired_width(rect.width())
+                                    .desired_rows(3)
+                                    .id_salt("whiteboard-node-text"),
+                            );
+                            if self.edit_focus {
+                                response.request_focus();
+                                select_all_text(ui, &response, &self.edit_text);
+                                self.edit_focus = false;
+                            }
+                            let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+                            if response.lost_focus() || escape {
+                                if let Some(node) =
+                                    board.nodes.iter_mut().find(|node| node.id == id)
+                                {
+                                    node.text = self.edit_text.clone();
+                                }
+                                self.editing = None;
+                                *save = true;
+                            }
+                        },
+                    );
+                }
+            } else {
+                self.editing = None;
+            }
+        }
+
+        // Keyboard delete and tool shortcuts.
+        if self.editing.is_none() && !ui.ctx().egui_wants_keyboard_input() {
+            if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                if let Some(id) = self.selected.clone() {
+                    if let Some(node) = board.nodes.iter().find(|node| node.id == id) {
+                        self.editing = Some(id);
+                        self.edit_text = node.text.clone();
+                        self.edit_focus = true;
+                    }
+                }
+            }
+            let delete = ui.input(|input| {
+                input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace)
+            });
+            if delete {
+                if let Some(id) = self.selected.take() {
+                    board.nodes.retain(|node| node.id != id);
+                    *save = true;
+                }
+            }
+            if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.selected = None;
+                self.tool = Tool::Select;
+            }
+        }
+    }
+
+    fn screen_to_world(&self, pos: Pos2, canvas: Rect) -> Pos2 {
+        ((pos - canvas.min - self.pan) / self.zoom).to_pos2()
+    }
+
+    fn node_screen_rect(&self, node: &WhiteboardNode, canvas: Rect) -> Rect {
+        Rect::from_min_size(
+            canvas.min + self.pan + egui::vec2(node.x, node.y) * self.zoom,
+            egui::vec2(node.w, node.h) * self.zoom,
+        )
+    }
+
+    fn zoom_at(&mut self, delta: f32) {
+        self.zoom = (self.zoom + delta).clamp(0.25, 2.5);
+    }
+
+    fn zoom_around(&mut self, pointer: Pos2, canvas: Rect, factor: f32) {
+        let before = self.screen_to_world(pointer, canvas);
+        self.zoom = (self.zoom * factor).clamp(0.25, 2.5);
+        let after = self.screen_to_world(pointer, canvas);
+        self.pan += (after - before) * self.zoom;
+    }
+}
+
+fn default_color(kind: WhiteboardNodeKind) -> &'static str {
+    match kind {
+        WhiteboardNodeKind::Sticky => DEFAULT_STICKY,
+        WhiteboardNodeKind::Text => DEFAULT_TEXT,
+        WhiteboardNodeKind::Rectangle | WhiteboardNodeKind::Ellipse => DEFAULT_SHAPE,
+    }
+}
+
+fn default_size(kind: WhiteboardNodeKind) -> (f32, f32) {
+    match kind {
+        WhiteboardNodeKind::Sticky => (220.0, 170.0),
+        WhiteboardNodeKind::Text => (240.0, 80.0),
+        WhiteboardNodeKind::Rectangle | WhiteboardNodeKind::Ellipse => (240.0, 150.0),
+    }
+}
+
+fn next_node_id(board: &Whiteboard) -> String {
+    let mut index = 1;
+    loop {
+        let candidate = format!("n{index}");
+        if !board.nodes.iter().any(|node| node.id == candidate) {
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
+fn board_canvas_color(tokens: &Tokens) -> Color32 {
+    if tokens.dark {
+        Color32::from_rgb(20, 20, 20)
+    } else {
+        Color32::from_rgb(248, 248, 248)
+    }
+}
+
+fn paint_canvas_background(
+    painter: &egui::Painter,
+    tokens: &Tokens,
+    board: &Whiteboard,
+    canvas: Rect,
+    pan: Vec2,
+    zoom: f32,
+) {
+    if board.background == "plain" {
+        return;
+    }
+    let spacing = 24.0 * zoom;
+    if spacing < 10.0 {
+        return;
+    }
+    let color = if tokens.dark {
+        Color32::from_rgb(34, 34, 34)
+    } else {
+        Color32::from_rgb(224, 224, 224)
+    };
+    let start_x = canvas.left() + pan.x.rem_euclid(spacing);
+    let start_y = canvas.top() + pan.y.rem_euclid(spacing);
+    if board.background == "grid" {
+        let mut x = start_x;
+        while x < canvas.right() {
+            painter.line_segment(
+                [egui::pos2(x, canvas.top()), egui::pos2(x, canvas.bottom())],
+                Stroke::new(1.0, color),
+            );
+            x += spacing;
+        }
+        let mut y = start_y;
+        while y < canvas.bottom() {
+            painter.line_segment(
+                [egui::pos2(canvas.left(), y), egui::pos2(canvas.right(), y)],
+                Stroke::new(1.0, color),
+            );
+            y += spacing;
+        }
+    } else {
+        let mut y = start_y;
+        while y < canvas.bottom() {
+            let mut x = start_x;
+            while x < canvas.right() {
+                painter.circle_filled(egui::pos2(x, y), 1.1, color);
+                x += spacing;
+            }
+            y += spacing;
+        }
+    }
+}
+
+fn paint_node(
+    painter: &egui::Painter,
+    tokens: &Tokens,
+    node: &WhiteboardNode,
+    rect: Rect,
+    zoom: f32,
+    selected: bool,
+    editing: bool,
+) {
+    let color = node_color(node, tokens);
+    match node.kind {
+        WhiteboardNodeKind::Sticky => {
+            let shadow = rect.translate(egui::vec2(2.0, 3.0));
+            painter.rect_filled(
+                shadow,
+                CornerRadius::same(RADIUS_MD),
+                Color32::from_black_alpha(70),
+            );
+            painter.rect(
+                rect,
+                CornerRadius::same(RADIUS_MD),
+                color,
+                Stroke::new(1.0, color.gamma_multiply(0.7)),
+                StrokeKind::Inside,
+            );
+        }
+        WhiteboardNodeKind::Rectangle => {
+            let fill = color.gamma_multiply(0.16);
+            painter.rect(
+                rect,
+                CornerRadius::same(RADIUS_MD),
+                fill,
+                Stroke::new(2.0, color),
+                StrokeKind::Inside,
+            );
+        }
+        WhiteboardNodeKind::Ellipse => {
+            let radius = rect.size() * 0.5;
+            painter.add(egui::Shape::ellipse_filled(
+                rect.center(),
+                radius,
+                color.gamma_multiply(0.16),
+            ));
+            painter.add(egui::Shape::ellipse_stroke(
+                rect.center(),
+                radius,
+                Stroke::new(2.0, color),
+            ));
+        }
+        WhiteboardNodeKind::Text => {}
+    }
+    if !editing && !node.text.is_empty() {
+        let font_size = (14.0 * zoom).clamp(9.0, 22.0);
+        let text_color = if node.kind == WhiteboardNodeKind::Sticky {
+            text_on(color)
+        } else {
+            tokens.text
+        };
+        let wrap = (rect.width() - 24.0).max(20.0);
+        let galley = painter.layout(
+            node.text.clone(),
+            fonts::regular(font_size),
+            text_color,
+            wrap,
+        );
+        let text_pos = egui::pos2(rect.left() + 12.0, rect.top() + 12.0);
+        painter.galley(text_pos, galley, text_color);
+    }
+    if selected {
+        painter.rect_stroke(
+            rect.expand(3.0),
+            CornerRadius::same(RADIUS_MD),
+            Stroke::new(2.0, tokens.accent),
+            StrokeKind::Outside,
+        );
+        for corner in [
+            rect.left_top(),
+            rect.right_top(),
+            rect.left_bottom(),
+            rect.right_bottom(),
+        ] {
+            painter.circle_filled(corner, 3.5, tokens.accent);
+        }
+    }
+}
+
+fn paint_board_preview(ui: &mut Ui, tokens: &Tokens, board: &Whiteboard, card: Rect) {
+    let preview = Rect::from_min_max(
+        egui::pos2(card.left() + 10.0, card.top() + 10.0),
+        egui::pos2(card.right() - 10.0, card.bottom() - 52.0),
+    );
+    ui.painter().rect(
+        preview,
+        CornerRadius::same(RADIUS_SM),
+        board_canvas_color(tokens),
+        Stroke::NONE,
+        StrokeKind::Inside,
+    );
+    if board.nodes.is_empty() {
+        let color = if tokens.dark {
+            Color32::from_rgb(40, 40, 40)
+        } else {
+            Color32::from_rgb(226, 226, 226)
+        };
+        let mut x = preview.left() + 12.0;
+        while x < preview.right() {
+            let mut y = preview.top() + 12.0;
+            while y < preview.bottom() {
+                ui.painter().circle_filled(egui::pos2(x, y), 1.0, color);
+                y += 16.0;
+            }
+            x += 16.0;
+        }
+        return;
+    }
+    let mut min = egui::pos2(f32::INFINITY, f32::INFINITY);
+    let mut max = egui::pos2(f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for node in &board.nodes {
+        min.x = min.x.min(node.x);
+        min.y = min.y.min(node.y);
+        max.x = max.x.max(node.x + node.w);
+        max.y = max.y.max(node.y + node.h);
+    }
+    let content = (max - min).max(egui::vec2(1.0, 1.0));
+    let scale = (preview.width() / content.x)
+        .min(preview.height() / content.y)
+        .min(1.0)
+        * 0.84;
+    let offset = preview.center() - (min + content * 0.5) * scale;
+    let painter = ui
+        .painter()
+        .with_clip_rect(preview.intersect(ui.clip_rect()));
+    for node in &board.nodes {
+        let rect = Rect::from_min_size(
+            offset.to_pos2() + egui::vec2(node.x, node.y) * scale,
+            egui::vec2(node.w, node.h) * scale,
+        );
+        let color = node_color(node, tokens);
+        if node.kind == WhiteboardNodeKind::Sticky {
+            painter.rect_filled(rect, CornerRadius::same(2), color);
+        } else if node.kind == WhiteboardNodeKind::Text {
+            painter.rect_filled(
+                Rect::from_min_size(rect.min, egui::vec2(rect.width(), 3.0)),
+                CornerRadius::same(1),
+                tokens.text_muted,
+            );
+        } else {
+            painter.rect(
+                rect,
+                CornerRadius::same(2),
+                color.gamma_multiply(0.18),
+                Stroke::new(1.0, color),
+                StrokeKind::Inside,
+            );
+        }
+    }
+}
+
+fn node_color(node: &WhiteboardNode, tokens: &Tokens) -> Color32 {
+    crate::theme::parse_color(&node.color).unwrap_or(tokens.text_muted)
+}
+
+fn text_on(color: Color32) -> Color32 {
+    let luminance = 0.299 * color.r() as f32 + 0.587 * color.g() as f32 + 0.114 * color.b() as f32;
+    if luminance > 160.0 {
+        Color32::from_rgb(28, 28, 28)
+    } else {
+        Color32::WHITE
+    }
+}
+
+fn select_all_text(ui: &Ui, response: &egui::Response, text: &str) {
+    if let Some(mut state) = TextEdit::load_state(ui.ctx(), response.id) {
+        let end = egui::text::CCursor::new(text.chars().count());
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                end,
+            )));
+        state.store(ui.ctx(), response.id);
+    }
+}
+
+fn small_pill(ui: &mut Ui, tokens: &Tokens, label: &str, tooltip: &str) -> egui::Response {
+    let size = egui::vec2(24.0, 24.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
+    let hovered = response.hovered();
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(RADIUS_SM),
+        if hovered {
+            tokens.panel_hover
+        } else {
+            Color32::TRANSPARENT
+        },
+        if hovered {
+            Stroke::new(1.0, tokens.border)
+        } else {
+            Stroke::NONE
+        },
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        fonts::medium(15.0),
+        tokens.text_muted,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tooltip)
+}

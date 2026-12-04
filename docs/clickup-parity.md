@@ -374,6 +374,16 @@ still TODO.
   colours from the same registry, and the panel picker offers Assign to me.
   Reference: `target/ui-lab/people/people-added.png` and
   `target/ui-lab/people4/assignee-single.png`.
+- The nav rail **Whiteboards** opens a local hub and infinite canvas. Boards
+  persist under `whiteboards:` in `tasks/.maham.yaml`; the hub adds, opens, and
+  deletes boards with scaled node previews, item counts, and dates. The editor
+  pans with the hand tool or wheel, zooms from 25% to 250%, switches between
+  dot, grid, and plain backgrounds, and has a six-tool rail (select, hand,
+  sticky note, rectangle, ellipse, text). Items drag, select, recolour, edit
+  text inline (double-click or Enter), and delete with Delete/Backspace.
+  Reference: `target/ui-lab/whiteboards3/wb-hub-preview.png`,
+  `target/ui-lab/whiteboards11/wb-two-cards.png`, and
+  `target/ui-lab/whiteboards10/wb-grid.png`.
 - The Board has status columns with counts, header add buttons, draggable cards,
   card status/list/tag/priority/due data, comment and attachment counts,
   assignee avatars, and a sticky per-column Add task row. Reference:

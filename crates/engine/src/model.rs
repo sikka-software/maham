@@ -262,6 +262,100 @@ impl Person {
     }
 }
 
+/// Visual style for a Whiteboard node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhiteboardNodeKind {
+    Sticky,
+    Rectangle,
+    Ellipse,
+    Text,
+}
+
+impl WhiteboardNodeKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            WhiteboardNodeKind::Sticky => "Sticky note",
+            WhiteboardNodeKind::Rectangle => "Rectangle",
+            WhiteboardNodeKind::Ellipse => "Ellipse",
+            WhiteboardNodeKind::Text => "Text",
+        }
+    }
+}
+
+/// One freely positioned item on a Whiteboard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WhiteboardNode {
+    #[serde(default)]
+    pub id: String,
+    pub kind: WhiteboardNodeKind,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default = "default_whiteboard_node_color")]
+    pub color: String,
+}
+
+fn default_whiteboard_node_color() -> String {
+    "#FFD166".to_owned()
+}
+
+impl WhiteboardNode {
+    pub fn new(
+        id: impl Into<String>,
+        kind: WhiteboardNodeKind,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            kind,
+            x,
+            y,
+            w,
+            h,
+            text: String::new(),
+            color: default_whiteboard_node_color(),
+        }
+    }
+}
+
+/// A local infinite canvas stored with the workspace configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Whiteboard {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_whiteboard_background")]
+    pub background: String,
+    #[serde(default)]
+    pub nodes: Vec<WhiteboardNode>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+fn default_whiteboard_background() -> String {
+    "dots".to_owned()
+}
+
+impl Whiteboard {
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        let now = Utc::now();
+        Self {
+            id: id.into(),
+            name: name.into().trim().to_owned(),
+            background: default_whiteboard_background(),
+            nodes: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        }
+    }
+}
+
 /// One checklist item inside a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChecklistItem {

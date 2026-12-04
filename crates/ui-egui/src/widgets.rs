@@ -300,6 +300,10 @@ pub enum Icon {
     AtSign,
     Star,
     Maximize,
+    Cursor,
+    Hand,
+    Sticky,
+    Square,
 }
 
 pub fn icon_button(
@@ -1457,6 +1461,10 @@ impl Icon {
             Icon::AtSign => L::AtSign,
             Icon::Star => L::Star,
             Icon::Maximize => L::Maximize2,
+            Icon::Cursor => L::MousePointer2,
+            Icon::Hand => L::Hand,
+            Icon::Sticky => L::StickyNote,
+            Icon::Square => L::Square,
         }
     }
 }

@@ -127,7 +127,7 @@ re-plan them, not because they are at full ClickUp parity.
 | Views | Grouped List, Board, Calendar month/week/day, Docs, Dashboard, Goals | All 15+ views and the complete view engine |
 | Search | Workspace search overlay across tasks, Docs, Lists, Spaces, and Goals | Persistent index, saved searches, operators, detailed previews |
 | Communication | Comments, Inbox feed, Replies, Assigned Comments | Chat, Clips, email, meetings, notifications |
-| Knowledge | Markdown Docs hub | Rich Docs, wikis, Notepad, Sheets, Whiteboards |
+| Knowledge | Markdown Docs hub and local Whiteboards | Rich Docs, wikis, Notepad, Sheets |
 | Dashboards, Goals, Forms | Live dashboard and basic Goals | Full reporting, goals, and intake surfaces |
 | Sprints, time, scheduling | Time tracking and calendar scheduling | Complete agile, timesheet, and capacity features |
 | Automations | None | Rules, triggers, actions, webhooks, recipes |
@@ -216,7 +216,8 @@ building more screens.
       owners, dates, updates, linked tasks/lists.
 - [ ] Add Docs, Doc pages, Notepad notes, Sheets, Whiteboards, Dashboards,
       Forms, Chat channels/messages, Views, Templates, Automations, and
-      notifications as engine-owned models.
+      notifications as engine-owned models. Whiteboards are done; the rest
+      remain.
 - [ ] Add favourites, recents, pins/tray, and sidebar custom sections.
 - [ ] Add trash/archive metadata and retention for every entity.
 - [ ] Add workspace settings: timezone, week start, date/time formats, working
@@ -234,7 +235,8 @@ building more screens.
         currently live in `tasks/.maham.yaml` under `people:`.
       - `tasks/.maham/views/<view>.yaml` — view definitions.
       - `tasks/.maham/docs/<doc>/...` — pages and assets.
-      - `tasks/.maham/whiteboards/<id>.json` + assets.
+      - `tasks/.maham/whiteboards/<id>.json` + assets. Whiteboards currently
+        live under `whiteboards:` in `tasks/.maham.yaml`.
       - `tasks/.maham/dashboards/<id>.yaml`.
       - `tasks/.maham/forms/<id>.yaml` and submissions.
       - `tasks/.maham/automations/<id>.yaml` and run logs.
@@ -1087,21 +1089,15 @@ Implement every non-AI ClickUp field type:
 
 ### 9.2 Whiteboards and Canvas
 
-- [ ] Infinite canvas with pan/zoom, minimap, and grid/background options.
-- [ ] Tools: select, hand, sticky note, shape, text, connector/arrow, pen,
-      highlighter, eraser, frame, image, embed, and task/Doc card.
-- [ ] Rich text formatting inside notes and text boxes.
-- [ ] Move, resize, rotate, align, distribute, group, lock, layer, and delete.
-- [ ] Connectors that stay attached when shapes move.
-- [ ] Templates and a Whiteboards Hub.
-- [ ] Presentation mode and export.
-- [ ] Comments, mentions, and permissions.
-- [ ] Place live tasks/Docs on the board; create tasks from shapes and notes.
-- [ ] Whiteboard as a view and embedded in Docs.
-- [ ] Canvas view: freely arrange live cards, tasks, and data while keeping the
-      underlying items linked.
-- [ ] Private Whiteboards and public links.
-- [ ] Persistence format, undo/redo, autosave, and recovery.
+- [x] Infinite canvas with pan/zoom and dot, grid, or plain backgrounds.
+- [x] Tools: select, hand, sticky note, rectangle, ellipse, and text.
+- [x] Move, select, recolour, edit text inline, and delete items; rename boards
+      and browse a hub with scaled previews and item counts.
+- [x] Persist boards under `whiteboards:` in `tasks/.maham.yaml` with autosave.
+- [ ] Still missing: minimap; pen/highlighter/eraser, frame, image, embed, and
+      live task/Doc cards; resize, rotate, align, distribute, group, lock, and
+      layers; connectors; templates; presentation mode and export; comments;
+      private links; undo/redo; Whiteboard views and Doc embeds.
 
 ### 9.3 Attachments and media
 

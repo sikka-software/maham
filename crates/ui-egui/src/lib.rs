@@ -14,6 +14,7 @@ mod settings;
 mod statuses;
 mod table;
 mod theme;
+mod whiteboards;
 mod widgets;
 
 pub use app::MahamApp;

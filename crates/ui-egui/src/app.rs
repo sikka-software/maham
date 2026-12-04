@@ -33,6 +33,7 @@ use crate::theme::{
     SIDEBAR_WIDTH, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TITLE_BAR_HEIGHT,
     WORKSPACE_BAR_HEIGHT,
 };
+use crate::whiteboards::WhiteboardsPage;
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 
 const CENTRAL_PAD_LEFT: f32 = 16.0;
@@ -171,6 +172,8 @@ pub struct MahamApp {
     doc_search: String,
     comment_page: Option<CommentPage>,
     goals_view: bool,
+    whiteboards_view: bool,
+    whiteboards_page: WhiteboardsPage,
     new_goal_name: String,
     calendar_month: NaiveDate,
     calendar_anchor: NaiveDate,
@@ -334,6 +337,8 @@ impl MahamApp {
             doc_search: String::new(),
             comment_page: None,
             goals_view: false,
+            whiteboards_view: false,
+            whiteboards_page: WhiteboardsPage::new(),
             new_goal_name: String::new(),
             calendar_month: {
                 let today = chrono::Local::now().date_naive();
@@ -842,6 +847,9 @@ impl MahamApp {
             PaletteAction::People => {
                 self.open_people();
             }
+            PaletteAction::Whiteboards => {
+                self.open_whiteboards();
+            }
             PaletteAction::Refresh => match self.engine.execute(Command::Refresh) {
                 Ok(outcome) => {
                     if let Some(notice) = outcome.notice {
@@ -1104,6 +1112,8 @@ impl MahamApp {
                     )
                 } else if self.goals_view {
                     format!("Goals | {}", self.workspace_label())
+                } else if self.whiteboards_view {
+                    format!("Whiteboards | {}", self.workspace_label())
                 } else if self.people_view {
                     format!("People | {}", self.workspace_label())
                 } else {
@@ -2346,6 +2356,18 @@ impl MahamApp {
                     .clicked()
                     {
                         self.open_dashboard();
+                    }
+                    if rail_item(
+                        ui,
+                        &tokens,
+                        Icon::Board,
+                        "Whiteboards",
+                        self.whiteboards_view,
+                        None,
+                    )
+                    .clicked()
+                    {
+                        self.open_whiteboards();
                     }
                     if rail_item(ui, &tokens, Icon::Trophy, "Goals", self.goals_view, None)
                         .clicked()
@@ -4050,6 +4072,7 @@ impl MahamApp {
         self.docs_view = false;
         self.goals_view = false;
         self.people_view = false;
+        self.whiteboards_view = false;
         self.comment_page = None;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
@@ -4057,6 +4080,35 @@ impl MahamApp {
             filter: Filter::All,
         });
         let _ = self.engine.execute(Command::SetListFilter { list });
+    }
+
+    fn open_whiteboards(&mut self) {
+        self.whiteboards_page.close_board();
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.goals_view = false;
+        self.people_view = false;
+        self.whiteboards_view = true;
+        self.comment_page = None;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self
+            .engine
+            .execute(Command::SetStatusFilter { status: None });
+        let _ = self.engine.execute(Command::SetListFilter {
+            list: ListFilter::Any,
+        });
     }
 
     fn open_people(&mut self) {
@@ -5944,6 +5996,7 @@ impl MahamApp {
                 || self.dashboard_view
                 || self.docs_view
                 || self.people_view
+                || self.whiteboards_view
                 || self.comment_page.is_some()
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
@@ -5958,6 +6011,7 @@ impl MahamApp {
                 || self.dashboard_view
                 || self.docs_view
                 || self.goals_view
+                || self.whiteboards_view
                 || self.comment_page.is_some()
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
@@ -5965,6 +6019,21 @@ impl MahamApp {
                 || self.prefs.calendar_view)
         {
             self.people_view = false;
+        }
+        if self.whiteboards_view
+            && (self.home_view
+                || self.inbox_view
+                || self.dashboard_view
+                || self.docs_view
+                || self.goals_view
+                || self.people_view
+                || self.comment_page.is_some()
+                || self.engine.list_filter().is_active()
+                || self.engine.filter() != Filter::All
+                || self.prefs.board_view
+                || self.prefs.calendar_view)
+        {
+            self.whiteboards_view = false;
         }
         if self.dashboard_view
             && (self.engine.list_filter().is_active()
@@ -5999,6 +6068,8 @@ impl MahamApp {
             || self.dashboard_view
             || self.docs_view
             || self.goals_view
+            || self.people_view
+            || self.whiteboards_view
             || self.comment_page.is_some()
             || self.prefs.calendar_view
             || self.prefs.board_view
@@ -6035,6 +6106,11 @@ impl MahamApp {
                 }
                 if self.goals_view {
                     self.show_goals(ui, &tokens);
+                    return;
+                }
+                if self.whiteboards_view {
+                    self.whiteboards_page
+                        .show(ui, &tokens, &mut self.engine, &mut self.toast);
                     return;
                 }
                 if self.people_view {
@@ -11959,6 +12035,7 @@ impl eframe::App for MahamApp {
             && !self.docs_view
             && !self.goals_view
             && !self.people_view
+            && !self.whiteboards_view
             && self.comment_page.is_none()
         {
             self.show_recent_strip(ui);

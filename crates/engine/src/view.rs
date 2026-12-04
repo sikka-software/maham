@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{list_space, slugify, FieldValue, Person, Priority, Status, StatusDef};
+use crate::model::{
+    list_space, slugify, FieldValue, Person, Priority, Status, StatusDef, Whiteboard,
+    WhiteboardNodeKind,
+};
 
 pub const COL_TITLE: &str = "title";
 pub const COL_COMMENTS: &str = "comments";
@@ -318,6 +321,8 @@ pub struct WorkspaceConfig {
     pub space_statuses: BTreeMap<String, Vec<StatusDef>>,
     #[serde(default = "default_people")]
     pub people: Vec<Person>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub whiteboards: Vec<Whiteboard>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -334,6 +339,7 @@ impl Default for WorkspaceConfig {
             statuses: default_statuses(),
             space_statuses: BTreeMap::new(),
             people: default_people(),
+            whiteboards: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -463,6 +469,69 @@ impl WorkspaceConfig {
         });
         if self.people.is_empty() {
             self.people = default_people();
+        }
+
+        let mut seen_board_ids = std::collections::BTreeSet::new();
+        for board in &mut self.whiteboards {
+            board.name = board.name.trim().to_owned();
+            if board.name.is_empty() {
+                board.name = "Untitled whiteboard".to_owned();
+            }
+            board.id = board.id.trim().to_owned();
+            if board.id.is_empty() {
+                board.id = slugify(&board.name);
+            }
+            if board.id.is_empty() {
+                board.id = "whiteboard".to_owned();
+            }
+            let base = board.id.clone();
+            let mut suffix = 2;
+            while !seen_board_ids.insert(board.id.clone()) {
+                board.id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            board.background = match board.background.trim().to_lowercase().as_str() {
+                "grid" => "grid".to_owned(),
+                "plain" => "plain".to_owned(),
+                _ => "dots".to_owned(),
+            };
+            let mut seen_node_ids = std::collections::BTreeSet::new();
+            for (index, node) in board.nodes.iter_mut().enumerate() {
+                node.id = node.id.trim().to_owned();
+                if node.id.is_empty() {
+                    node.id = format!("n{}", index + 1);
+                }
+                let base = node.id.clone();
+                let mut suffix = 2;
+                while !seen_node_ids.insert(node.id.clone()) {
+                    node.id = format!("{base}-{suffix}");
+                    suffix += 1;
+                }
+                if !node.x.is_finite() {
+                    node.x = 0.0;
+                }
+                if !node.y.is_finite() {
+                    node.y = 0.0;
+                }
+                node.x = node.x.clamp(-100_000.0, 100_000.0);
+                node.y = node.y.clamp(-100_000.0, 100_000.0);
+                if !node.w.is_finite() || node.w < 40.0 {
+                    node.w = match node.kind {
+                        WhiteboardNodeKind::Text => 220.0,
+                        _ => 200.0,
+                    };
+                }
+                if !node.h.is_finite() || node.h < 40.0 {
+                    node.h = if node.kind == WhiteboardNodeKind::Text {
+                        80.0
+                    } else {
+                        160.0
+                    };
+                }
+                node.w = node.w.min(4000.0);
+                node.h = node.h.min(4000.0);
+                node.color = normalize_hex_color(&node.color);
+            }
         }
 
         let mut seen_fields = std::collections::BTreeSet::new();

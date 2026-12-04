@@ -293,6 +293,18 @@ pub enum Command {
     DeletePerson {
         id: String,
     },
+    /// Creates a whiteboard and returns its id.
+    CreateWhiteboard {
+        name: String,
+    },
+    /// Persists a whiteboard's name, background, and nodes.
+    UpdateWhiteboard {
+        board: crate::model::Whiteboard,
+    },
+    /// Deletes a whiteboard by id.
+    DeleteWhiteboard {
+        id: String,
+    },
     /// Persists one view's grouping, filter, sort, column, and display state.
     SaveViewSettings {
         id: String,
@@ -394,6 +406,8 @@ pub struct Outcome {
     pub doc: Option<String>,
     /// Id of the Goal created or updated by this command, if any.
     pub goal: Option<String>,
+    /// Id of the whiteboard created or updated by this command, if any.
+    pub whiteboard: Option<String>,
     pub notice: Option<String>,
 }
 
@@ -409,6 +423,7 @@ impl Outcome {
             view: None,
             doc: None,
             goal: None,
+            whiteboard: None,
             notice: None,
         }
     }
@@ -420,6 +435,7 @@ impl Outcome {
             view: None,
             doc: None,
             goal: None,
+            whiteboard: None,
             notice: None,
         }
     }
@@ -431,6 +447,7 @@ impl Outcome {
             view: None,
             doc: None,
             goal: None,
+            whiteboard: None,
             notice: Some(message.into()),
         }
     }
@@ -449,6 +466,13 @@ impl Outcome {
         }
     }
 
+    pub fn whiteboard(id: impl Into<String>) -> Self {
+        Self {
+            whiteboard: Some(id.into()),
+            ..Self::default()
+        }
+    }
+
     pub fn notice(message: impl Into<String>) -> Self {
         Self {
             created: None,
@@ -456,6 +480,7 @@ impl Outcome {
             view: None,
             doc: None,
             goal: None,
+            whiteboard: None,
             notice: Some(message.into()),
         }
     }
