@@ -369,6 +369,29 @@ impl MahamApp {
                 }
             }
         }
+        if let Some(key) = app.platform.initial_task() {
+            app.home_view = false;
+            app.inbox_view = false;
+            app.dashboard_view = false;
+            app.docs_view = false;
+            app.goals_view = false;
+            app.people_view = false;
+            app.whiteboards_view = false;
+            app.comment_page = None;
+            app.prefs.board_view = false;
+            app.prefs.calendar_view = false;
+            let _ = app.engine.execute(Command::SetFilter {
+                filter: Filter::All,
+            });
+            let _ = app.engine.execute(Command::SetListFilter {
+                list: ListFilter::Any,
+            });
+            if app.engine.task(&key).is_some() {
+                let _ = app.engine.execute(Command::SelectTask { key: Some(key) });
+                app.task_expanded = true;
+                app.editor.set_expanded(true);
+            }
+        }
         app
     }
 
@@ -11635,9 +11658,27 @@ impl MahamApp {
                 });
             });
         self.handle_editor_attach_request();
+        self.handle_editor_open_window();
         if self.editor.take_expand_request() {
             self.task_expanded = false;
             self.editor.set_expanded(false);
+        }
+    }
+
+    fn handle_editor_open_window(&mut self) {
+        if !self.editor.take_open_window_request() {
+            return;
+        }
+        let Some(key) = self.engine.selected_key().map(str::to_owned) else {
+            return;
+        };
+        let workspace = self
+            .engine
+            .workspace()
+            .and_then(|workspace| workspace.root.clone());
+        if !self.platform.open_task_window(workspace.as_deref(), &key) {
+            self.toast
+                .info("Opening tasks in a separate window is unavailable here");
         }
     }
 
@@ -11693,6 +11734,7 @@ impl MahamApp {
                 self.editor
                     .show(ui, &tokens, &mut self.engine, &mut self.toast);
                 self.handle_editor_attach_request();
+                self.handle_editor_open_window();
                 if self.editor.take_expand_request() {
                     self.task_expanded = true;
                     self.editor.set_expanded(true);

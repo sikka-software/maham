@@ -38,6 +38,7 @@ pub struct EditorState {
     checklist_inputs: BTreeMap<String, String>,
     attach_requested: bool,
     expand_requested: bool,
+    open_window_requested: bool,
     expanded: bool,
     attachment_preview: Option<String>,
     textures: BTreeMap<String, egui::TextureHandle>,
@@ -143,6 +144,7 @@ impl EditorState {
         self.tag_input.clear();
         self.assignee_input.clear();
         self.assignee_menu = false;
+        self.open_window_requested = false;
         self.subtask_input.clear();
         self.checklist_inputs.clear();
         self.dirty = false;
@@ -217,6 +219,10 @@ impl EditorState {
 
     pub fn take_expand_request(&mut self) -> bool {
         std::mem::take(&mut self.expand_requested)
+    }
+
+    pub fn take_open_window_request(&mut self) -> bool {
+        std::mem::take(&mut self.open_window_requested)
     }
 
     pub fn set_expanded(&mut self, expanded: bool) {
@@ -1834,6 +1840,18 @@ impl EditorState {
                             let _ = engine.execute(Command::SelectTask { key: None });
                             ui.close();
                         }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::ExternalLink,
+                            "Open in new window",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            self.open_window_requested = true;
+                            ui.close();
+                        }
                     });
                     if header_icon_button_sized(
                         ui,
@@ -1845,7 +1863,7 @@ impl EditorState {
                     )
                     .clicked()
                     {
-                        toast.info("Opening tasks in a separate window isn't part of Maham yet");
+                        self.open_window_requested = true;
                     }
                 });
             },

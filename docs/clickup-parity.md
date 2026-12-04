@@ -532,6 +532,10 @@ still TODO.
   both toggle it. **Collapse**, Escape, or closing the task returns
   to the list. All property, comment, file, and time controls remain available.
   Reference: `target/ui-lab/task-expand/expanded-task.png`.
+- **Open in new window** (the header external-link icon or the `...` menu)
+  launches a second native Maham process with `--workspace` and `--task`, which
+  opens the task expanded in its own 1000×860 window. The web build shows an
+  explanatory toast because it cannot spawn windows.
 
 ## Data and state parity
 

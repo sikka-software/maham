@@ -8,6 +8,8 @@ use maham_ui::{MahamApp, Platform};
 
 struct DesktopPlatform {
     initial_workspace: Option<PathBuf>,
+    initial_task: Option<String>,
+    active_workspace: Option<PathBuf>,
 }
 
 impl Platform for DesktopPlatform {
@@ -33,12 +35,36 @@ impl Platform for DesktopPlatform {
     }
 
     fn remember_workspace(&mut self, path: &Path) {
+        self.active_workspace = Some(path.to_path_buf());
         if let Some(file) = config_file() {
             if let Some(parent) = file.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
             let _ = std::fs::write(file, path.display().to_string());
         }
+    }
+
+    fn initial_task(&mut self) -> Option<String> {
+        self.initial_task.take()
+    }
+
+    fn open_task_window(&mut self, workspace: Option<&Path>, key: &str) -> bool {
+        let workspace = workspace
+            .map(Path::to_path_buf)
+            .or_else(|| self.active_workspace.clone());
+        let Some(workspace) = workspace else {
+            return false;
+        };
+        let Ok(executable) = std::env::current_exe() else {
+            return false;
+        };
+        std::process::Command::new(executable)
+            .arg("--workspace")
+            .arg(workspace)
+            .arg("--task")
+            .arg(key)
+            .spawn()
+            .is_ok()
     }
 
     fn load_preferences(&mut self) -> Option<String> {
@@ -99,21 +125,42 @@ fn app_icon() -> egui::IconData {
     }
 }
 
+fn parse_args() -> (Option<PathBuf>, Option<String>) {
+    let mut workspace = None;
+    let mut task = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--workspace" => {
+                workspace = args.next().map(PathBuf::from).filter(|path| path.is_dir());
+            }
+            "--task" => task = args.next(),
+            other if !other.starts_with('-') && workspace.is_none() => {
+                workspace = Some(PathBuf::from(other)).filter(|path| path.is_dir());
+            }
+            _ => {}
+        }
+    }
+    (workspace, task)
+}
+
 fn main() -> eframe::Result<()> {
-    let initial_workspace = std::env::args()
-        .nth(1)
-        .map(PathBuf::from)
-        .filter(|path| path.is_dir());
+    let (initial_workspace, initial_task) = parse_args();
+    let task_window = initial_task.is_some();
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Maham")
+            .with_title(if task_window { "Maham - Task" } else { "Maham" })
             .with_icon(app_icon())
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([960.0, 600.0])
+            .with_inner_size(if task_window {
+                [1000.0, 860.0]
+            } else {
+                [1280.0, 820.0]
+            })
+            .with_min_inner_size([720.0, 560.0])
             // ClickUp opens maximized; the reference capture is the 1920x1040
             // client area of a maximized window.
-            .with_maximized(true)
+            .with_maximized(!task_window)
             // The app paints the ClickUp-style title and menu bars itself.
             .with_decorations(false)
             .with_app_id("com.maham.tasks"),
@@ -128,7 +175,11 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(MahamApp::new(
                 cc,
                 Engine::new(),
-                Box::new(DesktopPlatform { initial_workspace }),
+                Box::new(DesktopPlatform {
+                    initial_workspace,
+                    initial_task,
+                    active_workspace: None,
+                }),
             )))
         }),
     )

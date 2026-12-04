@@ -24,6 +24,17 @@ pub trait Platform: 'static {
 
     fn remember_workspace(&mut self, _path: &Path) {}
 
+    /// A task key passed by the shell at startup, for task windows.
+    fn initial_task(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Opens a task in a separate native window. Returns false when the shell
+    /// cannot create one.
+    fn open_task_window(&mut self, _workspace: Option<&Path>, _key: &str) -> bool {
+        false
+    }
+
     /// Loaded at startup so theme and layout choices survive a restart.
     fn load_preferences(&mut self) -> Option<String> {
         None
