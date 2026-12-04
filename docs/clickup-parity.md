@@ -362,8 +362,14 @@ still TODO.
   percent bars, and due dates. Reference: `target/ui-lab/goals-target.png`.
 - The nav rail Docs opens a working Docs hub backed by
   `tasks/.maham-docs/*.md`: searchable nested page tree, Markdown editor,
-  Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. Reference:
-  `target/ui-lab/docs-empty.png`, `docs-editor.png`, and `docs-saved.png`.
+  Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. The editor adds
+  a Markdown formatting toolbar (bold, italic, strike, inline code, code block,
+  headings, lists, checklists, quotes, dividers, links), an Edit/Preview toggle
+  with rendered headings, emphasis, code, links, task lists, quotes, rules, and
+  simple tables, a word count, and 700 ms autosave. Reference:
+  `target/ui-lab/docs-empty.png`, `docs-editor.png`, `docs-saved.png`,
+  `target/ui-lab/docs-format/docs-preview.png`, and
+  `target/ui-lab/docs-format5/docs-select-all-preview.png`.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
   workload, and recent activity. Reference: `target/ui-lab/dashboard.png`.

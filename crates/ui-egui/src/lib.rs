@@ -5,6 +5,7 @@
 
 mod app;
 mod columns;
+mod docs_format;
 mod editor;
 mod fonts;
 mod palette;

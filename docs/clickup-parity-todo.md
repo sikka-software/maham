@@ -1062,18 +1062,19 @@ Implement every non-AI ClickUp field type:
 ### 9.1 Docs and wikis
 
 - [ ] **Partial:** a Docs hub with a searchable nested page tree, Markdown
-      create/edit/save/delete, and `.maham-docs` storage. Rich text, slash
-      commands, comments, history, permissions, embeds, exports, and wiki
-      features remain.
+      create/edit/save/delete, `.maham-docs` storage, a formatting toolbar,
+      Edit/Preview rendering, word counts, and autosave. Slash commands,
+      comments, history, permissions, embeds, exports, favourites, page icons,
+      covers, drag reorder, and wiki features remain.
 - [ ] Docs Hub: browse, search, sort, filter, favourite, create, duplicate,
       archive, delete, and bulk actions.
 - [ ] Doc tree with nested pages, drag reorder, page icons, covers, and
       collapse.
-- [ ] Rich text editor parity: headings, paragraphs, bold/italic/underline/
-      strike, inline code, code blocks, quote, divider, bulleted/numbered/
-      checklist lists, tables, images, videos, files, bookmarks, embeds,
-      mentions, task links, Doc links, columns, LaTeX, synced blocks, and
-      colours/highlights.
+- [ ] **Partial:** the Markdown editor toolbar covers headings, bold, italic,
+      strike, inline code, code blocks, quotes, dividers, bulleted/numbered/
+      checklist lists, and links; Preview renders those plus simple tables.
+      Underline, colours/highlights, mentions, task/Doc links, columns, LaTeX,
+      synced blocks, image/video/file/bookmark embeds, and block handles remain.
 - [ ] Slash command menu, floating toolbar, block drag handles, block
       selection, and Markdown shortcuts.
 - [ ] Rich link previews/embeds when a URL is pasted, with a safe fallback.

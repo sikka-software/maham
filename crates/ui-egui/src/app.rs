@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{Datelike, NaiveDate, Timelike};
 
@@ -17,6 +17,7 @@ use maham_engine::{
 };
 
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
+use crate::docs_format::FormatAction;
 use crate::editor::EditorState;
 use crate::fonts;
 use crate::palette::{
@@ -170,6 +171,10 @@ pub struct MahamApp {
     doc_body: String,
     doc_dirty: bool,
     doc_search: String,
+    doc_preview: bool,
+    doc_body_id: Option<egui::Id>,
+    doc_selection: Option<(usize, usize)>,
+    doc_last_edit: Option<Instant>,
     comment_page: Option<CommentPage>,
     goals_view: bool,
     whiteboards_view: bool,
@@ -335,6 +340,10 @@ impl MahamApp {
             doc_body: String::new(),
             doc_dirty: false,
             doc_search: String::new(),
+            doc_preview: false,
+            doc_body_id: None,
+            doc_selection: None,
+            doc_last_edit: None,
             comment_page: None,
             goals_view: false,
             whiteboards_view: false,
@@ -4416,6 +4425,9 @@ impl MahamApp {
         self.doc_title = doc.title;
         self.doc_body = doc.body;
         self.doc_dirty = false;
+        self.doc_preview = false;
+        self.doc_selection = None;
+        self.doc_last_edit = None;
     }
 
     fn save_doc(&mut self) {
@@ -4436,9 +4448,34 @@ impl MahamApp {
             ..Default::default()
         };
         match self.engine.execute(Command::UpdateDoc { id, patch }) {
-            Ok(_) => self.doc_dirty = false,
+            Ok(_) => {
+                self.doc_dirty = false;
+                self.doc_last_edit = None;
+            }
             Err(err) => self.toast.error(format!("Could not save Doc: {err}")),
         }
+    }
+
+    fn apply_doc_format(&mut self, ctx: &egui::Context, action: FormatAction) {
+        let Some(id) = self.doc_body_id else {
+            return;
+        };
+        let selection = self.doc_selection;
+        let (body, (start, end)) = crate::docs_format::apply(&self.doc_body, selection, action);
+        self.doc_body = body;
+        self.doc_selection = Some((start, end));
+        self.doc_dirty = true;
+        self.doc_last_edit = Some(Instant::now());
+        if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(start),
+                    egui::text::CCursor::new(end),
+                )));
+            state.store(ctx, id);
+        }
+        ctx.memory_mut(|memory| memory.request_focus(id));
     }
 
     fn show_docs(&mut self, ui: &mut Ui, tokens: &Tokens) {
@@ -4448,6 +4485,7 @@ impl MahamApp {
         {
             self.save_doc();
         }
+        let mut doc_format_action: Option<FormatAction> = None;
         let docs: Vec<(String, String, bool, Option<String>)> = self
             .engine
             .docs()
@@ -4674,6 +4712,7 @@ impl MahamApp {
                                     .changed();
                                 if title_changed {
                                     self.doc_dirty = true;
+                                    self.doc_last_edit = Some(Instant::now());
                                 }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if widgets::button(
@@ -4722,35 +4761,155 @@ impl MahamApp {
                             });
                             ui.add_space(8.0);
                             widgets::divider(ui, tokens);
-                            ui.add_space(8.0);
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                if self.doc_preview {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} words",
+                                            self.doc_body.split_whitespace().count()
+                                        ))
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if widgets::button(
+                                            ui,
+                                            tokens,
+                                            "Edit",
+                                            ButtonStyle::Ghost,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.doc_preview = false;
+                                        }
+                                    });
+                                } else {
+                                    if doc_tool(ui, tokens, "B", "Bold").clicked() {
+                                        doc_format_action = Some(FormatAction::Bold);
+                                    }
+                                    if doc_tool(ui, tokens, "I", "Italic").clicked() {
+                                        doc_format_action = Some(FormatAction::Italic);
+                                    }
+                                    if doc_tool(ui, tokens, "S", "Strikethrough").clicked() {
+                                        doc_format_action = Some(FormatAction::Strike);
+                                    }
+                                    if doc_tool(ui, tokens, "`", "Inline code").clicked() {
+                                        doc_format_action = Some(FormatAction::InlineCode);
+                                    }
+                                    if doc_tool(ui, tokens, "{}", "Code block").clicked() {
+                                        doc_format_action = Some(FormatAction::CodeBlock);
+                                    }
+                                    let heading = doc_tool(ui, tokens, "H", "Heading");
+                                    egui::Popup::menu(&heading).show(|ui| {
+                                        widgets::menu_ui(ui, tokens);
+                                        for level in 1..=3u8 {
+                                            if widgets::menu_item(
+                                                ui,
+                                                tokens,
+                                                Icon::Doc,
+                                                &format!("Heading {level}"),
+                                                tokens.text_muted,
+                                            )
+                                            .clicked()
+                                            {
+                                                doc_format_action =
+                                                    Some(FormatAction::Heading(level));
+                                                ui.close();
+                                            }
+                                        }
+                                    });
+                                    if doc_tool(ui, tokens, "•", "Bulleted list").clicked() {
+                                        doc_format_action = Some(FormatAction::Bullet);
+                                    }
+                                    if doc_tool(ui, tokens, "1.", "Numbered list").clicked() {
+                                        doc_format_action = Some(FormatAction::Numbered);
+                                    }
+                                    if doc_tool(ui, tokens, "☑", "Checklist").clicked() {
+                                        doc_format_action = Some(FormatAction::Checklist);
+                                    }
+                                    if doc_tool(ui, tokens, "❝", "Quote").clicked() {
+                                        doc_format_action = Some(FormatAction::Quote);
+                                    }
+                                    if doc_tool(ui, tokens, "—", "Divider").clicked() {
+                                        doc_format_action = Some(FormatAction::Divider);
+                                    }
+                                    if doc_tool(ui, tokens, "Link", "Link").clicked() {
+                                        doc_format_action = Some(FormatAction::Link);
+                                    }
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if widgets::button(
+                                            ui,
+                                            tokens,
+                                            "Preview",
+                                            ButtonStyle::Ghost,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.doc_preview = true;
+                                        }
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} words",
+                                                self.doc_body.split_whitespace().count()
+                                            ))
+                                            .font(fonts::regular(10.5))
+                                            .color(tokens.text_faint),
+                                        );
+                                    });
+                                }
+                            });
+                            if let Some(action) = doc_format_action {
+                                self.apply_doc_format(ui.ctx(), action);
+                            }
+                            ui.add_space(6.0);
                             egui::ScrollArea::vertical()
                                 .id_salt("doc-body-scroll")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    let body_changed = ui
-                                        .add(
-                                            egui::TextEdit::multiline(&mut self.doc_body)
-                                                .font(fonts::regular(13.0))
-                                                .text_color(tokens.text_muted)
-                                                .frame(Frame::NONE)
-                                                .desired_width(f32::INFINITY)
-                                                .desired_rows(24)
-                                                .hint_text("Write in Markdown…")
-                                                .id_salt("doc-body"),
-                                        )
-                                        .accessible_name("Doc body")
-                                        .changed();
-                                    if body_changed {
-                                        self.doc_dirty = true;
+                                    if self.doc_preview {
+                                        crate::docs_format::render(ui, tokens, &self.doc_body);
+                                    } else {
+                                        let response = ui
+                                            .add(
+                                                egui::TextEdit::multiline(&mut self.doc_body)
+                                                    .font(fonts::regular(13.0))
+                                                    .text_color(tokens.text_muted)
+                                                    .frame(Frame::NONE)
+                                                    .desired_width(f32::INFINITY)
+                                                    .desired_rows(24)
+                                                    .hint_text("Write in Markdown…")
+                                                    .id_salt("doc-body"),
+                                            )
+                                            .accessible_name("Doc body");
+                                        self.doc_body_id = Some(response.id);
+                                        self.doc_selection =
+                                            egui::TextEdit::load_state(ui.ctx(), response.id)
+                                                .and_then(|state| state.cursor.char_range())
+                                                .map(|range| {
+                                                    (range.primary.index.0, range.secondary.index.0)
+                                                });
+                                        if response.changed() {
+                                            self.doc_dirty = true;
+                                            self.doc_last_edit = Some(Instant::now());
+                                        }
                                     }
                                 });
                         });
                 },
             );
         });
+        if self.doc_dirty
+            && self
+                .doc_last_edit
+                .is_some_and(|edited| edited.elapsed() >= Duration::from_millis(700))
+        {
+            self.save_doc();
+        }
         if self.doc_dirty {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs(2));
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
     }
 
@@ -14614,6 +14773,34 @@ fn toolbar_pill(
         text_color,
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn doc_tool(ui: &mut Ui, tokens: &Tokens, label: &str, tooltip: &str) -> egui::Response {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), fonts::medium(12.0), tokens.text_muted);
+    let size = egui::vec2((galley.size().x + 12.0).max(26.0), 26.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_alt);
+    }
+    ui.painter().galley(
+        egui::pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        if response.hovered() {
+            tokens.text
+        } else {
+            tokens.text_muted
+        },
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tooltip)
 }
 
 fn filter_token(ui: &mut Ui, tokens: &Tokens, label: &str) -> egui::Response {
