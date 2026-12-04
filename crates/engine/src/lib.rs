@@ -11,6 +11,7 @@ pub mod filter;
 pub mod git;
 pub mod markdown;
 pub mod model;
+pub mod search;
 pub mod store;
 pub mod view;
 
@@ -31,6 +32,7 @@ pub use model::{
     ChecklistItem, Comment, Doc, DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Priority,
     Reaction, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch, TimeEntry,
 };
+pub use search::{search_workspace, SearchHit, SearchKind, SearchResults};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::FsTaskStore;
 pub use store::{MemoryTaskStore, StoreError, StoreKind, TaskStore};

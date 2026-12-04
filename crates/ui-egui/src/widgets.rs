@@ -477,7 +477,7 @@ pub fn search_input(
     let icon_gap = 10.0;
     let edit_left = outer.left() + pad + opts.icon_size + icon_gap;
     let edit_right = outer.right()
-        - if !text.is_empty() && opts.hint.is_some() {
+        - if opts.hint.is_some() {
             hint_width + 12.0
         } else {
             10.0

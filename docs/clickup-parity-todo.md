@@ -121,7 +121,7 @@ re-plan them, not because they are at full ClickUp parity.
 | Tasks | Title, per-Space status catalogues, five priorities, due date, tags, body, comments, activity, files, time | Full ClickUp task model and every task panel action |
 | Custom fields | 13 common types with defaults, required flags, coloured options, and inline editing | ~12 specialised types, formulas, rollups, relationships, scope, permissions |
 | Views | Grouped List, Board, Calendar month/week/day, Docs, Dashboard, Goals | All 15+ views and the complete view engine |
-| Search | In-place task filter | Global indexed search and command bar |
+| Search | Workspace search overlay across tasks, Docs, Lists, Spaces, and Goals | Persistent index, saved searches, operators, detailed previews |
 | Communication | Comments, Inbox feed, Replies, Assigned Comments | Chat, Clips, email, meetings, notifications |
 | Knowledge | Markdown Docs hub | Rich Docs, wikis, Notepad, Sheets, Whiteboards |
 | Dashboards, Goals, Forms | Live dashboard and basic Goals | Full reporting, goals, and intake surfaces |
@@ -964,13 +964,12 @@ Implement every non-AI ClickUp field type:
 
 ## 7. Search and command navigation
 
-- [ ] Build a persistent search index for tasks, Docs, comments, attachments,
-      people, Lists, Spaces, views, Dashboards, Whiteboards, Goals, Forms, and
-      Chat messages.
-- [ ] Global search overlay with result sections, previews, and keyboard
-      navigation.
-- [ ] Search filters for location, type, assignee, status, dates, tags, and
-      custom fields.
+- [x] Workspace search across tasks, Docs, Lists, Spaces, and Goals using a
+      live in-memory scan. A persistent index remains.
+- [x] Global search overlay with ranked results, type filters, and keyboard
+      navigation. Section previews and per-result previews remain.
+- [ ] Search filters for location, assignee, status, dates, tags, and custom
+      fields.
 - [ ] Search operators and natural phrases.
 - [ ] Recent searches and saved searches.
 - [ ] Search within the current view and within comments.

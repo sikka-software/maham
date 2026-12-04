@@ -55,6 +55,8 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
   status columns, or a kanban board grouped by the active Space's statuses.
 - **Saved views** — each List, Board, or Calendar tab keeps its own filters,
   grouping, sort order, columns, and display settings.
+- **Global search** — search tasks, Docs, Lists, Spaces, and Goals with
+  keyboard navigation and type filters.
 - **Custom statuses** — workspace and per-Space names, colours, order, kinds,
   and defaults, stored in `tasks/.maham.yaml`.
 - **Custom columns** - text, long text, number, currency, date, dropdown,

@@ -508,6 +508,19 @@ impl Engine {
             .collect()
     }
 
+    /// Searches tasks, Docs, Lists, Spaces, and Goals in the loaded workspace.
+    pub fn search(&self, query: &str, limit: usize) -> crate::search::SearchResults {
+        crate::search::search_workspace(
+            query,
+            &self.tasks,
+            &self.docs,
+            &self.lists,
+            &self.spaces,
+            &self.goals,
+            limit,
+        )
+    }
+
     pub fn counts(&self) -> Counts {
         let tasks: Vec<Task> = self
             .tasks

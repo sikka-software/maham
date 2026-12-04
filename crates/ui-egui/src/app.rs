@@ -12,8 +12,8 @@ use egui::{
 };
 use maham_engine::{
     list_folder, list_name, list_space, ColumnConfig, Command, DueFilter, Engine, FieldValue,
-    Filter, GitStatus, ListFilter, Priority, Status, StatusDef, Task, TaskPatch, Theme, ViewKind,
-    ViewSettings, COL_TITLE,
+    Filter, GitStatus, ListFilter, Priority, SearchHit, SearchKind, Status, StatusDef, Task,
+    TaskPatch, Theme, ViewKind, ViewSettings, COL_TITLE,
 };
 
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
@@ -119,6 +119,11 @@ pub struct MahamApp {
     tokens: Tokens,
     search_draft: String,
     focus_search: bool,
+    search_open: bool,
+    global_query: String,
+    global_filter: Option<SearchKind>,
+    global_selected: usize,
+    global_focus: bool,
     group_add: Option<GroupAddState>,
     group_field_menu: bool,
     group_panel_open: bool,
@@ -273,6 +278,11 @@ impl MahamApp {
             tokens,
             search_draft,
             focus_search: false,
+            search_open: false,
+            global_query: String::new(),
+            global_filter: None,
+            global_selected: 0,
+            global_focus: false,
             group_add: None,
             group_field_menu: false,
             group_panel_open: false,
@@ -742,7 +752,8 @@ impl MahamApp {
         if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::F))
             || ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::J))
         {
-            self.focus_search = true;
+            let query = (!self.search_draft.trim().is_empty()).then(|| self.search_draft.clone());
+            self.open_search(query);
         }
 
         if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::O))
@@ -756,7 +767,7 @@ impl MahamApp {
             && !self.new_task.is_open()
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Slash))
         {
-            self.focus_search = true;
+            self.open_search(None);
         }
     }
 
@@ -805,6 +816,9 @@ impl MahamApp {
             PaletteAction::ManageStatuses => {
                 let space = self.status_scope_space();
                 self.status_manager.open_for(space);
+            }
+            PaletteAction::Search => {
+                self.open_search(None);
             }
             PaletteAction::Refresh => match self.engine.execute(Command::Refresh) {
                 Ok(outcome) => {
@@ -1386,7 +1400,11 @@ impl MahamApp {
                     self.toast.success("Saved");
                 }
             }
-            Some(ChromeAction::Find) => self.focus_search = true,
+            Some(ChromeAction::Find) => {
+                let query =
+                    (!self.search_draft.trim().is_empty()).then(|| self.search_draft.clone());
+                self.open_search(query);
+            }
             Some(ChromeAction::Palette) => self.palette.open(),
             Some(ChromeAction::ToggleTheme) => {
                 self.prefs.theme = self.prefs.theme.toggled();
@@ -1661,6 +1679,331 @@ impl MahamApp {
             });
     }
 
+    fn open_search(&mut self, query: Option<String>) {
+        self.search_open = true;
+        self.global_query = query.unwrap_or_default();
+        self.global_filter = None;
+        self.global_selected = 0;
+        self.global_focus = true;
+    }
+
+    fn open_search_hit(&mut self, hit: SearchHit) {
+        self.search_open = false;
+        match hit.kind {
+            SearchKind::Task => {
+                if self.home_view {
+                    self.home_task_open = true;
+                }
+                if self.inbox_view {
+                    self.inbox_task_open = true;
+                }
+                let _ = self
+                    .engine
+                    .execute(Command::SelectTask { key: Some(hit.id) });
+            }
+            SearchKind::Doc => {
+                self.open_docs();
+                self.select_doc(&hit.id);
+            }
+            SearchKind::List => {
+                self.show_search_location(ListFilter::List(hit.id));
+            }
+            SearchKind::Space => {
+                self.show_search_location(ListFilter::Space(hit.id));
+            }
+            SearchKind::Goal => self.open_goals(),
+        }
+    }
+
+    fn show_search_location(&mut self, list: ListFilter) {
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.goals_view = false;
+        self.comment_page = None;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self
+            .engine
+            .execute(Command::SetStatusFilter { status: None });
+        let _ = self.engine.execute(Command::SetListFilter { list });
+    }
+
+    fn show_search_overlay(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+        if !self.search_open {
+            return;
+        }
+        let results = self.engine.search(&self.global_query, 120);
+        let filtered: Vec<SearchHit> = results
+            .hits
+            .iter()
+            .filter(|hit| self.global_filter.is_none_or(|kind| hit.kind == kind))
+            .cloned()
+            .collect();
+        if filtered.is_empty() {
+            self.global_selected = 0;
+        } else {
+            self.global_selected = self.global_selected.min(filtered.len() - 1);
+        }
+        let mut close = ctx.input(|input| input.key_pressed(Key::Escape));
+        let down = ctx.input_mut(|input| {
+            input.consume_key(Modifiers::NONE, Key::ArrowDown)
+                || input.consume_key(Modifiers::COMMAND, Key::ArrowDown)
+        });
+        let up = ctx.input_mut(|input| {
+            input.consume_key(Modifiers::NONE, Key::ArrowUp)
+                || input.consume_key(Modifiers::COMMAND, Key::ArrowUp)
+        });
+        if down && !filtered.is_empty() {
+            self.global_selected = (self.global_selected + 1).min(filtered.len() - 1);
+        }
+        if up && !filtered.is_empty() {
+            self.global_selected = self.global_selected.saturating_sub(1);
+        }
+        let scroll_selected = down || up;
+        let enter = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+        let mut open = if enter {
+            filtered.get(self.global_selected).cloned()
+        } else {
+            None
+        };
+        let mut chosen = None;
+        let mut filter_change = None;
+
+        let modal = egui::Modal::new(egui::Id::unique("global-search"))
+            .backdrop_color(tokens.overlay)
+            .frame(
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_XL))
+                    .inner_margin(Margin::same(18))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 16],
+                        blur: 48,
+                        spread: 0,
+                        color: tokens.shadow,
+                    }),
+            )
+            .area(
+                egui::Modal::default_area(egui::Id::unique("global-search"))
+                    .anchor(Align2::CENTER_TOP, egui::vec2(0.0, 70.0)),
+            );
+        modal.show(ctx, |ui| {
+            ui.set_width(720.0);
+            let search = widgets::search_input(
+                ui,
+                tokens,
+                &mut self.global_query,
+                widgets::SearchInput {
+                    width: 720.0,
+                    height: 38.0,
+                    text_size: 15.0,
+                    icon_size: 18.0,
+                    placeholder: "Search tasks, Docs, Lists, Spaces, and Goals",
+                    hint: Some("Esc"),
+                    hint_tooltip: Some("Close search"),
+                    id_salt: "global-search-input",
+                },
+            );
+            if self.global_focus {
+                search.text.request_focus();
+                self.global_focus = false;
+            }
+            if search.text.changed() {
+                self.global_selected = 0;
+            }
+            if search.hint_clicked {
+                close = true;
+            }
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                let all_selected = self.global_filter.is_none();
+                if widgets::selectable_pill(
+                    ui,
+                    tokens,
+                    &format!("All {}", results.hits.len()),
+                    all_selected,
+                    tokens.accent,
+                )
+                .clicked()
+                {
+                    filter_change = Some(None);
+                }
+                for kind in [
+                    SearchKind::Task,
+                    SearchKind::Doc,
+                    SearchKind::List,
+                    SearchKind::Space,
+                    SearchKind::Goal,
+                ] {
+                    let count = results.count(kind);
+                    if count == 0 && self.global_filter != Some(kind) {
+                        continue;
+                    }
+                    if widgets::selectable_pill(
+                        ui,
+                        tokens,
+                        &format!("{} {count}", search_kind_label(kind, count)),
+                        self.global_filter == Some(kind),
+                        search_kind_color(kind, tokens),
+                    )
+                    .clicked()
+                    {
+                        filter_change = Some(Some(kind));
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .id_salt("global-search-results")
+                .max_height(430.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if self.global_query.trim().is_empty() {
+                        ui.add_space(36.0);
+                        ui.vertical_centered(|ui| {
+                            widgets::paint_icon(
+                                ui.painter(),
+                                Rect::from_center_size(
+                                    ui.cursor().min + egui::vec2(ui.available_width() / 2.0, 0.0),
+                                    egui::vec2(28.0, 28.0),
+                                ),
+                                Icon::Search,
+                                tokens.text_faint,
+                                Color32::TRANSPARENT,
+                            );
+                            ui.add_space(44.0);
+                            ui.label(
+                                RichText::new("Search across the whole workspace")
+                                    .font(fonts::medium(13.0))
+                                    .color(tokens.text_muted),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Tasks, Docs, Lists, Spaces, and Goals are searched as you type.",
+                                )
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_faint),
+                            );
+                        });
+                    } else if filtered.is_empty() {
+                        ui.add_space(36.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "No results for “{}”",
+                                    self.global_query.trim()
+                                ))
+                                .font(fonts::medium(13.0))
+                                .color(tokens.text_muted),
+                            );
+                        });
+                    } else {
+                        for (index, hit) in filtered.iter().enumerate() {
+                            let selected = index == self.global_selected;
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 58.0),
+                                Sense::click(),
+                            );
+                            response.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::Button,
+                                    true,
+                                    selected,
+                                    &hit.title,
+                                )
+                            });
+                            if selected || response.hovered() {
+                                ui.painter().rect_filled(
+                                    rect,
+                                    CornerRadius::same(RADIUS_SM),
+                                    tokens.panel_hover,
+                                );
+                            }
+                            let color = search_kind_color(hit.kind, tokens);
+                            let icon_rect = Rect::from_center_size(
+                                egui::pos2(rect.left() + 18.0, rect.top() + 20.0),
+                                egui::vec2(16.0, 16.0),
+                            );
+                            widgets::paint_icon(
+                                ui.painter(),
+                                icon_rect,
+                                search_kind_icon(hit.kind),
+                                color,
+                                Color32::TRANSPARENT,
+                            );
+                            ui.painter().text(
+                                egui::pos2(rect.left() + 36.0, rect.top() + 14.0),
+                                Align2::LEFT_CENTER,
+                                &hit.title,
+                                fonts::medium(13.0),
+                                tokens.text,
+                            );
+                            let meta = if hit.subtitle.is_empty() {
+                                hit.kind.label().to_owned()
+                            } else {
+                                format!("{} · {}", hit.kind.label(), hit.subtitle)
+                            };
+                            ui.painter().text(
+                                egui::pos2(rect.left() + 36.0, rect.top() + 32.0),
+                                Align2::LEFT_CENTER,
+                                meta,
+                                fonts::regular(10.5),
+                                tokens.text_faint,
+                            );
+                            if !hit.snippet.is_empty() {
+                                let mut clip = ui.painter().clone();
+                                clip.set_clip_rect(
+                                    rect.shrink2(egui::vec2(0.0, 0.0))
+                                        .translate(egui::vec2(36.0, 0.0)),
+                                );
+                                clip.text(
+                                    egui::pos2(rect.left() + 36.0, rect.top() + 48.0),
+                                    Align2::LEFT_CENTER,
+                                    truncate_text(&hit.snippet, 110),
+                                    fonts::regular(10.5),
+                                    tokens.text_muted,
+                                );
+                            }
+                            if selected && scroll_selected {
+                                response.scroll_to_me(Some(Align::Center));
+                            }
+                            if response.clicked() {
+                                chosen = Some(hit.clone());
+                            }
+                        }
+                    }
+                });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("↑↓ navigate    Enter open    Esc close")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+            );
+        });
+
+        if let Some(filter) = filter_change {
+            self.global_filter = filter;
+            self.global_selected = 0;
+        }
+        if let Some(hit) = chosen.or(open.take()) {
+            self.open_search_hit(hit);
+        } else if close {
+            self.search_open = false;
+        }
+    }
+
     fn search_field(&mut self, ui: &mut Ui, tokens: &Tokens, width: f32) {
         let clear_hint = !self.search_draft.is_empty();
         let result = widgets::search_input(
@@ -1690,6 +2033,10 @@ impl MahamApp {
         if result.text.changed() {
             let query = self.search_draft.clone();
             let _ = self.engine.execute(Command::SetQuery { query });
+        }
+        if result.text.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+            let query = (!self.search_draft.trim().is_empty()).then(|| self.search_draft.clone());
+            self.open_search(query);
         }
         if result.hint_clicked && clear_hint {
             self.search_draft.clear();
@@ -1766,6 +2113,15 @@ impl MahamApp {
                             self.docs_view = false;
                             self.home_task_open = false;
                             let _ = self.engine.execute(Command::SelectTask { key: None });
+                        }
+                    }
+                    if rail_item(ui, &tokens, Icon::Search, "Search", self.search_open, None)
+                        .clicked()
+                    {
+                        if self.search_open {
+                            self.search_open = false;
+                        } else {
+                            self.open_search(None);
                         }
                     }
                     if rail_item(ui, &tokens, Icon::Planet, "Spaces", spaces_active, None).clicked()
@@ -11295,6 +11651,8 @@ impl eframe::App for MahamApp {
         self.show_modals(&ctx);
         self.status_manager
             .show(&ctx, &self.tokens, &mut self.engine);
+        let tokens = self.tokens;
+        self.show_search_overlay(&ctx, &tokens);
         self.show_view_rename(&ctx);
         self.show_tree_edit(&ctx);
         if let Some(action) = self.column_manager.show(
@@ -11693,6 +12051,49 @@ fn due_bucket(task: &Task, today: NaiveDate) -> usize {
         return 4;
     }
     5
+}
+
+fn search_kind_label(kind: SearchKind, count: usize) -> &'static str {
+    match (kind, count) {
+        (SearchKind::Task, 1) => "Task",
+        (SearchKind::Task, _) => "Tasks",
+        (SearchKind::Doc, 1) => "Doc",
+        (SearchKind::Doc, _) => "Docs",
+        (SearchKind::List, 1) => "List",
+        (SearchKind::List, _) => "Lists",
+        (SearchKind::Space, 1) => "Space",
+        (SearchKind::Space, _) => "Spaces",
+        (SearchKind::Goal, 1) => "Goal",
+        (SearchKind::Goal, _) => "Goals",
+    }
+}
+
+fn search_kind_color(kind: SearchKind, tokens: &Tokens) -> Color32 {
+    match kind {
+        SearchKind::Task => tokens.accent,
+        SearchKind::Doc => tokens.info,
+        SearchKind::List => Color32::from_rgb(168, 85, 247),
+        SearchKind::Space => Color32::from_rgb(249, 115, 22),
+        SearchKind::Goal => tokens.success,
+    }
+}
+
+fn search_kind_icon(kind: SearchKind) -> Icon {
+    match kind {
+        SearchKind::Task => Icon::Circle,
+        SearchKind::Doc => Icon::Doc,
+        SearchKind::List => Icon::List,
+        SearchKind::Space => Icon::Folder,
+        SearchKind::Goal => Icon::Trophy,
+    }
+}
+
+fn truncate_text(text: &str, limit: usize) -> String {
+    let mut chars: Vec<char> = text.chars().take(limit).collect();
+    if text.chars().count() > limit {
+        chars.push('…');
+    }
+    chars.iter().collect()
 }
 
 fn filter_key(filter: Filter) -> &'static str {
