@@ -1802,13 +1802,17 @@ impl EditorState {
                         ui,
                         tokens,
                         Icon::Panel,
-                        "Expand task view",
-                        false,
+                        if self.expanded {
+                            "Collapse task view"
+                        } else {
+                            "Expand task view"
+                        },
+                        self.expanded,
                         28.0,
                     )
                     .clicked()
                     {
-                        toast.info("The expanded task view isn't part of Maham yet");
+                        self.expand_requested = true;
                     }
                     let more =
                         header_icon_button_sized(ui, tokens, Icon::Ellipsis, "More", false, 28.0);

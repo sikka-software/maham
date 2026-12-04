@@ -616,8 +616,8 @@ building more screens.
       Activity, Files, Time, Relationships, References, Integrations.
 - [ ] Support panel, modal, full-screen, and split-screen layouts; remember the
       preferred mode.
-- [ ] Add previous/next task navigation, open in new window, collapse, close,
-      and resize. Expand/collapse is implemented.
+- [ ] Add open in new window. Previous/next navigation, resize, close, and
+      expand/collapse are implemented.
 - [ ] Add collapsible sections with remembered state.
 - [ ] Add inline property editing from the panel with the same popups as the
       table.

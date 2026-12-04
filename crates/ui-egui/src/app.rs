@@ -11585,7 +11585,7 @@ impl MahamApp {
             .show_separator_line(false)
             .default_size(inspector_width)
             .min_size(360.0)
-            .max_size(760.0)
+            .max_size(INSPECTOR_WIDTH)
             .frame(Frame::NONE.fill(tokens.bg).inner_margin(Margin {
                 left: 0,
                 right: 12,

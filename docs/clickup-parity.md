@@ -508,7 +508,8 @@ still TODO.
   autosave/created/delete footer; Delete lives in the `...` menu and only shows
   a bottom confirmation bar when invoked.
 - **Expand** opens a full-window task view with the rail and sidebar hidden and
-  the task centred at 980 px; **Collapse**, Escape, or closing the task returns
+  the task centred at 980 px; the header panel icon and the rail Maximize button
+  both toggle it. **Collapse**, Escape, or closing the task returns
   to the list. All property, comment, file, and time controls remain available.
   Reference: `target/ui-lab/task-expand/expanded-task.png`.
 
