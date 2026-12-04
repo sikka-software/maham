@@ -1743,6 +1743,10 @@ impl MahamApp {
                 self.show_search_location(ListFilter::Space(hit.id));
             }
             SearchKind::Goal => self.open_goals(),
+            SearchKind::Whiteboard => {
+                self.open_whiteboards();
+                self.whiteboards_page.open_board(&self.engine, &hit.id);
+            }
         }
     }
 
@@ -1854,7 +1858,7 @@ impl MahamApp {
                     height: 38.0,
                     text_size: 15.0,
                     icon_size: 18.0,
-                    placeholder: "Search tasks, Docs, Lists, Spaces, and Goals",
+                    placeholder: "Search tasks, Docs, Whiteboards, Lists, Spaces, and Goals",
                     hint: Some("Esc"),
                     hint_tooltip: Some("Close search"),
                     id_salt: "global-search-input",
@@ -1890,6 +1894,7 @@ impl MahamApp {
                     SearchKind::List,
                     SearchKind::Space,
                     SearchKind::Goal,
+                    SearchKind::Whiteboard,
                 ] {
                     let count = results.count(kind);
                     if count == 0 && self.global_filter != Some(kind) {
@@ -12485,6 +12490,8 @@ fn search_kind_label(kind: SearchKind, count: usize) -> &'static str {
         (SearchKind::Space, _) => "Spaces",
         (SearchKind::Goal, 1) => "Goal",
         (SearchKind::Goal, _) => "Goals",
+        (SearchKind::Whiteboard, 1) => "Whiteboard",
+        (SearchKind::Whiteboard, _) => "Whiteboards",
     }
 }
 
@@ -12495,6 +12502,7 @@ fn search_kind_color(kind: SearchKind, tokens: &Tokens) -> Color32 {
         SearchKind::List => Color32::from_rgb(168, 85, 247),
         SearchKind::Space => Color32::from_rgb(249, 115, 22),
         SearchKind::Goal => tokens.success,
+        SearchKind::Whiteboard => Color32::from_rgb(20, 184, 166),
     }
 }
 
@@ -12505,6 +12513,7 @@ fn search_kind_icon(kind: SearchKind) -> Icon {
         SearchKind::List => Icon::List,
         SearchKind::Space => Icon::Folder,
         SearchKind::Goal => Icon::Trophy,
+        SearchKind::Whiteboard => Icon::Board,
     }
 }
 

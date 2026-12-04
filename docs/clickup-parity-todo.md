@@ -976,7 +976,8 @@ Implement every non-AI ClickUp field type:
 - [x] Workspace search across tasks, Docs, Lists, Spaces, and Goals using a
       live in-memory scan. A persistent index remains.
 - [x] Global search overlay with ranked results, type filters, and keyboard
-      navigation. Section previews and per-result previews remain.
+      navigation. Whiteboards are included; section previews and per-result
+      previews remain.
 - [ ] **Partial:** search filters cover Assignee, Status, Tag, and List with
       removable chips. Dates, custom fields, location groups, and multi-value
       filters remain.

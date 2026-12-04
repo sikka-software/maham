@@ -4,7 +4,7 @@
 //! workspace, ranks title matches above metadata and body matches, and returns
 //! plain hit records that any front end can render.
 
-use crate::model::{Doc, Goal, Task};
+use crate::model::{Doc, Goal, Task, Whiteboard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SearchKind {
@@ -13,6 +13,7 @@ pub enum SearchKind {
     List,
     Space,
     Goal,
+    Whiteboard,
 }
 
 impl SearchKind {
@@ -23,6 +24,7 @@ impl SearchKind {
             SearchKind::List => "List",
             SearchKind::Space => "Space",
             SearchKind::Goal => "Goal",
+            SearchKind::Whiteboard => "Whiteboard",
         }
     }
 }
@@ -110,6 +112,7 @@ pub fn search_workspace(
     lists: &[String],
     spaces: &[String],
     goals: &[Goal],
+    whiteboards: &[Whiteboard],
     filters: &SearchFilters,
     limit: usize,
 ) -> SearchResults {
@@ -260,6 +263,42 @@ pub fn search_workspace(
         });
     }
 
+    for board in whiteboards {
+        let title = board.name.to_lowercase();
+        let mut body = String::new();
+        for node in &board.nodes {
+            body.push('\n');
+            body.push_str(&node.text);
+        }
+        let body_lower = body.to_lowercase();
+        if !terms
+            .iter()
+            .all(|term| title.contains(term) || body_lower.contains(term))
+        {
+            continue;
+        }
+        let (score, snippet) = if title.starts_with(&query) {
+            (100, body.trim().to_owned())
+        } else if title.contains(&query) {
+            (88, body.trim().to_owned())
+        } else {
+            (42, snippet(&body_lower, &query, &body))
+        };
+        let items = match board.nodes.len() {
+            0 => "Empty board".to_owned(),
+            1 => "1 item".to_owned(),
+            count => format!("{count} items"),
+        };
+        hits.push(SearchHit {
+            kind: SearchKind::Whiteboard,
+            id: board.id.clone(),
+            title: board.name.clone(),
+            subtitle: items,
+            snippet,
+            score,
+        });
+    }
+
     hits.sort_by(|a, b| {
         b.score
             .cmp(&a.score)
@@ -362,6 +401,7 @@ mod tests {
             &["Work/Design".to_owned()],
             &["Work".to_owned()],
             &goals,
+            &[],
             &SearchFilters::default(),
             10,
         );
@@ -371,6 +411,7 @@ mod tests {
         let metadata = search_workspace(
             "errands",
             &[tagged],
+            &[],
             &[],
             &[],
             &[],
@@ -404,6 +445,7 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             &SearchFilters::default(),
             10,
         );
@@ -427,10 +469,38 @@ mod tests {
                 ..Default::default()
             },
         ] {
-            let results = search_workspace("review", &tasks, &[], &[], &[], &[], &filters, 10);
+            let results = search_workspace("review", &tasks, &[], &[], &[], &[], &[], &filters, 10);
             assert_eq!(results.count(SearchKind::Task), 1);
             assert_eq!(results.hits[0].title, "Review the design");
         }
+    }
+
+    #[test]
+    fn finds_whiteboards_by_name_and_node_text() {
+        let mut board = Whiteboard::new("sprint-map", "Sprint map");
+        let mut node = crate::model::WhiteboardNode::new(
+            "n1",
+            crate::model::WhiteboardNodeKind::Sticky,
+            0.0,
+            0.0,
+            200.0,
+            160.0,
+        );
+        node.text = "Risk review".to_owned();
+        board.nodes.push(node);
+        let results = search_workspace(
+            "risk",
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[board],
+            &SearchFilters::default(),
+            10,
+        );
+        assert_eq!(results.count(SearchKind::Whiteboard), 1);
+        assert_eq!(results.hits[0].title, "Sprint map");
     }
 
     #[test]
@@ -441,6 +511,7 @@ mod tests {
             &[],
             &["Work/Design".to_owned()],
             &["Design".to_owned()],
+            &[],
             &[],
             &SearchFilters::default(),
             10,

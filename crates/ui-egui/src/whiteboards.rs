@@ -133,7 +133,7 @@ impl WhiteboardsPage {
         }
     }
 
-    fn open(&mut self, engine: &Engine, id: &str) {
+    pub fn open_board(&mut self, engine: &Engine, id: &str) {
         if let Some(board) = engine.whiteboard(id).cloned() {
             self.board = Some(board);
             self.pan = egui::vec2(80.0, 80.0);
@@ -349,7 +349,7 @@ impl WhiteboardsPage {
                 self.delete = Some(id);
             }
             if let Some(id) = open_id {
-                self.open(engine, &id);
+                self.open_board(engine, &id);
             }
         }
 
@@ -471,7 +471,7 @@ impl WhiteboardsPage {
                         self.create_open = false;
                         self.create_name.clear();
                         self.error = None;
-                        self.open(engine, &id);
+                        self.open_board(engine, &id);
                     }
                 }
                 Err(err) => self.error = Some(err.to_string()),

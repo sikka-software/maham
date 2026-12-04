@@ -552,6 +552,7 @@ impl Engine {
             &self.lists,
             &self.spaces,
             &self.goals,
+            &self.config.whiteboards,
             &crate::search::SearchFilters::default(),
             limit,
         )
@@ -571,6 +572,7 @@ impl Engine {
             &self.lists,
             &self.spaces,
             &self.goals,
+            &self.config.whiteboards,
             filters,
             limit,
         )
