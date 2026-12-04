@@ -2429,32 +2429,56 @@ impl EditorState {
         ui.add_space(SPACE_1);
 
         for field in fields {
-            let icon = match field.kind {
-                FieldKind::Text => Icon::List,
-                FieldKind::Number => Icon::Grid,
-                FieldKind::Date => Icon::Calendar,
-                FieldKind::Select => Icon::Tag,
-                FieldKind::Checkbox => Icon::CheckCircle,
+            let icon = crate::columns::field_kind_icon(field.kind);
+            let label = if field.required {
+                format!("{} *", field.name)
+            } else {
+                field.name.clone()
             };
-            property_row(ui, tokens, icon, &field.name, |ui| match field.kind {
-                FieldKind::Text | FieldKind::Number | FieldKind::Date => {
+            property_row(ui, tokens, icon, &label, |ui| match field.kind {
+                FieldKind::Text
+                | FieldKind::LongText
+                | FieldKind::Number
+                | FieldKind::Currency
+                | FieldKind::Date
+                | FieldKind::Email
+                | FieldKind::Phone
+                | FieldKind::Url
+                | FieldKind::Progress => {
                     let hint = match field.kind {
-                        FieldKind::Number => "Number",
+                        FieldKind::Number | FieldKind::Currency => "Number",
                         FieldKind::Date => "YYYY-MM-DD",
+                        FieldKind::Email => "name@example.com",
+                        FieldKind::Phone => "Phone number",
+                        FieldKind::Url => "https://example.com",
+                        FieldKind::Progress => "0-100",
                         _ => "Value",
                     };
+                    let multiline = field.kind == FieldKind::LongText;
                     let response = {
                         let draft = self.field_drafts.entry(field.id.clone()).or_default();
-                        ui.add(
-                            TextEdit::singleline(draft)
-                                .font(fonts::regular(12.5))
-                                .hint_text(hint)
-                                .desired_width(f32::INFINITY)
-                                .id_salt(("editor-field", &field.id)),
-                        )
+                        if multiline {
+                            ui.add(
+                                TextEdit::multiline(draft)
+                                    .font(fonts::regular(12.5))
+                                    .hint_text(hint)
+                                    .desired_rows(4)
+                                    .desired_width(f32::INFINITY)
+                                    .id_salt(("editor-field", &field.id)),
+                            )
+                        } else {
+                            ui.add(
+                                TextEdit::singleline(draft)
+                                    .font(fonts::regular(12.5))
+                                    .hint_text(hint)
+                                    .desired_width(f32::INFINITY)
+                                    .id_salt(("editor-field", &field.id)),
+                            )
+                        }
                     };
                     let commit = response.lost_focus()
-                        || (response.has_focus()
+                        || (!multiline
+                            && response.has_focus()
                             && ui.input(|input| input.key_pressed(egui::Key::Enter)));
                     if commit {
                         let raw = self
@@ -2479,7 +2503,7 @@ impl EditorState {
                         .map(str::to_owned);
                     let mut chosen: Option<Option<String>> = None;
                     let response = if let Some(text) = &current {
-                        value_pill(ui, tokens, text, crate::table::option_color(text))
+                        value_pill(ui, tokens, text, field_option_color(&field, text))
                     } else {
                         let (rect, response) =
                             ui.allocate_exact_size(vec2(90.0, 30.0), Sense::click());
@@ -2501,7 +2525,7 @@ impl EditorState {
                                 tokens,
                                 Icon::Circle,
                                 option,
-                                crate::table::option_color(option),
+                                field_option_color(&field, option),
                                 selected,
                             )
                             .clicked()
@@ -2528,6 +2552,108 @@ impl EditorState {
                     });
                     if let Some(value) = chosen {
                         self.dispatch_field(engine, toast, &field.id, value.map(FieldValue::Text));
+                    }
+                }
+                FieldKind::Labels => {
+                    let current: Vec<String> = self
+                        .base
+                        .as_ref()
+                        .and_then(|task| task.field(&field.id))
+                        .map(|value| match value {
+                            FieldValue::List(values) => values.clone(),
+                            FieldValue::Text(text) => text
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|value| !value.is_empty())
+                                .map(str::to_owned)
+                                .collect(),
+                            _ => Vec::new(),
+                        })
+                        .unwrap_or_default();
+                    let label = if current.is_empty() {
+                        "—".to_owned()
+                    } else if current.len() <= 2 {
+                        current.join(", ")
+                    } else {
+                        format!("{}, +{}", current[..2].join(", "), current.len() - 2)
+                    };
+                    let response = value_pill(ui, tokens, &label, tokens.text_muted);
+                    let mut chosen = current.clone();
+                    let mut changed = false;
+                    egui::Popup::menu(&response).show(|ui| {
+                        widgets::menu_ui(ui, tokens);
+                        if field.options.is_empty() {
+                            ui.label(
+                                RichText::new("Add options to this field first.")
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_muted),
+                            );
+                            return;
+                        }
+                        for option in &field.options {
+                            let selected = chosen
+                                .iter()
+                                .any(|value| value.eq_ignore_ascii_case(option));
+                            if widgets::menu_item_selected(
+                                ui,
+                                tokens,
+                                Icon::Tag,
+                                option,
+                                field_option_color(&field, option),
+                                selected,
+                            )
+                            .clicked()
+                            {
+                                if selected {
+                                    chosen.retain(|value| !value.eq_ignore_ascii_case(option));
+                                } else {
+                                    chosen.push(option.clone());
+                                }
+                                changed = true;
+                            }
+                        }
+                    });
+                    if changed {
+                        let value = if chosen.is_empty() {
+                            None
+                        } else {
+                            Some(FieldValue::List(chosen))
+                        };
+                        self.dispatch_field(engine, toast, &field.id, value);
+                    }
+                }
+                FieldKind::Rating => {
+                    let current = self
+                        .base
+                        .as_ref()
+                        .and_then(|task| task.field(&field.id))
+                        .and_then(FieldValue::as_number)
+                        .unwrap_or(0.0)
+                        .round() as u32;
+                    let mut chosen: Option<Option<FieldValue>> = None;
+                    ui.horizontal(|ui| {
+                        for star in 1..=5 {
+                            let filled = star <= current;
+                            if widgets::icon_button_sized(
+                                ui,
+                                tokens,
+                                Icon::Star,
+                                &format!("{star} stars"),
+                                filled,
+                                22.0,
+                            )
+                            .clicked()
+                            {
+                                chosen = Some(if star == current {
+                                    None
+                                } else {
+                                    Some(FieldValue::Number(star as f64))
+                                });
+                            }
+                        }
+                    });
+                    if let Some(value) = chosen {
+                        self.dispatch_field(engine, toast, &field.id, value);
                     }
                 }
                 FieldKind::Checkbox => {
@@ -4762,18 +4888,12 @@ fn removable_tag(ui: &mut Ui, tokens: &Tokens, tag: &str) -> bool {
         .clicked()
 }
 
+fn field_option_color(field: &FieldDef, option: &str) -> Color32 {
+    crate::table::field_option_color(field, option)
+}
+
 fn field_value_text(value: &FieldValue) -> String {
-    match value {
-        FieldValue::Text(value) => value.clone(),
-        FieldValue::Number(value) => {
-            if value.fract() == 0.0 && value.abs() < 1e15 {
-                format!("{}", *value as i64)
-            } else {
-                value.to_string()
-            }
-        }
-        FieldValue::Bool(value) => value.to_string(),
-    }
+    value.display_text()
 }
 
 fn parse_field_input(field: &FieldDef, raw: &str) -> Result<Option<FieldValue>, String> {
@@ -4782,13 +4902,28 @@ fn parse_field_input(field: &FieldDef, raw: &str) -> Result<Option<FieldValue>, 
         return Ok(None);
     }
     match field.kind {
-        FieldKind::Text => Ok(Some(FieldValue::Text(raw.to_owned()))),
-        FieldKind::Number => {
+        FieldKind::Text | FieldKind::LongText | FieldKind::Phone | FieldKind::Url => {
+            Ok(Some(FieldValue::Text(raw.to_owned())))
+        }
+        FieldKind::Email => {
+            if raw.contains('@') && !raw.chars().any(char::is_whitespace) {
+                Ok(Some(FieldValue::Text(raw.to_owned())))
+            } else {
+                Err(format!("'{}' needs an email address.", field.name))
+            }
+        }
+        FieldKind::Number | FieldKind::Currency | FieldKind::Progress | FieldKind::Rating => {
             let number = raw
                 .parse::<f64>()
                 .map_err(|_| format!("'{}' needs a number.", field.name))?;
             if !number.is_finite() {
                 return Err(format!("'{}' needs a finite number.", field.name));
+            }
+            if field.kind == FieldKind::Progress && !(0.0..=100.0).contains(&number) {
+                return Err(format!("'{}' must be between 0 and 100.", field.name));
+            }
+            if field.kind == FieldKind::Rating && !(0.0..=5.0).contains(&number) {
+                return Err(format!("'{}' must be between 0 and 5.", field.name));
             }
             Ok(Some(FieldValue::Number(number)))
         }
@@ -4797,6 +4932,6 @@ fn parse_field_input(field: &FieldDef, raw: &str) -> Result<Option<FieldValue>, 
                 .map_err(|_| format!("'{}' needs a date like 2026-12-01.", field.name))?;
             Ok(Some(FieldValue::Text(raw.to_owned())))
         }
-        FieldKind::Select | FieldKind::Checkbox => Ok(None),
+        FieldKind::Select | FieldKind::Labels | FieldKind::Checkbox => Ok(None),
     }
 }

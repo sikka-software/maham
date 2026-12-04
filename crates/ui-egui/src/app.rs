@@ -5302,7 +5302,11 @@ impl MahamApp {
                                     ui.set_min_width(220.0);
                                     let hint = match field.kind {
                                         maham_engine::FieldKind::Checkbox => "true or false",
-                                        maham_engine::FieldKind::Number => "Number",
+                                        maham_engine::FieldKind::Labels => {
+                                            "Labels, comma separated"
+                                        }
+                                        kind if kind.is_numeric() => "Number",
+                                        maham_engine::FieldKind::Date => "YYYY-MM-DD",
                                         _ => "Value",
                                     };
                                     ui.add(
@@ -5326,7 +5330,7 @@ impl MahamApp {
                                             None
                                         } else {
                                             match field.kind {
-                                                maham_engine::FieldKind::Number => {
+                                                kind if kind.is_numeric() => {
                                                     raw.parse::<f64>().ok().map(FieldValue::Number)
                                                 }
                                                 maham_engine::FieldKind::Checkbox => {
@@ -5334,6 +5338,16 @@ impl MahamApp {
                                                         raw.to_lowercase().as_str(),
                                                         "true" | "1" | "yes" | "y"
                                                     )))
+                                                }
+                                                maham_engine::FieldKind::Labels => {
+                                                    let labels: Vec<String> = raw
+                                                        .split(',')
+                                                        .map(str::trim)
+                                                        .filter(|value| !value.is_empty())
+                                                        .map(str::to_owned)
+                                                        .collect();
+                                                    (!labels.is_empty())
+                                                        .then_some(FieldValue::List(labels))
                                                 }
                                                 _ => Some(FieldValue::Text(raw.to_owned())),
                                             }
@@ -5777,17 +5791,35 @@ impl MahamApp {
                     .and_then(|id| self.engine.config().field(id))
                     .cloned();
                 if let Some(field) = field {
-                    if field.kind == maham_engine::FieldKind::Select {
+                    if field.kind.uses_options() {
                         for option in &field.options {
-                            let color = table::option_color(option);
+                            let color = table::field_option_color(&field, option);
                             groups.push(ListGroup {
                                 label: option.clone(),
                                 tasks: visible
                                     .iter()
-                                    .filter(|task| {
-                                        task.field(&field.id)
+                                    .filter(|task| match field.kind {
+                                        maham_engine::FieldKind::Labels => {
+                                            task.field(&field.id).is_some_and(|value| match value {
+                                                FieldValue::List(values) => {
+                                                    values.iter().any(|candidate| {
+                                                        candidate.eq_ignore_ascii_case(option)
+                                                    })
+                                                }
+                                                FieldValue::Text(text) => {
+                                                    text.split(',').any(|candidate| {
+                                                        candidate
+                                                            .trim()
+                                                            .eq_ignore_ascii_case(option)
+                                                    })
+                                                }
+                                                _ => false,
+                                            })
+                                        }
+                                        _ => task
+                                            .field(&field.id)
                                             .and_then(FieldValue::as_text)
-                                            .is_some_and(|value| value == option)
+                                            .is_some_and(|value| value == option),
                                     })
                                     .collect(),
                                 color,
@@ -6064,8 +6096,13 @@ impl MahamApp {
                     .map(|field| field.kind)
                     .unwrap_or(maham_engine::FieldKind::Text);
                 let value = match kind {
-                    maham_engine::FieldKind::Number => {
-                        label.parse::<f64>().ok().map(FieldValue::Number)
+                    kind if kind.is_numeric() => label.parse::<f64>().ok().map(FieldValue::Number),
+                    maham_engine::FieldKind::Labels => {
+                        if label == "Empty" || label.trim().is_empty() {
+                            None
+                        } else {
+                            Some(FieldValue::List(vec![label]))
+                        }
                     }
                     maham_engine::FieldKind::Checkbox => Some(FieldValue::Bool(label == "Checked")),
                     _ => {
@@ -10571,36 +10608,22 @@ impl MahamApp {
         match action {
             ColumnManagerAction::Close => {}
             ColumnManagerAction::SetColumns(columns) => self.apply_columns(columns),
-            ColumnManagerAction::AddField {
-                name,
-                kind,
-                options,
-            } => match self.engine.execute(Command::AddField {
-                name,
-                kind,
-                options,
-            }) {
-                Ok(outcome) => {
-                    if let Some(notice) = outcome.notice {
-                        self.toast.info(notice);
+            ColumnManagerAction::AddField { field } => {
+                match self.engine.execute(Command::AddField { field }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.info(notice);
+                        }
                     }
+                    Err(err) => self.toast.error(format!("Could not add field: {err}")),
                 }
-                Err(err) => self.toast.error(format!("Could not add field: {err}")),
-            },
-            ColumnManagerAction::UpdateField {
-                id,
-                name,
-                kind,
-                options,
-            } => match self.engine.execute(Command::UpdateField {
-                id,
-                name,
-                kind,
-                options,
-            }) {
-                Ok(_) => self.toast.info("Column updated"),
-                Err(err) => self.toast.error(format!("Could not update field: {err}")),
-            },
+            }
+            ColumnManagerAction::UpdateField { id, field } => {
+                match self.engine.execute(Command::UpdateField { id, field }) {
+                    Ok(_) => self.toast.info("Column updated"),
+                    Err(err) => self.toast.error(format!("Could not update field: {err}")),
+                }
+            }
             ColumnManagerAction::DeleteField(id) => {
                 self.cell_editor = None;
                 match self.engine.execute(Command::DeleteField { id }) {
@@ -11212,6 +11235,7 @@ fn column_number(task: &Task, column: &str) -> Option<f64> {
 
 fn field_value_label(value: Option<&FieldValue>) -> String {
     match value {
+        Some(FieldValue::List(values)) if !values.is_empty() => values.join(", "),
         Some(FieldValue::Text(text)) if !text.trim().is_empty() => text.clone(),
         Some(FieldValue::Number(number)) => {
             if number.fract() == 0.0 {

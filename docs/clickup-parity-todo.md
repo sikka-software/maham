@@ -119,7 +119,7 @@ re-plan them, not because they are at full ClickUp parity.
 | Home, navigation, command bar | Home/My Tasks, Inbox feed, Replies, Assigned Comments, live rail pages | Full ClickUp Home/My Tasks experience |
 | Spaces, folders, lists | Basic CRUD and drag | Metadata, privacy, permissions, templates, archive, multiple locations |
 | Tasks | Title, per-Space status catalogues, five priorities, due date, tags, body, comments, activity, files, time | Full ClickUp task model and every task panel action |
-| Custom fields | 5 of ~25 types | Complete field platform with formulas, rollups, relationships, calculations |
+| Custom fields | 13 common types with defaults, required flags, coloured options, and inline editing | ~12 specialised types, formulas, rollups, relationships, scope, permissions |
 | Views | Grouped List, Board, Calendar month/week/day, Docs, Dashboard, Goals | All 15+ views and the complete view engine |
 | Search | In-place task filter | Global indexed search and command bar |
 | Communication | Comments, Inbox feed, Replies, Assigned Comments | Chat, Clips, email, meetings, notifications |
@@ -673,21 +673,21 @@ building more screens.
 
 Implement every non-AI ClickUp field type:
 
-- [ ] Text (short and long).
-- [ ] Number with formatting.
-- [ ] Money with currency.
+- [x] Text (short and long).
+- [x] Number with basic formatting.
+- [x] Money with a currency value.
 - [ ] Percent.
-- [ ] Date.
+- [x] Date.
 - [ ] Date range.
-- [ ] Dropdown with coloured options and option ordering.
-- [ ] Labels with multiple coloured options.
-- [ ] Checkbox.
-- [ ] Email.
-- [ ] Phone with country formatting.
-- [ ] Website/URL.
+- [x] Dropdown with coloured options and option ordering.
+- [x] Labels with multiple coloured options.
+- [x] Checkbox.
+- [x] Email.
+- [x] Phone (stored as text; no country formatting yet).
+- [x] Website/URL.
 - [ ] Location/address with map coordinates.
-- [ ] Rating with configurable emoji and scale.
-- [ ] Progress (manual) with start/end values and colour.
+- [x] Rating (five-star display; configurable emoji and scale remain).
+- [x] Progress (manual, 0-100; start/end values and colour remain).
 - [ ] Progress (automatic) from subtasks, checklist items, or assigned comments.
 - [ ] Formula with math, date, text, and logic functions, referencing other
       fields and rollups.
@@ -705,20 +705,22 @@ Implement every non-AI ClickUp field type:
 
 ### 5.2 Field management
 
-- [ ] Custom Field Manager: list, search, filter, create, edit, duplicate,
-      delete, archive, and see usage.
+- [x] Custom Field Manager: list, search, create, edit, and delete fields.
+      Duplicate, archive, and usage counts remain.
 - [ ] Field scope: workspace, Space, Folder, List; inheritance and overrides.
 - [ ] Field permissions: who can view/edit; hide from guests; required fields.
-- [ ] Default values, pinned fields, hide-when-empty, and show-on-card.
-- [ ] Field order and grouping in the task panel and table.
+- [x] Default values and required flags in the field definition; pinned fields,
+      hide-when-empty, and show-on-card remain.
+- [x] Field order and grouping in the task panel and table.
 - [ ] Move/merge fields and map existing values.
 - [ ] Field type conversion with validation and rollback.
 - [ ] Per-task-type field visibility.
-- [ ] Field values in filters, grouping, sorting, search, automation, formulas,
-      rollups, dashboards, imports, exports, and the API.
-- [ ] Field value icons/colours in every view.
+- [ ] **Partial:** field values work in grouping, sorting, footer calculations,
+      bulk edit, and Markdown. Filters, search, automation, formulas, rollups,
+      dashboards, imports, exports, and the API remain.
+- [x] Field value icons/colours in every view.
 - [ ] Bulk edit field values with "leave unchanged" semantics.
-- [ ] Validation and error messages inline.
+- [x] Validation and error messages inline.
 
 ### 5.3 Statuses
 

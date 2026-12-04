@@ -541,6 +541,10 @@ fn yaml_key(raw: &str) -> String {
 
 fn yaml_field_value(value: &FieldValue) -> String {
     match value {
+        FieldValue::List(values) => {
+            let items: Vec<String> = values.iter().map(|value| yaml_string(value)).collect();
+            format!("[{}]", items.join(", "))
+        }
         FieldValue::Text(value) => yaml_string(value),
         FieldValue::Bool(value) => value.to_string(),
         FieldValue::Number(value) if value.is_finite() => {
@@ -676,6 +680,10 @@ mod tests {
             .insert("client".to_owned(), FieldValue::Text("Acme".to_owned()));
         task.fields
             .insert("reviewed".to_owned(), FieldValue::Bool(true));
+        task.fields.insert(
+            "labels".to_owned(),
+            FieldValue::List(vec!["Alpha".to_owned(), "Beta".to_owned()]),
+        );
 
         let text = serialize_task(&task);
         assert!(text.contains("fields:\n"));

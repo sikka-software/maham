@@ -177,6 +177,7 @@ impl Priority {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum FieldValue {
+    List(Vec<String>),
     Text(String),
     Number(f64),
     Bool(bool),
@@ -186,6 +187,13 @@ impl FieldValue {
     pub fn as_text(&self) -> Option<&str> {
         match self {
             Self::Text(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn as_list(&self) -> Option<&[String]> {
+        match self {
+            Self::List(values) => Some(values),
             _ => None,
         }
     }
@@ -201,6 +209,22 @@ impl FieldValue {
         match self {
             Self::Bool(value) => Some(*value),
             _ => None,
+        }
+    }
+
+    /// A plain-text rendering used by summaries, sorting, and search.
+    pub fn display_text(&self) -> String {
+        match self {
+            Self::List(values) => values.join(", "),
+            Self::Text(value) => value.clone(),
+            Self::Number(value) => {
+                if value.fract() == 0.0 && value.abs() < 1e15 {
+                    format!("{}", *value as i64)
+                } else {
+                    value.to_string()
+                }
+            }
+            Self::Bool(value) => value.to_string(),
         }
     }
 }

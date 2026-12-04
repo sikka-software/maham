@@ -320,7 +320,12 @@ teams, assign-me, and bulk assignment are still TODO.
 - The **Fields** panel is ClickUp's right-side 320 px surface: search, Create
   new / Add existing tabs, a `Shown` section with accent switches, a
   `Properties` section for hidden fields, and custom-field edit/delete context
-  menus. The **Customize view** panel adds Show empty statuses, Show task
+  menus. Field definitions support text, long text, number, currency, date,
+  dropdown, labels, checkbox, email, phone, website, rating, and progress, with
+  descriptions, required flags, palette-backed option colours, and default
+  values. Reference: `target/ui-lab/fields6/create-field-form.png` and
+  `target/ui-lab/fields2/fields-panel.png`.
+  The **Customize view** panel adds Show empty statuses, Show task
   locations, Show closed tasks, Compact/Medium/Tall row height, and link rows
   for Fields, Filter, Group, and Subtasks. Reference:
   `target/clickup/clickup-columns-panel.png`,

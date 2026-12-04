@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{list_space, slugify, Status, StatusDef};
+use crate::model::{list_space, slugify, FieldValue, Status, StatusDef};
 
 pub const COL_TITLE: &str = "title";
 pub const COL_COMMENTS: &str = "comments";
@@ -70,39 +70,95 @@ impl ViewConfig {
 pub enum FieldKind {
     #[default]
     Text,
+    LongText,
     Number,
+    Currency,
     Date,
     Select,
+    Labels,
     Checkbox,
+    Email,
+    Phone,
+    Url,
+    Rating,
+    Progress,
 }
 
 impl FieldKind {
-    pub const ALL: [FieldKind; 5] = [
+    pub const ALL: [FieldKind; 13] = [
         FieldKind::Text,
+        FieldKind::LongText,
         FieldKind::Number,
+        FieldKind::Currency,
         FieldKind::Date,
         FieldKind::Select,
+        FieldKind::Labels,
         FieldKind::Checkbox,
+        FieldKind::Email,
+        FieldKind::Phone,
+        FieldKind::Url,
+        FieldKind::Rating,
+        FieldKind::Progress,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             FieldKind::Text => "Text",
+            FieldKind::LongText => "Long text",
             FieldKind::Number => "Number",
+            FieldKind::Currency => "Currency",
             FieldKind::Date => "Date",
-            FieldKind::Select => "Select",
+            FieldKind::Select => "Dropdown",
+            FieldKind::Labels => "Labels",
             FieldKind::Checkbox => "Checkbox",
+            FieldKind::Email => "Email",
+            FieldKind::Phone => "Phone",
+            FieldKind::Url => "Website",
+            FieldKind::Rating => "Rating",
+            FieldKind::Progress => "Progress",
         }
     }
 
     pub fn default_width(self) -> f32 {
         match self {
             FieldKind::Text => 160.0,
+            FieldKind::LongText => 220.0,
             FieldKind::Number => 110.0,
+            FieldKind::Currency => 120.0,
             FieldKind::Date => 130.0,
             FieldKind::Select => 140.0,
+            FieldKind::Labels => 170.0,
             FieldKind::Checkbox => 100.0,
+            FieldKind::Email => 190.0,
+            FieldKind::Phone => 150.0,
+            FieldKind::Url => 190.0,
+            FieldKind::Rating => 110.0,
+            FieldKind::Progress => 150.0,
         }
+    }
+
+    pub fn is_numeric(self) -> bool {
+        matches!(
+            self,
+            FieldKind::Number | FieldKind::Currency | FieldKind::Rating | FieldKind::Progress
+        )
+    }
+
+    pub fn uses_options(self) -> bool {
+        matches!(self, FieldKind::Select | FieldKind::Labels)
+    }
+
+    pub fn accepts_text(self) -> bool {
+        matches!(
+            self,
+            FieldKind::Text
+                | FieldKind::LongText
+                | FieldKind::Date
+                | FieldKind::Select
+                | FieldKind::Email
+                | FieldKind::Phone
+                | FieldKind::Url
+        )
     }
 }
 
@@ -114,9 +170,19 @@ pub struct FieldDef {
     pub name: String,
     #[serde(default)]
     pub kind: FieldKind,
-    /// Choices for [`FieldKind::Select`]; ignored for other kinds.
+    /// Choices for [`FieldKind::Select`] and [`FieldKind::Labels`].
     #[serde(default)]
     pub options: Vec<String>,
+    /// Optional per-option hex colours, keyed by the option label.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub option_colors: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default)]
+    pub required: bool,
+    /// Applied to new tasks when the task does not set the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<FieldValue>,
 }
 
 impl FieldDef {
@@ -126,8 +192,24 @@ impl FieldDef {
             name: name.into(),
             kind,
             options: Vec::new(),
+            option_colors: BTreeMap::new(),
+            description: String::new(),
+            required: false,
+            default_value: None,
         }
     }
+}
+
+/// Editable field metadata sent by the UI when creating or updating a field.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FieldSpec {
+    pub name: String,
+    pub kind: FieldKind,
+    pub options: Vec<String>,
+    pub option_colors: BTreeMap<String, String>,
+    pub description: String,
+    pub required: bool,
+    pub default_value: Option<FieldValue>,
 }
 
 /// Position, visibility, and width of one list-view column.
@@ -284,11 +366,12 @@ impl WorkspaceConfig {
         self.fields.retain_mut(|field| {
             field.id = field.id.trim().to_owned();
             field.name = field.name.trim().to_owned();
+            field.description = field.description.trim().to_owned();
             if field.name.is_empty() || field.id.is_empty() || !seen_fields.insert(field.id.clone())
             {
                 return false;
             }
-            if field.kind == FieldKind::Select {
+            if field.kind.uses_options() {
                 let mut seen_options = std::collections::BTreeSet::new();
                 field.options = field
                     .options
@@ -296,8 +379,20 @@ impl WorkspaceConfig {
                     .map(|option| option.trim().to_owned())
                     .filter(|option| !option.is_empty() && seen_options.insert(option.clone()))
                     .collect();
+                let mut colors = BTreeMap::new();
+                for (option, color) in std::mem::take(&mut field.option_colors) {
+                    if let Some(canonical) = field
+                        .options
+                        .iter()
+                        .find(|candidate| candidate.eq_ignore_ascii_case(option.trim()))
+                    {
+                        colors.insert(canonical.clone(), normalize_hex_color(&color));
+                    }
+                }
+                field.option_colors = colors;
             } else {
                 field.options.clear();
+                field.option_colors.clear();
             }
             true
         });

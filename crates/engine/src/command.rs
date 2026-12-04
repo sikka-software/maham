@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
 use crate::model::{DocPatch, FieldValue, GoalPatch, TaskKey, TaskPatch};
-use crate::view::{ColumnConfig, FieldKind, ViewKind};
+use crate::view::{ColumnConfig, ViewKind};
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -276,16 +276,12 @@ pub enum Command {
     },
     /// Adds a workspace custom field and a visible list column for it.
     AddField {
-        name: String,
-        kind: FieldKind,
-        options: Vec<String>,
+        field: crate::view::FieldSpec,
     },
     /// Renames or reconfigures an existing custom field.
     UpdateField {
         id: String,
-        name: String,
-        kind: FieldKind,
-        options: Vec<String>,
+        field: crate::view::FieldSpec,
     },
     /// Removes a custom field and clears its values from every task.
     DeleteField {

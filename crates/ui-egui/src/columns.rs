@@ -7,8 +7,9 @@ use egui::{
 };
 use maham_engine::{
     field_id_from_column, format_duration, parse_duration, ColumnConfig, Engine, FieldDef,
-    FieldKind, FieldValue, Priority, TaskPatch, WorkspaceConfig, COL_ASSIGNEE, COL_CREATED_AT,
-    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE,
+    FieldKind, FieldSpec, FieldValue, Priority, TaskPatch, WorkspaceConfig, COL_ASSIGNEE,
+    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE,
+    COL_TITLE,
 };
 
 use crate::fonts;
@@ -25,6 +26,32 @@ struct FieldEdit {
     name: String,
     kind: FieldKind,
     options: String,
+    description: String,
+    required: bool,
+    default_value: String,
+    option_colors: std::collections::BTreeMap<String, String>,
+}
+
+impl FieldEdit {
+    fn from_def(field: &FieldDef) -> Self {
+        Self {
+            id: field.id.clone(),
+            name: field.name.clone(),
+            kind: field.kind,
+            options: field.options.join(", "),
+            description: field.description.clone(),
+            required: field.required,
+            default_value: field
+                .default_value
+                .as_ref()
+                .map(|value| match value {
+                    FieldValue::Bool(value) => value.to_string(),
+                    other => other.display_text(),
+                })
+                .unwrap_or_default(),
+            option_colors: field.option_colors.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -35,6 +62,9 @@ pub struct ColumnManagerState {
     new_name: String,
     new_kind: FieldKind,
     new_options: String,
+    new_description: String,
+    new_required: bool,
+    new_default: String,
     editing: Option<FieldEdit>,
     delete_confirm: Option<String>,
 }
@@ -70,12 +100,7 @@ impl ColumnManagerState {
         };
         self.open = true;
         self.delete_confirm = None;
-        self.editing = Some(FieldEdit {
-            id: field.id.clone(),
-            name: field.name.clone(),
-            kind: field.kind,
-            options: field.options.join(", "),
-        });
+        self.editing = Some(FieldEdit::from_def(field));
     }
 
     pub fn confirm_delete(&mut self, id: &str) {
@@ -291,12 +316,7 @@ impl ColumnManagerState {
                                                 )
                                                 .clicked()
                                                 {
-                                                    self.editing = Some(FieldEdit {
-                                                        id: field.id.clone(),
-                                                        name: field.name.clone(),
-                                                        kind: field.kind,
-                                                        options: field.options.join(", "),
-                                                    });
+                                                    self.editing = Some(FieldEdit::from_def(field));
                                                     self.create_tab = true;
                                                     ui.close();
                                                 }
@@ -353,12 +373,7 @@ impl ColumnManagerState {
                                                 )
                                                 .clicked()
                                                 {
-                                                    self.editing = Some(FieldEdit {
-                                                        id: field.id.clone(),
-                                                        name: field.name.clone(),
-                                                        kind: field.kind,
-                                                        options: field.options.join(", "),
-                                                    });
+                                                    self.editing = Some(FieldEdit::from_def(field));
                                                     self.create_tab = true;
                                                     ui.close();
                                                 }
@@ -428,49 +443,77 @@ impl ColumnManagerState {
             ui.add_space(SPACE_3);
         }
 
-        if let Some(editing) = self.editing.clone() {
+        if self.editing.is_some() {
             ui.label(
                 RichText::new("Edit field")
                     .font(fonts::medium(12.0))
                     .color(tokens.text),
             );
             ui.add_space(SPACE_1);
-            ui.add(
-                TextEdit::singleline(&mut self.editing.as_mut().unwrap().name)
-                    .hint_text("Field name")
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(SPACE_1);
-            ComboBox::from_id_salt("edit-field-kind")
-                .selected_text(editing.kind.label())
-                .show_ui(ui, |ui| {
-                    for kind in FieldKind::ALL {
-                        if ui
-                            .selectable_label(editing.kind == kind, kind.label())
-                            .clicked()
-                        {
-                            self.editing.as_mut().unwrap().kind = kind;
+            {
+                let editing = self.editing.as_mut().unwrap();
+                ui.add(
+                    TextEdit::singleline(&mut editing.name)
+                        .hint_text("Field name")
+                        .desired_width(f32::INFINITY)
+                        .id_salt("edit-field-name"),
+                )
+                .accessible_name("Field name");
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new("Type")
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                );
+                ComboBox::from_id_salt("edit-field-kind")
+                    .selected_text(editing.kind.label())
+                    .show_ui(ui, |ui| {
+                        for kind in FieldKind::ALL {
+                            if ui
+                                .selectable_label(editing.kind == kind, kind.label())
+                                .clicked()
+                            {
+                                editing.kind = kind;
+                            }
                         }
-                    }
-                });
-            if editing.kind == FieldKind::Select {
+                    });
+                if editing.kind.uses_options() {
+                    ui.add_space(SPACE_1);
+                    ui.add(
+                        TextEdit::singleline(&mut editing.options)
+                            .hint_text("Options, comma separated")
+                            .desired_width(f32::INFINITY)
+                            .id_salt("edit-field-options"),
+                    )
+                    .accessible_name("Field options");
+                }
                 ui.add_space(SPACE_1);
                 ui.add(
-                    TextEdit::singleline(&mut self.editing.as_mut().unwrap().options)
-                        .hint_text("Options, comma separated")
-                        .desired_width(f32::INFINITY),
-                );
+                    TextEdit::singleline(&mut editing.description)
+                        .hint_text("Description (optional)")
+                        .desired_width(f32::INFINITY)
+                        .id_salt("edit-field-description"),
+                )
+                .accessible_name("Field description");
+                ui.checkbox(&mut editing.required, "Required");
+                ui.add_space(SPACE_1);
+                ui.add(
+                    TextEdit::singleline(&mut editing.default_value)
+                        .hint_text(default_hint(editing.kind))
+                        .desired_width(f32::INFINITY)
+                        .id_salt("edit-field-default"),
+                )
+                .accessible_name("Default value");
             }
             ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
                 if widgets::button(ui, tokens, "Save field", ButtonStyle::Primary, false).clicked()
                 {
                     let editing = self.editing.clone().unwrap();
+                    let field = field_spec_from_edit(&editing);
                     *action = Some(ColumnManagerAction::UpdateField {
                         id: editing.id,
-                        name: self.editing.as_ref().unwrap().name.clone(),
-                        kind: self.editing.as_ref().unwrap().kind,
-                        options: split_options(&self.editing.as_ref().unwrap().options),
+                        field,
                     });
                     self.editing = None;
                 }
@@ -492,12 +535,20 @@ impl ColumnManagerState {
                 .color(tokens.text_faint),
         );
         ui.add_space(SPACE_2);
-        let name_response = ui.add(
-            TextEdit::singleline(&mut self.new_name)
-                .hint_text("Field name")
-                .desired_width(f32::INFINITY),
-        );
+        let name_response = ui
+            .add(
+                TextEdit::singleline(&mut self.new_name)
+                    .hint_text("Field name")
+                    .desired_width(f32::INFINITY)
+                    .id_salt("new-field-name"),
+            )
+            .accessible_name("Field name");
         ui.add_space(SPACE_1);
+        ui.label(
+            RichText::new("Type")
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+        );
         ComboBox::from_id_salt("new-field-kind")
             .selected_text(self.new_kind.label())
             .show_ui(ui, |ui| {
@@ -510,14 +561,33 @@ impl ColumnManagerState {
                     }
                 }
             });
-        if self.new_kind == FieldKind::Select {
+        if self.new_kind.uses_options() {
             ui.add_space(SPACE_1);
             ui.add(
                 TextEdit::singleline(&mut self.new_options)
                     .hint_text("Options, comma separated")
-                    .desired_width(f32::INFINITY),
-            );
+                    .desired_width(f32::INFINITY)
+                    .id_salt("new-field-options"),
+            )
+            .accessible_name("Field options");
         }
+        ui.add_space(SPACE_1);
+        ui.add(
+            TextEdit::singleline(&mut self.new_description)
+                .hint_text("Description (optional)")
+                .desired_width(f32::INFINITY)
+                .id_salt("new-field-description"),
+        )
+        .accessible_name("Field description");
+        ui.checkbox(&mut self.new_required, "Required");
+        ui.add_space(SPACE_1);
+        ui.add(
+            TextEdit::singleline(&mut self.new_default)
+                .hint_text(default_hint(self.new_kind))
+                .desired_width(f32::INFINITY)
+                .id_salt("new-field-default"),
+        )
+        .accessible_name("Default value");
         ui.add_space(SPACE_2);
         let submit = (name_response.has_focus() || name_response.lost_focus())
             && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -525,12 +595,21 @@ impl ColumnManagerState {
             widgets::button(ui, tokens, "Create field", ButtonStyle::Primary, true).clicked();
         if (add_clicked || submit) && !self.new_name.trim().is_empty() {
             *action = Some(ColumnManagerAction::AddField {
-                name: self.new_name.trim().to_owned(),
-                kind: self.new_kind,
-                options: split_options(&self.new_options),
+                field: FieldSpec {
+                    name: self.new_name.trim().to_owned(),
+                    kind: self.new_kind,
+                    options: split_options(&self.new_options),
+                    option_colors: std::collections::BTreeMap::new(),
+                    description: self.new_description.trim().to_owned(),
+                    required: self.new_required,
+                    default_value: parse_field_default(self.new_kind, &self.new_default),
+                },
             });
             self.new_name.clear();
             self.new_options.clear();
+            self.new_description.clear();
+            self.new_required = false;
+            self.new_default.clear();
         }
     }
 }
@@ -653,29 +732,35 @@ fn field_icon(id: &str, field: Option<&FieldDef>) -> Icon {
         COL_CREATED_AT => Icon::Clock,
         COL_TIME_ESTIMATE => Icon::Clock,
         "tracked_time" => Icon::Clock,
-        _ => match field.map(|field| field.kind) {
-            Some(FieldKind::Number) => Icon::Sliders,
-            Some(FieldKind::Date) => Icon::Calendar,
-            Some(FieldKind::Checkbox) => Icon::CheckCircle,
-            _ => Icon::Layers,
-        },
+        _ => field
+            .map(|field| field_kind_icon(field.kind))
+            .unwrap_or(Icon::Layers),
+    }
+}
+
+pub(crate) fn field_kind_icon(kind: FieldKind) -> Icon {
+    match kind {
+        FieldKind::Text => Icon::List,
+        FieldKind::LongText => Icon::Panel,
+        FieldKind::Number => Icon::Sliders,
+        FieldKind::Currency => Icon::Chart,
+        FieldKind::Date => Icon::Calendar,
+        FieldKind::Select => Icon::Tag,
+        FieldKind::Labels => Icon::Layers,
+        FieldKind::Checkbox => Icon::CheckCircle,
+        FieldKind::Email => Icon::AtSign,
+        FieldKind::Phone => Icon::Send,
+        FieldKind::Url => Icon::Planet,
+        FieldKind::Rating => Icon::Star,
+        FieldKind::Progress => Icon::Chart,
     }
 }
 
 pub enum ColumnManagerAction {
     Close,
     SetColumns(Vec<ColumnConfig>),
-    AddField {
-        name: String,
-        kind: FieldKind,
-        options: Vec<String>,
-    },
-    UpdateField {
-        id: String,
-        name: String,
-        kind: FieldKind,
-        options: Vec<String>,
-    },
+    AddField { field: FieldSpec },
+    UpdateField { id: String, field: FieldSpec },
     DeleteField(String),
 }
 
@@ -684,6 +769,54 @@ fn split_options(raw: &str) -> Vec<String> {
         .map(|option| option.trim().to_owned())
         .filter(|option| !option.is_empty())
         .collect()
+}
+
+fn default_hint(kind: FieldKind) -> &'static str {
+    match kind {
+        FieldKind::Checkbox => "Default: true or false",
+        FieldKind::Labels => "Default labels, comma separated",
+        FieldKind::Date => "Default: YYYY-MM-DD",
+        FieldKind::Email => "Default: name@example.com",
+        FieldKind::Select => "Default option",
+        kind if kind.is_numeric() => "Default number",
+        _ => "Default value",
+    }
+}
+
+fn parse_field_default(kind: FieldKind, raw: &str) -> Option<FieldValue> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    match kind {
+        FieldKind::Checkbox => Some(FieldValue::Bool(matches!(
+            raw.to_lowercase().as_str(),
+            "true" | "1" | "yes" | "y"
+        ))),
+        kind if kind.is_numeric() => raw.parse::<f64>().ok().map(FieldValue::Number),
+        FieldKind::Labels => {
+            let labels: Vec<String> = raw
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .collect();
+            (!labels.is_empty()).then_some(FieldValue::List(labels))
+        }
+        _ => Some(FieldValue::Text(raw.to_owned())),
+    }
+}
+
+fn field_spec_from_edit(edit: &FieldEdit) -> FieldSpec {
+    FieldSpec {
+        name: edit.name.trim().to_owned(),
+        kind: edit.kind,
+        options: split_options(&edit.options),
+        option_colors: edit.option_colors.clone(),
+        description: edit.description.trim().to_owned(),
+        required: edit.required,
+        default_value: parse_field_default(edit.kind, &edit.default_value),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1056,21 +1189,49 @@ impl CellEditorState {
         field: &FieldDef,
     ) -> Option<CellEditorAction> {
         match field.kind {
-            FieldKind::Text => {
-                self.text_input(ui, "Value");
+            FieldKind::Text
+            | FieldKind::LongText
+            | FieldKind::Email
+            | FieldKind::Phone
+            | FieldKind::Url => {
+                if field.kind == FieldKind::LongText {
+                    self.text_area(ui, "Value");
+                } else {
+                    let hint = match field.kind {
+                        FieldKind::Email => "name@example.com",
+                        FieldKind::Phone => "Phone number",
+                        FieldKind::Url => "https://example.com",
+                        _ => "Value",
+                    };
+                    self.text_input(ui, hint);
+                }
                 match self.buttons(ui, tokens) {
-                    EditorButtons::Save => Some(CellEditorAction::SetField {
-                        key: self.key.clone(),
-                        field: field.id.clone(),
-                        value: (!self.draft.trim().is_empty())
-                            .then(|| FieldValue::Text(self.draft.trim().to_owned())),
-                    }),
+                    EditorButtons::Save => {
+                        let draft = self.draft.trim();
+                        if field.kind == FieldKind::Email
+                            && !draft.is_empty()
+                            && (!draft.contains('@') || draft.chars().any(char::is_whitespace))
+                        {
+                            self.error = Some("Enter an email address.".to_owned());
+                            return None;
+                        }
+                        Some(CellEditorAction::SetField {
+                            key: self.key.clone(),
+                            field: field.id.clone(),
+                            value: (!draft.is_empty()).then(|| FieldValue::Text(draft.to_owned())),
+                        })
+                    }
                     EditorButtons::Cancel => Some(CellEditorAction::Close),
                     EditorButtons::None => None,
                 }
             }
-            FieldKind::Number => {
-                self.text_input(ui, "0");
+            FieldKind::Number | FieldKind::Currency | FieldKind::Progress => {
+                let hint = if field.kind == FieldKind::Progress {
+                    "0-100"
+                } else {
+                    "0"
+                };
+                self.text_input(ui, hint);
                 match self.buttons(ui, tokens) {
                     EditorButtons::Save => {
                         let value = if self.draft.trim().is_empty() {
@@ -1078,6 +1239,13 @@ impl CellEditorState {
                         } else {
                             match self.draft.trim().parse::<f64>() {
                                 Ok(number) if number.is_finite() => {
+                                    if field.kind == FieldKind::Progress
+                                        && !(0.0..=100.0).contains(&number)
+                                    {
+                                        self.error =
+                                            Some("Progress must be between 0 and 100.".to_owned());
+                                        return None;
+                                    }
                                     Some(FieldValue::Number(number))
                                 }
                                 _ => {
@@ -1095,6 +1263,38 @@ impl CellEditorState {
                     EditorButtons::Cancel => Some(CellEditorAction::Close),
                     EditorButtons::None => None,
                 }
+            }
+            FieldKind::Rating => {
+                let current = self.draft.trim().parse::<f64>().unwrap_or(0.0).round() as u32;
+                let mut chosen: Option<Option<FieldValue>> = None;
+                ui.horizontal(|ui| {
+                    for star in 1..=5 {
+                        if widgets::icon_button_sized(
+                            ui,
+                            tokens,
+                            Icon::Star,
+                            &format!("{star} stars"),
+                            star <= current,
+                            24.0,
+                        )
+                        .clicked()
+                        {
+                            chosen = Some(if star == current {
+                                None
+                            } else {
+                                Some(FieldValue::Number(star as f64))
+                            });
+                        }
+                    }
+                });
+                if let Some(value) = chosen {
+                    return Some(CellEditorAction::SetField {
+                        key: self.key.clone(),
+                        field: field.id.clone(),
+                        value,
+                    });
+                }
+                None
             }
             FieldKind::Date => {
                 self.text_input(ui, "YYYY-MM-DD");
@@ -1132,7 +1332,17 @@ impl CellEditorState {
                     return None;
                 }
                 for option in &field.options {
-                    if ui.selectable_label(false, option).clicked() {
+                    if ui
+                        .selectable_label(false, option)
+                        .on_hover_text(
+                            field
+                                .option_colors
+                                .get(option)
+                                .map(String::as_str)
+                                .unwrap_or("Default colour"),
+                        )
+                        .clicked()
+                    {
                         return Some(CellEditorAction::SetField {
                             key: self.key.clone(),
                             field: field.id.clone(),
@@ -1141,17 +1351,7 @@ impl CellEditorState {
                     }
                 }
                 ui.add_space(SPACE_1);
-                if ui
-                    .add(
-                        Label::new(
-                            RichText::new("Clear value")
-                                .font(fonts::regular(10.0))
-                                .color(tokens.text_faint),
-                        )
-                        .sense(egui::Sense::click()),
-                    )
-                    .clicked()
-                {
+                if self.clear_value(ui, tokens) {
                     return Some(CellEditorAction::SetField {
                         key: self.key.clone(),
                         field: field.id.clone(),
@@ -1159,6 +1359,53 @@ impl CellEditorState {
                     });
                 }
                 None
+            }
+            FieldKind::Labels => {
+                if field.options.is_empty() {
+                    ui.label(
+                        RichText::new("Add options to this field first.")
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_muted),
+                    );
+                    return None;
+                }
+                let mut labels: Vec<String> = self
+                    .draft
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                for option in &field.options {
+                    let mut checked = labels
+                        .iter()
+                        .any(|value| value.eq_ignore_ascii_case(option));
+                    if ui.checkbox(&mut checked, option).changed() {
+                        if checked {
+                            labels.push(option.clone());
+                        } else {
+                            labels.retain(|value| !value.eq_ignore_ascii_case(option));
+                        }
+                    }
+                }
+                self.draft = labels.join(", ");
+                ui.add_space(SPACE_2);
+                match self.buttons(ui, tokens) {
+                    EditorButtons::Save => {
+                        let value = if labels.is_empty() {
+                            None
+                        } else {
+                            Some(FieldValue::List(labels))
+                        };
+                        Some(CellEditorAction::SetField {
+                            key: self.key.clone(),
+                            field: field.id.clone(),
+                            value,
+                        })
+                    }
+                    EditorButtons::Cancel => Some(CellEditorAction::Close),
+                    EditorButtons::None => None,
+                }
             }
             FieldKind::Checkbox => {
                 let mut checked = self.draft == "true";
@@ -1170,17 +1417,7 @@ impl CellEditorState {
                     });
                 }
                 ui.add_space(SPACE_2);
-                if ui
-                    .add(
-                        Label::new(
-                            RichText::new("Clear value")
-                                .font(fonts::regular(10.0))
-                                .color(tokens.text_faint),
-                        )
-                        .sense(egui::Sense::click()),
-                    )
-                    .clicked()
-                {
+                if self.clear_value(ui, tokens) {
                     return Some(CellEditorAction::SetField {
                         key: self.key.clone(),
                         field: field.id.clone(),
@@ -1190,6 +1427,29 @@ impl CellEditorState {
                 None
             }
         }
+    }
+
+    fn clear_value(&self, ui: &mut Ui, tokens: &Tokens) -> bool {
+        ui.add(
+            Label::new(
+                RichText::new("Clear value")
+                    .font(fonts::regular(10.0))
+                    .color(tokens.text_faint),
+            )
+            .sense(egui::Sense::click()),
+        )
+        .clicked()
+    }
+
+    fn text_area(&mut self, ui: &mut Ui, hint: &str) -> egui::Response {
+        let response = ui.add(
+            TextEdit::multiline(&mut self.draft)
+                .hint_text(hint)
+                .desired_rows(4)
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(SPACE_2);
+        response
     }
 
     fn text_input(&mut self, ui: &mut Ui, hint: &str) -> egui::Response {
@@ -1250,16 +1510,7 @@ pub enum CellEditorAction {
 }
 
 fn field_value_text(task: &maham_engine::Task, field: &FieldDef) -> String {
-    match task.field(&field.id) {
-        Some(FieldValue::Text(value)) => value.clone(),
-        Some(FieldValue::Number(value)) => {
-            if value.fract() == 0.0 && value.abs() < 1e15 {
-                format!("{}", *value as i64)
-            } else {
-                value.to_string()
-            }
-        }
-        Some(FieldValue::Bool(value)) => value.to_string(),
-        None => String::new(),
-    }
+    task.field(&field.id)
+        .map(FieldValue::display_text)
+        .unwrap_or_default()
 }

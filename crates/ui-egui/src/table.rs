@@ -1701,14 +1701,21 @@ fn draw_field(
                 result.toggle_field = Some((field.id.clone(), !checked));
             }
         }
-        FieldKind::Number => {
+        FieldKind::Number | FieldKind::Currency => {
+            let text = value
+                .and_then(FieldValue::as_number)
+                .map(|number| {
+                    if field.kind == FieldKind::Currency {
+                        format!("${number:.2}")
+                    } else {
+                        format_number(number)
+                    }
+                })
+                .unwrap_or_else(|| "—".to_owned());
             painter.text(
                 pos2(inner.right(), inner.center().y),
                 Align2::RIGHT_CENTER,
-                value
-                    .and_then(FieldValue::as_number)
-                    .map(format_number)
-                    .unwrap_or_else(|| "—".to_owned()),
+                text,
                 fonts::regular(11.5),
                 if value.is_some() {
                     tokens.text_muted
@@ -1724,22 +1731,78 @@ fn draw_field(
                 });
             }
         }
+        FieldKind::Progress => {
+            let progress = value.and_then(FieldValue::as_number).unwrap_or(0.0);
+            let filled = value.is_some();
+            let track = Rect::from_min_size(
+                pos2(inner.left(), inner.center().y - 2.5),
+                vec2((inner.width() - 42.0).max(20.0), 5.0),
+            );
+            painter.rect_filled(track, CornerRadius::same(2), tokens.panel_hover);
+            if filled {
+                let width = track.width() * (progress as f32 / 100.0).clamp(0.0, 1.0);
+                painter.rect_filled(
+                    Rect::from_min_size(track.min, vec2(width, track.height())),
+                    CornerRadius::same(2),
+                    tokens.accent,
+                );
+            }
+            painter.text(
+                pos2(inner.right(), inner.center().y),
+                Align2::RIGHT_CENTER,
+                if filled {
+                    format!("{}%", format_number(progress))
+                } else {
+                    "—".to_owned()
+                },
+                fonts::regular(11.0),
+                if filled {
+                    tokens.text_muted
+                } else {
+                    tokens.text_faint
+                },
+            );
+            if clicked {
+                result.edit = Some(CellEditRequest {
+                    key: task.key(),
+                    column: maham_engine::column_id_for_field(&field.id),
+                    rect: cell,
+                });
+            }
+        }
+        FieldKind::Rating => {
+            let rating = value.and_then(FieldValue::as_number).unwrap_or(0.0).round() as usize;
+            let mut x = inner.left() + 8.0;
+            for star in 1..=5 {
+                widgets::paint_icon(
+                    painter,
+                    Rect::from_center_size(pos2(x, inner.center().y), vec2(12.0, 12.0)),
+                    Icon::Star,
+                    if star <= rating {
+                        tokens.warning
+                    } else {
+                        tokens.border_strong
+                    },
+                    Color32::TRANSPARENT,
+                );
+                x += 13.0;
+            }
+            if clicked {
+                result.edit = Some(CellEditRequest {
+                    key: task.key(),
+                    column: maham_engine::column_id_for_field(&field.id),
+                    rect: cell,
+                });
+            }
+        }
         FieldKind::Select => {
             if let Some(text) = value.and_then(FieldValue::as_text) {
-                let color = option_color(text);
-                let galley =
-                    painter.layout_no_wrap(text.to_owned(), fonts::regular(10.5), color_on(color));
-                let pill = Rect::from_min_size(
-                    pos2(inner.left(), inner.center().y - 9.0),
-                    vec2(galley.size().x + 16.0, 18.0),
-                );
-                painter.rect_filled(pill, CornerRadius::same(3), color);
-                painter.text(
-                    pos2(pill.left() + 8.0, pill.center().y),
-                    Align2::LEFT_CENTER,
+                draw_field_pill(
+                    painter,
+                    inner.left(),
+                    inner.center().y,
                     text,
-                    fonts::regular(10.5),
-                    color_on(color),
+                    field_option_color(field, text),
                 );
             } else {
                 painter.text(
@@ -1758,11 +1821,67 @@ fn draw_field(
                 });
             }
         }
-        FieldKind::Text | FieldKind::Date => {
+        FieldKind::Labels => {
+            let labels: Vec<&str> = match value {
+                Some(FieldValue::List(values)) => values.iter().map(String::as_str).collect(),
+                Some(FieldValue::Text(text)) => text
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if labels.is_empty() {
+                painter.text(
+                    pos2(inner.left(), inner.center().y),
+                    Align2::LEFT_CENTER,
+                    "—",
+                    fonts::regular(11.5),
+                    tokens.text_faint,
+                );
+            } else {
+                let mut x = inner.left();
+                for label in labels.iter().take(2) {
+                    let width = draw_field_pill(
+                        painter,
+                        x,
+                        inner.center().y,
+                        label,
+                        field_option_color(field, label),
+                    );
+                    x += width + 4.0;
+                    if x > inner.right() - 12.0 {
+                        break;
+                    }
+                }
+                if labels.len() > 2 {
+                    painter.text(
+                        pos2(x, inner.center().y),
+                        Align2::LEFT_CENTER,
+                        format!("+{}", labels.len() - 2),
+                        fonts::regular(10.0),
+                        tokens.text_faint,
+                    );
+                }
+            }
+            if clicked {
+                result.edit = Some(CellEditRequest {
+                    key: task.key(),
+                    column: maham_engine::column_id_for_field(&field.id),
+                    rect: cell,
+                });
+            }
+        }
+        FieldKind::Text
+        | FieldKind::LongText
+        | FieldKind::Date
+        | FieldKind::Email
+        | FieldKind::Phone
+        | FieldKind::Url => {
             let text = value
-                .and_then(FieldValue::as_text)
-                .unwrap_or("—")
-                .to_owned();
+                .map(FieldValue::display_text)
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or_else(|| "—".to_owned());
             painter.text(
                 pos2(inner.left(), inner.center().y),
                 Align2::LEFT_CENTER,
@@ -1783,6 +1902,34 @@ fn draw_field(
             }
         }
     }
+}
+
+fn draw_field_pill(
+    painter: &egui::Painter,
+    left: f32,
+    center_y: f32,
+    text: &str,
+    color: Color32,
+) -> f32 {
+    let galley = painter.layout_no_wrap(text.to_owned(), fonts::regular(10.5), color_on(color));
+    let width = galley.size().x + 16.0;
+    let pill = Rect::from_min_size(pos2(left, center_y - 9.0), vec2(width, 18.0));
+    painter.rect_filled(pill, CornerRadius::same(3), color);
+    painter.galley(
+        pos2(pill.left() + 8.0, pill.center().y - galley.size().y / 2.0),
+        galley,
+        color_on(color),
+    );
+    width
+}
+
+pub(crate) fn field_option_color(field: &FieldDef, name: &str) -> Color32 {
+    field
+        .option_colors
+        .iter()
+        .find(|(option, _)| option.eq_ignore_ascii_case(name))
+        .and_then(|(_, hex)| crate::theme::parse_color(hex))
+        .unwrap_or_else(|| option_color(name))
 }
 
 /// ClickUp status glyphs: dashed ring for to do, half-filled ring for in

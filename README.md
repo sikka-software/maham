@@ -55,8 +55,9 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
   status columns, or a kanban board grouped by the active Space's statuses.
 - **Custom statuses** — workspace and per-Space names, colours, order, kinds,
   and defaults, stored in `tasks/.maham.yaml`.
-- **Custom columns** — add text, number, date, select, and checkbox fields,
-  then show, hide, reorder, resize, and sort by them. Field values live under
+- **Custom columns** - text, long text, number, currency, date, dropdown,
+  labels, checkbox, email, phone, website, rating, and progress fields, then
+  show, hide, reorder, resize, and sort by them. Field values live under
   `fields:` in each task's frontmatter; definitions live in
   `tasks/.maham.yaml`.
 - **Three-pane workspace** — filters and tags on the left, tasks in the middle,

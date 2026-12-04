@@ -28,8 +28,9 @@ use crate::store::FsTaskStore;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ColumnConfig, FieldDef,
-    FieldKind, SortSpec, ViewConfig, ViewKind, WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE,
-    COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
+    FieldKind, FieldSpec, SortSpec, ViewConfig, ViewKind, WorkspaceConfig, COL_CREATED_AT,
+    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE,
+    COL_TRACKED_TIME,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -759,17 +760,8 @@ impl Engine {
             Command::ReorderStatus { space, id, offset } => self.reorder_status(space, &id, offset),
             Command::SetDefaultStatus { space, id } => self.set_default_status(space, &id),
             Command::ResetStatuses { space } => self.reset_statuses(&space),
-            Command::AddField {
-                name,
-                kind,
-                options,
-            } => self.add_field(name, kind, options),
-            Command::UpdateField {
-                id,
-                name,
-                kind,
-                options,
-            } => self.update_field(&id, name, kind, options),
+            Command::AddField { field } => self.add_field(field),
+            Command::UpdateField { id, field } => self.update_field(&id, field),
             Command::DeleteField { id } => self.delete_field(&id),
             Command::SetTaskField { key, field, value } => self.set_task_field(&key, &field, value),
             Command::AddComment { key, body } => self.add_comment(&key, &body),
@@ -888,6 +880,7 @@ impl Engine {
         task.status_kind = default_status.kind;
         task.status_name = default_status.name;
         task.status_color = default_status.color;
+        apply_field_defaults(&self.config.fields, &mut task);
         task.tags = Vec::new();
         task.list = list.clone();
         task.activity
@@ -1192,6 +1185,7 @@ impl Engine {
         task.status = parent_task.status.clone();
         task.list = parent_task.list.clone();
         task.parent = Some(parent_task.key());
+        apply_field_defaults(&self.config.fields, &mut task);
         task.activity
             .push(ActivityEntry::new("created", "created this subtask"));
         let key = task.key();
@@ -2901,17 +2895,13 @@ impl Engine {
         )))
     }
 
-    fn add_field(
-        &mut self,
-        name: String,
-        kind: FieldKind,
-        options: Vec<String>,
-    ) -> Result<Outcome, EngineError> {
+    fn add_field(&mut self, spec: FieldSpec) -> Result<Outcome, EngineError> {
         self.require_store()?;
-        let name = validate_field_name(name)?;
+        let name = validate_field_name(spec.name.clone())?;
+        let kind = spec.kind;
         let id = next_field_id(&self.config.fields, &name);
         let mut field = FieldDef::new(id.clone(), name.clone(), kind);
-        field.options = normalize_field_options(kind, options);
+        apply_field_spec(&mut field, spec)?;
 
         let mut next = self.config.clone();
         next.fields.push(field);
@@ -2924,15 +2914,9 @@ impl Engine {
         Ok(Outcome::notice(format!("Column '{name}' added")))
     }
 
-    fn update_field(
-        &mut self,
-        id: &str,
-        name: String,
-        kind: FieldKind,
-        options: Vec<String>,
-    ) -> Result<Outcome, EngineError> {
+    fn update_field(&mut self, id: &str, spec: FieldSpec) -> Result<Outcome, EngineError> {
         self.require_store()?;
-        let name = validate_field_name(name)?;
+        let name = validate_field_name(spec.name.clone())?;
         let mut next = self.config.clone();
         let field = next
             .fields
@@ -2940,8 +2924,7 @@ impl Engine {
             .find(|field| field.id == id)
             .ok_or_else(|| EngineError::InvalidField(format!("Field '{id}' was not found")))?;
         field.name = name;
-        field.kind = kind;
-        field.options = normalize_field_options(kind, options);
+        apply_field_spec(field, spec)?;
         self.replace_config(next)?;
         Ok(Outcome::notice("Column updated"))
     }
@@ -3286,8 +3269,40 @@ fn validate_field_name(name: String) -> Result<String, EngineError> {
     Ok(name)
 }
 
+fn apply_field_spec(field: &mut FieldDef, spec: FieldSpec) -> Result<(), EngineError> {
+    field.kind = spec.kind;
+    field.options = normalize_field_options(spec.kind, spec.options);
+    field.option_colors = normalize_field_colors(spec.kind, spec.option_colors, &field.options);
+    field.description = spec.description.trim().to_owned();
+    field.required = spec.required;
+    field.default_value = match spec.default_value {
+        Some(value) => normalize_field_value(field, Some(value))?,
+        None => None,
+    };
+    Ok(())
+}
+
+fn normalize_field_colors(
+    kind: FieldKind,
+    colors: BTreeMap<String, String>,
+    options: &[String],
+) -> BTreeMap<String, String> {
+    if !kind.uses_options() {
+        return BTreeMap::new();
+    }
+    colors
+        .into_iter()
+        .filter_map(|(name, color)| {
+            options
+                .iter()
+                .find(|option| option.eq_ignore_ascii_case(name.trim()))
+                .map(|option| (option.clone(), color))
+        })
+        .collect()
+}
+
 fn normalize_field_options(kind: FieldKind, options: Vec<String>) -> Vec<String> {
-    if kind != FieldKind::Select {
+    if !kind.uses_options() {
         return Vec::new();
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -3306,6 +3321,20 @@ fn number_text(value: f64) -> String {
     }
 }
 
+fn apply_field_defaults(fields: &[FieldDef], task: &mut Task) {
+    for field in fields {
+        if task.fields.contains_key(&field.id) {
+            continue;
+        }
+        let Some(default) = &field.default_value else {
+            continue;
+        };
+        if let Ok(Some(value)) = normalize_field_value(field, Some(default.clone())) {
+            task.fields.insert(field.id.clone(), value);
+        }
+    }
+}
+
 fn normalize_field_value(
     field: &FieldDef,
     value: Option<FieldValue>,
@@ -3315,18 +3344,66 @@ fn normalize_field_value(
     };
 
     let normalized = match (field.kind, &value) {
-        (FieldKind::Text, FieldValue::Text(text)) => {
-            let text = text.trim().to_owned();
-            (!text.is_empty()).then_some(FieldValue::Text(text))
+        (kind, FieldValue::Text(text)) if kind.accepts_text() => {
+            let text = text.trim();
+            if text.is_empty() {
+                return Ok(None);
+            }
+            match kind {
+                FieldKind::Date => {
+                    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                        .map_err(|_| invalid_field_value(field, &value))?;
+                    Some(FieldValue::Text(text.to_owned()))
+                }
+                FieldKind::Select => {
+                    let canonical = field
+                        .options
+                        .iter()
+                        .find(|option| option.eq_ignore_ascii_case(text))
+                        .cloned()
+                        .unwrap_or_else(|| text.to_owned());
+                    if !field.options.is_empty()
+                        && !field
+                            .options
+                            .iter()
+                            .any(|option| option.eq_ignore_ascii_case(text))
+                    {
+                        return Err(invalid_field_value(field, &value));
+                    }
+                    Some(FieldValue::Text(canonical))
+                }
+                FieldKind::Email => {
+                    if text.contains('@') && !text.chars().any(char::is_whitespace) {
+                        Some(FieldValue::Text(text.to_owned()))
+                    } else {
+                        return Err(invalid_field_value(field, &value));
+                    }
+                }
+                _ => Some(FieldValue::Text(text.to_owned())),
+            }
         }
-        (FieldKind::Text, FieldValue::Number(number)) => {
+        (FieldKind::LongText, FieldValue::Number(number)) => {
             Some(FieldValue::Text(number_text(*number)))
         }
-        (FieldKind::Text, FieldValue::Bool(boolean)) => Some(FieldValue::Text(boolean.to_string())),
-        (FieldKind::Number, FieldValue::Number(number)) if number.is_finite() => {
+        (FieldKind::LongText, FieldValue::Bool(boolean)) => {
+            Some(FieldValue::Text(boolean.to_string()))
+        }
+        (kind, FieldValue::Number(number)) if kind.is_numeric() => {
+            if !number.is_finite() {
+                return Err(invalid_field_value(field, &value));
+            }
+            match kind {
+                FieldKind::Rating if !(0.0..=5.0).contains(number) => {
+                    return Err(invalid_field_value(field, &value));
+                }
+                FieldKind::Progress if !(0.0..=100.0).contains(number) => {
+                    return Err(invalid_field_value(field, &value));
+                }
+                _ => {}
+            }
             Some(FieldValue::Number(*number))
         }
-        (FieldKind::Number, FieldValue::Text(text)) => {
+        (kind, FieldValue::Text(text)) if kind.is_numeric() => {
             let text = text.trim();
             if text.is_empty() {
                 None
@@ -3337,32 +3414,16 @@ fn normalize_field_value(
                 if !number.is_finite() {
                     return Err(invalid_field_value(field, &value));
                 }
+                match kind {
+                    FieldKind::Rating if !(0.0..=5.0).contains(&number) => {
+                        return Err(invalid_field_value(field, &value));
+                    }
+                    FieldKind::Progress if !(0.0..=100.0).contains(&number) => {
+                        return Err(invalid_field_value(field, &value));
+                    }
+                    _ => {}
+                }
                 Some(FieldValue::Number(number))
-            }
-        }
-        (FieldKind::Date, FieldValue::Text(text)) => {
-            let text = text.trim();
-            if text.is_empty() {
-                None
-            } else {
-                NaiveDate::parse_from_str(text, "%Y-%m-%d")
-                    .map_err(|_| invalid_field_value(field, &value))?;
-                Some(FieldValue::Text(text.to_owned()))
-            }
-        }
-        (FieldKind::Select, FieldValue::Text(text)) => {
-            let text = text.trim().to_owned();
-            if text.is_empty() {
-                None
-            } else if !field.options.is_empty()
-                && !field
-                    .options
-                    .iter()
-                    .any(|option| option.eq_ignore_ascii_case(&text))
-            {
-                return Err(invalid_field_value(field, &value));
-            } else {
-                Some(FieldValue::Text(text))
             }
         }
         (FieldKind::Checkbox, FieldValue::Bool(boolean)) => Some(FieldValue::Bool(*boolean)),
@@ -3374,18 +3435,70 @@ fn normalize_field_value(
                 _ => return Err(invalid_field_value(field, &value)),
             }
         }
+        (FieldKind::Labels, FieldValue::List(values)) => {
+            normalize_labels(field, values.iter().map(String::as_str)).map(FieldValue::List)
+        }
+        (FieldKind::Labels, FieldValue::Text(text)) => normalize_labels(
+            field,
+            text.split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty()),
+        )
+        .map(FieldValue::List),
         _ => return Err(invalid_field_value(field, &value)),
     };
 
     Ok(normalized)
 }
 
+fn normalize_labels<'a>(
+    field: &FieldDef,
+    values: impl IntoIterator<Item = &'a str>,
+) -> Option<Vec<String>> {
+    let mut labels = Vec::new();
+    for value in values {
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let canonical = field
+            .options
+            .iter()
+            .find(|option| option.eq_ignore_ascii_case(value))
+            .cloned()
+            .unwrap_or_else(|| value.to_owned());
+        if !field.options.is_empty()
+            && !field
+                .options
+                .iter()
+                .any(|option| option.eq_ignore_ascii_case(value))
+        {
+            continue;
+        }
+        if !labels
+            .iter()
+            .any(|label: &String| label.eq_ignore_ascii_case(&canonical))
+        {
+            labels.push(canonical);
+        }
+    }
+    if labels.is_empty() {
+        return None;
+    }
+    if !field.options.is_empty() {
+        labels.sort_by_key(|label| {
+            field
+                .options
+                .iter()
+                .position(|option| option.eq_ignore_ascii_case(label))
+                .unwrap_or(usize::MAX)
+        });
+    }
+    Some(labels)
+}
+
 fn invalid_field_value(field: &FieldDef, value: &FieldValue) -> EngineError {
-    let rendered = match value {
-        FieldValue::Text(text) => text.clone(),
-        FieldValue::Number(number) => number_text(*number),
-        FieldValue::Bool(boolean) => boolean.to_string(),
-    };
+    let rendered = value.display_text();
     EngineError::InvalidField(format!(
         "'{rendered}' is not a valid {} value for '{}'",
         field.kind.label(),
@@ -3510,7 +3623,7 @@ fn compare_field_value(kind: FieldKind, a: &FieldValue, b: &FieldValue) -> std::
     use std::cmp::Ordering;
 
     match kind {
-        FieldKind::Number => match (a.as_number(), b.as_number()) {
+        kind if kind.is_numeric() => match (a.as_number(), b.as_number()) {
             (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
             _ => Ordering::Equal,
         },
@@ -3518,11 +3631,10 @@ fn compare_field_value(kind: FieldKind, a: &FieldValue, b: &FieldValue) -> std::
             .as_bool()
             .unwrap_or(false)
             .cmp(&b.as_bool().unwrap_or(false)),
-        FieldKind::Text | FieldKind::Date | FieldKind::Select => a
-            .as_text()
-            .unwrap_or("")
+        _ => a
+            .display_text()
             .to_lowercase()
-            .cmp(&b.as_text().unwrap_or("").to_lowercase()),
+            .cmp(&b.display_text().to_lowercase()),
     }
 }
 
@@ -4490,9 +4602,11 @@ mod tests {
 
         engine
             .execute(Command::AddField {
-                name: "Estimate".to_owned(),
-                kind: FieldKind::Number,
-                options: Vec::new(),
+                field: crate::view::FieldSpec {
+                    name: "Estimate".to_owned(),
+                    kind: FieldKind::Number,
+                    ..Default::default()
+                },
             })
             .unwrap();
         let field_id = engine.fields()[0].id.clone();
@@ -4518,6 +4632,151 @@ mod tests {
             engine.task(&key).unwrap().field(&field_id),
             Some(&FieldValue::Number(5.0))
         );
+    }
+
+    #[test]
+    fn extended_fields_validate_labels_and_defaults() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddField {
+                field: FieldSpec {
+                    name: "Stage".to_owned(),
+                    kind: FieldKind::Select,
+                    options: vec!["Idea".to_owned(), "Build".to_owned()],
+                    option_colors: std::collections::BTreeMap::from([(
+                        "Build".to_owned(),
+                        "#2ECC71".to_owned(),
+                    )]),
+                    description: "Where the work sits".to_owned(),
+                    required: true,
+                    default_value: Some(FieldValue::Text("Idea".to_owned())),
+                },
+            })
+            .unwrap();
+        let stage = engine.fields()[0].id.clone();
+        assert_eq!(engine.fields()[0].option_colors["Build"], "#2ECC71");
+        assert!(engine.fields()[0].required);
+
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Extended".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().field(&stage),
+            Some(&FieldValue::Text("Idea".to_owned()))
+        );
+        engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: stage.clone(),
+                value: Some(FieldValue::Text("build".to_owned())),
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().field(&stage),
+            Some(&FieldValue::Text("Build".to_owned()))
+        );
+        assert!(engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: stage.clone(),
+                value: Some(FieldValue::Text("Nope".to_owned())),
+            })
+            .is_err());
+
+        engine
+            .execute(Command::AddField {
+                field: FieldSpec {
+                    name: "Tags".to_owned(),
+                    kind: FieldKind::Labels,
+                    options: vec!["Alpha".to_owned(), "Beta".to_owned()],
+                    default_value: Some(FieldValue::List(vec!["Beta".to_owned()])),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let tags = engine.fields()[1].id.clone();
+        engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: tags.clone(),
+                value: Some(FieldValue::List(vec![
+                    "Beta".to_owned(),
+                    "Alpha".to_owned(),
+                ])),
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().field(&tags),
+            Some(&FieldValue::List(vec![
+                "Alpha".to_owned(),
+                "Beta".to_owned()
+            ]))
+        );
+
+        assert!(engine
+            .execute(Command::AddField {
+                field: FieldSpec {
+                    name: "Done".to_owned(),
+                    kind: FieldKind::Progress,
+                    default_value: Some(FieldValue::Number(120.0)),
+                    ..Default::default()
+                },
+            })
+            .is_err());
+
+        engine
+            .execute(Command::AddField {
+                field: FieldSpec {
+                    name: "Budget".to_owned(),
+                    kind: FieldKind::Currency,
+                    default_value: Some(FieldValue::Number(12.5)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let budget = engine.fields()[2].id.clone();
+        let budgeted = engine
+            .execute(Command::CreateTask {
+                title: "Budgeted".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(
+            engine.task(&budgeted).unwrap().field(&budget),
+            Some(&FieldValue::Number(12.5))
+        );
+
+        engine
+            .execute(Command::AddField {
+                field: FieldSpec {
+                    name: "Email".to_owned(),
+                    kind: FieldKind::Email,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let email = engine.fields()[3].id.clone();
+        assert!(engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: email.clone(),
+                value: Some(FieldValue::Text("not-an-email".to_owned())),
+            })
+            .is_err());
+        engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: email,
+                value: Some(FieldValue::Text("you@example.com".to_owned())),
+            })
+            .unwrap();
     }
 
     #[test]
@@ -4742,9 +5001,11 @@ mod tests {
         let (mut engine, _dir) = engine_with_temp_workspace();
         engine
             .execute(Command::AddField {
-                name: "Score".to_owned(),
-                kind: FieldKind::Number,
-                options: Vec::new(),
+                field: crate::view::FieldSpec {
+                    name: "Score".to_owned(),
+                    kind: FieldKind::Number,
+                    ..Default::default()
+                },
             })
             .unwrap();
         let field_id = engine.fields()[0].id.clone();
@@ -4826,9 +5087,11 @@ mod tests {
             .unwrap();
         engine
             .execute(Command::AddField {
-                name: "Estimate".to_owned(),
-                kind: FieldKind::Number,
-                options: Vec::new(),
+                field: crate::view::FieldSpec {
+                    name: "Estimate".to_owned(),
+                    kind: FieldKind::Number,
+                    ..Default::default()
+                },
             })
             .unwrap();
         let field_id = engine.fields()[0].id.clone();
