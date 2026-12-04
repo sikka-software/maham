@@ -5,7 +5,9 @@ use egui::{
     epaint::Shadow, Align, Align2, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Modal,
     Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
 };
-use maham_engine::{list_folder, list_name, list_space, Engine, Filter, ListFilter, Priority};
+use maham_engine::{
+    list_folder, list_name, list_space, Engine, Filter, ListFilter, Priority, WorkspaceConfig,
+};
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
@@ -530,10 +532,18 @@ impl NewTaskState {
         ctx: &egui::Context,
         tokens: &Tokens,
         lists: &[String],
-        statuses: &[maham_engine::StatusDef],
+        config: &WorkspaceConfig,
     ) -> Option<NewTaskDraft> {
         if !self.open {
             return None;
+        }
+
+        let statuses = config.statuses_for_list(self.list.as_deref()).to_vec();
+        if !statuses.iter().any(|status| status.id == self.status) {
+            self.status = config
+                .default_status_for_list(self.list.as_deref())
+                .id
+                .clone();
         }
 
         let escape = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
@@ -626,7 +636,7 @@ impl NewTaskState {
                     ui.add_space(SPACE_3);
                     widgets::field_label(ui, tokens, "Status");
                     ui.add_space(SPACE_2);
-                    status_field(ui, tokens, statuses, &mut self.status);
+                    status_field(ui, tokens, &statuses, &mut self.status);
 
                     ui.add_space(SPACE_3);
                     widgets::field_label(ui, tokens, "List");

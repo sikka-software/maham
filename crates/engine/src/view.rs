@@ -4,9 +4,11 @@
 //! values live in each task's YAML frontmatter under `fields`, so a workspace
 //! stays readable and portable without Maham.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::model::{slugify, Status, StatusDef};
+use crate::model::{list_space, slugify, Status, StatusDef};
 
 pub const COL_TITLE: &str = "title";
 pub const COL_COMMENTS: &str = "comments";
@@ -180,6 +182,10 @@ pub struct WorkspaceConfig {
     pub version: u32,
     #[serde(default = "default_statuses")]
     pub statuses: Vec<StatusDef>,
+    /// Space-specific status catalogues. A space without an entry inherits the
+    /// workspace catalogue; a Space rename moves its entry.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub space_statuses: BTreeMap<String, Vec<StatusDef>>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -194,6 +200,7 @@ impl Default for WorkspaceConfig {
         Self {
             version: 1,
             statuses: default_statuses(),
+            space_statuses: BTreeMap::new(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -229,40 +236,25 @@ impl WorkspaceConfig {
         if self.statuses.is_empty() {
             self.statuses = default_statuses();
         }
-        let mut seen_statuses = std::collections::BTreeSet::new();
-        self.statuses.retain_mut(|status| {
-            status.id = status.id.trim().to_owned();
-            status.name = status.name.trim().to_owned();
-            status.color = normalize_hex_color(&status.color);
-            if status.id.is_empty()
-                || status.name.is_empty()
-                || !seen_statuses.insert(status.id.clone())
-            {
-                return false;
-            }
-            true
-        });
+        normalize_status_list(&mut self.statuses);
         if self.statuses.is_empty() {
             self.statuses = default_statuses();
         }
-        self.statuses.sort_by_key(|status| status.order);
-        for (index, status) in self.statuses.iter_mut().enumerate() {
-            status.order = index as u32;
-        }
-        if !self.statuses.iter().any(|status| status.default) {
-            if let Some(first) = self.statuses.first_mut() {
-                first.default = true;
+
+        let mut seen_spaces = std::collections::BTreeSet::new();
+        let entries: Vec<_> = std::mem::take(&mut self.space_statuses)
+            .into_iter()
+            .collect();
+        for (name, mut statuses) in entries {
+            let name = name.trim().to_owned();
+            if name.is_empty() || statuses.is_empty() || !seen_spaces.insert(name.to_lowercase()) {
+                continue;
             }
-        }
-        let mut default_seen = false;
-        for status in self.statuses.iter_mut() {
-            if status.default {
-                if default_seen {
-                    status.default = false;
-                } else {
-                    default_seen = true;
-                }
+            normalize_status_list(&mut statuses);
+            if statuses.is_empty() {
+                continue;
             }
+            self.space_statuses.insert(name, statuses);
         }
 
         if let Some(width) = self.title_width {
@@ -388,6 +380,120 @@ impl WorkspaceConfig {
 
     pub fn status(&self, id: &str) -> Option<&StatusDef> {
         self.statuses.iter().find(|status| status.id == id)
+    }
+
+    /// Effective catalogue for a Space, falling back to the workspace list.
+    pub fn statuses_for_space(&self, space: &str) -> &[StatusDef] {
+        self.space_statuses
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(space))
+            .map(|(_, statuses)| statuses.as_slice())
+            .unwrap_or(&self.statuses)
+    }
+
+    pub fn status_for_space(&self, space: &str, id: &str) -> Option<&StatusDef> {
+        self.statuses_for_space(space)
+            .iter()
+            .find(|status| status.id == id)
+    }
+
+    pub fn default_status_for_space(&self, space: &str) -> &StatusDef {
+        let statuses = self.statuses_for_space(space);
+        statuses
+            .iter()
+            .find(|status| status.default)
+            .or_else(|| statuses.first())
+            .unwrap_or_else(|| self.default_status())
+    }
+
+    /// Effective catalogue for a list key such as `Work/Projects`.
+    pub fn statuses_for_list(&self, list: Option<&str>) -> &[StatusDef] {
+        match list.and_then(list_space) {
+            Some(space) => self.statuses_for_space(space),
+            None => &self.statuses,
+        }
+    }
+
+    pub fn status_for_list(&self, list: Option<&str>, id: &str) -> Option<&StatusDef> {
+        self.statuses_for_list(list)
+            .iter()
+            .find(|status| status.id == id)
+    }
+
+    pub fn default_status_for_list(&self, list: Option<&str>) -> &StatusDef {
+        let statuses = self.statuses_for_list(list);
+        statuses
+            .iter()
+            .find(|status| status.default)
+            .or_else(|| statuses.first())
+            .unwrap_or_else(|| self.default_status())
+    }
+
+    /// Every unique status definition across the workspace and its spaces.
+    /// Used by cross-space pickers, filters, and dashboard breakdowns.
+    pub fn all_statuses(&self) -> Vec<StatusDef> {
+        let mut result = self.statuses.clone();
+        for statuses in self.space_statuses.values() {
+            for status in statuses {
+                if !result.iter().any(|existing| existing.id == status.id) {
+                    result.push(status.clone());
+                }
+            }
+        }
+        result
+    }
+
+    /// Returns a Space catalogue for editing, seeding it from the workspace
+    /// catalogue the first time the Space is customized.
+    pub fn ensure_space_statuses(&mut self, space: &str) -> &mut Vec<StatusDef> {
+        let existing = self
+            .space_statuses
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(space))
+            .cloned();
+        if let Some(key) = existing {
+            return self
+                .space_statuses
+                .get_mut(&key)
+                .expect("space catalogue exists");
+        }
+        let seed = self.statuses.clone();
+        self.space_statuses.insert(space.to_owned(), seed);
+        self.space_statuses
+            .get_mut(space)
+            .expect("space catalogue was inserted")
+    }
+
+    /// Drops a Space override so it inherits the workspace catalogue again.
+    pub fn clear_space_statuses(&mut self, space: &str) -> bool {
+        let key = self
+            .space_statuses
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(space))
+            .cloned();
+        key.is_some_and(|key| self.space_statuses.remove(&key).is_some())
+    }
+
+    pub fn rename_space_statuses(&mut self, from: &str, to: &str) {
+        let key = self
+            .space_statuses
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(from))
+            .cloned();
+        let Some(key) = key else {
+            return;
+        };
+        if let Some(statuses) = self.space_statuses.remove(&key) {
+            let mut new_key = to.to_owned();
+            while self
+                .space_statuses
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(&new_key))
+            {
+                new_key.push(' ');
+            }
+            self.space_statuses.insert(new_key, statuses);
+        }
     }
 
     pub fn default_status(&self) -> &StatusDef {
@@ -538,6 +644,38 @@ fn default_statuses() -> Vec<StatusDef> {
             default: order == 0,
         })
         .collect()
+}
+
+fn normalize_status_list(statuses: &mut Vec<StatusDef>) {
+    let mut seen = std::collections::BTreeSet::new();
+    statuses.retain_mut(|status| {
+        status.id = status.id.trim().to_owned();
+        status.name = status.name.trim().to_owned();
+        status.color = normalize_hex_color(&status.color);
+        !status.id.is_empty() && !status.name.is_empty() && seen.insert(status.id.clone())
+    });
+    statuses.sort_by_key(|status| status.order);
+    for (index, status) in statuses.iter_mut().enumerate() {
+        status.order = index as u32;
+    }
+    if statuses.is_empty() {
+        return;
+    }
+    if !statuses.iter().any(|status| status.default) {
+        if let Some(first) = statuses.first_mut() {
+            first.default = true;
+        }
+    }
+    let mut default_seen = false;
+    for status in statuses.iter_mut() {
+        if status.default {
+            if default_seen {
+                status.default = false;
+            } else {
+                default_seen = true;
+            }
+        }
+    }
 }
 
 fn normalize_hex_color(raw: &str) -> String {

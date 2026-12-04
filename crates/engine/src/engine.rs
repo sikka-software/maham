@@ -742,16 +742,23 @@ impl Engine {
             Command::AddView { kind } => self.add_view(kind),
             Command::RenameView { id, name } => self.rename_view(&id, name),
             Command::DeleteView { id } => self.delete_view(&id),
-            Command::AddStatus { name, color, kind } => self.add_status(name, color, kind),
+            Command::AddStatus {
+                space,
+                name,
+                color,
+                kind,
+            } => self.add_status(space, name, color, kind),
             Command::UpdateStatus {
+                space,
                 id,
                 name,
                 color,
                 kind,
-            } => self.update_status(&id, name, color, kind),
-            Command::DeleteStatus { id } => self.delete_status(&id),
-            Command::ReorderStatus { id, offset } => self.reorder_status(&id, offset),
-            Command::SetDefaultStatus { id } => self.set_default_status(&id),
+            } => self.update_status(space, &id, name, color, kind),
+            Command::DeleteStatus { space, id } => self.delete_status(space, &id),
+            Command::ReorderStatus { space, id, offset } => self.reorder_status(space, &id, offset),
+            Command::SetDefaultStatus { space, id } => self.set_default_status(space, &id),
+            Command::ResetStatuses { space } => self.reset_statuses(&space),
             Command::AddField {
                 name,
                 kind,
@@ -876,7 +883,7 @@ impl Engine {
         }
 
         let mut task = Task::new(id.clone(), title, Utc::now());
-        let default_status = self.config.default_status().clone();
+        let default_status = self.config.default_status_for_list(list.as_deref()).clone();
         task.status = default_status.id;
         task.status_kind = default_status.kind;
         task.status_name = default_status.name;
@@ -1634,7 +1641,7 @@ impl Engine {
             let canonical = crate::model::canonical_status_key(&requested);
             let status_id = self
                 .config
-                .statuses
+                .statuses_for_list(task.list.as_deref())
                 .iter()
                 .find(|status| {
                     status.id == requested
@@ -1878,7 +1885,7 @@ impl Engine {
             .position(|task| task.key() == key)
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
         let mut task = self.tasks[index].clone();
-        let statuses = &self.config.statuses;
+        let statuses = self.config.statuses_for_list(task.list.as_deref());
         let target = if task.is_done() {
             statuses
                 .iter()
@@ -1889,13 +1896,13 @@ impl Engine {
                         .find(|status| status.kind == crate::model::Status::InProgress)
                 })
                 .or_else(|| statuses.iter().find(|status| status.id != task.status))
-                .unwrap_or_else(|| self.config.default_status())
+                .unwrap_or_else(|| self.config.default_status_for_list(task.list.as_deref()))
         } else {
             statuses
                 .iter()
                 .find(|status| status.kind == crate::model::Status::Done)
                 .or_else(|| statuses.iter().find(|status| status.id != task.status))
-                .unwrap_or_else(|| self.config.default_status())
+                .unwrap_or_else(|| self.config.default_status_for_list(task.list.as_deref()))
         };
         task.status = target.id.clone();
         let key = task.key();
@@ -2346,6 +2353,11 @@ impl Engine {
         if matches!(&self.list_filter, ListFilter::Space(active) if active == &from) {
             self.list_filter = ListFilter::Space(to.clone());
         }
+        let mut next = self.config.clone();
+        next.rename_space_statuses(&from, &to);
+        next.normalize();
+        self.config = next;
+        self.save_config()?;
         self.reload_from_store(true)?;
         Ok(Outcome::notice(format!("Space renamed to '{to}'")))
     }
@@ -2362,6 +2374,16 @@ impl Engine {
         store.delete_space(&name)?;
         self.spaces.retain(|space| space != &name);
         self.reload_from_store(true)?;
+        if self
+            .config
+            .space_statuses
+            .keys()
+            .any(|space| space.eq_ignore_ascii_case(&name))
+        {
+            let mut next = self.config.clone();
+            next.clear_space_statuses(&name);
+            self.replace_config(next)?;
+        }
         Ok(Outcome::notice(format!("Space '{name}' deleted")))
     }
 
@@ -2594,17 +2616,30 @@ impl Engine {
         Ok(Outcome::none())
     }
 
+    fn canonical_status_space(&self, space: &str) -> Result<String, EngineError> {
+        self.spaces
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(space))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidStatus(format!("Space '{space}' was not found")))
+    }
+
     fn add_status(
         &mut self,
+        space: Option<String>,
         name: String,
         color: String,
         kind: Status,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
+        let space = match space {
+            Some(space) => Some(self.canonical_status_space(&space)?),
+            None => None,
+        };
         let name = validate_status_name(name)?;
         let mut next = self.config.clone();
-        if next
-            .statuses
+        let statuses = status_catalogue_mut(&mut next, space.as_deref());
+        if statuses
             .iter()
             .any(|status| status.name.eq_ignore_ascii_case(&name))
         {
@@ -2613,23 +2648,22 @@ impl Engine {
             )));
         }
         let mut id = slugify(&name);
-        if next.statuses.iter().any(|status| status.id == id) {
+        if statuses.iter().any(|status| status.id == id) {
             let base = id.clone();
             let mut suffix = 2;
-            while next.statuses.iter().any(|status| status.id == id) {
+            while statuses.iter().any(|status| status.id == id) {
                 id = format!("{base}-{suffix}");
                 suffix += 1;
             }
         }
-        let order = next
-            .statuses
+        let order = statuses
             .iter()
             .map(|status| status.order)
             .max()
             .unwrap_or(0)
             + 1;
-        let default = next.statuses.is_empty();
-        next.statuses.push(StatusDef {
+        let default = statuses.is_empty();
+        statuses.push(StatusDef {
             id,
             name: name.clone(),
             color,
@@ -2643,16 +2677,21 @@ impl Engine {
 
     fn update_status(
         &mut self,
+        space: Option<String>,
         id: &str,
         name: String,
         color: String,
         kind: Status,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
+        let space = match space {
+            Some(space) => Some(self.canonical_status_space(&space)?),
+            None => None,
+        };
         let name = validate_status_name(name)?;
         let mut next = self.config.clone();
-        if next
-            .statuses
+        let statuses = status_catalogue_mut(&mut next, space.as_deref());
+        if statuses
             .iter()
             .any(|status| status.id != id && status.name.eq_ignore_ascii_case(&name))
         {
@@ -2660,8 +2699,7 @@ impl Engine {
                 "A status named '{name}' already exists"
             )));
         }
-        let status = next
-            .statuses
+        let status = statuses
             .iter_mut()
             .find(|status| status.id == id)
             .ok_or_else(|| EngineError::InvalidStatus(format!("Status '{id}' was not found")))?;
@@ -2672,40 +2710,51 @@ impl Engine {
         Ok(Outcome::notice("Status updated"))
     }
 
-    fn delete_status(&mut self, id: &str) -> Result<Outcome, EngineError> {
+    fn delete_status(&mut self, space: Option<String>, id: &str) -> Result<Outcome, EngineError> {
         self.require_store()?;
-        if !self.config.statuses.iter().any(|status| status.id == id) {
-            return Err(EngineError::InvalidStatus(format!(
-                "Status '{id}' was not found"
-            )));
-        }
-        if self.config.statuses.len() <= 1 {
+        let space = match space {
+            Some(space) => Some(self.canonical_status_space(&space)?),
+            None => None,
+        };
+        let mut next = self.config.clone();
+        let statuses = status_catalogue_mut(&mut next, space.as_deref());
+        let position = statuses
+            .iter()
+            .position(|status| status.id == id)
+            .ok_or_else(|| EngineError::InvalidStatus(format!("Status '{id}' was not found")))?;
+        if statuses.len() <= 1 {
             return Err(EngineError::InvalidStatus(
-                "A workspace needs at least one status".to_owned(),
+                "A catalogue needs at least one status".to_owned(),
             ));
         }
-
-        let mut next = self.config.clone();
-        next.statuses.retain(|status| status.id != id);
-        let fallback = next
-            .statuses
+        statuses.remove(position);
+        let fallback = statuses
             .iter()
             .find(|status| status.default)
-            .or_else(|| next.statuses.first())
+            .or_else(|| statuses.first())
             .cloned()
             .ok_or_else(|| {
-                EngineError::InvalidStatus("A workspace needs at least one status".to_owned())
+                EngineError::InvalidStatus("A catalogue needs at least one status".to_owned())
             })?;
-        if !next.statuses.iter().any(|status| status.default) {
-            if let Some(status) = next.statuses.first_mut() {
+        if !statuses.iter().any(|status| status.default) {
+            if let Some(status) = statuses.first_mut() {
                 status.default = true;
             }
         }
 
+        let config = &self.config;
+        let in_scope = |task: &Task| match space.as_deref() {
+            Some(space) => task
+                .list
+                .as_deref()
+                .and_then(list_space)
+                .is_some_and(|name| name.eq_ignore_ascii_case(space)),
+            None => task_uses_workspace_catalogue(config, task),
+        };
         let updates: Vec<Task> = self
             .tasks
             .iter()
-            .filter(|task| task.status == id)
+            .filter(|task| task.status == id && in_scope(task))
             .map(|task| {
                 let mut task = task.clone();
                 task.status = fallback.id.clone();
@@ -2715,7 +2764,7 @@ impl Engine {
             })
             .collect();
         for task in &mut self.tasks {
-            if task.status == id {
+            if task.status == id && in_scope(task) {
                 task.status = fallback.id.clone();
             }
         }
@@ -2733,20 +2782,29 @@ impl Engine {
         Ok(Outcome::notice("Status deleted"))
     }
 
-    fn reorder_status(&mut self, id: &str, offset: isize) -> Result<Outcome, EngineError> {
+    fn reorder_status(
+        &mut self,
+        space: Option<String>,
+        id: &str,
+        offset: isize,
+    ) -> Result<Outcome, EngineError> {
         self.require_store()?;
+        let space = match space {
+            Some(space) => Some(self.canonical_status_space(&space)?),
+            None => None,
+        };
         let mut next = self.config.clone();
-        let index = next
-            .statuses
+        let statuses = status_catalogue_mut(&mut next, space.as_deref());
+        let index = statuses
             .iter()
             .position(|status| status.id == id)
             .ok_or_else(|| EngineError::InvalidStatus(format!("Status '{id}' was not found")))?;
-        let target = (index as isize + offset)
-            .clamp(0, next.statuses.len().saturating_sub(1) as isize) as usize;
+        let target =
+            (index as isize + offset).clamp(0, statuses.len().saturating_sub(1) as isize) as usize;
         if target != index {
-            let status = next.statuses.remove(index);
-            next.statuses.insert(target, status);
-            for (order, status) in next.statuses.iter_mut().enumerate() {
+            let status = statuses.remove(index);
+            statuses.insert(target, status);
+            for (order, status) in statuses.iter_mut().enumerate() {
                 status.order = order as u32;
             }
         }
@@ -2754,19 +2812,93 @@ impl Engine {
         Ok(Outcome::notice("Status order updated"))
     }
 
-    fn set_default_status(&mut self, id: &str) -> Result<Outcome, EngineError> {
+    fn set_default_status(
+        &mut self,
+        space: Option<String>,
+        id: &str,
+    ) -> Result<Outcome, EngineError> {
         self.require_store()?;
+        let space = match space {
+            Some(space) => Some(self.canonical_status_space(&space)?),
+            None => None,
+        };
         let mut next = self.config.clone();
-        if !next.statuses.iter().any(|status| status.id == id) {
+        let statuses = status_catalogue_mut(&mut next, space.as_deref());
+        if !statuses.iter().any(|status| status.id == id) {
             return Err(EngineError::InvalidStatus(format!(
                 "Status '{id}' was not found"
             )));
         }
-        for status in &mut next.statuses {
+        for status in statuses {
             status.default = status.id == id;
         }
         self.replace_config(next)?;
         Ok(Outcome::notice("Default status updated"))
+    }
+
+    fn reset_statuses(&mut self, space: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let space = self.canonical_status_space(space)?;
+        let mut next = self.config.clone();
+        if !next.clear_space_statuses(&space) {
+            return Err(EngineError::InvalidStatus(format!(
+                "Space '{space}' already inherits the workspace statuses"
+            )));
+        }
+        let workspace = &next.statuses;
+        let in_scope = |task: &Task| {
+            task.list
+                .as_deref()
+                .and_then(list_space)
+                .is_some_and(|name| name.eq_ignore_ascii_case(&space))
+        };
+        let updates: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| in_scope(task))
+            .filter_map(|task| {
+                if workspace.iter().any(|status| status.id == task.status) {
+                    return None;
+                }
+                let fallback = workspace
+                    .iter()
+                    .find(|status| status.kind == task.status_kind)
+                    .or_else(|| workspace.iter().find(|status| status.default))
+                    .or_else(|| workspace.first())?;
+                let mut task = task.clone();
+                task.status = fallback.id.clone();
+                task.activity
+                    .push(ActivityEntry::new("status", "changed the status"));
+                Some(task)
+            })
+            .collect();
+        for task in &mut self.tasks {
+            if !in_scope(task) || workspace.iter().any(|status| status.id == task.status) {
+                continue;
+            }
+            if let Some(fallback) = workspace
+                .iter()
+                .find(|status| status.kind == task.status_kind)
+                .or_else(|| workspace.iter().find(|status| status.default))
+                .or_else(|| workspace.first())
+            {
+                task.status = fallback.id.clone();
+            }
+        }
+        if self.status_filter.is_some() {
+            self.status_filter = None;
+        }
+        self.replace_config(next)?;
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        for task in &updates {
+            store.write_task(task)?;
+        }
+        self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
+        Ok(Outcome::notice(format!(
+            "Space '{space}' now inherits the workspace statuses"
+        )))
     }
 
     fn add_field(
@@ -2922,9 +3054,9 @@ impl Engine {
     }
 
     fn apply_status_catalog(&mut self) {
-        let statuses = self.config.statuses.clone();
-        let default = self.config.default_status().clone();
+        let config = &self.config;
         for task in &mut self.tasks {
+            let statuses = config.statuses_for_list(task.list.as_deref());
             if let Some(def) = statuses.iter().find(|status| status.id == task.status) {
                 task.status_kind = def.kind;
                 task.status_name = def.name.clone();
@@ -2933,7 +3065,9 @@ impl Engine {
                 let fallback = statuses
                     .iter()
                     .find(|status| status.kind == task.status_kind)
-                    .unwrap_or(&default);
+                    .or_else(|| statuses.iter().find(|status| status.default))
+                    .or_else(|| statuses.first())
+                    .unwrap_or_else(|| config.default_status());
                 task.status = fallback.id.clone();
                 task.status_kind = fallback.kind;
                 task.status_name = fallback.name.clone();
@@ -3100,6 +3234,28 @@ fn validate_title(title: &str) -> Result<(), EngineError> {
         )));
     }
     Ok(())
+}
+
+fn status_catalogue_mut<'a>(
+    config: &'a mut WorkspaceConfig,
+    space: Option<&str>,
+) -> &'a mut Vec<StatusDef> {
+    match space {
+        Some(space) => config.ensure_space_statuses(space),
+        None => &mut config.statuses,
+    }
+}
+
+fn task_uses_workspace_catalogue(config: &WorkspaceConfig, task: &Task) -> bool {
+    task.list
+        .as_deref()
+        .and_then(list_space)
+        .is_none_or(|space| {
+            !config
+                .space_statuses
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(space))
+        })
 }
 
 fn validate_status_name(name: String) -> Result<String, EngineError> {
@@ -4708,6 +4864,7 @@ mod tests {
         let (mut engine, dir) = engine_with_temp_workspace();
         engine
             .execute(Command::AddStatus {
+                space: None,
                 name: "In review".to_owned(),
                 color: "#B36BFF".to_owned(),
                 kind: Status::InProgress,
@@ -4774,11 +4931,115 @@ mod tests {
 
         reopened
             .execute(Command::DeleteStatus {
+                space: None,
                 id: review.id.clone(),
             })
             .unwrap();
         let task = reopened.task(&key).unwrap();
         assert_eq!(task.status, "todo");
         assert_eq!(task.status_name, "To do");
+    }
+
+    #[test]
+    fn space_statuses_override_and_inherit() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        assert!(engine
+            .execute(Command::AddStatus {
+                space: Some("Ghost".to_owned()),
+                name: "Blocked".to_owned(),
+                color: "#E5484D".to_owned(),
+                kind: Status::Todo,
+            })
+            .is_err());
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: None,
+                name: "Projects".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddStatus {
+                space: Some("Work".to_owned()),
+                name: "Review".to_owned(),
+                color: "#B36BFF".to_owned(),
+                kind: Status::InProgress,
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::CreateTask {
+                title: "Scoped task".to_owned(),
+                list: Some("Work/Projects".to_owned()),
+            })
+            .unwrap();
+        let key = engine
+            .tasks()
+            .iter()
+            .find(|task| task.title == "Scoped task")
+            .unwrap()
+            .key();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    status: Some("Review".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.status, "review");
+        assert_eq!(task.status_name, "Review");
+        assert_eq!(task.status_color, "#B36BFF");
+
+        let inbox = engine
+            .execute(Command::CreateTask {
+                title: "Inbox task".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(engine
+            .execute(Command::UpdateTask {
+                key: inbox,
+                patch: TaskPatch {
+                    status: Some("Review".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .is_err());
+
+        engine
+            .execute(Command::RenameSpace {
+                from: "Work".to_owned(),
+                to: "Team".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .tasks()
+            .iter()
+            .find(|task| task.title == "Scoped task")
+            .unwrap()
+            .key();
+        assert!(key.starts_with("Team/Projects/"));
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.status_name, "Review");
+        assert_eq!(task.status_color, "#B36BFF");
+
+        engine
+            .execute(Command::ResetStatuses {
+                space: "Team".to_owned(),
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.status, "in_progress");
+        assert_eq!(task.status_name, "In progress");
     }
 }

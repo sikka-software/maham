@@ -93,6 +93,22 @@ fn get_task(engine: &Engine, raw: &str, json_output: bool) -> Result<()> {
     Ok(())
 }
 
+fn resolve_status_id(engine: &Engine, raw: &str, list: Option<&str>) -> Option<String> {
+    let requested = raw.trim();
+    let canonical = maham_engine::canonical_status_key(requested);
+    engine
+        .config()
+        .statuses_for_list(list)
+        .iter()
+        .find(|status| {
+            status.id == requested
+                || status.id.eq_ignore_ascii_case(requested)
+                || status.name.eq_ignore_ascii_case(requested)
+                || status.id == canonical
+        })
+        .map(|status| status.id.clone())
+}
+
 fn create_task(engine: &mut Engine, args: CreateTaskArgs, json_output: bool) -> Result<()> {
     let today = engine.today();
     let list = list_target(engine, args.list.as_deref())?;
@@ -101,7 +117,9 @@ fn create_task(engine: &mut Engine, args: CreateTaskArgs, json_output: bool) -> 
     // date or body path cannot leave a half-configured task behind.
     let mut patch = TaskPatch::default();
     if let Some(status) = args.status {
-        patch.status = Some(status);
+        let resolved = resolve_status_id(engine, &status, list.as_deref())
+            .ok_or_else(|| CliError::new(format!("Unknown status \"{status}\"")))?;
+        patch.status = Some(resolved);
     }
     if let Some(priority) = args.priority {
         patch.priority = Some(priority.into());
@@ -792,7 +810,7 @@ fn apply_task_filters(engine: &mut Engine, args: &TaskListArgs) -> Result<()> {
     let status_filter = if let Some(raw) = args.status.as_deref() {
         let requested = raw.trim();
         let canonical = maham_engine::canonical_status_key(requested);
-        let status = engine.config().statuses.iter().find(|status| {
+        let status = engine.config().all_statuses().into_iter().find(|status| {
             status.id == requested
                 || status.id.eq_ignore_ascii_case(requested)
                 || status.name.eq_ignore_ascii_case(requested)

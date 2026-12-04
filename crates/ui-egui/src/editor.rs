@@ -1972,12 +1972,18 @@ impl EditorState {
             .as_ref()
             .map(|task| task.status.clone())
             .unwrap_or_else(maham_engine::default_status_id);
-        let statuses = engine.config().statuses.clone();
+        let list = self.base.as_ref().and_then(|task| task.list.clone());
+        let statuses = engine.config().statuses_for_list(list.as_deref()).to_vec();
         let current_def = statuses
             .iter()
             .find(|status| status.id == current)
             .cloned()
-            .unwrap_or_else(|| statuses[0].clone());
+            .unwrap_or_else(|| {
+                engine
+                    .config()
+                    .default_status_for_list(list.as_deref())
+                    .clone()
+            });
         let mut next = None;
         property_row(ui, tokens, Icon::Circle, "Status", |ui| {
             let response = status_value_pill(
@@ -2882,9 +2888,10 @@ impl EditorState {
             }
             Some(Action::Toggle(key, done)) => {
                 let target_kind = if done { Status::Done } else { Status::Todo };
+                let list = engine.task(&key).and_then(|task| task.list.clone());
                 let status = engine
                     .config()
-                    .statuses
+                    .statuses_for_list(list.as_deref())
                     .iter()
                     .find(|status| status.kind == target_kind)
                     .map(|status| status.id.clone());

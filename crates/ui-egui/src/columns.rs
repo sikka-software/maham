@@ -787,7 +787,16 @@ impl CellEditorState {
 
                         match self.column.as_str() {
                             COL_STATUS => {
-                                action = self.status_editor(ui, tokens, &engine.config().statuses);
+                                let statuses = engine
+                                    .task(&self.key)
+                                    .map(|task| {
+                                        engine
+                                            .config()
+                                            .statuses_for_list(task.list.as_deref())
+                                            .to_vec()
+                                    })
+                                    .unwrap_or_default();
+                                action = self.status_editor(ui, tokens, &statuses);
                             }
                             COL_PRIORITY => {
                                 action = self.priority_editor(ui, tokens);

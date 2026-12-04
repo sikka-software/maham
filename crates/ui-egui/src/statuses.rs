@@ -51,11 +51,36 @@ impl StatusEditor {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum StatusScope {
+    #[default]
+    Workspace,
+    Space(String),
+}
+
+impl StatusScope {
+    fn space(&self) -> Option<&str> {
+        match self {
+            StatusScope::Workspace => None,
+            StatusScope::Space(space) => Some(space),
+        }
+    }
+
+    fn label(&self) -> &str {
+        match self {
+            StatusScope::Workspace => "Workspace",
+            StatusScope::Space(space) => space,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct StatusManager {
     open: bool,
+    scope: StatusScope,
     editor: Option<StatusEditor>,
     confirm_delete: Option<String>,
+    confirm_reset: bool,
     error: Option<String>,
 }
 
@@ -69,6 +94,10 @@ enum Action {
     CancelDelete,
     Move(String, isize),
     MakeDefault(String),
+    SetScope(StatusScope),
+    RequestReset,
+    ConfirmReset,
+    CancelReset,
     Close,
 }
 
@@ -77,10 +106,15 @@ impl StatusManager {
         Self::default()
     }
 
-    pub fn open(&mut self) {
+    pub fn open_for(&mut self, space: Option<String>) {
         self.open = true;
+        self.scope = match space {
+            Some(space) => StatusScope::Space(space),
+            None => StatusScope::Workspace,
+        };
         self.editor = None;
         self.confirm_delete = None;
+        self.confirm_reset = false;
         self.error = None;
     }
 
@@ -94,13 +128,28 @@ impl StatusManager {
                 // Escape closes the inline editor first.
             } else if self.confirm_delete.take().is_some() {
                 // Then the delete confirmation.
+            } else if self.confirm_reset {
+                self.confirm_reset = false;
             } else {
                 self.open = false;
                 return;
             }
         }
 
-        let statuses = engine.config().statuses.clone();
+        let space = self.scope.space().map(str::to_owned);
+        let statuses = match &self.scope {
+            StatusScope::Workspace => engine.config().statuses.clone(),
+            StatusScope::Space(space) => engine.config().statuses_for_space(space).to_vec(),
+        };
+        let inherited = space.as_ref().is_some_and(|space| {
+            !engine
+                .config()
+                .space_statuses
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(space))
+        });
+        let spaces = engine.spaces().to_vec();
+        let scope_label = self.scope.label().to_owned();
         let delete_target = self
             .confirm_delete
             .as_ref()
@@ -118,7 +167,29 @@ impl StatusManager {
                 engine
                     .tasks()
                     .iter()
-                    .filter(|task| task.status == target.id)
+                    .filter(|task| {
+                        if task.status != target.id {
+                            return false;
+                        }
+                        match &space {
+                            Some(space) => task
+                                .list
+                                .as_deref()
+                                .and_then(maham_engine::list_space)
+                                .is_some_and(|name| name.eq_ignore_ascii_case(space)),
+                            None => task
+                                .list
+                                .as_deref()
+                                .and_then(maham_engine::list_space)
+                                .is_none_or(|name| {
+                                    !engine
+                                        .config()
+                                        .space_statuses
+                                        .keys()
+                                        .any(|key| key.eq_ignore_ascii_case(name))
+                                }),
+                        }
+                    })
                     .count()
             })
             .unwrap_or(0);
@@ -160,10 +231,88 @@ impl StatusManager {
             });
             ui.add_space(SPACE_1);
             ui.label(
-                RichText::new("Statuses apply to every list in this workspace.")
+                RichText::new("Statuses apply to every list in the space they belong to.")
                     .font(fonts::regular(12.0))
                     .color(tokens.text_muted),
             );
+            ui.add_space(SPACE_3);
+
+            ui.horizontal(|ui| {
+                widgets::field_label(ui, tokens, "Statuses for");
+                ui.add_space(SPACE_1);
+                let scope_button =
+                    widgets::button(ui, tokens, &scope_label, ButtonStyle::Secondary, false);
+                scope_button.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Button,
+                        true,
+                        format!("Status scope: {scope_label}"),
+                    )
+                });
+                egui::Popup::menu(&scope_button).show(|ui| {
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item_selected(
+                        ui,
+                        tokens,
+                        Icon::Planet,
+                        "Workspace",
+                        tokens.text_muted,
+                        matches!(self.scope, StatusScope::Workspace),
+                    )
+                    .clicked()
+                    {
+                        action = Some(Action::SetScope(StatusScope::Workspace));
+                        ui.close();
+                    }
+                    for name in &spaces {
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::Layers,
+                            name,
+                            tokens.text_muted,
+                            self.scope == StatusScope::Space(name.clone()),
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::SetScope(StatusScope::Space(name.clone())));
+                            ui.close();
+                        }
+                    }
+                });
+                if let Some(space) = &space {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if inherited {
+                            ui.label(
+                                RichText::new("Inherited")
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_faint),
+                            );
+                        } else if widgets::button(
+                            ui,
+                            tokens,
+                            "Reset to workspace",
+                            ButtonStyle::Ghost,
+                            false,
+                        )
+                        .on_hover_text(format!(
+                            "Remove the custom statuses for {space} and inherit the workspace list"
+                        ))
+                        .clicked()
+                        {
+                            action = Some(Action::RequestReset);
+                        }
+                    });
+                }
+            });
+            if inherited {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new("Editing a status creates a copy for this space.")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            }
             ui.add_space(SPACE_4);
 
             egui::ScrollArea::vertical()
@@ -173,7 +322,7 @@ impl StatusManager {
                 .show(ui, |ui| {
                     if statuses.len() <= 1 {
                         ui.label(
-                            RichText::new("A workspace needs at least one status.")
+                            RichText::new("A catalogue needs at least one status.")
                                 .font(fonts::regular(11.5))
                                 .color(tokens.text_faint),
                         );
@@ -221,7 +370,7 @@ impl StatusManager {
                                 format!("{count} tasks will move to \"{}\".", fallback.name)
                             }
                             (Some(_), _) => "No tasks use this status.".to_owned(),
-                            (None, _) => "A workspace needs at least one status.".to_owned(),
+                            (None, _) => "A catalogue needs at least one status.".to_owned(),
                         };
                         ui.label(
                             RichText::new(format!("Delete \"{}\"?", target.name))
@@ -253,6 +402,52 @@ impl StatusManager {
                             }
                         });
                     });
+            }
+
+            if self.confirm_reset {
+                if let Some(name) = &space {
+                    ui.add_space(SPACE_3);
+                    Frame::NONE
+                        .fill(tokens.danger_soft)
+                        .stroke(Stroke::new(1.0, tokens.danger_border))
+                        .corner_radius(CornerRadius::same(RADIUS_SM))
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Reset {name} to the workspace statuses?"
+                                ))
+                                .font(fonts::semibold(12.0))
+                                .color(tokens.text),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Tasks using a Space-only status move to a matching workspace status.",
+                                )
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_muted),
+                            );
+                            ui.add_space(SPACE_2);
+                            ui.horizontal(|ui| {
+                                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                                    .clicked()
+                                {
+                                    action = Some(Action::CancelReset);
+                                }
+                                if widgets::button(
+                                    ui,
+                                    tokens,
+                                    "Reset statuses",
+                                    ButtonStyle::Danger,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(Action::ConfirmReset);
+                                }
+                            });
+                        });
+                }
             }
 
             if self.editor.is_some() {
@@ -294,12 +489,14 @@ impl StatusManager {
                 if let Some(editor) = self.editor.clone() {
                     let result = match &editor.id {
                         Some(id) => engine.execute(Command::UpdateStatus {
+                            space: space.clone(),
                             id: id.clone(),
                             name: editor.name.clone(),
                             color: editor.color.clone(),
                             kind: editor.kind,
                         }),
                         None => engine.execute(Command::AddStatus {
+                            space: space.clone(),
                             name: editor.name.clone(),
                             color: editor.color.clone(),
                             kind: editor.kind,
@@ -316,6 +513,7 @@ impl StatusManager {
             }
             Some(Action::RequestDelete(id)) => {
                 self.confirm_delete = Some(id);
+                self.confirm_reset = false;
                 self.error = None;
             }
             Some(Action::CancelDelete) => {
@@ -323,7 +521,10 @@ impl StatusManager {
             }
             Some(Action::ConfirmDelete) => {
                 if let Some(id) = self.confirm_delete.take() {
-                    match engine.execute(Command::DeleteStatus { id }) {
+                    match engine.execute(Command::DeleteStatus {
+                        space: space.clone(),
+                        id,
+                    }) {
                         Ok(_) => {
                             self.editor = None;
                             self.error = None;
@@ -333,13 +534,48 @@ impl StatusManager {
                 }
             }
             Some(Action::Move(id, offset)) => {
-                if let Err(err) = engine.execute(Command::ReorderStatus { id, offset }) {
+                if let Err(err) = engine.execute(Command::ReorderStatus {
+                    space: space.clone(),
+                    id,
+                    offset,
+                }) {
                     self.error = Some(err.to_string());
                 }
             }
             Some(Action::MakeDefault(id)) => {
-                if let Err(err) = engine.execute(Command::SetDefaultStatus { id }) {
+                if let Err(err) = engine.execute(Command::SetDefaultStatus {
+                    space: space.clone(),
+                    id,
+                }) {
                     self.error = Some(err.to_string());
+                }
+            }
+            Some(Action::SetScope(scope)) => {
+                self.scope = scope;
+                self.editor = None;
+                self.confirm_delete = None;
+                self.confirm_reset = false;
+                self.error = None;
+            }
+            Some(Action::RequestReset) => {
+                self.confirm_delete = None;
+                self.confirm_reset = true;
+                self.error = None;
+            }
+            Some(Action::CancelReset) => {
+                self.confirm_reset = false;
+            }
+            Some(Action::ConfirmReset) => {
+                if let Some(name) = space.clone() {
+                    match engine.execute(Command::ResetStatuses { space: name }) {
+                        Ok(_) => {
+                            self.editor = None;
+                            self.confirm_delete = None;
+                            self.confirm_reset = false;
+                            self.error = None;
+                        }
+                        Err(err) => self.error = Some(err.to_string()),
+                    }
                 }
             }
             None => {}
@@ -349,6 +585,7 @@ impl StatusManager {
             self.open = false;
             self.editor = None;
             self.confirm_delete = None;
+            self.confirm_reset = false;
             self.error = None;
         }
     }

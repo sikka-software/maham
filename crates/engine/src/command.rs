@@ -239,14 +239,16 @@ pub enum Command {
     DeleteView {
         id: String,
     },
-    /// Adds a workspace status with a generated id at the end of the catalogue.
+    /// Adds a status to the workspace catalogue or one Space catalogue.
     AddStatus {
+        space: Option<String>,
         name: String,
         color: String,
         kind: crate::model::Status,
     },
     /// Renames or recolours an existing status. Its id never changes.
     UpdateStatus {
+        space: Option<String>,
         id: String,
         name: String,
         color: String,
@@ -254,16 +256,23 @@ pub enum Command {
     },
     /// Removes a status and reassigns its tasks to the default status.
     DeleteStatus {
+        space: Option<String>,
         id: String,
     },
     /// Moves a status earlier or later in the catalogue.
     ReorderStatus {
+        space: Option<String>,
         id: String,
         offset: isize,
     },
     /// Marks one status as the default for new tasks.
     SetDefaultStatus {
+        space: Option<String>,
         id: String,
+    },
+    /// Drops a Space catalogue so the Space inherits the workspace statuses.
+    ResetStatuses {
+        space: String,
     },
     /// Adds a workspace custom field and a visible list column for it.
     AddField {

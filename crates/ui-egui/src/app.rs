@@ -12,7 +12,8 @@ use egui::{
 };
 use maham_engine::{
     list_folder, list_name, list_space, ColumnConfig, Command, DueFilter, Engine, FieldValue,
-    Filter, GitStatus, ListFilter, Priority, Status, Task, TaskPatch, Theme, ViewKind, COL_TITLE,
+    Filter, GitStatus, ListFilter, Priority, Status, StatusDef, Task, TaskPatch, Theme, ViewKind,
+    COL_TITLE,
 };
 
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
@@ -416,6 +417,61 @@ impl MahamApp {
         }
     }
 
+    fn status_scope_space(&self) -> Option<String> {
+        match self.engine.list_filter() {
+            ListFilter::Space(space) => return Some(space.clone()),
+            ListFilter::Folder { space, .. } => return Some(space.clone()),
+            ListFilter::List(list) => {
+                if let Some(space) = list_space(list) {
+                    return Some(space.to_owned());
+                }
+            }
+            _ => {}
+        }
+        self.engine
+            .selected_key()
+            .and_then(|key| self.engine.task(key))
+            .and_then(|task| task.list.as_deref().and_then(list_space))
+            .map(str::to_owned)
+    }
+
+    /// Catalogue used by the current view. Cross-space views merge the
+    /// workspace and every Space catalogue, keeping one entry per status id.
+    fn scope_statuses(&self) -> Vec<StatusDef> {
+        let config = self.engine.config();
+        match self.engine.list_filter() {
+            ListFilter::List(name) => config.statuses_for_list(Some(name)).to_vec(),
+            ListFilter::Space(space) => config.statuses_for_space(space).to_vec(),
+            ListFilter::Folder { space, .. } => config.statuses_for_space(space).to_vec(),
+            ListFilter::Inbox => config.statuses.clone(),
+            ListFilter::Any => config.all_statuses(),
+        }
+    }
+
+    fn default_list_for_status(&self, status: &str) -> Option<String> {
+        let config = self.engine.config();
+        let preferred = self.default_list();
+        if let Some(list) = &preferred {
+            if config
+                .statuses_for_list(Some(list))
+                .iter()
+                .any(|candidate| candidate.id == status)
+            {
+                return preferred;
+            }
+        }
+        self.engine
+            .lists()
+            .iter()
+            .find(|list| {
+                config
+                    .statuses_for_list(Some(list))
+                    .iter()
+                    .any(|candidate| candidate.id == status)
+            })
+            .cloned()
+    }
+
     fn create_task(&mut self, draft: NewTaskDraft) {
         let NewTaskDraft {
             title,
@@ -729,7 +785,8 @@ impl MahamApp {
                 self.settings.open();
             }
             PaletteAction::ManageStatuses => {
-                self.status_manager.open();
+                let space = self.status_scope_space();
+                self.status_manager.open_for(space);
             }
             PaletteAction::Refresh => match self.engine.execute(Command::Refresh) {
                 Ok(outcome) => {
@@ -4123,7 +4180,7 @@ impl MahamApp {
 
     fn dashboard_status_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task]) {
         dashboard_card(ui, tokens, "Tasks by status", |ui| {
-            let statuses = self.engine.config().statuses.clone();
+            let statuses = self.engine.config().all_statuses();
             let counts: Vec<usize> = statuses
                 .iter()
                 .map(|status| tasks.iter().filter(|task| task.status == status.id).count())
@@ -5127,7 +5184,7 @@ impl MahamApp {
                             ui.add_space(8.0);
 
                             let status = bulk_button(ui, tokens, Icon::Circle, "Status", true);
-                            let statuses = self.engine.config().statuses.clone();
+                            let statuses = self.scope_statuses();
                             egui::Popup::menu(&status).show(|ui| {
                                 widgets::menu_ui(ui, tokens);
                                 for status in statuses {
@@ -5578,7 +5635,7 @@ impl MahamApp {
         let mut groups: Vec<ListGroup<'a>> = Vec::new();
         match self.prefs.group_by.as_str() {
             "status" => {
-                for status in self.engine.config().statuses.clone() {
+                for status in self.scope_statuses() {
                     groups.push(ListGroup {
                         label: status.name.to_uppercase(),
                         tasks: visible
@@ -5949,10 +6006,11 @@ impl MahamApp {
 
     fn create_task_in_group(&mut self, title: String, value: GroupValue) {
         let previous = self.engine.selected_key().map(str::to_owned);
-        let outcome = match self.engine.execute(Command::CreateTask {
-            title,
-            list: self.default_list(),
-        }) {
+        let list = match &value {
+            GroupValue::Status(status) => self.default_list_for_status(status),
+            _ => self.default_list(),
+        };
+        let outcome = match self.engine.execute(Command::CreateTask { title, list }) {
             Ok(outcome) => outcome,
             Err(err) => {
                 self.toast.error(format!("Could not add task: {err}"));
@@ -6336,9 +6394,8 @@ impl MahamApp {
         let sections: Vec<(String, String, Status, Color32, &'static str)> = self
             .engine
             .config()
-            .statuses
-            .clone()
-            .into_iter()
+            .statuses_for_list(task.list.as_deref())
+            .iter()
             .filter_map(|status| {
                 let section = match status.kind {
                     Status::Todo => "Not started",
@@ -6353,7 +6410,7 @@ impl MahamApp {
                         status.id.clone(),
                         status.name.to_uppercase(),
                         status.kind,
-                        tokens.status_def_color(&status),
+                        tokens.status_def_color(status),
                         section,
                     ))
                 } else {
@@ -6662,7 +6719,8 @@ impl MahamApp {
             close = true;
         }
         if manage {
-            self.status_manager.open();
+            let space = task.list.as_deref().and_then(list_space).map(str::to_owned);
+            self.status_manager.open_for(space);
         }
         if close || !open {
             self.status_menu_target = None;
@@ -6849,7 +6907,7 @@ impl MahamApp {
 
                 let mut any = false;
                 let filter = self.engine.filter();
-                let statuses = self.engine.config().statuses.clone();
+                let statuses = self.scope_statuses();
                 let specific_status = self.engine.status_filter().map(str::to_owned);
                 if matches!(
                     filter,
@@ -7664,7 +7722,7 @@ impl MahamApp {
         let dragging_status = egui::DragAndDrop::payload::<widgets::BoardDrag>(ui.ctx())
             .and_then(|drag| self.engine.task(&drag.key).map(|task| task.status.clone()));
         let mut pending_drop: Option<(String, String)> = None;
-        let statuses = self.engine.config().statuses.clone();
+        let statuses = self.scope_statuses();
 
         egui::ScrollArea::horizontal()
             .id_salt("board-scroll")
@@ -7760,7 +7818,9 @@ impl MahamApp {
                                                     .clicked()
                                                     {
                                                         self.new_task.open_with_status(
-                                                            self.default_list(),
+                                                            self.default_list_for_status(
+                                                                &status.id,
+                                                            ),
                                                             status.id.clone(),
                                                         );
                                                     }
@@ -7803,7 +7863,7 @@ impl MahamApp {
                                             .clicked()
                                         {
                                             self.new_task.open_with_status(
-                                                self.default_list(),
+                                                self.default_list_for_status(&status.id),
                                                 status.id.clone(),
                                             );
                                         }
@@ -10141,8 +10201,14 @@ impl MahamApp {
     fn status_filter_name(&self) -> Option<String> {
         self.engine
             .status_filter()
-            .and_then(|id| self.engine.config().status(id))
-            .map(|status| status.name.clone())
+            .and_then(|id| {
+                self.engine
+                    .config()
+                    .all_statuses()
+                    .into_iter()
+                    .find(|status| status.id == id)
+            })
+            .map(|status| status.name)
     }
 
     fn header_copy(&self, visible: usize) -> (String, String) {
@@ -10457,9 +10523,9 @@ impl MahamApp {
 
         if self.new_task.is_open() {
             let lists = self.engine.lists().to_vec();
-            if let Some(draft) =
-                self.new_task
-                    .show(ctx, &self.tokens, &lists, &self.engine.config().statuses)
+            if let Some(draft) = self
+                .new_task
+                .show(ctx, &self.tokens, &lists, self.engine.config())
             {
                 self.create_task(draft);
             }

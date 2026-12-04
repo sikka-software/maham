@@ -52,7 +52,9 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
   editors.
 - **Debounced autosave** — title and notes save automatically while you type.
 - **List and board views** — a dense grouped table with priority, due date, and
-  status columns, or a kanban board grouped by status.
+  status columns, or a kanban board grouped by the active Space's statuses.
+- **Custom statuses** — workspace and per-Space names, colours, order, kinds,
+  and defaults, stored in `tasks/.maham.yaml`.
 - **Custom columns** — add text, number, date, select, and checkbox fields,
   then show, hide, reorder, resize, and sort by them. Field values live under
   `fields:` in each task's frontmatter; definitions live in
@@ -132,8 +134,9 @@ the token in local storage.
 Click **New task**, type a title, and press `Enter`. Fill in the details in the
 right inspector:
 
-- **Status** — To do, In progress, or Done
-- **Priority** — Low, Medium, or High
+- **Status** — any status in the workspace or Space catalogue. The defaults are
+  To do, In progress, and Done.
+- **Priority** — No priority, Low, Normal, High, or Urgent
 - **Due date** — `YYYY-MM-DD`
 - **Tags** — add with `Enter`, remove with the chip's `×`
 - **Notes** — free-form Markdown, including checklists
@@ -147,10 +150,14 @@ immediately.
 The header switches between two views:
 
 - **List** — a grouped table with task, priority, due date, and status columns.
-  Open tasks and completed tasks are grouped separately.
-- **Board** — a kanban board with To do, In progress, and Done columns. Click a
-  card to open it in the inspector, or drag it to another column to change its
-  status.
+  Group by status, assignee, priority, due date, tags, or a custom field.
+- **Board** — a kanban board whose columns come from the active Space status
+  catalogue. Click a card to open it in the inspector, or drag it to another
+  column to change its status.
+
+The status manager (status picker → **Manage statuses**, or the command palette)
+adds, renames, recolours, reorders, and deletes statuses, sets the default, and
+chooses whether a Space inherits the workspace catalogue or has its own.
 
 The inspector only takes space when a task is selected. Close it with `×` or
 `Esc`; the list expands to the full width.
@@ -221,7 +228,7 @@ progress in a small status chip in the bottom-right corner.
 id: "2026-11-27-buy-groceries"
 title: "Buy groceries"
 status: "todo"
-priority: "medium"
+priority: "normal"
 tags: ["work", "mvp"]
 due_date: "2026-12-01"
 created_at: "2026-11-27T16:00:00Z"
@@ -232,8 +239,9 @@ Optional Markdown notes and checklist items for this task...
 - [ ] Bread
 ```
 
-- `status` — `todo`, `in_progress`, or `done`
-- `priority` — `low`, `medium`, or `high`
+- `status` — a status id from the active catalogue. Built-in ids are `todo`,
+  `in_progress`, and `done`; custom statuses live in `tasks/.maham.yaml`.
+- `priority` — `none`, `low`, `normal`, `high`, or `urgent`
 - `due_date` — optional `YYYY-MM-DD`
 - `created_at` — RFC 3339 timestamp
 - Unknown frontmatter fields are ignored.
@@ -243,6 +251,9 @@ Optional Markdown notes and checklist items for this task...
 - A task's list is its folder, not a frontmatter field. A file at
   `tasks/Work/Projects/brief.md` is in the `Work/Projects` list; a file at
   `tasks/brief.md` is in the inbox.
+- `tasks/.maham.yaml` stores view configuration, custom fields, and status
+  catalogues. `statuses` is the workspace list; `space_statuses` maps a Space to
+  its own catalogue. A Space without an entry inherits `statuses`.
 
 ## Architecture
 
