@@ -57,6 +57,8 @@ pub struct Preferences {
     pub spaces_sidebar: bool,
     /// Millisecond timestamp of the last time the Inbox was marked read.
     pub last_inbox_seen: i64,
+    /// Enabled Home cards in display order.
+    pub home_cards: Vec<String>,
 }
 
 impl Default for Preferences {
@@ -79,6 +81,12 @@ impl Default for Preferences {
             collapsed_folders: Vec::new(),
             spaces_sidebar: false,
             last_inbox_seen: 0,
+            home_cards: vec![
+                "recents".to_owned(),
+                "agenda".to_owned(),
+                "my_work".to_owned(),
+                "assigned".to_owned(),
+            ],
         }
     }
 }
@@ -97,6 +105,16 @@ impl Preferences {
             self.scale = 1.0;
         }
         self.scale = self.scale.clamp(0.8, 1.4);
+        let mut seen = std::collections::BTreeSet::new();
+        self.home_cards = self
+            .home_cards
+            .into_iter()
+            .map(|card| card.trim().to_owned())
+            .filter(|card| !card.is_empty() && seen.insert(card.clone()))
+            .collect();
+        if self.home_cards.is_empty() {
+            self.home_cards = Self::default().home_cards;
+        }
         self
     }
 }
@@ -573,6 +591,7 @@ mod tests {
             collapsed_folders: vec!["Work/Website".to_owned()],
             spaces_sidebar: true,
             last_inbox_seen: 1_234_567,
+            home_cards: vec!["recents".to_owned(), "goals".to_owned()],
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));

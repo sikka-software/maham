@@ -363,10 +363,11 @@ building more screens.
 
 ### 2.3 Home / My Tasks page
 
-- [ ] **Partial:** My Tasks greeting and the Recents, Agenda, My Work, and
+- [x] **Partial:** My Tasks greeting and the Recents, Agenda, My Work, and
       Assigned to me cards are implemented with ClickUp card surfaces and empty
-      states. Card reordering/configuration, view-history recents, calendar
-      connections, and the remaining cards are still open.
+      states. Manage cards adds Docs, Goals, and Time tracked cards with
+      reorder/remove/add controls. View-history recents, calendar connections,
+      reminders, and custom cards remain.
 - [ ] Build the My Tasks landing page with draggable/reorderable cards:
       My Work, Assigned Comments, Personal List, Priorities, Recents, Reminders,
       Agenda, and custom cards.

@@ -401,8 +401,11 @@ teams, assign-me, and bulk assignment are still TODO.
   `target/ui-lab/status-catalogue/catalogue-manager.png`.
 - Home now opens a ClickUp-style **My Tasks** dashboard instead of the raw
   All Tasks list: `My Tasks` header with Manage cards/settings, a time-based
-  greeting, and a 2×2 card grid (Recents, Agenda, My Work, Assigned to me) with
-  ClickUp card surfaces, empty states, and provider rows. The task inspector is
+  greeting, and a configurable two-column card grid. Recents, Agenda, My Work,
+  Assigned to me, Docs, Goals, and Time tracked cards can be added, removed,
+  and reordered from Manage cards. Reference:
+  `target/ui-lab/home-cards/manage-cards.png` and
+  `target/ui-lab/home-cards/home-three-cards.png`. The task inspector is
   closed on Home and only opens when a recent task is chosen. Reference:
   `target/clickup/clickup-home.png` and `target/ui-lab/home.png`.
 - Calendar is now a working month/week/day view: Today/Month/Week/Day controls,

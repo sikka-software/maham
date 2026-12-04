@@ -42,6 +42,18 @@ const MENU_BLUE: Color32 = Color32::from_rgb(74, 158, 255);
 const MENU_PURPLE: Color32 = Color32::from_rgb(168, 85, 247);
 const MENU_ORANGE: Color32 = Color32::from_rgb(249, 115, 22);
 
+/// Card catalogue for Home. Order here is the order in the manage-cards menu,
+/// not the display order; display order lives in preferences.
+const HOME_CARD_DEFS: [(&str, &str, &str); 7] = [
+    ("recents", "Recents", "Recently created tasks"),
+    ("agenda", "Agenda", "Upcoming calendar events"),
+    ("my_work", "My Work", "Open work assigned to you"),
+    ("assigned", "Assigned to me", "Tasks assigned to you"),
+    ("docs", "Docs", "Recently updated Docs"),
+    ("goals", "Goals", "Progress on your goals"),
+    ("time", "Time tracked", "Recent time entries"),
+];
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CalendarMode {
     Month,
@@ -136,6 +148,7 @@ pub struct MahamApp {
     collapsed_spaces: HashSet<String>,
     home_view: bool,
     home_task_open: bool,
+    home_cards_open: bool,
     inbox_view: bool,
     inbox_task_open: bool,
     inbox_filter: InboxFilter,
@@ -289,6 +302,7 @@ impl MahamApp {
             collapsed_spaces,
             home_view: true,
             home_task_open: false,
+            home_cards_open: false,
             inbox_view: false,
             inbox_task_open: false,
             inbox_filter: InboxFilter::All,
@@ -4651,7 +4665,7 @@ impl MahamApp {
                     if widgets::button(ui, tokens, "Manage cards", ButtonStyle::Secondary, false)
                         .clicked()
                     {
-                        self.toast.info("Card management isn't part of Maham yet");
+                        self.home_cards_open = true;
                     }
                 });
             },
@@ -4706,167 +4720,536 @@ impl MahamApp {
                 )
             })
             .collect();
+        let docs: Vec<(String, String, String)> = self
+            .engine
+            .docs()
+            .iter()
+            .take(6)
+            .map(|doc| {
+                (
+                    doc.id.clone(),
+                    doc.title.clone(),
+                    doc.updated_at
+                        .with_timezone(&chrono::Local)
+                        .format("%b %-d")
+                        .to_string(),
+                )
+            })
+            .collect();
+        let goals: Vec<(String, f32)> = self
+            .engine
+            .goals()
+            .iter()
+            .filter(|goal| !goal.archived)
+            .take(5)
+            .map(|goal| (goal.name.clone(), goal.progress()))
+            .collect();
+        let mut time_rows: Vec<(String, String, u64)> = self
+            .engine
+            .tasks()
+            .iter()
+            .filter(|task| task.tracked_seconds() > 0)
+            .map(|task| (task.key(), task.title.clone(), task.tracked_seconds()))
+            .collect();
+        time_rows.sort_by_key(|(_, _, seconds)| std::cmp::Reverse(*seconds));
+        time_rows.truncate(6);
+        let total_tracked: u64 = self.engine.tasks().iter().map(Task::tracked_seconds).sum();
         let mut chosen_task: Option<String> = None;
+        let mut chosen_doc: Option<String> = None;
+        let mut open_goals = false;
         let mut add_task = false;
+        let cards: Vec<String> = self
+            .prefs
+            .home_cards
+            .iter()
+            .filter(|card| HOME_CARD_DEFS.iter().any(|(id, _, _)| id == card))
+            .cloned()
+            .collect();
+        let cards = if cards.is_empty() {
+            vec![
+                "recents".to_owned(),
+                "agenda".to_owned(),
+                "my_work".to_owned(),
+                "assigned".to_owned(),
+            ]
+        } else {
+            cards
+        };
 
         egui::ScrollArea::vertical()
             .id_salt("home-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    home_card(
-                        ui,
-                        tokens,
-                        card_width,
-                        card_height,
-                        "Recents",
-                        |ui| {
-                            if recents.is_empty() {
-                                home_empty_state(
-                                    ui,
-                                    tokens,
-                                    Icon::Clock,
-                                    "Recently viewed tasks will appear here.",
-                                );
+                for pair in cards.chunks(2) {
+                    ui.horizontal_top(|ui| {
+                        for (index, card) in pair.iter().enumerate() {
+                            if index > 0 {
+                                ui.add_space(gap);
                             }
-                            for (index, (key, title, status, list)) in
-                                recents.iter().enumerate()
-                            {
-                                if home_task_row(ui, tokens, index, title, status, list) {
-                                    chosen_task = Some(key.clone());
+                            let height = match card.as_str() {
+                                "my_work" | "assigned" | "docs" => bottom_height,
+                                _ => card_height,
+                            };
+                            let title = HOME_CARD_DEFS
+                                .iter()
+                                .find(|(id, _, _)| id == card)
+                                .map(|(_, title, _)| *title)
+                                .unwrap_or("Card");
+                            home_card(ui, tokens, card_width, height, title, |ui| {
+                                match card.as_str() {
+                                    "recents" => {
+                                        if recents.is_empty() {
+                                            home_empty_state(
+                                                ui,
+                                                tokens,
+                                                Icon::Clock,
+                                                "Recently viewed tasks will appear here.",
+                                            );
+                                        }
+                                        for (index, (key, title, status, list)) in
+                                            recents.iter().enumerate()
+                                        {
+                                            if home_task_row(ui, tokens, index, title, status, list)
+                                            {
+                                                chosen_task = Some(key.clone());
+                                            }
+                                        }
+                                    }
+                                    "agenda" => {
+                                        ui.add_space(36.0);
+                                        ui.vertical_centered(|ui| {
+                                            home_icon(ui, tokens, Icon::Calendar, 42.0);
+                                            ui.add_space(12.0);
+                                            ui.label(
+                                                RichText::new(
+                                                    "Connect your calendar to view upcoming events\nand join your next call",
+                                                )
+                                                .font(fonts::regular(12.5))
+                                                .color(tokens.text_muted),
+                                            );
+                                            ui.add_space(14.0);
+                                            if home_provider_row(ui, tokens, "Google Calendar") {
+                                                self.toast.info(
+                                                    "Calendar integrations aren't part of Maham yet",
+                                                );
+                                            }
+                                            ui.add_space(6.0);
+                                            if home_provider_row(ui, tokens, "Microsoft Outlook") {
+                                                self.toast.info(
+                                                    "Calendar integrations aren't part of Maham yet",
+                                                );
+                                            }
+                                        });
+                                    }
+                                    "my_work" => {
+                                        if assigned.is_empty() {
+                                            ui.add_space(64.0);
+                                            ui.vertical_centered(|ui| {
+                                                home_icon(ui, tokens, Icon::Layers, 40.0);
+                                                ui.add_space(12.0);
+                                                ui.label(
+                                                    RichText::new(
+                                                        "Tasks and Reminders assigned to you will show here.",
+                                                    )
+                                                    .font(fonts::regular(12.0))
+                                                    .color(tokens.text_muted),
+                                                );
+                                                ui.add_space(12.0);
+                                                if widgets::button(
+                                                    ui,
+                                                    tokens,
+                                                    "+ Add task or reminder",
+                                                    ButtonStyle::Secondary,
+                                                    false,
+                                                )
+                                                .clicked()
+                                                {
+                                                    add_task = true;
+                                                }
+                                            });
+                                        } else {
+                                            for (index, (key, title, status)) in
+                                                assigned.iter().enumerate()
+                                            {
+                                                if home_task_row(ui, tokens, index, title, status, "")
+                                                {
+                                                    chosen_task = Some(key.clone());
+                                                }
+                                            }
+                                        }
+                                    }
+                                    "assigned" => {
+                                        if assigned.is_empty() {
+                                            ui.add_space(64.0);
+                                            ui.vertical_centered(|ui| {
+                                                home_icon(ui, tokens, Icon::CheckCircle, 40.0);
+                                                ui.add_space(12.0);
+                                                ui.label(
+                                                    RichText::new(
+                                                        "Tasks assigned to you will appear here.",
+                                                    )
+                                                    .font(fonts::regular(12.0))
+                                                    .color(tokens.text_muted),
+                                                );
+                                                ui.add_space(12.0);
+                                                if widgets::button(
+                                                    ui,
+                                                    tokens,
+                                                    "+ Create a task",
+                                                    ButtonStyle::Secondary,
+                                                    false,
+                                                )
+                                                .clicked()
+                                                {
+                                                    add_task = true;
+                                                }
+                                            });
+                                        } else {
+                                            for (index, (key, title, status)) in
+                                                assigned.iter().enumerate()
+                                            {
+                                                if home_task_row(ui, tokens, index, title, status, "")
+                                                {
+                                                    chosen_task = Some(key.clone());
+                                                }
+                                            }
+                                        }
+                                    }
+                                    "docs" => {
+                                        if docs.is_empty() {
+                                            home_empty_state(
+                                                ui,
+                                                tokens,
+                                                Icon::Doc,
+                                                "Docs you update will appear here.",
+                                            );
+                                        }
+                                        for (id, title, updated) in &docs {
+                                            if home_icon_row(
+                                                ui,
+                                                tokens,
+                                                title,
+                                                updated,
+                                                Icon::Doc,
+                                                tokens.accent,
+                                            ) {
+                                                chosen_doc = Some(id.clone());
+                                            }
+                                        }
+                                    }
+                                    "goals" => {
+                                        if goals.is_empty() {
+                                            home_empty_state(
+                                                ui,
+                                                tokens,
+                                                Icon::Trophy,
+                                                "Create a goal to track progress here.",
+                                            );
+                                        }
+                                        for (name, progress) in &goals {
+                                            if home_goal_row(ui, tokens, name, *progress) {
+                                                open_goals = true;
+                                            }
+                                        }
+                                    }
+                                    "time" => {
+                                        if time_rows.is_empty() {
+                                            home_empty_state(
+                                                ui,
+                                                tokens,
+                                                Icon::Clock,
+                                                "Tracked time will appear here.",
+                                            );
+                                        } else {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} tracked",
+                                                    maham_engine::format_duration(total_tracked)
+                                                ))
+                                                .font(fonts::regular(11.0))
+                                                .color(tokens.text_faint),
+                                            );
+                                            ui.add_space(4.0);
+                                        }
+                                        for (key, title, seconds) in &time_rows {
+                                            if home_icon_row(
+                                                ui,
+                                                tokens,
+                                                title,
+                                                &maham_engine::format_duration(*seconds),
+                                                Icon::Clock,
+                                                tokens.info,
+                                            ) {
+                                                chosen_task = Some(key.clone());
+                                            }
+                                        }
+                                    }
+                                    _ => {}
                                 }
-                            }
-                        },
-                    );
-                    ui.add_space(gap);
-                    home_card(ui, tokens, card_width, card_height, "Agenda", |ui| {
-                        ui.add_space(36.0);
-                        ui.vertical_centered(|ui| {
-                            home_icon(ui, tokens, Icon::Calendar, 42.0);
-                            ui.add_space(12.0);
-                            ui.label(
-                                RichText::new(
-                                    "Connect your calendar to view upcoming events\nand join your next call",
-                                )
-                                .font(fonts::regular(12.5))
-                                .color(tokens.text_muted),
-                            );
-                            ui.add_space(14.0);
-                            if home_provider_row(ui, tokens, "Google Calendar") {
-                                self.toast
-                                    .info("Calendar integrations aren't part of Maham yet");
-                            }
-                            ui.add_space(6.0);
-                            if home_provider_row(ui, tokens, "Microsoft Outlook") {
-                                self.toast
-                                    .info("Calendar integrations aren't part of Maham yet");
-                            }
-                        });
+                            });
+                        }
                     });
-                });
-                ui.add_space(gap);
-                ui.horizontal_top(|ui| {
-                    home_card(
-                        ui,
-                        tokens,
-                        card_width,
-                        bottom_height,
-                        "My Work",
-                        |ui| {
-                            if assigned.is_empty() {
-                                ui.add_space(64.0);
-                                ui.vertical_centered(|ui| {
-                                    home_icon(ui, tokens, Icon::Layers, 40.0);
-                                    ui.add_space(12.0);
-                                    ui.label(
-                                        RichText::new(
-                                            "Tasks and Reminders assigned to you will show here.",
-                                        )
-                                        .font(fonts::regular(12.0))
-                                        .color(tokens.text_muted),
-                                    );
-                                    ui.add_space(12.0);
-                                    if widgets::button(
-                                        ui,
-                                        tokens,
-                                        "+ Add task or reminder",
-                                        ButtonStyle::Secondary,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        add_task = true;
-                                    }
-                                });
-                            } else {
-                                for (index, (key, title, status)) in
-                                    assigned.iter().enumerate()
-                                {
-                                    if home_task_row(
-                                        ui, tokens, index, title, status, "",
-                                    ) {
-                                        chosen_task = Some(key.clone());
-                                    }
-                                }
-                            }
-                        },
-                    );
                     ui.add_space(gap);
-                    home_card(
-                        ui,
-                        tokens,
-                        card_width,
-                        bottom_height,
-                        "Assigned to me",
-                        |ui| {
-                            if assigned.is_empty() {
-                                ui.add_space(64.0);
-                                ui.vertical_centered(|ui| {
-                                    home_icon(ui, tokens, Icon::CheckCircle, 40.0);
-                                    ui.add_space(12.0);
-                                    ui.label(
-                                        RichText::new(
-                                            "Tasks assigned to you will appear here.",
-                                        )
-                                        .font(fonts::regular(12.0))
-                                        .color(tokens.text_muted),
-                                    );
-                                    ui.add_space(12.0);
-                                    if widgets::button(
-                                        ui,
-                                        tokens,
-                                        "+ Create a task",
-                                        ButtonStyle::Secondary,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        add_task = true;
-                                    }
-                                });
-                            } else {
-                                for (index, (key, title, status)) in
-                                    assigned.iter().enumerate()
-                                {
-                                    if home_task_row(
-                                        ui, tokens, index, title, status, "",
-                                    ) {
-                                        chosen_task = Some(key.clone());
-                                    }
-                                }
-                            }
-                        },
-                    );
-                });
+                }
                 ui.add_space(16.0);
             });
 
+        if self.home_cards_open {
+            self.show_home_cards(ui.ctx(), tokens);
+        }
+        if let Some(id) = chosen_doc {
+            self.open_docs();
+            self.select_doc(&id);
+        }
+        if open_goals {
+            self.open_goals();
+        }
         if let Some(key) = chosen_task {
             self.home_task_open = true;
             let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
         }
         if add_task {
             self.open_new_task();
+        }
+    }
+
+    fn show_home_cards(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+        if !self.home_cards_open {
+            return;
+        }
+        enum CardAction {
+            Move(usize, isize),
+            Remove(usize),
+            Add(String),
+            Close,
+        }
+        let mut action = None;
+        let enabled: Vec<String> = self
+            .prefs
+            .home_cards
+            .iter()
+            .filter(|card| HOME_CARD_DEFS.iter().any(|(id, _, _)| id == card))
+            .cloned()
+            .collect();
+        let disabled: Vec<(&str, &str, &str)> = HOME_CARD_DEFS
+            .iter()
+            .filter(|(id, _, _)| !enabled.iter().any(|card| card == id))
+            .copied()
+            .collect();
+        let modal = egui::Modal::new(egui::Id::unique("home-cards"))
+            .backdrop_color(tokens.overlay)
+            .frame(
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_XL))
+                    .inner_margin(Margin::same(20))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 16],
+                        blur: 48,
+                        spread: 0,
+                        color: tokens.shadow,
+                    }),
+            )
+            .area(
+                egui::Modal::default_area(egui::Id::unique("home-cards"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            );
+        modal.show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Manage cards")
+                        .font(fonts::semibold(18.0))
+                        .color(tokens.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(ui, tokens, Icon::Close, "Close", false).clicked() {
+                        action = Some(CardAction::Close);
+                    }
+                });
+            });
+            ui.add_space(SPACE_1);
+            ui.label(
+                RichText::new("Choose which cards appear on Home and in what order.")
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
+            );
+            ui.add_space(SPACE_4);
+            ui.label(
+                RichText::new("Shown")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_faint),
+            );
+            ui.add_space(SPACE_1);
+            for (index, id) in enabled.iter().enumerate() {
+                let Some((_, title, description)) = HOME_CARD_DEFS
+                    .iter()
+                    .find(|(candidate, _, _)| candidate == id)
+                else {
+                    continue;
+                };
+                Frame::NONE
+                    .fill(tokens.panel_alt)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_SM))
+                    .inner_margin(Margin::symmetric(10, 7))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            widgets::paint_icon(
+                                ui.painter(),
+                                Rect::from_min_size(ui.cursor().min, egui::vec2(14.0, 14.0)),
+                                home_card_icon(id),
+                                tokens.text_muted,
+                                Color32::TRANSPARENT,
+                            );
+                            ui.add_space(22.0);
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new(*title)
+                                        .font(fonts::medium(12.5))
+                                        .color(tokens.text),
+                                );
+                                ui.label(
+                                    RichText::new(*description)
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.add_enabled_ui(enabled.len() > 1, |ui| {
+                                    if widgets::icon_button_sized(
+                                        ui,
+                                        tokens,
+                                        Icon::Close,
+                                        &format!("Hide {title}"),
+                                        false,
+                                        24.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(CardAction::Remove(index));
+                                    }
+                                });
+                                ui.add_enabled_ui(index + 1 < enabled.len(), |ui| {
+                                    if widgets::icon_button_sized(
+                                        ui,
+                                        tokens,
+                                        Icon::ChevronDown,
+                                        &format!("Move {title} down"),
+                                        false,
+                                        24.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(CardAction::Move(index, 1));
+                                    }
+                                });
+                                ui.add_enabled_ui(index > 0, |ui| {
+                                    if widgets::icon_button_sized(
+                                        ui,
+                                        tokens,
+                                        Icon::ChevronUp,
+                                        &format!("Move {title} up"),
+                                        false,
+                                        24.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(CardAction::Move(index, -1));
+                                    }
+                                });
+                            });
+                        });
+                    });
+                ui.add_space(SPACE_1);
+            }
+            if !disabled.is_empty() {
+                ui.add_space(SPACE_3);
+                ui.label(
+                    RichText::new("Available cards")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_faint),
+                );
+                ui.add_space(SPACE_1);
+                for (id, title, description) in disabled {
+                    Frame::NONE
+                        .fill(tokens.card)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(CornerRadius::same(RADIUS_SM))
+                        .inner_margin(Margin::symmetric(10, 7))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                widgets::paint_icon(
+                                    ui.painter(),
+                                    Rect::from_min_size(ui.cursor().min, egui::vec2(14.0, 14.0)),
+                                    home_card_icon(id),
+                                    tokens.text_faint,
+                                    Color32::TRANSPARENT,
+                                );
+                                ui.add_space(22.0);
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(title)
+                                            .font(fonts::medium(12.5))
+                                            .color(tokens.text),
+                                    );
+                                    ui.label(
+                                        RichText::new(description)
+                                            .font(fonts::regular(10.5))
+                                            .color(tokens.text_faint),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::icon_button_sized(
+                                        ui,
+                                        tokens,
+                                        Icon::Plus,
+                                        &format!("Add {title}"),
+                                        false,
+                                        24.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(CardAction::Add(id.to_owned()));
+                                    }
+                                });
+                            });
+                        });
+                    ui.add_space(SPACE_1);
+                }
+            }
+            ui.add_space(SPACE_3);
+            if widgets::button(ui, tokens, "Done", ButtonStyle::Primary, true).clicked() {
+                action = Some(CardAction::Close);
+            }
+        });
+
+        match action {
+            Some(CardAction::Move(index, offset)) => {
+                let target = (index as isize + offset)
+                    .clamp(0, self.prefs.home_cards.len() as isize - 1)
+                    as usize;
+                if target != index && index < self.prefs.home_cards.len() {
+                    let card = self.prefs.home_cards.remove(index);
+                    self.prefs.home_cards.insert(target, card);
+                }
+            }
+            Some(CardAction::Remove(index)) => {
+                if self.prefs.home_cards.len() > 1 && index < self.prefs.home_cards.len() {
+                    self.prefs.home_cards.remove(index);
+                }
+            }
+            Some(CardAction::Add(id)) => {
+                if !self.prefs.home_cards.contains(&id) {
+                    self.prefs.home_cards.push(id);
+                }
+            }
+            Some(CardAction::Close) => self.home_cards_open = false,
+            None => {}
+        }
+        if ctx.input(|input| input.key_pressed(Key::Escape)) {
+            self.home_cards_open = false;
         }
     }
 
@@ -11408,6 +11791,104 @@ fn field_value_label(value: Option<&FieldValue>) -> String {
         Some(FieldValue::Bool(false)) => "Unchecked".to_owned(),
         _ => "Empty".to_owned(),
     }
+}
+
+fn home_card_icon(id: &str) -> Icon {
+    match id {
+        "recents" => Icon::Clock,
+        "agenda" => Icon::Calendar,
+        "my_work" => Icon::Layers,
+        "assigned" => Icon::UserCheck,
+        "docs" => Icon::Doc,
+        "goals" => Icon::Trophy,
+        "time" => Icon::Clock,
+        _ => Icon::Layers,
+    }
+}
+
+fn home_icon_row(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    title: &str,
+    meta: &str,
+    icon: Icon,
+    color: Color32,
+) -> bool {
+    let width = ui.available_width();
+    let (row, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(row, CornerRadius::same(5), tokens.panel_hover);
+    }
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(row.left() + 10.0, row.center().y),
+            egui::vec2(14.0, 14.0),
+        ),
+        icon,
+        color,
+        Color32::TRANSPARENT,
+    );
+    let title_pos = egui::pos2(row.left() + 24.0, row.center().y);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), fonts::regular(12.5), tokens.text);
+    ui.painter().galley(
+        egui::pos2(title_pos.x, row.center().y - galley.size().y / 2.0),
+        galley,
+        tokens.text,
+    );
+    if !meta.is_empty() {
+        ui.painter().text(
+            egui::pos2(row.right() - 4.0, row.center().y),
+            Align2::RIGHT_CENTER,
+            meta,
+            fonts::regular(10.5),
+            tokens.text_faint,
+        );
+    }
+    response.clicked()
+}
+
+fn home_goal_row(ui: &mut Ui, tokens: &Tokens, name: &str, progress: f32) -> bool {
+    let width = ui.available_width();
+    let (row, response) = ui.allocate_exact_size(egui::vec2(width, 44.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(row, CornerRadius::same(5), tokens.panel_hover);
+    }
+    ui.painter().text(
+        egui::pos2(row.left() + 4.0, row.top() + 10.0),
+        Align2::LEFT_CENTER,
+        name,
+        fonts::regular(12.5),
+        tokens.text,
+    );
+    ui.painter().text(
+        egui::pos2(row.right() - 4.0, row.top() + 10.0),
+        Align2::RIGHT_CENTER,
+        format!("{}%", (progress * 100.0).round() as i32),
+        fonts::medium(10.5),
+        tokens.text_muted,
+    );
+    let bar = Rect::from_min_size(
+        egui::pos2(row.left() + 4.0, row.bottom() - 12.0),
+        egui::vec2((row.width() - 8.0).max(10.0), 5.0),
+    );
+    ui.painter()
+        .rect_filled(bar, CornerRadius::same(2), tokens.panel_hover);
+    ui.painter().rect_filled(
+        Rect::from_min_size(
+            bar.min,
+            egui::vec2(bar.width() * progress.clamp(0.0, 1.0), 5.0),
+        ),
+        CornerRadius::same(2),
+        tokens.accent,
+    );
+    response.clicked()
 }
 
 fn home_task_row(
