@@ -4838,6 +4838,8 @@ impl MahamApp {
                     for (index, group) in groups.into_iter().enumerate() {
                         let label = group.label.clone();
                         let group_tasks = group.tasks.clone();
+                        let group_order: Vec<String> =
+                            group_tasks.iter().map(|task| task.key()).collect();
                         let group_keys: HashSet<String> =
                             group_tasks.iter().map(|task| task.key()).collect();
                         let group_roots: Vec<&Task> = group_tasks
@@ -5022,6 +5024,7 @@ impl MahamApp {
                                     },
                                     self.row_height(),
                                 );
+                                self.apply_row_drop(&row, &group_order, &key);
                                 self.handle_table_row(ui, task, row);
                             }
                             self.show_group_add_row(
@@ -5039,6 +5042,7 @@ impl MahamApp {
                     }
                 } else {
                     let tasks: Vec<&Task> = visible.iter().collect();
+                    let order_keys: Vec<String> = tasks.iter().map(|task| task.key()).collect();
                     let nodes =
                         task_tree_rows(&tasks, &self.collapsed_subtasks, self.prefs.show_subtasks);
                     for node in nodes {
@@ -5060,6 +5064,7 @@ impl MahamApp {
                             },
                             self.row_height(),
                         );
+                        self.apply_row_drop(&row, &order_keys, &key);
                         self.handle_table_row(ui, task, row);
                     }
                 }
@@ -5782,6 +5787,30 @@ impl MahamApp {
     fn apply_columns(&mut self, columns: Vec<ColumnConfig>) {
         if let Err(err) = self.engine.execute(Command::SetColumns { columns }) {
             self.toast.error(format!("Could not update columns: {err}"));
+        }
+    }
+
+    fn apply_row_drop(&mut self, row: &table::RowResponse, order: &[String], target: &str) {
+        let Some(dragged) = row.dropped_key.as_ref() else {
+            return;
+        };
+        if dragged == target || !order.contains(dragged) {
+            return;
+        }
+        let mut keys = order.to_vec();
+        keys.retain(|key| key != dragged);
+        let target_index = keys
+            .iter()
+            .position(|key| key == target)
+            .unwrap_or(keys.len());
+        let insert = if row.drop_before {
+            target_index
+        } else {
+            target_index + 1
+        };
+        keys.insert(insert.min(keys.len()), dragged.clone());
+        if let Err(err) = self.engine.execute(Command::SetTaskOrder { keys }) {
+            self.toast.error(format!("Could not reorder task: {err}"));
         }
     }
 

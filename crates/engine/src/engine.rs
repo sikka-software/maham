@@ -713,6 +713,7 @@ impl Engine {
             } => self.resolve_comment(&key, &comment, resolved),
             Command::DeleteComment { key, comment } => self.delete_comment(&key, &comment),
             Command::SetSort { column, descending } => self.set_sort(column, descending),
+            Command::SetTaskOrder { keys } => self.set_task_order(keys),
             Command::OpenWorkspace { path } => self.open_workspace(path),
             Command::Refresh => self.refresh(),
             Command::GitSync => self.git_sync(),
@@ -2327,6 +2328,38 @@ impl Engine {
         let mut next = self.config.clone();
         next.sort = column.map(|column| SortSpec::new(column, descending));
         self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn set_task_order(&mut self, keys: Vec<TaskKey>) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        if keys.is_empty() {
+            return Ok(Outcome::none());
+        }
+        let mut changed = Vec::new();
+        for (index, key) in keys.iter().enumerate() {
+            let order = (index + 1) as f64;
+            if let Some(task) = self.tasks.iter().find(|task| task.key() == *key) {
+                if task.order != Some(order) {
+                    let mut task = task.clone();
+                    task.order = Some(order);
+                    changed.push(task);
+                }
+            }
+        }
+        if changed.is_empty() {
+            return Ok(Outcome::none());
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        for task in &changed {
+            store.write_task(task)?;
+        }
+        for task in changed {
+            if let Some(slot) = self.tasks.iter_mut().find(|slot| slot.key() == task.key()) {
+                *slot = task;
+            }
+        }
+        self.tasks.sort_by(compare_tasks);
         Ok(Outcome::none())
     }
 

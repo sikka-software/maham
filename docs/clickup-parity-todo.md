@@ -802,8 +802,12 @@ Implement every non-AI ClickUp field type:
 - [x] Group colours and status ordering.
 - [ ] Board swimlanes/subgroups by a second field.
 - [ ] Reorder groups and drag tasks between groups.
+- [ ] **Partial:** manual drag order within a group/list is stored in task
+      frontmatter and survives reloads. Dragging between groups and resetting
+      manual order remain.
 - [ ] Multi-column sorting with direction and priority.
-- [ ] Manual drag order per view; reset.
+- [ ] **Partial:** manual drag order per view works within the visible group;
+      reset and cross-group moves remain.
 - [ ] **Partial:** display settings cover columns/fields, order, widths, row
       height, subtask visibility, task locations, closed tasks, and empty
       groups. Pin/freeze, wrap text, task progress, and task colours remain.

@@ -713,6 +713,9 @@ pub struct RowResponse {
     pub toggle_children: bool,
     /// Committed inline rename text.
     pub rename: Option<String>,
+    /// Task key dropped on this row, and whether to insert before it.
+    pub dropped_key: Option<String>,
+    pub drop_before: bool,
 }
 
 /// Tree position supplied by the list view for nested subtasks.
@@ -1404,6 +1407,30 @@ pub fn row(
         && !result.toggle
     {
         result.select = true;
+    }
+    if let Some(payload) = egui::DragAndDrop::payload::<widgets::BoardDrag>(ui.ctx()) {
+        if hovered && payload.key != task.key() {
+            if let Some(pointer) = ui.ctx().pointer_latest_pos() {
+                let before = pointer.y < rect.center().y;
+                painter.hline(
+                    rect.x_range(),
+                    if before {
+                        rect.top() + 1.0
+                    } else {
+                        rect.bottom() - 1.0
+                    },
+                    Stroke::new(2.0, tokens.accent),
+                );
+                if ui.ctx().input(|input| input.pointer.primary_released()) {
+                    if let Some(payload) =
+                        egui::DragAndDrop::take_payload::<widgets::BoardDrag>(ui.ctx())
+                    {
+                        result.dropped_key = Some(payload.key.clone());
+                        result.drop_before = before;
+                    }
+                }
+            }
+        }
     }
     painter.hline(
         rect.x_range(),

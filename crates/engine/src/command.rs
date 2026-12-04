@@ -272,6 +272,10 @@ pub enum Command {
         column: Option<String>,
         descending: bool,
     },
+    /// Assigns a manual order to the listed tasks, in display order.
+    SetTaskOrder {
+        keys: Vec<TaskKey>,
+    },
     OpenWorkspace {
         path: PathBuf,
     },

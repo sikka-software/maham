@@ -328,6 +328,9 @@ teams, assign-me, and bulk assignment are still TODO.
   `customize-panel.png`.
 - Column calculations persist in `tasks/.maham.yaml`: None, Count, Filled,
   Empty, Sum, Average, Min, and Max, with duration formatting for time fields.
+- List rows support drag reorder with an accent drop indicator. The new order is
+  persisted to task frontmatter through `SetTaskOrder`, and tasks created inline
+  stay at the end of their group. Reference: `target/ui-lab/list-drag-reorder.png`.
 - Task panel adds Activity, Files, and Time tools beside Properties and
   Comments. Activity is persisted in task frontmatter and records creation,
   status/priority/due/assignee/tag/estimate changes, comments, attachments, and
