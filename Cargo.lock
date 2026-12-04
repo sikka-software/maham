@@ -2127,7 +2127,7 @@ checksum = "d47dc79386d08f61983fc6f0db10ca795d05d081b5ea99f88d9714f79763925f"
 
 [[package]]
 name = "maham-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "clap",
@@ -2137,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "maham-desktop"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "image",
@@ -2149,7 +2149,7 @@ dependencies = [
 
 [[package]]
 name = "maham-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "notify",
@@ -2162,7 +2162,7 @@ dependencies = [
 
 [[package]]
 name = "maham-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "eframe",
@@ -4254,7 +4254,7 @@ dependencies = [
 
 [[package]]
 name = "web"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64",
  "console_error_panic_hook",
