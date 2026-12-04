@@ -2026,7 +2026,7 @@ impl EditorState {
             .base
             .as_ref()
             .map(|task| task.priority)
-            .unwrap_or(Priority::Medium);
+            .unwrap_or(Priority::Normal);
         let mut next = None;
         property_row(ui, tokens, Icon::Flag, "Priority", |ui| {
             let response = priority_value(ui, tokens, current);

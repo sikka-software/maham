@@ -39,7 +39,7 @@ impl MemoryTaskStore {
             now - Duration::hours(3),
         );
         welcome.status = crate::model::Status::Done;
-        welcome.priority = crate::model::Priority::Medium;
+        welcome.priority = crate::model::Priority::Normal;
         welcome.tags = vec!["maham".to_owned(), "guide".to_owned()];
         welcome.due_date = Some(today);
         welcome.fields.insert(

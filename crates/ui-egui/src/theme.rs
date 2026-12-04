@@ -248,17 +248,21 @@ impl Tokens {
 
     pub fn priority_color(&self, priority: Priority) -> Color32 {
         match priority {
-            Priority::Low => self.info,
-            Priority::Medium => self.warning,
-            Priority::High => self.danger,
+            Priority::Urgent => self.danger,
+            Priority::High => self.warning,
+            Priority::Normal => self.info,
+            Priority::Low => Color32::from_rgb(138, 138, 138),
+            Priority::None => self.text_faint,
         }
     }
 
     pub fn priority_soft(&self, priority: Priority) -> Color32 {
         match priority {
-            Priority::Low => self.info_soft,
-            Priority::Medium => self.warning_soft,
-            Priority::High => self.danger_soft,
+            Priority::Urgent => self.danger_soft,
+            Priority::High => self.warning_soft,
+            Priority::Normal => self.info_soft,
+            Priority::Low => self.panel_alt,
+            Priority::None => self.panel_alt,
         }
     }
 

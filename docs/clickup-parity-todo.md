@@ -735,6 +735,11 @@ Implement every non-AI ClickUp field type:
 
 ### 5.4 Priorities, tags, and task types
 
+- [x] ClickUp's five priorities: Urgent, High, Normal, Low, and No priority,
+      with ordering, colours, filters, grouping, CLI values, and legacy aliases.
+- [ ] Task types and the task-type picker.
+- [ ] Tags: colours, management, bulk edit, tag groups, permissions.
+
 - [ ] Five priority levels plus unset, with ClickUp colours/icons and sorting.
 - [ ] Priority breakdown and priority-over-time reporting.
 - [ ] Tag Manager: create, edit colour, rename, merge, delete, usage counts,

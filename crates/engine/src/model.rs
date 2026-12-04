@@ -71,40 +71,55 @@ impl Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Priority {
+    #[default]
+    #[serde(alias = "no_priority", alias = "no-priority")]
+    None,
     #[serde(alias = "minor", alias = "later")]
     Low,
-    #[default]
-    #[serde(alias = "normal", alias = "default")]
-    Medium,
-    #[serde(alias = "urgent", alias = "critical")]
+    #[serde(alias = "medium", alias = "default")]
+    Normal,
+    #[serde(alias = "critical")]
     High,
+    Urgent,
 }
 
 impl Priority {
-    pub const ALL: [Priority; 3] = [Priority::Low, Priority::Medium, Priority::High];
+    pub const ALL: [Priority; 5] = [
+        Priority::Urgent,
+        Priority::High,
+        Priority::Normal,
+        Priority::Low,
+        Priority::None,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
+            Priority::None => "No priority",
             Priority::Low => "Low",
-            Priority::Medium => "Medium",
+            Priority::Normal => "Normal",
             Priority::High => "High",
+            Priority::Urgent => "Urgent",
         }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
+            Priority::None => "none",
             Priority::Low => "low",
-            Priority::Medium => "medium",
+            Priority::Normal => "normal",
             Priority::High => "high",
+            Priority::Urgent => "urgent",
         }
     }
 
     /// Higher priority sorts first.
     pub fn rank(self) -> u8 {
         match self {
-            Priority::Low => 0,
-            Priority::Medium => 1,
-            Priority::High => 2,
+            Priority::None => 0,
+            Priority::Low => 1,
+            Priority::Normal => 2,
+            Priority::High => 3,
+            Priority::Urgent => 4,
         }
     }
 }
@@ -553,7 +568,7 @@ impl Task {
             waiting_on: Vec::new(),
             title: title.into().trim().to_owned(),
             status: Status::Todo,
-            priority: Priority::Medium,
+            priority: Priority::None,
             tags: Vec::new(),
             assignees: Vec::new(),
             due_date: None,

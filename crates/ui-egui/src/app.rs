@@ -4032,7 +4032,9 @@ impl MahamApp {
             .count();
         let high = tasks
             .iter()
-            .filter(|task| !task.is_done() && task.priority == Priority::High)
+            .filter(|task| {
+                !task.is_done() && matches!(task.priority, Priority::Urgent | Priority::High)
+            })
             .count();
 
         ui.add_space(18.0);
@@ -6695,7 +6697,7 @@ impl MahamApp {
                                     self.engine.priority_filter().is_none(),
                                     Icon::Flag,
                                     "Priority",
-                                    FilterChange::Priority(Some(Priority::Medium)),
+                                    FilterChange::Priority(Some(Priority::Normal)),
                                 ),
                                 (
                                     self.engine.due_filter().is_none(),
@@ -6786,11 +6788,13 @@ impl MahamApp {
                 }
                 if let Some(priority) = self.engine.priority_filter() {
                     any = true;
-                    let labels = ["Any", "Low", "Medium", "High"];
+                    let labels = ["Any", "Urgent", "High", "Normal", "Low", "No priority"];
                     let selected = Some(match priority {
-                        Priority::Low => 1,
-                        Priority::Medium => 2,
-                        Priority::High => 3,
+                        Priority::Urgent => 1,
+                        Priority::High => 2,
+                        Priority::Normal => 3,
+                        Priority::Low => 4,
+                        Priority::None => 5,
                     });
                     if let Some(action) = filter_row(
                         ui,
@@ -6803,9 +6807,11 @@ impl MahamApp {
                     ) {
                         change = Some(match action {
                             FilterRowAction::Select(index) => FilterChange::Priority(match index {
-                                1 => Some(Priority::Low),
-                                2 => Some(Priority::Medium),
-                                3 => Some(Priority::High),
+                                1 => Some(Priority::Urgent),
+                                2 => Some(Priority::High),
+                                3 => Some(Priority::Normal),
+                                4 => Some(Priority::Low),
+                                5 => Some(Priority::None),
                                 _ => None,
                             }),
                             FilterRowAction::Remove => FilterChange::Priority(None),
@@ -12955,7 +12961,13 @@ fn high_priority_count(engine: &Engine) -> usize {
         .tasks()
         .iter()
         .filter(|task| engine.list_filter().matches(task))
-        .filter(|task| !task.is_done() && task.priority == maham_engine::Priority::High)
+        .filter(|task| {
+            !task.is_done()
+                && matches!(
+                    task.priority,
+                    maham_engine::Priority::Urgent | maham_engine::Priority::High
+                )
+        })
         .count()
 }
 

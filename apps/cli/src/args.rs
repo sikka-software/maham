@@ -353,20 +353,25 @@ impl From<StatusArg> for Status {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum PriorityArg {
+    #[value(alias = "no_priority", alias = "no-priority")]
+    None,
     #[value(alias = "minor", alias = "later")]
     Low,
-    #[value(alias = "normal", alias = "default")]
-    Medium,
-    #[value(alias = "urgent", alias = "critical")]
+    #[value(alias = "medium", alias = "default")]
+    Normal,
+    #[value(alias = "critical")]
     High,
+    Urgent,
 }
 
 impl From<PriorityArg> for Priority {
     fn from(value: PriorityArg) -> Self {
         match value {
+            PriorityArg::None => Priority::None,
             PriorityArg::Low => Priority::Low,
-            PriorityArg::Medium => Priority::Medium,
+            PriorityArg::Normal => Priority::Normal,
             PriorityArg::High => Priority::High,
+            PriorityArg::Urgent => Priority::Urgent,
         }
     }
 }

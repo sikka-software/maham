@@ -737,7 +737,7 @@ mod tests {
         let task = parse_task(source, "file-stem").unwrap();
         assert_eq!(task.id, "external");
         assert_eq!(task.status, Status::InProgress);
-        assert_eq!(task.priority, Priority::High);
+        assert_eq!(task.priority, Priority::Urgent);
         assert_eq!(task.tags, vec!["work", "mvp"]);
         assert_eq!(task.body, "Hello");
         assert_eq!(
@@ -753,7 +753,7 @@ mod tests {
         assert_eq!(task.title, "Groceries");
         assert_eq!(task.body, "Just some notes");
         assert_eq!(task.status, Status::Todo);
-        assert_eq!(task.priority, Priority::Medium);
+        assert_eq!(task.priority, Priority::None);
     }
 
     #[test]

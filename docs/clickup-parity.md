@@ -326,6 +326,11 @@ teams, assign-me, and bulk assignment are still TODO.
   `target/clickup/clickup-columns-panel.png`,
   `target/clickup/clickup-customize.png`, `target/ui-lab/fields-panel.png`, and
   `customize-panel.png`.
+- The task priority model now matches ClickUp's five levels: Urgent, High,
+  Normal, Low, and No priority. Legacy `medium` files read as Normal; new tasks
+  default to No priority. Filters, grouping, board badges, the task panel, CLI
+  values, colours, and sorting all use the same five-level order. Reference:
+  `target/ui-lab/priority-groups.png`.
 - Column calculations persist in `tasks/.maham.yaml`: None, Count, Filled,
   Empty, Sum, Average, Min, and Max, with duration formatting for time fields.
 - List rows support drag reorder with an accent drop indicator. The new order is

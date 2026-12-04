@@ -414,7 +414,7 @@ impl NewTaskState {
         self.title.clear();
         self.notes.clear();
         self.list = list;
-        self.priority = Priority::Medium;
+        self.priority = Priority::None;
         self.status = Status::Todo;
         self.due_text.clear();
         self.tags_text.clear();
@@ -433,7 +433,7 @@ impl NewTaskState {
         self.title.clear();
         self.notes.clear();
         self.list = None;
-        self.priority = Priority::Medium;
+        self.priority = Priority::None;
         self.status = Status::Todo;
         self.due_text.clear();
         self.tags_text.clear();
