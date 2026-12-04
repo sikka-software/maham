@@ -634,6 +634,9 @@ building more screens.
 - [x] Edit and delete your own comments; show edited state.
 - [x] Assign a comment to a local person, resolve/unresolve, and filter assigned
       comments.
+- [x] **Partial:** global Replies and Assigned Comments pages list local threads
+      with task context and open the task's Comments tab. Notifications and
+      unread state remain.
 - [ ] Save comment for later.
 - [ ] Schedule a comment to send later.
 - [ ] Follow/unfollow a thread; unread counts; jump to first unread.

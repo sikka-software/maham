@@ -337,6 +337,10 @@ teams, assign-me, and bulk assignment are still TODO.
   logged time. Files owns attachments and Time owns estimates and entries.
   Reference: `target/ui-lab/editor-activity-filled.png`, `editor-files.png`, and
   `editor-time.png`.
+- Home/sidebar now has Replies and Assigned Comments pages backed by task comment
+  threads. Each feed shows author, body, task/list context, timestamps, and the
+  assigned person; clicking opens the task panel on its Comments tab. Reference:
+  `target/ui-lab/replies-page.png` and `assigned-comments-page.png`.
 - The nav rail Docs opens a working Docs hub backed by
   `tasks/.maham-docs/*.md`: searchable nested page tree, Markdown editor,
   Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. Reference:

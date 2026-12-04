@@ -48,6 +48,12 @@ enum CalendarMode {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum CommentPage {
+    Assigned,
+    Replies,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum InboxFilter {
     All,
     Assigned,
@@ -137,6 +143,7 @@ pub struct MahamApp {
     doc_body: String,
     doc_dirty: bool,
     doc_search: String,
+    comment_page: Option<CommentPage>,
     calendar_month: NaiveDate,
     calendar_anchor: NaiveDate,
     calendar_mode: CalendarMode,
@@ -283,6 +290,7 @@ impl MahamApp {
             doc_body: String::new(),
             doc_dirty: false,
             doc_search: String::new(),
+            comment_page: None,
             calendar_month: {
                 let today = chrono::Local::now().date_naive();
                 NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today)
@@ -962,6 +970,15 @@ impl MahamApp {
                     format!("Dashboard | {}", self.workspace_label())
                 } else if self.docs_view {
                     format!("Docs | {}", self.workspace_label())
+                } else if let Some(page) = self.comment_page {
+                    format!(
+                        "{} | {}",
+                        match page {
+                            CommentPage::Assigned => "Assigned Comments",
+                            CommentPage::Replies => "Replies",
+                        },
+                        self.workspace_label()
+                    )
                 } else {
                     format!(
                         "{} | {} ({})",
@@ -1934,6 +1951,46 @@ impl MahamApp {
                         .clicked()
                         {
                             self.open_inbox();
+                        }
+                        let reply_count: usize = self
+                            .engine
+                            .tasks()
+                            .iter()
+                            .flat_map(|task| task.comments.iter())
+                            .filter(|comment| comment.parent.is_some())
+                            .count();
+                        if sidebar_row_icon(
+                            ui,
+                            &tokens,
+                            Icon::Comment,
+                            "Replies",
+                            reply_count,
+                            self.comment_page == Some(CommentPage::Replies),
+                            None,
+                        )
+                        .clicked()
+                        {
+                            self.open_comment_page(CommentPage::Replies);
+                        }
+                        let assigned_comment_count: usize = self
+                            .engine
+                            .tasks()
+                            .iter()
+                            .flat_map(|task| task.comments.iter())
+                            .filter(|comment| comment.assigned_to.is_some() && !comment.resolved)
+                            .count();
+                        if sidebar_row_icon(
+                            ui,
+                            &tokens,
+                            Icon::AtSign,
+                            "Assigned Comments",
+                            assigned_comment_count,
+                            self.comment_page == Some(CommentPage::Assigned),
+                            None,
+                        )
+                        .clicked()
+                        {
+                            self.open_comment_page(CommentPage::Assigned);
                         }
                         if sidebar_row_icon(ui, &tokens, Icon::Planet, "All Spaces", 0, false, None)
                             .clicked()
@@ -3169,6 +3226,199 @@ impl MahamApp {
         }
     }
 
+    fn open_comment_page(&mut self, page: CommentPage) {
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.comment_page = Some(page);
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self.engine.execute(Command::SetListFilter {
+            list: ListFilter::Any,
+        });
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+    }
+
+    fn show_comment_page(&mut self, ui: &mut Ui, tokens: &Tokens, page: CommentPage) {
+        let mut items: Vec<(String, String, String, maham_engine::Comment)> = Vec::new();
+        for task in self.engine.tasks() {
+            for comment in &task.comments {
+                let include = match page {
+                    CommentPage::Assigned => comment.assigned_to.is_some() && !comment.resolved,
+                    CommentPage::Replies => comment.parent.is_some(),
+                };
+                if include {
+                    items.push((
+                        task.key(),
+                        task.title.clone(),
+                        task.list
+                            .as_deref()
+                            .map(maham_engine::list_name)
+                            .unwrap_or("Inbox")
+                            .to_owned(),
+                        comment.clone(),
+                    ));
+                }
+            }
+        }
+        items.sort_by_key(|(_, _, _, comment)| std::cmp::Reverse(comment.created_at));
+        let title = match page {
+            CommentPage::Assigned => "Assigned Comments",
+            CommentPage::Replies => "Replies",
+        };
+        ui.add_space(18.0);
+        ui.label(
+            RichText::new(title)
+                .font(fonts::semibold(20.0))
+                .color(tokens.text),
+        );
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(format!(
+                "{} open thread{}",
+                items.len(),
+                if items.len() == 1 { "" } else { "s" }
+            ))
+            .font(fonts::regular(12.0))
+            .color(tokens.text_muted),
+        );
+        ui.add_space(12.0);
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt(("comment-page", title))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if items.is_empty() {
+                    ui.add_space(60.0);
+                    ui.vertical_centered(|ui| {
+                        home_icon(
+                            ui,
+                            tokens,
+                            if page == CommentPage::Replies {
+                                Icon::Comment
+                            } else {
+                                Icon::AtSign
+                            },
+                            34.0,
+                        );
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new(match page {
+                                CommentPage::Assigned => "No assigned comments",
+                                CommentPage::Replies => "No replies yet",
+                            })
+                            .font(fonts::regular(13.0))
+                            .color(tokens.text_muted),
+                        );
+                    });
+                    return;
+                }
+                let mut chosen: Option<String> = None;
+                for (key, task_title, list, comment) in items {
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 64.0),
+                        Sense::click(),
+                    );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            true,
+                            format!("{}: {}", comment.author, comment.body),
+                        )
+                    });
+                    if response.hovered() {
+                        ui.painter().rect_filled(
+                            rect.shrink2(egui::vec2(2.0, 1.0)),
+                            CornerRadius::same(7),
+                            tokens.panel_hover,
+                        );
+                    }
+                    let avatar_center = egui::pos2(rect.left() + 22.0, rect.top() + 22.0);
+                    ui.painter()
+                        .circle_filled(avatar_center, 11.0, tokens.accent);
+                    ui.painter().text(
+                        avatar_center,
+                        Align2::CENTER_CENTER,
+                        comment
+                            .author
+                            .chars()
+                            .next()
+                            .unwrap_or('Y')
+                            .to_uppercase()
+                            .to_string(),
+                        fonts::medium(9.0),
+                        Color32::WHITE,
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 42.0, rect.top() + 12.0),
+                        Align2::LEFT_TOP,
+                        format!("{} · {}", comment.author, task_title),
+                        fonts::medium(12.5),
+                        tokens.text,
+                    );
+                    let mut clip = ui.painter().clone();
+                    clip.set_clip_rect(Rect::from_min_max(
+                        egui::pos2(rect.left() + 42.0, rect.top() + 30.0),
+                        egui::pos2(rect.right() - 120.0, rect.bottom()),
+                    ));
+                    clip.text(
+                        egui::pos2(rect.left() + 42.0, rect.top() + 31.0),
+                        Align2::LEFT_TOP,
+                        &comment.body,
+                        fonts::regular(12.0),
+                        tokens.text_muted,
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 42.0, rect.bottom() - 14.0),
+                        Align2::LEFT_BOTTOM,
+                        format!("in {list}"),
+                        fonts::regular(10.5),
+                        tokens.text_faint,
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.right() - 10.0, rect.top() + 14.0),
+                        Align2::RIGHT_TOP,
+                        comment
+                            .created_at
+                            .with_timezone(&chrono::Local)
+                            .format("%b %-d, %H:%M")
+                            .to_string(),
+                        fonts::regular(10.5),
+                        tokens.text_faint,
+                    );
+                    if let Some(person) = &comment.assigned_to {
+                        ui.painter().text(
+                            egui::pos2(rect.right() - 10.0, rect.bottom() - 14.0),
+                            Align2::RIGHT_BOTTOM,
+                            format!("@{person}"),
+                            fonts::regular(10.5),
+                            tokens.accent,
+                        );
+                    }
+                    ui.painter().hline(
+                        rect.x_range(),
+                        rect.bottom(),
+                        Stroke::new(1.0, tokens.border),
+                    );
+                    if response.clicked() {
+                        chosen = Some(key);
+                    }
+                }
+                if let Some(key) = chosen {
+                    let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+                    self.editor.open_comments();
+                }
+            });
+    }
+
     fn open_docs(&mut self) {
         self.home_view = false;
         self.inbox_view = false;
@@ -3413,17 +3663,8 @@ impl MahamApp {
                                 ui.set_min_height(280.0);
                                 ui.vertical_centered(|ui| {
                                     ui.add_space(30.0);
-                                    widgets::paint_icon(
-                                        ui.painter(),
-                                        Rect::from_center_size(
-                                            ui.cursor().min + egui::vec2(0.0, 20.0),
-                                            egui::vec2(38.0, 38.0),
-                                        ),
-                                        Icon::Doc,
-                                        tokens.text_faint,
-                                        Color32::TRANSPARENT,
-                                    );
-                                    ui.add_space(44.0);
+                                    home_icon(ui, tokens, Icon::Doc, 38.0);
+                                    ui.add_space(12.0);
                                     ui.label(
                                         RichText::new("Create your first Doc")
                                             .font(fonts::semibold(15.0))
@@ -4392,6 +4633,18 @@ impl MahamApp {
         if !self.docs_view && self.doc_dirty {
             self.save_doc();
         }
+        if self.comment_page.is_some()
+            && (self.home_view
+                || self.inbox_view
+                || self.dashboard_view
+                || self.docs_view
+                || self.engine.list_filter().is_active()
+                || self.engine.filter() != Filter::All
+                || self.prefs.board_view
+                || self.prefs.calendar_view)
+        {
+            self.comment_page = None;
+        }
         if self.docs_view
             && (self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
@@ -4433,6 +4686,7 @@ impl MahamApp {
             || self.inbox_view
             || self.dashboard_view
             || self.docs_view
+            || self.comment_page.is_some()
             || self.prefs.calendar_view
             || self.prefs.board_view
         {
@@ -4460,6 +4714,10 @@ impl MahamApp {
                 }
                 if self.docs_view {
                     self.show_docs(ui, &tokens);
+                    return;
+                }
+                if let Some(page) = self.comment_page {
+                    self.show_comment_page(ui, &tokens, page);
                     return;
                 }
                 let include_subtasks = self.prefs.show_subtasks && !self.prefs.board_view;
@@ -9996,7 +10254,12 @@ impl eframe::App for MahamApp {
         self.editor.sync(&mut self.engine, &mut self.toast);
 
         self.show_chrome(ui);
-        if !self.home_view && !self.inbox_view && !self.dashboard_view && !self.docs_view {
+        if !self.home_view
+            && !self.inbox_view
+            && !self.dashboard_view
+            && !self.docs_view
+            && self.comment_page.is_none()
+        {
             self.show_recent_strip(ui);
         }
         if self.settings.is_open() {
