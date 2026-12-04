@@ -337,6 +337,9 @@ teams, assign-me, and bulk assignment are still TODO.
   logged time. Files owns attachments and Time owns estimates and entries.
   Reference: `target/ui-lab/editor-activity-filled.png`, `editor-files.png`, and
   `editor-time.png`.
+- The nav rail Dashboard now opens a live workspace dashboard with
+  total/open/completed/overdue cards, status and priority bars, assignee
+  workload, and recent activity. Reference: `target/ui-lab/dashboard.png`.
 - The Board has status columns with counts, header add buttons, draggable cards,
   card status/list/tag/priority/due data, comment and attachment counts,
   assignee avatars, and a sticky per-column Add task row. Reference:

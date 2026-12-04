@@ -1092,8 +1092,10 @@ Implement every non-AI ClickUp field type:
 
 ### 10.1 Dashboard platform
 
-- [ ] Dashboard Hub: create, browse, search, favourite, duplicate, archive,
-      share, and delete.
+- [ ] **Partial:** a live Dashboard view shows total/open/completed/overdue
+      stats, tasks by status and priority, assignee workload, and recent
+      activity. Card configuration, resizing, persisted layouts, filters,
+      exports, and public dashboards remain.
 - [ ] Dashboard view inside a Space/Folder/List.
 - [ ] Card layout grid: add, remove, resize, move, duplicate, configure.
 - [ ] Dashboard-level filters and per-card filters.

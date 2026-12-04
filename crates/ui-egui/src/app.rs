@@ -130,6 +130,7 @@ pub struct MahamApp {
     inbox_view: bool,
     inbox_task_open: bool,
     inbox_filter: InboxFilter,
+    dashboard_view: bool,
     calendar_month: NaiveDate,
     calendar_anchor: NaiveDate,
     calendar_mode: CalendarMode,
@@ -269,6 +270,7 @@ impl MahamApp {
             inbox_view: false,
             inbox_task_open: false,
             inbox_filter: InboxFilter::All,
+            dashboard_view: false,
             calendar_month: {
                 let today = chrono::Local::now().date_naive();
                 NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today)
@@ -940,6 +942,8 @@ impl MahamApp {
                     format!("My Tasks | {}", self.workspace_label())
                 } else if self.inbox_view {
                     format!("Inbox | {}", self.workspace_label())
+                } else if self.dashboard_view {
+                    format!("Dashboard | {}", self.workspace_label())
                 } else {
                     format!(
                         "{} | {} ({})",
@@ -1284,18 +1288,21 @@ impl MahamApp {
                 self.prefs.calendar_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
+                self.dashboard_view = false;
             }
             Some(ChromeAction::BoardView) => {
                 self.prefs.board_view = true;
                 self.prefs.calendar_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
+                self.dashboard_view = false;
             }
             Some(ChromeAction::CalendarView) => {
                 self.prefs.board_view = false;
                 self.prefs.calendar_view = true;
                 self.home_view = false;
                 self.inbox_view = false;
+                self.dashboard_view = false;
             }
             Some(ChromeAction::ToggleGrouping) => {
                 self.prefs.group_by = if self.prefs.group_by == "none" {
@@ -1627,6 +1634,7 @@ impl MahamApp {
                             self.prefs.calendar_view = false;
                             self.home_view = true;
                             self.inbox_view = false;
+                            self.dashboard_view = false;
                             self.home_task_open = false;
                             let _ = self.engine.execute(Command::SelectTask { key: None });
                         }
@@ -1643,14 +1651,17 @@ impl MahamApp {
                     if rail_item(ui, &tokens, Icon::Doc, "Docs", false, None).clicked() {
                         self.toast.info("Docs aren't part of Maham yet");
                     }
-                    if rail_item(ui, &tokens, Icon::Chart, "Dashboard", false, None).clicked() {
-                        let counts = self.engine.counts();
-                        self.toast.info(format!(
-                            "{} open · {} in progress · {} done",
-                            counts.open(),
-                            counts.in_progress,
-                            counts.done
-                        ));
+                    if rail_item(
+                        ui,
+                        &tokens,
+                        Icon::Chart,
+                        "Dashboard",
+                        self.dashboard_view,
+                        None,
+                    )
+                    .clicked()
+                    {
+                        self.open_dashboard();
                     }
                     if rail_item(ui, &tokens, Icon::Trophy, "Goals", done_active, None).clicked() {
                         let _ = self.engine.execute(Command::SetFilter {
@@ -1914,6 +1925,7 @@ impl MahamApp {
                             self.prefs.board_view = false;
                             self.home_view = false;
                             self.inbox_view = false;
+                            self.dashboard_view = false;
                         }
                         if sidebar_row_icon(
                             ui,
@@ -1936,6 +1948,7 @@ impl MahamApp {
                             self.prefs.calendar_view = false;
                             self.home_view = false;
                             self.inbox_view = false;
+                            self.dashboard_view = false;
                         }
                         if sidebar_row_icon(
                             ui,
@@ -1958,6 +1971,7 @@ impl MahamApp {
                             self.prefs.calendar_view = false;
                             self.home_view = true;
                             self.inbox_view = false;
+                            self.dashboard_view = false;
                             self.home_task_open = false;
                             let _ = self.engine.execute(Command::SelectTask { key: None });
                         }
@@ -1981,6 +1995,7 @@ impl MahamApp {
                             self.prefs.board_view = false;
                             self.home_view = false;
                             self.inbox_view = false;
+                            self.dashboard_view = false;
                         }
                         let personal_selected = personal
                             .as_ref()
@@ -2006,6 +2021,7 @@ impl MahamApp {
                                 self.prefs.board_view = false;
                                 self.home_view = false;
                                 self.inbox_view = false;
+                                self.dashboard_view = false;
                             } else {
                                 self.toast.info("No Personal list yet");
                             }
@@ -2041,6 +2057,7 @@ impl MahamApp {
                             self.prefs.board_view = false;
                             self.home_view = false;
                             self.inbox_view = false;
+                            self.dashboard_view = false;
                         }
 
                         ui.add_space(8.0);
@@ -2072,6 +2089,7 @@ impl MahamApp {
                             self.prefs.calendar_view = false;
                             self.home_view = false;
                             self.inbox_view = false;
+                            self.dashboard_view = false;
                         }
 
                         let summaries = self.engine.list_summaries();
@@ -3122,6 +3140,254 @@ impl MahamApp {
         }
     }
 
+    fn open_dashboard(&mut self) {
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = true;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self.engine.execute(Command::SetListFilter {
+            list: ListFilter::Any,
+        });
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+    }
+
+    fn show_dashboard(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let tasks = self.engine.tasks();
+        let today = self.engine.today();
+        let total = tasks.len();
+        let open = tasks.iter().filter(|task| !task.is_done()).count();
+        let done = tasks.iter().filter(|task| task.is_done()).count();
+        let overdue = tasks
+            .iter()
+            .filter(|task| !task.is_done() && task.due_date.is_some_and(|date| date < today))
+            .count();
+        let high = tasks
+            .iter()
+            .filter(|task| !task.is_done() && task.priority == Priority::High)
+            .count();
+
+        ui.add_space(18.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Dashboards")
+                        .font(fonts::semibold(20.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("Workspace overview")
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_muted),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, tokens, "Add card", ButtonStyle::Primary, false).clicked() {
+                    self.toast
+                        .info("Dashboard card configuration is coming next");
+                }
+            });
+        });
+        ui.add_space(14.0);
+
+        let gap = 10.0;
+        let stat_width = ((ui.available_width() - gap * 3.0) / 4.0).max(120.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (label, value, color) in [
+                ("Total tasks", total, tokens.text),
+                ("Open", open, tokens.accent),
+                ("Completed", done, tokens.success),
+                ("Overdue", overdue, tokens.danger),
+            ] {
+                dashboard_stat(ui, tokens, stat_width, label, value, color);
+            }
+        });
+        if high > 0 {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!("{high} high-priority tasks are still open"))
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+            );
+        }
+        ui.add_space(12.0);
+
+        let column_width = ((ui.available_width() - gap) / 2.0).max(240.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(
+                egui::vec2(column_width, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    self.dashboard_status_card(ui, tokens, tasks);
+                    ui.add_space(gap);
+                    self.dashboard_workload_card(ui, tokens, tasks);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(column_width, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    self.dashboard_priority_card(ui, tokens, tasks);
+                    ui.add_space(gap);
+                    self.dashboard_activity_card(ui, tokens, tasks);
+                },
+            );
+        });
+        ui.add_space(18.0);
+    }
+
+    fn dashboard_status_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task]) {
+        dashboard_card(ui, tokens, "Tasks by status", |ui| {
+            let counts: Vec<usize> = Status::ALL
+                .iter()
+                .map(|status| tasks.iter().filter(|task| task.status == *status).count())
+                .collect();
+            let max = counts.iter().copied().max().unwrap_or(1).max(1);
+            for (status, count) in Status::ALL.into_iter().zip(counts) {
+                dashboard_bar(
+                    ui,
+                    tokens,
+                    status.label(),
+                    count,
+                    max,
+                    tokens.status_color(status),
+                );
+            }
+        });
+    }
+
+    fn dashboard_priority_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task]) {
+        dashboard_card(ui, tokens, "Tasks by priority", |ui| {
+            let counts: Vec<usize> = Priority::ALL
+                .iter()
+                .map(|priority| {
+                    tasks
+                        .iter()
+                        .filter(|task| task.priority == *priority)
+                        .count()
+                })
+                .collect();
+            let max = counts.iter().copied().max().unwrap_or(1).max(1);
+            for (priority, count) in Priority::ALL.into_iter().zip(counts) {
+                dashboard_bar(
+                    ui,
+                    tokens,
+                    priority.label(),
+                    count,
+                    max,
+                    tokens.priority_color(priority),
+                );
+            }
+        });
+    }
+
+    fn dashboard_workload_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task]) {
+        dashboard_card(ui, tokens, "Workload", |ui| {
+            let names = self.engine.assignees();
+            let mut rows: Vec<(String, usize)> = names
+                .into_iter()
+                .map(|name| {
+                    let count = tasks
+                        .iter()
+                        .filter(|task| {
+                            task.assignees
+                                .iter()
+                                .any(|assignee| assignee.eq_ignore_ascii_case(&name))
+                        })
+                        .count();
+                    (name, count)
+                })
+                .collect();
+            rows.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+            let unassigned = tasks
+                .iter()
+                .filter(|task| task.assignees.is_empty())
+                .count();
+            if unassigned > 0 {
+                rows.push(("Unassigned".to_owned(), unassigned));
+            }
+            if rows.is_empty() {
+                ui.label(
+                    RichText::new("No assignees yet")
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_faint),
+                );
+                return;
+            }
+            let max = rows
+                .iter()
+                .map(|(_, count)| *count)
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            for (name, count) in rows.into_iter().take(6) {
+                dashboard_bar(ui, tokens, &name, count, max, tokens.accent);
+            }
+        });
+    }
+
+    fn dashboard_activity_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task]) {
+        dashboard_card(ui, tokens, "Recent activity", |ui| {
+            let mut entries: Vec<(&Task, &maham_engine::ActivityEntry)> = tasks
+                .iter()
+                .flat_map(|task| task.activity.iter().map(move |entry| (task, entry)))
+                .collect();
+            entries.sort_by_key(|(_, entry)| std::cmp::Reverse(entry.created_at));
+            if entries.is_empty() {
+                ui.label(
+                    RichText::new("Task changes will appear here")
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_faint),
+                );
+                return;
+            }
+            for (task, entry) in entries.into_iter().take(6) {
+                ui.horizontal(|ui| {
+                    let (avatar, _) =
+                        ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::hover());
+                    ui.painter()
+                        .circle_filled(avatar.center(), 9.0, tokens.accent);
+                    ui.painter().text(
+                        avatar.center(),
+                        Align2::CENTER_CENTER,
+                        entry
+                            .author
+                            .chars()
+                            .next()
+                            .unwrap_or('Y')
+                            .to_uppercase()
+                            .to_string(),
+                        fonts::medium(8.0),
+                        Color32::WHITE,
+                    );
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(
+                            RichText::new(format!("{} {}", entry.author, entry.message))
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_muted),
+                        );
+                        ui.label(
+                            RichText::new(&task.title)
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                        );
+                    });
+                });
+                ui.add_space(6.0);
+            }
+        });
+    }
+
     fn unread_inbox_count(&self) -> usize {
         let since = self.prefs.last_inbox_seen;
         self.engine
@@ -3719,6 +3985,14 @@ impl MahamApp {
     }
 
     fn show_central(&mut self, ui: &mut Ui) {
+        if self.dashboard_view
+            && (self.engine.list_filter().is_active()
+                || self.engine.filter() != Filter::All
+                || self.prefs.board_view
+                || self.prefs.calendar_view)
+        {
+            self.dashboard_view = false;
+        }
         if self.inbox_view
             && (self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
@@ -3726,15 +4000,22 @@ impl MahamApp {
                 || self.prefs.calendar_view)
         {
             self.inbox_view = false;
+            self.dashboard_view = false;
         }
         if self.home_view
             && (self.engine.list_filter().is_active() || self.engine.filter() != Filter::All)
         {
             self.home_view = false;
             self.inbox_view = false;
+            self.dashboard_view = false;
         }
         let tokens = self.tokens;
-        if self.home_view || self.inbox_view || self.prefs.calendar_view || self.prefs.board_view {
+        if self.home_view
+            || self.inbox_view
+            || self.dashboard_view
+            || self.prefs.calendar_view
+            || self.prefs.board_view
+        {
             self.customize_view_open = false;
         }
         CentralPanel::default()
@@ -3751,6 +4032,10 @@ impl MahamApp {
                 }
                 if self.inbox_view {
                     self.show_inbox(ui, &tokens);
+                    return;
+                }
+                if self.dashboard_view {
+                    self.show_dashboard(ui, &tokens);
                     return;
                 }
                 let include_subtasks = self.prefs.show_subtasks && !self.prefs.board_view;
@@ -7372,6 +7657,7 @@ impl MahamApp {
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
+                                    self.dashboard_view = false;
                                     self.column_manager.close();
                                 }
                                 ViewKind::List => {
@@ -7380,6 +7666,7 @@ impl MahamApp {
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
+                                    self.dashboard_view = false;
                                 }
                                 ViewKind::Calendar => {
                                     self.prefs.board_view = false;
@@ -7387,6 +7674,7 @@ impl MahamApp {
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
+                                    self.dashboard_view = false;
                                     self.column_manager.close();
                                 }
                             }
@@ -9281,7 +9569,7 @@ impl eframe::App for MahamApp {
         self.editor.sync(&mut self.engine, &mut self.toast);
 
         self.show_chrome(ui);
-        if !self.home_view && !self.inbox_view {
+        if !self.home_view && !self.inbox_view && !self.dashboard_view {
             self.show_recent_strip(ui);
         }
         if self.settings.is_open() {
@@ -9432,6 +9720,91 @@ fn month_name(month: u32) -> &'static str {
         "November",
         "December",
     ][(month.saturating_sub(1) as usize).min(11)]
+}
+
+fn dashboard_card(ui: &mut Ui, tokens: &Tokens, title: &str, add: impl FnOnce(&mut Ui)) {
+    let width = ui.available_width();
+    Frame::NONE
+        .fill(tokens.card)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(width - 28.0);
+            ui.label(
+                RichText::new(title)
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+            ui.add_space(10.0);
+            add(ui);
+        });
+}
+
+fn dashboard_stat(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    width: f32,
+    label: &str,
+    value: usize,
+    color: Color32,
+) {
+    Frame::NONE
+        .fill(tokens.card)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(14))
+        .show(ui, |ui| {
+            ui.set_width(width - 28.0);
+            ui.set_min_height(58.0);
+            ui.label(
+                RichText::new(value.to_string())
+                    .font(fonts::semibold(24.0))
+                    .color(color),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(label)
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+            );
+        });
+}
+
+fn dashboard_bar(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    label: &str,
+    count: usize,
+    max: usize,
+    color: Color32,
+) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(label)
+                .font(fonts::regular(11.5))
+                .color(tokens.text_muted),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(count.to_string())
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_faint),
+            );
+        });
+    });
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(3), tokens.panel_alt);
+    let ratio = (count as f32 / max as f32).clamp(0.0, 1.0);
+    if ratio > 0.0 {
+        ui.painter().rect_filled(
+            Rect::from_min_size(rect.min, egui::vec2(rect.width() * ratio, rect.height())),
+            CornerRadius::same(3),
+            color,
+        );
+    }
+    ui.add_space(8.0);
 }
 
 fn home_card(
