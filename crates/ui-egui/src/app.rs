@@ -178,6 +178,7 @@ pub struct MahamApp {
     home_cards_open: bool,
     dashboard_cards_open: bool,
     dashboard_filters: DashboardFilters,
+    dashboard_drill: Option<DashboardDrill>,
     goal_editor: Option<GoalEditor>,
     goal_search: String,
     goal_show_archived: bool,
@@ -287,6 +288,44 @@ impl DashboardFilters {
         }
         true
     }
+}
+
+#[derive(Debug, Clone)]
+enum DashboardDrillKind {
+    All,
+    Open,
+    Completed,
+    Overdue,
+    Status(String),
+    Priority(Priority),
+    Assignee(String),
+    Unassigned,
+}
+
+impl DashboardDrillKind {
+    fn matches(&self, task: &Task, today: chrono::NaiveDate) -> bool {
+        match self {
+            DashboardDrillKind::All => true,
+            DashboardDrillKind::Open => !task.is_done(),
+            DashboardDrillKind::Completed => task.is_done(),
+            DashboardDrillKind::Overdue => {
+                !task.is_done() && task.due_date.is_some_and(|date| date < today)
+            }
+            DashboardDrillKind::Status(id) => task.status.eq_ignore_ascii_case(id),
+            DashboardDrillKind::Priority(priority) => task.priority == *priority,
+            DashboardDrillKind::Assignee(name) => task
+                .assignees
+                .iter()
+                .any(|assignee| assignee.eq_ignore_ascii_case(name)),
+            DashboardDrillKind::Unassigned => task.assignees.is_empty(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct DashboardDrill {
+    title: String,
+    kind: DashboardDrillKind,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -475,6 +514,7 @@ impl MahamApp {
             home_cards_open: false,
             dashboard_cards_open: false,
             dashboard_filters: DashboardFilters::default(),
+            dashboard_drill: None,
             goal_editor: None,
             goal_search: String::new(),
             goal_show_archived: false,
@@ -6039,6 +6079,7 @@ impl MahamApp {
         ui.add_space(14.0);
 
         let mut open_goals = false;
+        let mut drill: Option<DashboardDrill> = None;
         egui::ScrollArea::vertical()
             .id_salt("dashboard-scroll")
             .auto_shrink([false, false])
@@ -6074,14 +6115,13 @@ impl MahamApp {
                     for card in &cards {
                         if card == "stats" {
                             if let Some(other) = pending.take() {
-                                let column_width = ui.available_width();
                                 self.dashboard_card_by_id(
                                     ui,
                                     tokens,
                                     &other,
                                     &tasks,
-                                    column_width,
                                     &mut open_goals,
+                                    &mut drill,
                                 );
                             }
                             let high = tasks
@@ -6109,13 +6149,28 @@ impl MahamApp {
                                 ((ui.available_width() - stat_gap * 3.0) / 4.0).max(120.0);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = stat_gap;
-                                for (label, value, color) in [
-                                    ("Total tasks", total, tokens.text),
-                                    ("Open", open, tokens.accent),
-                                    ("Completed", done, tokens.success),
-                                    ("Overdue", overdue, tokens.danger),
+                                for (label, value, color, kind) in [
+                                    ("Total tasks", total, tokens.text, DashboardDrillKind::All),
+                                    ("Open", open, tokens.accent, DashboardDrillKind::Open),
+                                    (
+                                        "Completed",
+                                        done,
+                                        tokens.success,
+                                        DashboardDrillKind::Completed,
+                                    ),
+                                    (
+                                        "Overdue",
+                                        overdue,
+                                        tokens.danger,
+                                        DashboardDrillKind::Overdue,
+                                    ),
                                 ] {
-                                    dashboard_stat(ui, tokens, stat_width, label, value, color);
+                                    if dashboard_stat(ui, tokens, stat_width, label, value, color) {
+                                        drill = Some(DashboardDrill {
+                                            title: label.to_owned(),
+                                            kind,
+                                        });
+                                    }
                                 }
                             });
                             if high > 0 {
@@ -6145,8 +6200,8 @@ impl MahamApp {
                                             tokens,
                                             &first,
                                             &tasks,
-                                            column_width,
                                             &mut open_goals,
+                                            &mut drill,
                                         );
                                     },
                                 );
@@ -6159,8 +6214,8 @@ impl MahamApp {
                                             tokens,
                                             card,
                                             &tasks,
-                                            column_width,
                                             &mut open_goals,
+                                            &mut drill,
                                         );
                                     },
                                 );
@@ -6169,25 +6224,243 @@ impl MahamApp {
                         }
                     }
                     if let Some(card) = pending {
-                        let column_width = ((ui.available_width() - gap) / 2.0).max(240.0);
                         self.dashboard_card_by_id(
                             ui,
                             tokens,
                             &card,
                             &tasks,
-                            column_width,
                             &mut open_goals,
+                            &mut drill,
                         );
                     }
                     ui.add_space(18.0);
                 }
             });
+        if let Some(drill) = drill {
+            self.dashboard_drill = Some(drill);
+        }
         if open_goals {
             self.open_goals();
         }
 
         if self.dashboard_cards_open {
             self.show_dashboard_cards(ui.ctx(), tokens);
+        }
+        self.show_dashboard_drill(ui.ctx(), tokens);
+    }
+
+    fn show_dashboard_drill(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+        let Some(drill) = self.dashboard_drill.clone() else {
+            return;
+        };
+        let today = self.engine.today();
+        let filters = self.dashboard_filters.clone();
+        let mut tasks: Vec<Task> = self
+            .engine
+            .tasks()
+            .iter()
+            .filter(|task| {
+                !task.archived && filters.matches(task) && drill.kind.matches(task, today)
+            })
+            .cloned()
+            .collect();
+        tasks.sort_by_key(|task| {
+            (
+                task.is_done(),
+                std::cmp::Reverse(task.priority.rank()),
+                task.due_date,
+            )
+        });
+
+        let mut chosen: Option<String> = None;
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::unique("dashboard-drill"))
+            .backdrop_color(tokens.overlay)
+            .frame(
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_XL))
+                    .inner_margin(Margin::same(20))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 16],
+                        blur: 48,
+                        spread: 0,
+                        color: tokens.shadow,
+                    }),
+            )
+            .area(
+                egui::Modal::default_area(egui::Id::unique("dashboard-drill"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            );
+        modal.show(ctx, |ui| {
+            ui.set_width(620.0);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(&drill.title)
+                            .font(fonts::semibold(18.0))
+                            .color(tokens.text),
+                    );
+                    ui.label(
+                        RichText::new(if filters.is_empty() {
+                            format!(
+                                "{} task{}",
+                                tasks.len(),
+                                if tasks.len() == 1 { "" } else { "s" }
+                            )
+                        } else {
+                            format!(
+                                "{} task{} · dashboard filters applied",
+                                tasks.len(),
+                                if tasks.len() == 1 { "" } else { "s" }
+                            )
+                        })
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(ui, tokens, Icon::Close, "Close", false).clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            widgets::divider(ui, tokens);
+            ui.add_space(4.0);
+            if tasks.is_empty() {
+                ui.add_space(28.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("No tasks match this card")
+                            .font(fonts::regular(12.5))
+                            .color(tokens.text_muted),
+                    );
+                });
+                ui.add_space(28.0);
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("dashboard-drill-scroll")
+                .max_height(420.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for task in &tasks {
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 50.0),
+                            Sense::click(),
+                        );
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                true,
+                                format!("Open {}", task.title),
+                            )
+                        });
+                        if response.hovered() {
+                            ui.painter().rect_filled(
+                                rect.shrink2(egui::vec2(2.0, 1.0)),
+                                CornerRadius::same(7),
+                                tokens.panel_hover,
+                            );
+                        }
+                        let color = crate::theme::parse_color(&task.status_color)
+                            .unwrap_or(tokens.text_faint);
+                        let status_center = egui::pos2(rect.left() + 16.0, rect.center().y);
+                        if task.is_done() {
+                            ui.painter().circle_filled(status_center, 6.0, color);
+                            ui.painter().circle_filled(status_center, 2.5, tokens.card);
+                        } else {
+                            ui.painter()
+                                .circle_stroke(status_center, 6.0, Stroke::new(1.5, color));
+                        }
+                        let text_left = rect.left() + 32.0;
+                        let mut clip = ui.painter().clone();
+                        clip.set_clip_rect(Rect::from_min_max(
+                            egui::pos2(text_left, rect.top()),
+                            egui::pos2(rect.right() - 150.0, rect.bottom()),
+                        ));
+                        clip.text(
+                            egui::pos2(text_left, rect.top() + 9.0),
+                            Align2::LEFT_TOP,
+                            &task.title,
+                            fonts::medium(12.5),
+                            if task.is_done() {
+                                tokens.text_muted
+                            } else {
+                                tokens.text
+                            },
+                        );
+                        let list = task
+                            .list
+                            .as_deref()
+                            .map(maham_engine::list_name)
+                            .unwrap_or("Inbox");
+                        clip.text(
+                            egui::pos2(text_left, rect.top() + 27.0),
+                            Align2::LEFT_TOP,
+                            format!("{} · {}", list, task.status_name),
+                            fonts::regular(10.5),
+                            tokens.text_faint,
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.right() - 96.0, rect.center().y),
+                            Align2::RIGHT_CENTER,
+                            task.priority.label(),
+                            fonts::regular(10.5),
+                            if task.priority == Priority::None {
+                                tokens.text_faint
+                            } else {
+                                tokens.priority_color(task.priority)
+                            },
+                        );
+                        let due = task
+                            .due_date
+                            .map(|date| date.format("%b %-d").to_string())
+                            .unwrap_or_else(|| "No due date".to_owned());
+                        ui.painter().text(
+                            egui::pos2(rect.right() - 10.0, rect.center().y),
+                            Align2::RIGHT_CENTER,
+                            due,
+                            fonts::regular(10.5),
+                            if task.due_date.is_some_and(|date| date < today) && !task.is_done() {
+                                tokens.danger
+                            } else {
+                                tokens.text_faint
+                            },
+                        );
+                        ui.painter().hline(
+                            rect.x_range(),
+                            rect.bottom(),
+                            Stroke::new(1.0, tokens.border),
+                        );
+                        if response.clicked() {
+                            chosen = Some(task.key());
+                        }
+                    }
+                });
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new("Choose a task to open it in the list view.")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+            );
+        });
+
+        if ctx.input(|input| input.key_pressed(Key::Escape)) {
+            close = true;
+        }
+        if close {
+            self.dashboard_drill = None;
+        }
+        if let Some(key) = chosen {
+            self.dashboard_drill = None;
+            self.enter_list(ListFilter::Any);
+            let _ = self.engine.execute(Command::SelectTask {
+                key: Some(key.clone()),
+            });
+            self.last_selected_task = Some(key);
         }
     }
 
@@ -6197,14 +6470,13 @@ impl MahamApp {
         tokens: &Tokens,
         card: &str,
         tasks: &[Task],
-        width: f32,
         open_goals: &mut bool,
+        drill: &mut Option<DashboardDrill>,
     ) {
-        let _ = width;
         match card {
-            "status" => self.dashboard_status_card(ui, tokens, tasks),
-            "priority" => self.dashboard_priority_card(ui, tokens, tasks),
-            "workload" => self.dashboard_workload_card(ui, tokens, tasks),
+            "status" => self.dashboard_status_card(ui, tokens, tasks, drill),
+            "priority" => self.dashboard_priority_card(ui, tokens, tasks, drill),
+            "workload" => self.dashboard_workload_card(ui, tokens, tasks, drill),
             "activity" => self.dashboard_activity_card(ui, tokens, tasks),
             "goals" => self.dashboard_goals_card(ui, tokens, open_goals),
             _ => {}
@@ -6432,7 +6704,13 @@ impl MahamApp {
         }
     }
 
-    fn dashboard_status_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task]) {
+    fn dashboard_status_card(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        tasks: &[Task],
+        drill: &mut Option<DashboardDrill>,
+    ) {
         dashboard_card(ui, tokens, "Tasks by status", |ui| {
             let statuses = self.engine.config().all_statuses();
             let counts: Vec<usize> = statuses
@@ -6441,19 +6719,31 @@ impl MahamApp {
                 .collect();
             let max = counts.iter().copied().max().unwrap_or(1).max(1);
             for (status, count) in statuses.into_iter().zip(counts) {
-                dashboard_bar(
+                if dashboard_bar(
                     ui,
                     tokens,
                     &status.name,
                     count,
                     max,
                     tokens.status_def_color(&status),
-                );
+                    "status",
+                ) {
+                    *drill = Some(DashboardDrill {
+                        title: status.name.clone(),
+                        kind: DashboardDrillKind::Status(status.id.clone()),
+                    });
+                }
             }
         });
     }
 
-    fn dashboard_priority_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task]) {
+    fn dashboard_priority_card(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        tasks: &[Task],
+        drill: &mut Option<DashboardDrill>,
+    ) {
         dashboard_card(ui, tokens, "Tasks by priority", |ui| {
             let counts: Vec<usize> = Priority::ALL
                 .iter()
@@ -6466,19 +6756,31 @@ impl MahamApp {
                 .collect();
             let max = counts.iter().copied().max().unwrap_or(1).max(1);
             for (priority, count) in Priority::ALL.into_iter().zip(counts) {
-                dashboard_bar(
+                if dashboard_bar(
                     ui,
                     tokens,
                     priority.label(),
                     count,
                     max,
                     tokens.priority_color(priority),
-                );
+                    "priority",
+                ) {
+                    *drill = Some(DashboardDrill {
+                        title: priority.label().to_owned(),
+                        kind: DashboardDrillKind::Priority(priority),
+                    });
+                }
             }
         });
     }
 
-    fn dashboard_workload_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task]) {
+    fn dashboard_workload_card(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        tasks: &[Task],
+        drill: &mut Option<DashboardDrill>,
+    ) {
         dashboard_card(ui, tokens, "Workload", |ui| {
             let names = self.engine.assignees();
             let mut rows: Vec<(String, usize)> = names
@@ -6518,7 +6820,17 @@ impl MahamApp {
                 .unwrap_or(1)
                 .max(1);
             for (name, count) in rows.into_iter().take(6) {
-                dashboard_bar(ui, tokens, &name, count, max, tokens.accent);
+                let is_unassigned = name == "Unassigned";
+                if dashboard_bar(ui, tokens, &name, count, max, tokens.accent, "workload") {
+                    *drill = Some(DashboardDrill {
+                        title: name.clone(),
+                        kind: if is_unassigned {
+                            DashboardDrillKind::Unassigned
+                        } else {
+                            DashboardDrillKind::Assignee(name.clone())
+                        },
+                    });
+                }
             }
         });
     }
@@ -13951,8 +14263,8 @@ fn dashboard_stat(
     label: &str,
     value: usize,
     color: Color32,
-) {
-    Frame::NONE
+) -> bool {
+    let inner = Frame::NONE
         .fill(tokens.card)
         .stroke(Stroke::new(1.0, tokens.border))
         .corner_radius(CornerRadius::same(8))
@@ -13972,6 +14284,17 @@ fn dashboard_stat(
                     .color(tokens.text_muted),
             );
         });
+    let response = ui.interact(
+        inner.response.rect,
+        ui.make_persistent_id(("dashboard-stat", label)),
+        Sense::click(),
+    );
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = response.on_hover_text(format!("View {label}"));
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("View {label}"))
+    });
+    response.clicked()
 }
 
 fn dashboard_bar(
@@ -13981,33 +14304,50 @@ fn dashboard_bar(
     count: usize,
     max: usize,
     color: Color32,
-) {
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(label)
-                .font(fonts::regular(11.5))
-                .color(tokens.text_muted),
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(
-                RichText::new(count.to_string())
-                    .font(fonts::medium(11.0))
-                    .color(tokens.text_faint),
-            );
-        });
+    salt: &str,
+) -> bool {
+    let inner = ui
+        .scope(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(label)
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new(count.to_string())
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_faint),
+                    );
+                });
+            });
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::hover());
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(3), tokens.panel_alt);
+            let ratio = (count as f32 / max as f32).clamp(0.0, 1.0);
+            if ratio > 0.0 {
+                ui.painter().rect_filled(
+                    Rect::from_min_size(rect.min, egui::vec2(rect.width() * ratio, rect.height())),
+                    CornerRadius::same(3),
+                    color,
+                );
+            }
+            ui.add_space(8.0);
+        })
+        .response;
+    let response = ui.interact(
+        inner.rect,
+        ui.make_persistent_id(("dashboard-bar", salt, label)),
+        Sense::click(),
+    );
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let response = response.on_hover_text(format!("View {count} tasks"));
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("View {label}"))
     });
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(3), tokens.panel_alt);
-    let ratio = (count as f32 / max as f32).clamp(0.0, 1.0);
-    if ratio > 0.0 {
-        ui.painter().rect_filled(
-            Rect::from_min_size(rect.min, egui::vec2(rect.width() * ratio, rect.height())),
-            CornerRadius::same(3),
-            color,
-        );
-    }
-    ui.add_space(8.0);
+    response.clicked()
 }
 
 fn doc_tree_rows(

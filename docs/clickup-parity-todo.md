@@ -1140,7 +1140,10 @@ Implement every non-AI ClickUp field type:
 - [ ] Dashboard permissions and public links.
 - [ ] Save/export as PDF, PNG, JPEG, SVG; export card data as CSV.
 - [ ] Scheduled dashboard reports (local email/SMTP).
-- [ ] Drill-down from a card into a filtered List/Table.
+- [x] **Partial:** summary stats and status/priority/workload bars open a
+      task drill-down modal listing the matching tasks, and choosing one opens
+      it in the list view. Opening a fully filtered Table and chart-segment
+      drill-down remain.
 - [ ] Auto-refresh and last-updated indicator.
 - [ ] Dashboard templates.
 
