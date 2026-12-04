@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
-use maham_engine::{Priority, Status};
+use maham_engine::Priority;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -81,8 +81,8 @@ pub enum TaskCommand {
     SetStatus {
         /// Task key (`List/id`) or bare id when it is unique.
         key: String,
-        #[arg(value_enum)]
-        status: StatusArg,
+        /// Status id or name.
+        status: String,
     },
     /// Toggle a task between done and not done.
     Toggle {
@@ -103,9 +103,9 @@ pub enum TaskCommand {
 
 #[derive(Debug, Args)]
 pub struct TaskListArgs {
-    /// Filter by status.
-    #[arg(long, value_enum)]
-    pub status: Option<StatusArg>,
+    /// Filter by status id or name.
+    #[arg(long)]
+    pub status: Option<String>,
 
     /// Restrict to one list folder. Use `inbox` for unfiled tasks.
     #[arg(long, conflicts_with = "inbox")]
@@ -142,9 +142,9 @@ pub struct CreateTaskArgs {
     #[arg(long)]
     pub list: Option<String>,
 
-    /// Initial status.
-    #[arg(long, value_enum)]
-    pub status: Option<StatusArg>,
+    /// Initial status id or name.
+    #[arg(long)]
+    pub status: Option<String>,
 
     /// Initial priority.
     #[arg(long, value_enum)]
@@ -177,8 +177,8 @@ pub struct UpdateTaskArgs {
     pub title: Option<String>,
 
     /// Replace the status.
-    #[arg(long, value_enum)]
-    pub status: Option<StatusArg>,
+    #[arg(long)]
+    pub status: Option<String>,
 
     /// Replace the priority.
     #[arg(long, value_enum)]
@@ -324,31 +324,6 @@ pub enum SpaceCommand {
         #[arg(long)]
         yes: bool,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum StatusArg {
-    #[value(alias = "open", alias = "pending", alias = "to-do")]
-    Todo,
-    #[value(
-        alias = "in_progress",
-        alias = "inprogress",
-        alias = "doing",
-        alias = "active"
-    )]
-    InProgress,
-    #[value(alias = "complete", alias = "completed", alias = "closed")]
-    Done,
-}
-
-impl From<StatusArg> for Status {
-    fn from(value: StatusArg) -> Self {
-        match value {
-            StatusArg::Todo => Status::Todo,
-            StatusArg::InProgress => Status::InProgress,
-            StatusArg::Done => Status::Done,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

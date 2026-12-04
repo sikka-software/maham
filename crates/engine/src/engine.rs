@@ -20,8 +20,8 @@ use crate::git::{GitRepoInfo, GitService, GitStatus};
 use crate::markdown::{parse_doc, serialize_doc, serialize_task};
 use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
-    split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment, Doc,
-    DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Task, TaskKey, TaskPatch,
+    slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment, Doc,
+    DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Status, StatusDef, Task, TaskKey, TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -69,6 +69,7 @@ pub struct Engine {
     folders: Vec<String>,
     spaces: Vec<String>,
     filter: Filter,
+    status_filter: Option<String>,
     list_filter: ListFilter,
     tag_filter: Option<String>,
     assignee_filter: Option<String>,
@@ -104,6 +105,7 @@ impl Engine {
             folders: Vec::new(),
             spaces: Vec::new(),
             filter: Filter::All,
+            status_filter: None,
             list_filter: ListFilter::Any,
             tag_filter: None,
             assignee_filter: None,
@@ -146,6 +148,7 @@ impl Engine {
             folders,
             spaces,
             filter: Filter::All,
+            status_filter: None,
             list_filter: ListFilter::Any,
             tag_filter: None,
             assignee_filter: None,
@@ -175,6 +178,7 @@ impl Engine {
         if let Some(store) = engine.store.as_mut() {
             let _ = store.save_config(&engine.config);
         }
+        engine.apply_status_catalog();
         engine.selected_key = engine.first_open_task_key();
         engine
     }
@@ -212,6 +216,7 @@ impl Engine {
             folders,
             spaces,
             filter: Filter::All,
+            status_filter: None,
             list_filter: ListFilter::Any,
             tag_filter: None,
             assignee_filter: None,
@@ -317,6 +322,10 @@ impl Engine {
 
     pub fn filter(&self) -> Filter {
         self.filter
+    }
+
+    pub fn status_filter(&self) -> Option<&str> {
+        self.status_filter.as_deref()
     }
 
     pub fn list_filter(&self) -> &ListFilter {
@@ -453,6 +462,11 @@ impl Engine {
             .tasks
             .iter()
             .filter(|task| self.filter.matches(task, today))
+            .filter(|task| {
+                self.status_filter
+                    .as_ref()
+                    .is_none_or(|status| task.status == *status)
+            })
             .filter(|task| self.list_filter.matches(task))
             .filter(|task| match self.tag_filter.as_deref() {
                 Some(tag) => task
@@ -581,7 +595,9 @@ impl Engine {
             self.spaces = spaces;
             self.config = config;
             self.config_error = config_error;
+            self.apply_status_catalog();
             self.filter = Filter::All;
+            self.status_filter = None;
             self.list_filter = ListFilter::Any;
             self.tag_filter = None;
             self.query.clear();
@@ -689,6 +705,10 @@ impl Engine {
                 self.filter = filter;
                 Ok(Outcome::none())
             }
+            Command::SetStatusFilter { status } => {
+                self.status_filter = status;
+                Ok(Outcome::none())
+            }
             Command::SetListFilter { list } => {
                 self.list_filter = list;
                 Ok(Outcome::none())
@@ -722,6 +742,16 @@ impl Engine {
             Command::AddView { kind } => self.add_view(kind),
             Command::RenameView { id, name } => self.rename_view(&id, name),
             Command::DeleteView { id } => self.delete_view(&id),
+            Command::AddStatus { name, color, kind } => self.add_status(name, color, kind),
+            Command::UpdateStatus {
+                id,
+                name,
+                color,
+                kind,
+            } => self.update_status(&id, name, color, kind),
+            Command::DeleteStatus { id } => self.delete_status(&id),
+            Command::ReorderStatus { id, offset } => self.reorder_status(&id, offset),
+            Command::SetDefaultStatus { id } => self.set_default_status(&id),
             Command::AddField {
                 name,
                 kind,
@@ -846,6 +876,11 @@ impl Engine {
         }
 
         let mut task = Task::new(id.clone(), title, Utc::now());
+        let default_status = self.config.default_status().clone();
+        task.status = default_status.id;
+        task.status_kind = default_status.kind;
+        task.status_name = default_status.name;
+        task.status_color = default_status.color;
         task.tags = Vec::new();
         task.list = list.clone();
         task.activity
@@ -856,7 +891,9 @@ impl Engine {
         store.write_task(&task)?;
         self.tasks.push(task);
         self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
         self.filter = Filter::All;
+        self.status_filter = None;
         self.tag_filter = None;
         self.query.clear();
         if let Some(list) = &list {
@@ -1145,6 +1182,7 @@ impl Engine {
         }
 
         let mut task = Task::new(id, title, Utc::now());
+        task.status = parent_task.status.clone();
         task.list = parent_task.list.clone();
         task.parent = Some(parent_task.key());
         task.activity
@@ -1155,6 +1193,7 @@ impl Engine {
         store.write_task(&task)?;
         self.tasks.push(task);
         self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
         Ok(Outcome::created(key))
     }
 
@@ -1220,6 +1259,7 @@ impl Engine {
         store.write_task(&copy)?;
         self.tasks.push(copy);
         self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
         Ok(Outcome::created(key))
     }
 
@@ -1237,6 +1277,7 @@ impl Engine {
         store.write_task(&task)?;
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
         Ok(Outcome::updated(key))
     }
 
@@ -1588,12 +1629,37 @@ impl Engine {
         let mut task = self.tasks[index].clone();
         task.apply_patch(&patch);
         validate_title(&task.title)?;
+        if patch.status.is_some() {
+            let requested = task.status.trim().to_owned();
+            let canonical = crate::model::canonical_status_key(&requested);
+            let status_id = self
+                .config
+                .statuses
+                .iter()
+                .find(|status| {
+                    status.id == requested
+                        || status.id.eq_ignore_ascii_case(&requested)
+                        || status.name.eq_ignore_ascii_case(&requested)
+                        || status.id == canonical
+                })
+                .map(|status| status.id.clone());
+            match status_id {
+                Some(id) => task.status = id,
+                None => {
+                    return Err(EngineError::InvalidTask(format!(
+                        "Unknown status \"{}\"",
+                        task.status
+                    )))
+                }
+            }
+        }
         let key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
         Ok(Outcome::updated(key))
     }
 
@@ -1812,13 +1878,33 @@ impl Engine {
             .position(|task| task.key() == key)
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
         let mut task = self.tasks[index].clone();
-        task.status = task.status.toggled();
+        let statuses = &self.config.statuses;
+        let target = if task.is_done() {
+            statuses
+                .iter()
+                .find(|status| status.kind == crate::model::Status::Todo)
+                .or_else(|| {
+                    statuses
+                        .iter()
+                        .find(|status| status.kind == crate::model::Status::InProgress)
+                })
+                .or_else(|| statuses.iter().find(|status| status.id != task.status))
+                .unwrap_or_else(|| self.config.default_status())
+        } else {
+            statuses
+                .iter()
+                .find(|status| status.kind == crate::model::Status::Done)
+                .or_else(|| statuses.iter().find(|status| status.id != task.status))
+                .unwrap_or_else(|| self.config.default_status())
+        };
+        task.status = target.id.clone();
         let key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
         Ok(Outcome::updated(key))
     }
 
@@ -1921,6 +2007,7 @@ impl Engine {
         store.move_task(key, &task)?;
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
         if self.selected_key.as_deref() == Some(key) {
             self.selected_key = Some(new_key.clone());
         }
@@ -2428,6 +2515,7 @@ impl Engine {
             return Err(err);
         }
         self.config_error = None;
+        self.apply_status_catalog();
         Ok(())
     }
 
@@ -2504,6 +2592,181 @@ impl Engine {
         }
         self.replace_config(next)?;
         Ok(Outcome::none())
+    }
+
+    fn add_status(
+        &mut self,
+        name: String,
+        color: String,
+        kind: Status,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_status_name(name)?;
+        let mut next = self.config.clone();
+        if next
+            .statuses
+            .iter()
+            .any(|status| status.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(EngineError::InvalidStatus(format!(
+                "A status named '{name}' already exists"
+            )));
+        }
+        let mut id = slugify(&name);
+        if next.statuses.iter().any(|status| status.id == id) {
+            let base = id.clone();
+            let mut suffix = 2;
+            while next.statuses.iter().any(|status| status.id == id) {
+                id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+        }
+        let order = next
+            .statuses
+            .iter()
+            .map(|status| status.order)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let default = next.statuses.is_empty();
+        next.statuses.push(StatusDef {
+            id,
+            name: name.clone(),
+            color,
+            kind,
+            order,
+            default,
+        });
+        self.replace_config(next)?;
+        Ok(Outcome::notice(format!("Status '{name}' added")))
+    }
+
+    fn update_status(
+        &mut self,
+        id: &str,
+        name: String,
+        color: String,
+        kind: Status,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_status_name(name)?;
+        let mut next = self.config.clone();
+        if next
+            .statuses
+            .iter()
+            .any(|status| status.id != id && status.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(EngineError::InvalidStatus(format!(
+                "A status named '{name}' already exists"
+            )));
+        }
+        let status = next
+            .statuses
+            .iter_mut()
+            .find(|status| status.id == id)
+            .ok_or_else(|| EngineError::InvalidStatus(format!("Status '{id}' was not found")))?;
+        status.name = name;
+        status.color = color;
+        status.kind = kind;
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Status updated"))
+    }
+
+    fn delete_status(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        if !self.config.statuses.iter().any(|status| status.id == id) {
+            return Err(EngineError::InvalidStatus(format!(
+                "Status '{id}' was not found"
+            )));
+        }
+        if self.config.statuses.len() <= 1 {
+            return Err(EngineError::InvalidStatus(
+                "A workspace needs at least one status".to_owned(),
+            ));
+        }
+
+        let mut next = self.config.clone();
+        next.statuses.retain(|status| status.id != id);
+        let fallback = next
+            .statuses
+            .iter()
+            .find(|status| status.default)
+            .or_else(|| next.statuses.first())
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::InvalidStatus("A workspace needs at least one status".to_owned())
+            })?;
+        if !next.statuses.iter().any(|status| status.default) {
+            if let Some(status) = next.statuses.first_mut() {
+                status.default = true;
+            }
+        }
+
+        let updates: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| task.status == id)
+            .map(|task| {
+                let mut task = task.clone();
+                task.status = fallback.id.clone();
+                task.activity
+                    .push(ActivityEntry::new("status", "changed the status"));
+                task
+            })
+            .collect();
+        for task in &mut self.tasks {
+            if task.status == id {
+                task.status = fallback.id.clone();
+            }
+        }
+        if self.status_filter.as_deref() == Some(id) {
+            self.status_filter = None;
+        }
+        self.replace_config(next)?;
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        for task in &updates {
+            store.write_task(task)?;
+        }
+        self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
+        Ok(Outcome::notice("Status deleted"))
+    }
+
+    fn reorder_status(&mut self, id: &str, offset: isize) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let index = next
+            .statuses
+            .iter()
+            .position(|status| status.id == id)
+            .ok_or_else(|| EngineError::InvalidStatus(format!("Status '{id}' was not found")))?;
+        let target = (index as isize + offset)
+            .clamp(0, next.statuses.len().saturating_sub(1) as isize) as usize;
+        if target != index {
+            let status = next.statuses.remove(index);
+            next.statuses.insert(target, status);
+            for (order, status) in next.statuses.iter_mut().enumerate() {
+                status.order = order as u32;
+            }
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Status order updated"))
+    }
+
+    fn set_default_status(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        if !next.statuses.iter().any(|status| status.id == id) {
+            return Err(EngineError::InvalidStatus(format!(
+                "Status '{id}' was not found"
+            )));
+        }
+        for status in &mut next.statuses {
+            status.default = status.id == id;
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Default status updated"))
     }
 
     fn add_field(
@@ -2654,7 +2917,29 @@ impl Engine {
             }
         }
         self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
         Ok(Outcome::none())
+    }
+
+    fn apply_status_catalog(&mut self) {
+        let statuses = self.config.statuses.clone();
+        let default = self.config.default_status().clone();
+        for task in &mut self.tasks {
+            if let Some(def) = statuses.iter().find(|status| status.id == task.status) {
+                task.status_kind = def.kind;
+                task.status_name = def.name.clone();
+                task.status_color = def.color.clone();
+            } else {
+                let fallback = statuses
+                    .iter()
+                    .find(|status| status.kind == task.status_kind)
+                    .unwrap_or(&default);
+                task.status = fallback.id.clone();
+                task.status_kind = fallback.kind;
+                task.status_name = fallback.name.clone();
+                task.status_color = fallback.color.clone();
+            }
+        }
     }
 
     fn refresh(&mut self) -> Result<Outcome, EngineError> {
@@ -2717,6 +3002,7 @@ impl Engine {
             }
         }
 
+        self.apply_status_catalog();
         if let ListFilter::List(name) = &self.list_filter {
             if !self.lists.iter().any(|list| list == name) {
                 self.list_filter = ListFilter::Any;
@@ -2814,6 +3100,21 @@ fn validate_title(title: &str) -> Result<(), EngineError> {
         )));
     }
     Ok(())
+}
+
+fn validate_status_name(name: String) -> Result<String, EngineError> {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err(EngineError::InvalidStatus(
+            "A status needs a name".to_owned(),
+        ));
+    }
+    if name.chars().count() > 40 {
+        return Err(EngineError::InvalidStatus(
+            "Status names are limited to 40 characters".to_owned(),
+        ));
+    }
+    Ok(name)
 }
 
 fn validate_field_name(name: String) -> Result<String, EngineError> {
@@ -2987,7 +3288,15 @@ fn compare_by_column(
 
     let ordering = match sort.column.as_str() {
         COL_TITLE => Some(a.title.to_lowercase().cmp(&b.title.to_lowercase())),
-        COL_STATUS => Some(status_rank(a.status).cmp(&status_rank(b.status))),
+        COL_STATUS => {
+            let rank = |task: &Task| {
+                config
+                    .status(&task.status)
+                    .map(|status| status.order)
+                    .unwrap_or(u32::MAX)
+            };
+            Some(rank(a).cmp(&rank(b)))
+        }
         COL_PRIORITY => Some(a.priority.rank().cmp(&b.priority.rank())),
         COL_TAGS => Some(
             a.tags
@@ -3016,14 +3325,6 @@ fn compare_by_column(
             ordering.then_with(|| compare_tasks(a, b))
         }
         None => compare_tasks(a, b),
-    }
-}
-
-fn status_rank(status: crate::model::Status) -> u8 {
-    match status {
-        crate::model::Status::Todo => 0,
-        crate::model::Status::InProgress => 1,
-        crate::model::Status::Done => 2,
     }
 }
 
@@ -3461,11 +3762,11 @@ mod tests {
             .execute(Command::ToggleStatus { key: key.clone() })
             .unwrap();
         assert_eq!(outcome.task.as_deref(), Some(key.as_str()));
-        assert_eq!(engine.task(&key).unwrap().status, Status::Done);
+        assert_eq!(engine.task(&key).unwrap().status, "done");
         engine
             .execute(Command::ToggleStatus { key: key.clone() })
             .unwrap();
-        assert_eq!(engine.task(&key).unwrap().status, Status::Todo);
+        assert_eq!(engine.task(&key).unwrap().status, "todo");
 
         engine
             .execute(Command::DeleteTask { key: key.clone() })
@@ -4400,5 +4701,84 @@ mod tests {
         assert!(!task_file.contains("fields:\n"));
         let config = std::fs::read_to_string(dir.path().join("tasks/.maham.yaml")).unwrap();
         assert!(!config.contains("field:estimate"));
+    }
+
+    #[test]
+    fn custom_statuses_resolve_and_survive_reload() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddStatus {
+                name: "In review".to_owned(),
+                color: "#B36BFF".to_owned(),
+                kind: Status::InProgress,
+            })
+            .unwrap();
+        let review = engine
+            .config()
+            .statuses
+            .iter()
+            .find(|status| status.name == "In review")
+            .cloned()
+            .unwrap();
+        assert_eq!(review.id, "in-review");
+
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Review the build".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    status: Some("In review".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.status, "in-review");
+        assert_eq!(task.status_kind, Status::InProgress);
+        assert_eq!(task.status_name, "In review");
+        assert_eq!(task.status_color, "#B36BFF");
+
+        let file = std::fs::read_to_string(dir.path().join("tasks").join(format!("{key}.md")));
+        assert!(file.unwrap().contains("status: \"in-review\""));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let task = reopened.task(&key).unwrap();
+        assert_eq!(task.status_name, "In review");
+        assert_eq!(task.status_color, "#B36BFF");
+        reopened
+            .execute(Command::SetStatusFilter {
+                status: Some("in-review".to_owned()),
+            })
+            .unwrap();
+        assert_eq!(reopened.visible_tasks().len(), 1);
+        assert_eq!(reopened.visible_tasks()[0].key(), key);
+        reopened
+            .execute(Command::SetStatusFilter { status: None })
+            .unwrap();
+        reopened
+            .execute(Command::ToggleStatus { key: key.clone() })
+            .unwrap();
+        assert_eq!(reopened.task(&key).unwrap().status, "done");
+        reopened
+            .execute(Command::ToggleStatus { key: key.clone() })
+            .unwrap();
+        assert_eq!(reopened.task(&key).unwrap().status, "todo");
+
+        reopened
+            .execute(Command::DeleteStatus {
+                id: review.id.clone(),
+            })
+            .unwrap();
+        let task = reopened.task(&key).unwrap();
+        assert_eq!(task.status, "todo");
+        assert_eq!(task.status_name, "To do");
     }
 }

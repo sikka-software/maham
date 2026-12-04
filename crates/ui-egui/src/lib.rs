@@ -10,6 +10,7 @@ mod fonts;
 mod palette;
 mod platform;
 mod settings;
+mod statuses;
 mod table;
 mod theme;
 mod widgets;

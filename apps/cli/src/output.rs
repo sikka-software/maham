@@ -69,7 +69,7 @@ pub fn print_task_table(tasks: &[Task]) {
         println!(
             "{:<key_width$}  {:<11}  {:<8}  {:<10}  {}",
             task.key(),
-            task.status.label(),
+            task.status_label(),
             task.priority.label(),
             due,
             task.title
@@ -80,7 +80,7 @@ pub fn print_task_table(tasks: &[Task]) {
 pub fn print_task_detail(task: &Task) {
     println!("Key:       {}", task.key());
     println!("Title:     {}", task.title);
-    println!("Status:    {}", task.status.label());
+    println!("Status:    {}", task.status_label());
     println!("Priority:  {}", task.priority.label());
     println!(
         "Due:       {}",
@@ -135,7 +135,7 @@ pub fn print_task_result(
         action,
         task.key(),
         task.title,
-        task.status.label()
+        task.status_label()
     );
     Ok(())
 }

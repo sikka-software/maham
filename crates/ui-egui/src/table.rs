@@ -944,7 +944,12 @@ pub fn row(
                 if status_response.hovered() {
                     clip.circle_filled(status_center, 9.0, tokens.panel_hover);
                 }
-                paint_task_status(&clip, tokens, status_center, task.status);
+                paint_status_colored(
+                    &clip,
+                    status_center,
+                    task.status_kind,
+                    tokens.task_status_color(task),
+                );
                 if status_response.clicked() {
                     result.status_menu = Some(status_response.clone());
                 }
@@ -1109,7 +1114,13 @@ pub fn row(
                 }
             }
             COL_STATUS => {
-                draw_status_chip(&clip, tokens, inner, task.status);
+                draw_status_chip(
+                    &clip,
+                    tokens,
+                    inner,
+                    task.status_label(),
+                    tokens.task_status_color(task),
+                );
                 if cell_response.clicked() && !check_response.clicked() {
                     result.edit = Some(CellEditRequest {
                         key: task.key(),
@@ -1440,9 +1451,14 @@ pub fn row(
     result
 }
 
-fn draw_status_chip(painter: &egui::Painter, tokens: &Tokens, inner: Rect, status: Status) {
-    let color = tokens.status_color(status);
-    let label = status.label();
+fn draw_status_chip(
+    painter: &egui::Painter,
+    tokens: &Tokens,
+    inner: Rect,
+    label: &str,
+    color: Color32,
+) {
+    let _ = tokens;
     let galley = painter.layout_no_wrap(label.to_owned(), fonts::medium(11.5), color);
     let pill = Rect::from_min_size(
         pos2(inner.left(), inner.center().y - 11.0),
@@ -1771,13 +1787,12 @@ fn draw_field(
 
 /// ClickUp status glyphs: dashed ring for to do, half-filled ring for in
 /// progress, and a filled disc with a check for complete.
-pub(crate) fn paint_task_status(
+pub(crate) fn paint_status_colored(
     painter: &egui::Painter,
-    tokens: &Tokens,
     center: egui::Pos2,
     status: Status,
+    color: Color32,
 ) {
-    let color = tokens.status_color(status);
     let radius = 6.5;
     match status {
         Status::Todo => {

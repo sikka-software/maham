@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::slugify;
+use crate::model::{slugify, Status, StatusDef};
 
 pub const COL_TITLE: &str = "title";
 pub const COL_COMMENTS: &str = "comments";
@@ -178,6 +178,8 @@ impl SortSpec {
 #[serde(default)]
 pub struct WorkspaceConfig {
     pub version: u32,
+    #[serde(default = "default_statuses")]
+    pub statuses: Vec<StatusDef>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -191,6 +193,7 @@ impl Default for WorkspaceConfig {
     fn default() -> Self {
         Self {
             version: 1,
+            statuses: default_statuses(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -222,6 +225,45 @@ impl WorkspaceConfig {
     /// columns, and drops references to deleted fields.
     pub fn normalize(&mut self) {
         self.version = 1;
+
+        if self.statuses.is_empty() {
+            self.statuses = default_statuses();
+        }
+        let mut seen_statuses = std::collections::BTreeSet::new();
+        self.statuses.retain_mut(|status| {
+            status.id = status.id.trim().to_owned();
+            status.name = status.name.trim().to_owned();
+            status.color = normalize_hex_color(&status.color);
+            if status.id.is_empty()
+                || status.name.is_empty()
+                || !seen_statuses.insert(status.id.clone())
+            {
+                return false;
+            }
+            true
+        });
+        if self.statuses.is_empty() {
+            self.statuses = default_statuses();
+        }
+        self.statuses.sort_by_key(|status| status.order);
+        for (index, status) in self.statuses.iter_mut().enumerate() {
+            status.order = index as u32;
+        }
+        if !self.statuses.iter().any(|status| status.default) {
+            if let Some(first) = self.statuses.first_mut() {
+                first.default = true;
+            }
+        }
+        let mut default_seen = false;
+        for status in self.statuses.iter_mut() {
+            if status.default {
+                if default_seen {
+                    status.default = false;
+                } else {
+                    default_seen = true;
+                }
+            }
+        }
 
         if let Some(width) = self.title_width {
             self.title_width = width.is_finite().then(|| width.clamp(240.0, 2400.0));
@@ -344,6 +386,24 @@ impl WorkspaceConfig {
         self.fields.iter().find(|field| field.id == id)
     }
 
+    pub fn status(&self, id: &str) -> Option<&StatusDef> {
+        self.statuses.iter().find(|status| status.id == id)
+    }
+
+    pub fn default_status(&self) -> &StatusDef {
+        self.statuses
+            .iter()
+            .find(|status| status.default)
+            .or_else(|| self.statuses.first())
+            .expect("normalized workspaces always have a status")
+    }
+
+    pub fn statuses_of_kind(&self, kind: Status) -> impl Iterator<Item = &StatusDef> {
+        self.statuses
+            .iter()
+            .filter(move |status| status.kind == kind)
+    }
+
     pub fn column(&self, id: &str) -> Option<&ColumnConfig> {
         self.columns.iter().find(|column| column.id == id)
     }
@@ -463,6 +523,33 @@ pub fn next_view_name(views: &[ViewConfig], kind: ViewKind) -> String {
         }
     }
     unreachable!()
+}
+
+fn default_statuses() -> Vec<StatusDef> {
+    Status::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(order, kind)| StatusDef {
+            id: kind.as_str().to_owned(),
+            name: kind.label().to_owned(),
+            color: kind.default_color().to_owned(),
+            kind,
+            order: order as u32,
+            default: order == 0,
+        })
+        .collect()
+}
+
+fn normalize_hex_color(raw: &str) -> String {
+    let color = raw.trim();
+    if color.len() == 7
+        && color.starts_with('#')
+        && color[1..].chars().all(|ch| ch.is_ascii_hexdigit())
+    {
+        color.to_uppercase()
+    } else {
+        "#87909E".to_owned()
+    }
 }
 
 fn default_columns() -> Vec<ColumnConfig> {

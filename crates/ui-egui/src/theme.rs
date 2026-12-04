@@ -9,7 +9,7 @@ use egui::{
     epaint::Shadow, Color32, Context, CornerRadius, Margin, Stroke, Style, TextStyle,
     Theme as EguiTheme, ThemePreference, Visuals,
 };
-use maham_engine::{Priority, Status, Theme as AppTheme};
+use maham_engine::{Priority, Status, Task, Theme as AppTheme};
 use serde::{Deserialize, Serialize};
 
 use crate::fonts;
@@ -274,6 +274,15 @@ impl Tokens {
         }
     }
 
+    /// Colour for a task's catalogue status, falling back to its kind.
+    pub fn task_status_color(&self, task: &Task) -> Color32 {
+        parse_hex_color(&task.status_color).unwrap_or_else(|| self.status_color(task.status_kind))
+    }
+
+    pub fn status_def_color(&self, status: &maham_engine::StatusDef) -> Color32 {
+        parse_hex_color(&status.color).unwrap_or_else(|| self.status_color(status.kind))
+    }
+
     pub fn with_alpha(color: Color32, alpha: u8) -> Color32 {
         Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
     }
@@ -400,4 +409,21 @@ fn configure_style(style: &mut Style, _t: &Tokens) {
     style
         .text_styles
         .insert(TextStyle::Monospace, fonts::mono(12.5));
+}
+
+pub(crate) fn parse_color(raw: &str) -> Option<Color32> {
+    parse_hex_color(raw)
+}
+
+fn parse_hex_color(raw: &str) -> Option<Color32> {
+    let hex = raw.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return None;
+    }
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    Some(Color32::from_rgb(
+        ((value >> 16) & 0xFF) as u8,
+        ((value >> 8) & 0xFF) as u8,
+        (value & 0xFF) as u8,
+    ))
 }

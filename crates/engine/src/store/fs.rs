@@ -777,7 +777,10 @@ mod tests {
         assert!(store.list_tasks().unwrap().is_empty());
 
         let mut task = sample("2026-11-27-buy-groceries", "Buy groceries");
-        task.status = Status::InProgress;
+        task.status = "in_progress".to_owned();
+        task.status_kind = Status::InProgress;
+        task.status_name = Status::InProgress.label().to_owned();
+        task.status_color = Status::InProgress.default_color().to_owned();
         task.priority = Priority::High;
         task.tags = vec!["errands".to_owned()];
         task.body = "- [ ] milk".to_owned();

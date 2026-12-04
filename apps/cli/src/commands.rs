@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use crate::args::{
     Cli, Command as CliCommand, CreateTaskArgs, FolderCommand, ListCommand, MoveTaskArgs,
-    SpaceCommand, StatusArg, TaskCommand, TaskListArgs, UpdateTaskArgs,
+    SpaceCommand, TaskCommand, TaskListArgs, UpdateTaskArgs,
 };
 use crate::error::{CliError, Result};
 use crate::output;
@@ -101,7 +101,7 @@ fn create_task(engine: &mut Engine, args: CreateTaskArgs, json_output: bool) -> 
     // date or body path cannot leave a half-configured task behind.
     let mut patch = TaskPatch::default();
     if let Some(status) = args.status {
-        patch.status = Some(status.into());
+        patch.status = Some(status);
     }
     if let Some(priority) = args.priority {
         patch.priority = Some(priority.into());
@@ -148,7 +148,7 @@ fn update_task(engine: &mut Engine, args: UpdateTaskArgs, json_output: bool) -> 
         patch.title = Some(title);
     }
     if let Some(status) = args.status {
-        patch.status = Some(status.into());
+        patch.status = Some(status);
     }
     if let Some(priority) = args.priority {
         patch.priority = Some(priority.into());
@@ -182,13 +182,13 @@ fn update_task(engine: &mut Engine, args: UpdateTaskArgs, json_output: bool) -> 
     output::print_task_result(&task, "Updated", outcome.notice.as_deref(), json_output)
 }
 
-fn set_status(engine: &mut Engine, raw: &str, status: StatusArg, json_output: bool) -> Result<()> {
+fn set_status(engine: &mut Engine, raw: &str, status: String, json_output: bool) -> Result<()> {
     let task = resolve_task(engine, raw)?;
     let key = task.key();
     let outcome = engine.execute(Command::UpdateTask {
         key,
         patch: TaskPatch {
-            status: Some(status.into()),
+            status: Some(status),
             ..Default::default()
         },
     })?;
@@ -785,14 +785,31 @@ fn apply_task_filters(engine: &mut Engine, args: &TaskListArgs) -> Result<()> {
     let filter = if args.due_today {
         Filter::Today
     } else {
-        match args.status {
-            Some(StatusArg::Todo) => Filter::Todo,
-            Some(StatusArg::InProgress) => Filter::InProgress,
-            Some(StatusArg::Done) => Filter::Done,
-            None => Filter::All,
-        }
+        Filter::All
     };
     engine.execute(Command::SetFilter { filter })?;
+
+    let status_filter = if let Some(raw) = args.status.as_deref() {
+        let requested = raw.trim();
+        let canonical = maham_engine::canonical_status_key(requested);
+        let status = engine.config().statuses.iter().find(|status| {
+            status.id == requested
+                || status.id.eq_ignore_ascii_case(requested)
+                || status.name.eq_ignore_ascii_case(requested)
+                || status.id == canonical
+        });
+        match status {
+            Some(status) => Some(status.id.clone()),
+            None => {
+                return Err(CliError::new(format!("Unknown status \"{raw}\"")));
+            }
+        }
+    } else {
+        None
+    };
+    engine.execute(Command::SetStatusFilter {
+        status: status_filter,
+    })?;
 
     let list = match (args.inbox, args.list.as_deref()) {
         (true, _) => ListFilter::Inbox,

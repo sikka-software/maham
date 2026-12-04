@@ -189,6 +189,10 @@ pub enum Command {
     SetFilter {
         filter: Filter,
     },
+    /// Limits the view to one catalogue status id; `None` clears it.
+    SetStatusFilter {
+        status: Option<String>,
+    },
     SetListFilter {
         list: ListFilter,
     },
@@ -233,6 +237,32 @@ pub enum Command {
     },
     /// Removes a saved view. At least one view always remains.
     DeleteView {
+        id: String,
+    },
+    /// Adds a workspace status with a generated id at the end of the catalogue.
+    AddStatus {
+        name: String,
+        color: String,
+        kind: crate::model::Status,
+    },
+    /// Renames or recolours an existing status. Its id never changes.
+    UpdateStatus {
+        id: String,
+        name: String,
+        color: String,
+        kind: crate::model::Status,
+    },
+    /// Removes a status and reassigns its tasks to the default status.
+    DeleteStatus {
+        id: String,
+    },
+    /// Moves a status earlier or later in the catalogue.
+    ReorderStatus {
+        id: String,
+        offset: isize,
+    },
+    /// Marks one status as the default for new tasks.
+    SetDefaultStatus {
         id: String,
     },
     /// Adds a workspace custom field and a visible list column for it.

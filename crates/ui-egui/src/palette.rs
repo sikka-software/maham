@@ -5,9 +5,7 @@ use egui::{
     epaint::Shadow, Align, Align2, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Modal,
     Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
 };
-use maham_engine::{
-    list_folder, list_name, list_space, Engine, Filter, ListFilter, Priority, Status,
-};
+use maham_engine::{list_folder, list_name, list_space, Engine, Filter, ListFilter, Priority};
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
@@ -45,6 +43,78 @@ fn field_frame(tokens: &Tokens) -> Frame {
         .inner_margin(Margin::symmetric(12, 9))
 }
 
+fn status_field(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    statuses: &[maham_engine::StatusDef],
+    status: &mut String,
+) {
+    let current = statuses
+        .iter()
+        .find(|candidate| candidate.id == *status)
+        .or_else(|| statuses.first());
+    let Some(current) = current else {
+        return;
+    };
+    let name = current.name.to_uppercase();
+    let color = tokens.status_def_color(current);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(name.clone(), fonts::semibold(10.5), tokens.text);
+    let width = (galley.size().x + 54.0).max(92.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 24.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Status: {name}"))
+    });
+    let fill = if response.hovered() {
+        tokens.panel_hover
+    } else {
+        tokens.panel_alt
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(RADIUS_SM),
+        fill,
+        Stroke::new(1.0, tokens.border),
+        StrokeKind::Inside,
+    );
+    ui.painter()
+        .circle_filled(egui::pos2(rect.left() + 11.0, rect.center().y), 4.0, color);
+    ui.painter().galley(
+        egui::pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        tokens.text,
+    );
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(rect.right() - 11.0, rect.center().y),
+            egui::vec2(9.0, 9.0),
+        ),
+        Icon::ChevronDown,
+        tokens.text_faint,
+        fill,
+    );
+    egui::Popup::menu(&response).show(|ui| {
+        widgets::menu_ui(ui, tokens);
+        for candidate in statuses {
+            if widgets::menu_item_selected(
+                ui,
+                tokens,
+                Icon::Circle,
+                &candidate.name,
+                tokens.status_def_color(candidate),
+                candidate.id == *status,
+            )
+            .clicked()
+            {
+                *status = candidate.id.clone();
+                ui.close();
+            }
+        }
+    });
+}
+
 #[derive(Debug, Clone)]
 pub enum PaletteAction {
     NewTask,
@@ -53,6 +123,7 @@ pub enum PaletteAction {
     SyncGit,
     ToggleTheme,
     OpenSettings,
+    ManageStatuses,
     Refresh,
     Filter(Filter),
     List(ListFilter),
@@ -303,6 +374,12 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
             can_pick_folder,
         ),
         ("Settings", "Ctrl/Cmd ,", PaletteAction::OpenSettings, true),
+        (
+            "Manage statuses",
+            "Statuses",
+            PaletteAction::ManageStatuses,
+            engine.has_workspace(),
+        ),
         ("Toggle theme", "Theme", PaletteAction::ToggleTheme, true),
     ];
     for (label, hint, action, enabled) in commands {
@@ -358,8 +435,8 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
             continue;
         }
         let hint = match &task.list {
-            Some(list) => format!("{} · {}", task.status.label(), display_list(list)),
-            None => task.status.label().to_owned(),
+            Some(list) => format!("{} · {}", task.status_label(), display_list(list)),
+            None => task.status_label().to_owned(),
         };
         items.push(Item {
             section: "Tasks",
@@ -367,7 +444,7 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
             hint,
             action: PaletteAction::SelectTask(task.key()),
             enabled: true,
-            dot: Some(tokens.status_color(task.status)),
+            dot: Some(tokens.task_status_color(task)),
         });
         shown += 1;
     }
@@ -385,7 +462,7 @@ pub struct NewTaskState {
     notes: String,
     list: Option<String>,
     priority: Priority,
-    status: Status,
+    status: String,
     due_text: String,
     tags_text: String,
     due_invalid: bool,
@@ -397,7 +474,7 @@ pub struct NewTaskState {
 pub struct NewTaskDraft {
     pub title: String,
     pub list: Option<String>,
-    pub status: Status,
+    pub status: String,
     pub priority: Priority,
     pub due_date: Option<NaiveDate>,
     pub tags: Vec<String>,
@@ -415,7 +492,7 @@ impl NewTaskState {
         self.notes.clear();
         self.list = list;
         self.priority = Priority::None;
-        self.status = Status::Todo;
+        self.status = "todo".to_owned();
         self.due_text.clear();
         self.tags_text.clear();
         self.due_invalid = false;
@@ -423,7 +500,13 @@ impl NewTaskState {
     }
 
     /// Opens quick-create with a preset status, used by board and group actions.
-    pub fn open_with_status(&mut self, list: Option<String>, status: Status) {
+    pub fn open_with_status(&mut self, list: Option<String>, status: String) {
+        self.open(list);
+        self.status = status;
+    }
+
+    /// Opens quick-create with the workspace's default status.
+    pub fn open_with_default_status(&mut self, list: Option<String>, status: String) {
         self.open(list);
         self.status = status;
     }
@@ -434,7 +517,7 @@ impl NewTaskState {
         self.notes.clear();
         self.list = None;
         self.priority = Priority::None;
-        self.status = Status::Todo;
+        self.status = "todo".to_owned();
         self.due_text.clear();
         self.tags_text.clear();
         self.due_invalid = false;
@@ -447,6 +530,7 @@ impl NewTaskState {
         ctx: &egui::Context,
         tokens: &Tokens,
         lists: &[String],
+        statuses: &[maham_engine::StatusDef],
     ) -> Option<NewTaskDraft> {
         if !self.open {
             return None;
@@ -542,21 +626,7 @@ impl NewTaskState {
                     ui.add_space(SPACE_3);
                     widgets::field_label(ui, tokens, "Status");
                     ui.add_space(SPACE_2);
-                    let status_options: Vec<(&str, Option<Color32>)> = Status::ALL
-                        .iter()
-                        .map(|status| (status.label(), Some(tokens.status_color(*status))))
-                        .collect();
-                    let status_selected =
-                        Status::ALL.iter().position(|status| *status == self.status);
-                    if let Some(index) = widgets::segmented(
-                        ui,
-                        tokens,
-                        "new-task-status",
-                        &status_options,
-                        status_selected,
-                    ) {
-                        self.status = Status::ALL[index];
-                    }
+                    status_field(ui, tokens, statuses, &mut self.status);
 
                     ui.add_space(SPACE_3);
                     widgets::field_label(ui, tokens, "List");
@@ -778,7 +848,7 @@ impl NewTaskState {
                     draft = Some(NewTaskDraft {
                         title: self.title.trim().to_owned(),
                         list: self.list.clone(),
-                        status: self.status,
+                        status: self.status.clone(),
                         priority: self.priority,
                         due_date,
                         tags: parse_tags(&self.tags_text),

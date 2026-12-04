@@ -43,7 +43,7 @@ impl Status {
         }
     }
 
-    /// The canonical value written to YAML frontmatter.
+    /// The canonical value written to YAML frontmatter for built-in statuses.
     pub fn as_str(self) -> &'static str {
         match self {
             Status::Todo => "todo",
@@ -56,6 +56,15 @@ impl Status {
         self == Status::Done
     }
 
+    /// Default catalogue colour for a built-in status kind.
+    pub fn default_color(self) -> &'static str {
+        match self {
+            Status::Todo => "#87909E",
+            Status::InProgress => "#4A9EFF",
+            Status::Done => "#2ECC71",
+        }
+    }
+
     /// What a checkbox click should do: unfinished tasks become done and
     /// completed tasks return to the todo state.
     pub fn toggled(self) -> Self {
@@ -63,6 +72,43 @@ impl Status {
             Status::Todo
         } else {
             Status::Done
+        }
+    }
+}
+
+/// One user-defined status in a workspace or list catalogue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusDef {
+    pub id: String,
+    pub name: String,
+    /// Hex colour such as `#87909E`.
+    #[serde(default = "default_status_color")]
+    pub color: String,
+    #[serde(default)]
+    pub kind: Status,
+    #[serde(default)]
+    pub order: u32,
+    #[serde(default)]
+    pub default: bool,
+}
+
+fn default_status_color() -> String {
+    Status::Todo.default_color().to_owned()
+}
+
+pub fn default_status_id() -> String {
+    "todo".to_owned()
+}
+
+impl StatusDef {
+    pub fn new(id: impl Into<String>, name: impl Into<String>, kind: Status, color: &str) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            color: color.to_owned(),
+            kind,
+            order: 0,
+            default: false,
         }
     }
 }
@@ -409,7 +455,17 @@ pub struct Task {
     #[serde(default)]
     pub waiting_on: Vec<TaskKey>,
     pub title: String,
-    pub status: Status,
+    #[serde(default = "default_status_id")]
+    pub status: String,
+    /// Resolved from the workspace status catalogue; not written to disk.
+    #[serde(skip)]
+    pub status_kind: Status,
+    /// Resolved display name; not written to disk.
+    #[serde(skip)]
+    pub status_name: String,
+    /// Resolved hex colour; not written to disk.
+    #[serde(skip)]
+    pub status_color: String,
     pub priority: Priority,
     pub tags: Vec<String>,
     /// Local assignee names. A person registry can resolve these to avatars
@@ -567,7 +623,10 @@ impl Task {
             parent: None,
             waiting_on: Vec::new(),
             title: title.into().trim().to_owned(),
-            status: Status::Todo,
+            status: default_status_id(),
+            status_kind: Status::Todo,
+            status_name: Status::Todo.label().to_owned(),
+            status_color: Status::Todo.default_color().to_owned(),
             priority: Priority::None,
             tags: Vec::new(),
             assignees: Vec::new(),
@@ -610,7 +669,16 @@ impl Task {
     }
 
     pub fn is_done(&self) -> bool {
-        self.status.is_done()
+        self.status_kind.is_done()
+    }
+
+    /// Display name for the current status.
+    pub fn status_label(&self) -> &str {
+        if self.status_name.is_empty() {
+            &self.status
+        } else {
+            &self.status_name
+        }
     }
 
     /// Value of a custom field, if the task has one.
@@ -698,17 +766,11 @@ impl Task {
                 self.title = next;
             }
         }
-        if let Some(status) = patch.status {
-            if status != self.status {
-                self.activity.push(ActivityEntry::new(
-                    "status",
-                    format!(
-                        "changed status from {} to {}",
-                        self.status.label(),
-                        status.label()
-                    ),
-                ));
-                self.status = status;
+        if let Some(status) = &patch.status {
+            if *status != self.status {
+                self.activity
+                    .push(ActivityEntry::new("status", "changed the status"));
+                self.status = status.clone();
             }
         }
         if let Some(priority) = patch.priority {
@@ -936,7 +998,7 @@ pub struct GoalPatch {
 #[derive(Debug, Clone, Default)]
 pub struct TaskPatch {
     pub title: Option<String>,
-    pub status: Option<Status>,
+    pub status: Option<String>,
     pub priority: Option<Priority>,
     pub tags: Option<Vec<String>>,
     pub assignees: Option<Vec<String>>,
@@ -1007,6 +1069,20 @@ where
 }
 
 /// Turns a title into a safe, human-readable file stem component.
+/// Maps legacy status spellings to the built-in ids. Custom ids only get
+/// trimmed and lowercased, so `in-review` stays `in-review`.
+pub fn canonical_status_key(raw: &str) -> String {
+    let normalized = raw.trim().to_lowercase();
+    match normalized.as_str() {
+        "" | "todo" | "open" | "inbox" | "pending" => Status::Todo.as_str().to_owned(),
+        "in_progress" | "in-progress" | "inprogress" | "in progress" | "doing" | "active" => {
+            Status::InProgress.as_str().to_owned()
+        }
+        "done" | "complete" | "completed" | "closed" => Status::Done.as_str().to_owned(),
+        other => other.to_owned(),
+    }
+}
+
 pub fn slugify(title: &str) -> String {
     let mut slug = String::new();
     let mut last_was_dash = false;
@@ -1324,7 +1400,7 @@ mod tests {
         let mut task = Task::new("a", "Original", chrono::Utc::now());
         task.apply_patch(&TaskPatch {
             title: Some("Renamed".to_owned()),
-            status: Some(Status::InProgress),
+            status: Some("in_progress".to_owned()),
             priority: Some(Priority::High),
             assignees: Some(vec!["Zakher".to_owned()]),
             due_date: Some(Some(NaiveDate::from_ymd_opt(2026, 12, 10).unwrap())),
@@ -1334,7 +1410,7 @@ mod tests {
         assert!(task
             .activity
             .iter()
-            .any(|entry| entry.kind == "status" && entry.message.contains("In progress")));
+            .any(|entry| entry.kind == "status" && entry.message == "changed the status"));
         assert!(task
             .activity
             .iter()

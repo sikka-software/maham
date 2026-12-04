@@ -91,7 +91,7 @@ re-plan them, not because they are at full ClickUp parity.
       month Calendar.
 - [x] Dense grouped List table: resizable columns, status pills, priority flags,
       due labels, comment counts, quick add.
-- [x] Board grouped by the three fixed statuses, with drag-to-change-status.
+- [x] Board grouped by the workspace status catalogue, with drag-to-change-status.
 - [x] Task panel with title, status, dates, priority, tags, description, custom
       fields, and a Comments tab.
 - [x] Comments persisted in task frontmatter.
@@ -118,7 +118,7 @@ re-plan them, not because they are at full ClickUp parity.
 | --- | --- | --- |
 | Home, navigation, command bar | Home/My Tasks, Inbox feed, Replies, Assigned Comments, live rail pages | Full ClickUp Home/My Tasks experience |
 | Spaces, folders, lists | Basic CRUD and drag | Metadata, privacy, permissions, templates, archive, multiple locations |
-| Tasks | Title, three statuses, three priorities, due date, tags, body, comments, activity, files, time | Full ClickUp task model and every task panel action |
+| Tasks | Title, custom status catalogue, five priorities, due date, tags, body, comments, activity, files, time | Full ClickUp task model and every task panel action |
 | Custom fields | 5 of ~25 types | Complete field platform with formulas, rollups, relationships, calculations |
 | Views | Grouped List, Board, Calendar month/week/day, Docs, Dashboard, Goals | All 15+ views and the complete view engine |
 | Search | In-place task filter | Global indexed search and command bar |
@@ -161,7 +161,7 @@ building more screens.
 
 ### 1.1 Domain model
 
-- [ ] Replace the fixed `Status` enum with a workspace status catalogue:
+- [x] Replace the fixed `Status` enum with a workspace status catalogue:
       stable id, name, colour, order, status group (`not_started`, `active`,
       `done`, `closed`), default flag, and legacy aliases for `todo`,
       `in_progress`, and `done`.
@@ -721,8 +721,9 @@ Implement every non-AI ClickUp field type:
 
 ### 5.3 Statuses
 
-- [ ] Status manager per location with groups, colours, order, default, and
-      aliases.
+- [x] Status manager per location with groups, colours, order, default, and
+      aliases. Names, colours, order, default, and the kind are editable; the
+      catalogue is initially workspace-wide.
 - [ ] Status templates.
 - [ ] Status groups drive reports, dependencies, "done" behaviour, and
       automation.

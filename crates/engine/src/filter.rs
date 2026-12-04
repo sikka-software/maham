@@ -42,8 +42,8 @@ impl Filter {
             Filter::All => true,
             // "Today" is an action view: overdue work belongs here too.
             Filter::Today => !task.is_done() && task.due_date.is_some_and(|due| due <= today),
-            Filter::Todo => task.status == crate::model::Status::Todo,
-            Filter::InProgress => task.status == crate::model::Status::InProgress,
+            Filter::Todo => task.status_kind == crate::model::Status::Todo,
+            Filter::InProgress => task.status_kind == crate::model::Status::InProgress,
             Filter::Done => task.is_done(),
         }
     }
@@ -161,10 +161,10 @@ impl Counts {
             if task.is_done() {
                 counts.done += 1;
             }
-            if task.status == crate::model::Status::Todo {
+            if task.status_kind == crate::model::Status::Todo {
                 counts.todo += 1;
             }
-            if task.status == crate::model::Status::InProgress {
+            if task.status_kind == crate::model::Status::InProgress {
                 counts.in_progress += 1;
             }
             if Filter::Today.matches(task, today) {
@@ -232,9 +232,11 @@ mod tests {
         let mut task = Task::new("a", "A", chrono::Utc::now());
         task.due_date = Some(date(9));
         assert!(Filter::Today.matches(&task, today));
-        task.status = Status::Done;
+        task.status = "done".to_owned();
+        task.status_kind = Status::Done;
         assert!(!Filter::Today.matches(&task, today));
-        task.status = Status::Todo;
+        task.status = "todo".to_owned();
+        task.status_kind = Status::Todo;
         task.due_date = Some(date(11));
         assert!(!Filter::Today.matches(&task, today));
     }
@@ -245,9 +247,11 @@ mod tests {
         let mut a = Task::new("a", "A", chrono::Utc::now());
         a.due_date = Some(today);
         let mut b = Task::new("b", "B", chrono::Utc::now());
-        b.status = Status::InProgress;
+        b.status = "in_progress".to_owned();
+        b.status_kind = Status::InProgress;
         let mut c = Task::new("c", "C", chrono::Utc::now());
-        c.status = Status::Done;
+        c.status = "done".to_owned();
+        c.status_kind = Status::Done;
         let counts = Counts::from_tasks(&[a, b, c], today);
         assert_eq!(counts.all, 3);
         assert_eq!(counts.today, 1);

@@ -1142,9 +1142,9 @@ fn paint_board_drag_ghost(ui: &Ui, tokens: &Tokens, task: &Task, response: &Resp
     content.text(
         pos2(rect.left() + 12.0, rect.bottom() - 9.0),
         Align2::LEFT_BOTTOM,
-        task.status.label(),
+        task.status_label(),
         fonts::regular(10.5),
-        tokens.status_color(task.status),
+        tokens.task_status_color(task),
     );
 }
 

@@ -379,7 +379,15 @@ teams, assign-me, and bulk assignment are still TODO.
   menu. The status icon before the title opens ClickUp's status picker (215 px
   panel, 32 px segmented Status / Task Type tabs, 28 px search field, section
   headings, 28 px option rows with 16 px status icons, and a selected-row
-  check).
+  check). The picker now reads the workspace status catalogue, so custom names,
+  colours, order, kinds, and defaults flow through list groups, board columns,
+  dashboard bars, bulk actions, and the task panel.
+- **Statuses** opens from the status picker footer or the command palette. The
+  manager edits names, colours, kinds, order, and the default status, and
+  deletes a status by reassigning its tasks to the default. Statuses are stored
+  in `tasks/.maham.yaml`; unknown Markdown status strings resolve by kind and
+  fall back to the default. Reference:
+  `target/ui-lab/status-catalogue/catalogue-manager.png`.
 - Home now opens a ClickUp-style **My Tasks** dashboard instead of the raw
   All Tasks list: `My Tasks` header with Manage cards/settings, a time-based
   greeting, and a 2×2 card grid (Recents, Agenda, My Work, Assigned to me) with
@@ -497,9 +505,9 @@ non-AI ClickUp feature catalogue, not only the visual work tracked here. The
 short list below is the immediate sequence from that document.
 
 1. **Statuses and priorities.** ClickUp uses per-space custom statuses and
-   four priority levels (Urgent/High/Normal/Low) plus unset. Maham has three
-   fixed statuses and three priorities. Decide whether to extend the engine
-   model or keep the mapping.
+   four priority levels (Urgent/High/Normal/Low) plus unset. Maham now has a
+   workspace-wide custom status catalogue and the same five priority levels;
+   per-space catalogues are the remaining schema work.
 2. **Views.** Saved view tabs support adding, renaming, and deleting, but every
    List view still shares the same columns/grouping. Per-view filters and
    grouping need a larger view model in `tasks/.maham.yaml`.

@@ -12,8 +12,8 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Deserializer};
 
 use crate::model::{
-    is_valid_task_id, normalize_assignees, normalize_tags, title_from_id, Doc, FieldValue,
-    Priority, Status, Task,
+    default_status_id, is_valid_task_id, normalize_assignees, normalize_tags, title_from_id, Doc,
+    FieldValue, Priority, Status, Task,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -29,8 +29,8 @@ struct Frontmatter {
     #[serde(default)]
     waiting_on: Vec<String>,
     title: Option<String>,
-    #[serde(default)]
-    status: Status,
+    #[serde(default = "default_status_id")]
+    status: String,
     #[serde(default)]
     priority: Priority,
     #[serde(default)]
@@ -203,6 +203,22 @@ pub fn serialize_doc(doc: &Doc) -> String {
     out
 }
 
+/// Map legacy or hand-written status values to the built-in canonical ids.
+/// Custom ids pass through unchanged; the workspace catalogue resolves them
+/// once the task is loaded into an engine.
+fn canonical_status_id(raw: &str) -> String {
+    crate::model::canonical_status_key(raw)
+}
+
+fn status_display_name(id: &str) -> String {
+    match id {
+        value if value == Status::Todo.as_str() => Status::Todo.label().to_owned(),
+        value if value == Status::InProgress.as_str() => Status::InProgress.label().to_owned(),
+        value if value == Status::Done.as_str() => Status::Done.label().to_owned(),
+        value => value.replace('_', " "),
+    }
+}
+
 pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
@@ -242,6 +258,19 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         .trim_end_matches('\n')
         .to_owned();
 
+    let status = canonical_status_id(&frontmatter.status);
+    let status_kind = match status.as_str() {
+        value if value == Status::Done.as_str() => Status::Done,
+        value if value == Status::InProgress.as_str() => Status::InProgress,
+        _ => Status::Todo,
+    };
+    let (status_name, status_color) = match status_kind {
+        kind if status == kind.as_str() => {
+            (kind.label().to_owned(), kind.default_color().to_owned())
+        }
+        _ => (status_display_name(&status), String::new()),
+    };
+
     Ok(Task {
         id,
         // The store fills this in from the file's folder; the Markdown file
@@ -256,7 +285,10 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
             .filter(|key| !key.trim().is_empty())
             .collect(),
         title,
-        status: frontmatter.status,
+        status,
+        status_kind,
+        status_name,
+        status_color,
         priority: frontmatter.priority,
         tags: normalize_tags(frontmatter.tags),
         assignees: normalize_assignees(frontmatter.assignees),
@@ -298,7 +330,7 @@ pub fn serialize_task(task: &Task) -> String {
         out.push_str("]\n");
     }
     let _ = writeln!(out, "title: {}", yaml_string(task.title.trim()));
-    let _ = writeln!(out, "status: {}", yaml_string(task.status.as_str()));
+    let _ = writeln!(out, "status: {}", yaml_string(&task.status));
     let _ = writeln!(out, "priority: {}", yaml_string(task.priority.as_str()));
     if task.archived {
         out.push_str("archived: true\n");
@@ -570,7 +602,10 @@ mod tests {
             "Buy groceries",
             parse_timestamp("2026-11-27T16:00:00Z").unwrap(),
         );
-        task.status = Status::InProgress;
+        task.status = "in_progress".to_owned();
+        task.status_kind = Status::InProgress;
+        task.status_name = Status::InProgress.label().to_owned();
+        task.status_color = Status::InProgress.default_color().to_owned();
         task.priority = Priority::High;
         task.tags = vec!["work".to_owned(), "mvp".to_owned()];
         task.assignees = vec!["Zakher".to_owned(), "Layla".to_owned()];
@@ -736,7 +771,7 @@ mod tests {
         let source = "---\r\nid: \"external\"\r\ntitle: \"Hand edited\"\r\nstatus: in-progress\r\npriority: urgent\r\ntags: [work, \"#mvp\"]\r\ndue_date: 2026-12-01\r\ncreated_at: 2026-11-27T16:00:00Z\r\n---\r\nHello\r\n";
         let task = parse_task(source, "file-stem").unwrap();
         assert_eq!(task.id, "external");
-        assert_eq!(task.status, Status::InProgress);
+        assert_eq!(task.status, "in_progress");
         assert_eq!(task.priority, Priority::Urgent);
         assert_eq!(task.tags, vec!["work", "mvp"]);
         assert_eq!(task.body, "Hello");
@@ -752,7 +787,7 @@ mod tests {
         assert_eq!(task.id, "2026-01-02-groceries");
         assert_eq!(task.title, "Groceries");
         assert_eq!(task.body, "Just some notes");
-        assert_eq!(task.status, Status::Todo);
+        assert_eq!(task.status, "todo");
         assert_eq!(task.priority, Priority::None);
     }
 

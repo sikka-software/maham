@@ -7,9 +7,8 @@ use egui::{
 };
 use maham_engine::{
     field_id_from_column, format_duration, parse_duration, ColumnConfig, Engine, FieldDef,
-    FieldKind, FieldValue, Priority, Status, TaskPatch, WorkspaceConfig, COL_ASSIGNEE,
-    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE,
-    COL_TITLE,
+    FieldKind, FieldValue, Priority, TaskPatch, WorkspaceConfig, COL_ASSIGNEE, COL_CREATED_AT,
+    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE,
 };
 
 use crate::fonts;
@@ -788,7 +787,7 @@ impl CellEditorState {
 
                         match self.column.as_str() {
                             COL_STATUS => {
-                                action = self.status_editor(ui, tokens);
+                                action = self.status_editor(ui, tokens, &engine.config().statuses);
                             }
                             COL_PRIORITY => {
                                 action = self.priority_editor(ui, tokens);
@@ -930,22 +929,27 @@ impl CellEditorState {
         action
     }
 
-    fn status_editor(&mut self, ui: &mut Ui, tokens: &Tokens) -> Option<CellEditorAction> {
-        for status in Status::ALL {
+    fn status_editor(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        statuses: &[maham_engine::StatusDef],
+    ) -> Option<CellEditorAction> {
+        for status in statuses {
             let response = ui
                 .horizontal(|ui| {
                     let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
                     ui.painter()
-                        .circle_filled(dot.center(), 3.5, tokens.status_color(status));
+                        .circle_filled(dot.center(), 3.5, tokens.status_def_color(status));
                     ui.add_space(4.0);
-                    ui.selectable_label(false, status.label())
+                    ui.selectable_label(false, &status.name)
                 })
                 .inner;
             if response.clicked() {
                 return Some(CellEditorAction::UpdateTask {
                     key: self.key.clone(),
                     patch: TaskPatch {
-                        status: Some(status),
+                        status: Some(status.id.clone()),
                         ..Default::default()
                     },
                 });

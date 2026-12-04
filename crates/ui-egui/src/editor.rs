@@ -1970,37 +1970,53 @@ impl EditorState {
         let current = self
             .base
             .as_ref()
-            .map(|task| task.status)
-            .unwrap_or(Status::Todo);
+            .map(|task| task.status.clone())
+            .unwrap_or_else(maham_engine::default_status_id);
+        let statuses = engine.config().statuses.clone();
+        let current_def = statuses
+            .iter()
+            .find(|status| status.id == current)
+            .cloned()
+            .unwrap_or_else(|| statuses[0].clone());
         let mut next = None;
         property_row(ui, tokens, Icon::Circle, "Status", |ui| {
-            let response = status_value_pill(ui, tokens, current);
+            let response = status_value_pill(
+                ui,
+                tokens,
+                &current_def.name,
+                tokens.status_def_color(&current_def),
+            );
             egui::Popup::menu(&response).show(|ui| {
                 widgets::menu_ui(ui, tokens);
-                for status in Status::ALL {
-                    let selected = status == current;
+                for status in &statuses {
+                    let selected = status.id == current;
                     if widgets::menu_item_selected(
                         ui,
                         tokens,
                         Icon::Circle,
-                        status.label(),
-                        tokens.status_color(status),
+                        &status.name,
+                        tokens.status_def_color(status),
                         selected,
                     )
                     .clicked()
                     {
-                        next = Some(status);
+                        next = Some(status.id.clone());
                         ui.close();
                     }
                 }
             });
             ui.add_space(4.0);
-            if done_button(ui, tokens, current == Status::Done).clicked() {
-                next = Some(if current == Status::Done {
-                    Status::Todo
+            if done_button(ui, tokens, current_def.kind.is_done()).clicked() {
+                let target_kind = if current_def.kind.is_done() {
+                    maham_engine::Status::Todo
                 } else {
-                    Status::Done
-                });
+                    maham_engine::Status::Done
+                };
+                next = statuses
+                    .iter()
+                    .find(|status| status.kind == target_kind)
+                    .or_else(|| statuses.first())
+                    .map(|status| status.id.clone());
             }
         });
         if let Some(status) = next {
@@ -2865,18 +2881,26 @@ impl EditorState {
                 let _ = engine.execute(Command::SelectTask { key: Some(key) });
             }
             Some(Action::Toggle(key, done)) => {
-                let status = if done { Status::Done } else { Status::Todo };
-                if engine
-                    .execute(Command::UpdateTask {
-                        key,
-                        patch: TaskPatch {
-                            status: Some(status),
-                            ..Default::default()
-                        },
-                    })
-                    .is_err()
-                {
-                    toast.error("Could not update subtask");
+                let target_kind = if done { Status::Done } else { Status::Todo };
+                let status = engine
+                    .config()
+                    .statuses
+                    .iter()
+                    .find(|status| status.kind == target_kind)
+                    .map(|status| status.id.clone());
+                if let Some(status) = status {
+                    if engine
+                        .execute(Command::UpdateTask {
+                            key,
+                            patch: TaskPatch {
+                                status: Some(status),
+                                ..Default::default()
+                            },
+                        })
+                        .is_err()
+                    {
+                        toast.error("Could not update subtask");
+                    }
                 }
             }
             Some(Action::Add(title)) => {
@@ -4067,15 +4091,13 @@ fn inline_value(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn status_value_pill(ui: &mut Ui, tokens: &Tokens, status: Status) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(
-        status.label().to_uppercase(),
-        fonts::semibold(10.5),
-        tokens.text,
-    );
+fn status_value_pill(ui: &mut Ui, tokens: &Tokens, name: &str, color: Color32) -> egui::Response {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(name.to_uppercase(), fonts::semibold(10.5), tokens.text);
     let width = (galley.size().x + 50.0).max(78.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, status.label()));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     let fill = if response.hovered() {
         tokens.panel_hover
     } else {
@@ -4088,11 +4110,8 @@ fn status_value_pill(ui: &mut Ui, tokens: &Tokens, status: Status) -> egui::Resp
         Stroke::new(1.0, tokens.border),
         StrokeKind::Inside,
     );
-    ui.painter().circle_filled(
-        pos2(rect.left() + 10.0, rect.center().y),
-        3.5,
-        tokens.status_color(status),
-    );
+    ui.painter()
+        .circle_filled(pos2(rect.left() + 10.0, rect.center().y), 3.5, color);
     ui.painter().galley(
         pos2(rect.left() + 20.0, rect.center().y - galley.size().y / 2.0),
         galley,

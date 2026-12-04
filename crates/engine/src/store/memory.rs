@@ -38,7 +38,7 @@ impl MemoryTaskStore {
             "Welcome to Maham",
             now - Duration::hours(3),
         );
-        welcome.status = crate::model::Status::Done;
+        welcome.status = "done".to_owned();
         welcome.priority = crate::model::Priority::Normal;
         welcome.tags = vec!["maham".to_owned(), "guide".to_owned()];
         welcome.due_date = Some(today);
@@ -54,7 +54,7 @@ impl MemoryTaskStore {
             now - Duration::hours(2),
         );
         roadmap.list = Some("Work/Projects".to_owned());
-        roadmap.status = crate::model::Status::InProgress;
+        roadmap.status = "in_progress".to_owned();
         roadmap.priority = crate::model::Priority::High;
         roadmap.tags = vec!["work".to_owned(), "planning".to_owned()];
         roadmap.due_date = Some(today);
