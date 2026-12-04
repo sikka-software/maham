@@ -154,6 +154,7 @@ pub struct MahamApp {
     home_view: bool,
     home_task_open: bool,
     home_cards_open: bool,
+    task_expanded: bool,
     inbox_view: bool,
     inbox_task_open: bool,
     inbox_filter: InboxFilter,
@@ -313,6 +314,7 @@ impl MahamApp {
             home_view: true,
             home_task_open: false,
             home_cards_open: false,
+            task_expanded: false,
             inbox_view: false,
             inbox_task_open: false,
             inbox_filter: InboxFilter::All,
@@ -735,6 +737,16 @@ impl MahamApp {
         {
             self.palette.close();
             self.open_new_task();
+        }
+
+        if self.task_expanded
+            && !self.palette.is_open()
+            && !self.new_task.is_open()
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.task_expanded = false;
+            self.editor.set_expanded(false);
         }
 
         if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S)) {
@@ -2099,6 +2111,8 @@ impl MahamApp {
                         } else {
                             self.prefs.spaces_sidebar = false;
                             self.sidebar_collapsed = false;
+                            self.task_expanded = false;
+                            self.editor.set_expanded(false);
                             let _ = self.engine.execute(Command::SetFilter {
                                 filter: Filter::All,
                             });
@@ -3862,6 +3876,8 @@ impl MahamApp {
     }
 
     fn open_goals(&mut self) {
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
         self.home_view = false;
         self.inbox_view = false;
         self.dashboard_view = false;
@@ -4080,6 +4096,8 @@ impl MahamApp {
     }
 
     fn open_docs(&mut self) {
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
         self.home_view = false;
         self.inbox_view = false;
         self.dashboard_view = false;
@@ -4446,6 +4464,8 @@ impl MahamApp {
     }
 
     fn open_dashboard(&mut self) {
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
         self.home_view = false;
         self.inbox_view = false;
         self.dashboard_view = true;
@@ -4707,6 +4727,8 @@ impl MahamApp {
     }
 
     fn open_inbox(&mut self) {
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
         self.home_view = false;
         self.inbox_view = true;
         self.inbox_task_open = false;
@@ -5670,6 +5692,14 @@ impl MahamApp {
     fn show_central(&mut self, ui: &mut Ui) {
         if !self.docs_view && self.doc_dirty {
             self.save_doc();
+        }
+        if self.task_expanded {
+            if self.engine.selected_key().is_some() {
+                self.show_expanded_task(ui);
+                return;
+            }
+            self.task_expanded = false;
+            self.editor.set_expanded(false);
         }
         if self.comment_page.is_some()
             && (self.home_view
@@ -11237,6 +11267,51 @@ impl MahamApp {
         });
     }
 
+    fn show_expanded_task(&mut self, ui: &mut Ui) {
+        let tokens = self.tokens;
+        let available = ui.available_size();
+        let width = available.x.min(980.0);
+        let left = ((available.x - width) * 0.5).max(0.0);
+        Frame::NONE
+            .fill(tokens.bg)
+            .inner_margin(Margin::symmetric(0, 12))
+            .show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.add_space(left);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, ui.available_height()),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            self.editor
+                                .show(ui, &tokens, &mut self.engine, &mut self.toast);
+                        },
+                    );
+                });
+            });
+        self.handle_editor_attach_request();
+        if self.editor.take_expand_request() {
+            self.task_expanded = false;
+            self.editor.set_expanded(false);
+        }
+    }
+
+    fn handle_editor_attach_request(&mut self) {
+        if !self.editor.take_attach_request() {
+            return;
+        }
+        let paths = self.platform.pick_files();
+        if let Some(key) = self.engine.selected_key().map(str::to_owned) {
+            for path in paths {
+                if let Err(err) = self.engine.execute(Command::AttachFile {
+                    key: key.clone(),
+                    path,
+                }) {
+                    self.toast.error(format!("Could not attach file: {err}"));
+                }
+            }
+        }
+    }
+
     fn show_inspector(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
         let inspector_width = (ui.available_width() * 0.5).clamp(360.0, INSPECTOR_WIDTH);
@@ -11271,18 +11346,10 @@ impl MahamApp {
                 );
                 self.editor
                     .show(ui, &tokens, &mut self.engine, &mut self.toast);
-                if self.editor.take_attach_request() {
-                    let paths = self.platform.pick_files();
-                    if let Some(key) = self.engine.selected_key().map(str::to_owned) {
-                        for path in paths {
-                            if let Err(err) = self.engine.execute(Command::AttachFile {
-                                key: key.clone(),
-                                path,
-                            }) {
-                                self.toast.error(format!("Could not attach file: {err}"));
-                            }
-                        }
-                    }
+                self.handle_editor_attach_request();
+                if self.editor.take_expand_request() {
+                    self.task_expanded = true;
+                    self.editor.set_expanded(true);
                 }
                 ui.painter().hline(
                     panel.x_range(),
@@ -11633,17 +11700,27 @@ impl eframe::App for MahamApp {
         if self.settings.is_open() {
             self.show_settings(ui);
         } else if self.engine.has_workspace() {
-            self.show_nav_rail(ui);
-            if !self.sidebar_collapsed {
-                self.show_sidebar(ui);
+            if self.task_expanded {
+                if self.engine.selected_key().is_none() {
+                    self.task_expanded = false;
+                    self.editor.set_expanded(false);
+                } else {
+                    self.show_central(ui);
+                }
+            } else {
+                self.show_nav_rail(ui);
+                if !self.sidebar_collapsed {
+                    self.show_sidebar(ui);
+                }
+                if self.engine.selected_key().is_some()
+                    && (!self.home_view || self.home_task_open)
+                    && (!self.inbox_view || self.inbox_task_open)
+                    && !self.task_expanded
+                {
+                    self.show_inspector(ui);
+                }
+                self.show_central(ui);
             }
-            if self.engine.selected_key().is_some()
-                && (!self.home_view || self.home_task_open)
-                && (!self.inbox_view || self.inbox_task_open)
-            {
-                self.show_inspector(ui);
-            }
-            self.show_central(ui);
         } else {
             self.show_welcome(ui);
         }

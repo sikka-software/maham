@@ -35,6 +35,8 @@ pub struct EditorState {
     subtask_input: String,
     checklist_inputs: BTreeMap<String, String>,
     attach_requested: bool,
+    expand_requested: bool,
+    expanded: bool,
     attachment_preview: Option<String>,
     textures: BTreeMap<String, egui::TextureHandle>,
     dirty: bool,
@@ -209,6 +211,14 @@ impl EditorState {
         std::mem::take(&mut self.attach_requested)
     }
 
+    pub fn take_expand_request(&mut self) -> bool {
+        std::mem::take(&mut self.expand_requested)
+    }
+
+    pub fn set_expanded(&mut self, expanded: bool) {
+        self.expanded = expanded;
+    }
+
     pub fn maybe_autosave(&mut self, engine: &mut Engine, toast: &mut ToastState) {
         if !self.dirty {
             return;
@@ -378,7 +388,7 @@ impl EditorState {
                 vec2(rail_width, ui.available_height()),
                 Layout::top_down(Align::Center),
                 |ui| {
-                    self.show_tools_rail(ui, tokens, toast);
+                    self.show_tools_rail(ui, tokens);
                 },
             );
             ui.add_space(rail_pad);
@@ -1575,7 +1585,7 @@ impl EditorState {
             });
     }
 
-    fn show_tools_rail(&mut self, ui: &mut Ui, tokens: &Tokens, toast: &mut ToastState) {
+    fn show_tools_rail(&mut self, ui: &mut Ui, tokens: &Tokens) {
         ui.spacing_mut().item_spacing.y = 0.0;
         let tools = [
             (
@@ -1587,7 +1597,11 @@ impl EditorState {
             (Icon::Comment, "Comments", self.tab == EditorTab::Comments),
             (Icon::Paperclip, "Files", self.tab == EditorTab::Files),
             (Icon::Clock, "Time", self.tab == EditorTab::Time),
-            (Icon::Maximize, "Expand", false),
+            (
+                Icon::Maximize,
+                if self.expanded { "Collapse" } else { "Expand" },
+                self.expanded,
+            ),
         ];
         for (icon, tip, active) in tools {
             let (rect, response) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
@@ -1626,8 +1640,8 @@ impl EditorState {
                     }
                     "Files" => self.tab = EditorTab::Files,
                     "Time" => self.tab = EditorTab::Time,
-                    "Expand" => {
-                        toast.info("The expanded task view isn't part of Maham yet");
+                    "Expand" | "Collapse" => {
+                        self.expand_requested = true;
                     }
                     _ => {}
                 }

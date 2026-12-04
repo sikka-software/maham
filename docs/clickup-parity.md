@@ -488,12 +488,7 @@ teams, assign-me, and bulk assignment are still TODO.
   Assigned to me / Posts sidebar rows, the Planner rail item, the Record and
   Voice notes top-bar actions, the task panel's Share, Integrate, and timer
   actions, and the separate task Activity view. The Activity and Apps tool-rail
-  slots are gone; the Expand rail slot explains that the expanded task view is
-  not part of Maham yet.
-- Task panel header: 45 px tall, floating 28 px below the workspace chrome —
-  previous/next task chevrons, workspace mark, list switcher, new task, open in
-  a new window, external link, more, expand, and close actions (features Maham
-  does not have explain themselves with a toast).
+  slots are gone; the Expand slot now opens the full task view.
 - Task panel: up to 600 px wide (half of the space left of the rail/sidebar,
   minimum 360), ClickUp header with list switcher, task-type pill,
   generated `MAHAM-xxxx` id, 24 px title, five 35 px property rows (Status,
@@ -501,6 +496,10 @@ teams, assign-me, and bulk assignment are still TODO.
   Description, custom fields, and the right-hand tool rail. There is no
   autosave/created/delete footer; Delete lives in the `...` menu and only shows
   a bottom confirmation bar when invoked.
+- **Expand** opens a full-window task view with the rail and sidebar hidden and
+  the task centred at 980 px; **Collapse**, Escape, or closing the task returns
+  to the list. All property, comment, file, and time controls remain available.
+  Reference: `target/ui-lab/task-expand/expanded-task.png`.
 
 ## Data and state parity
 
