@@ -209,8 +209,9 @@ tracked in `docs/clickup-parity-todo.md`; do not claim pixel parity for them
 until they exist.
 
 Assignees are now real data: `assignees: [...]` in frontmatter, a table
-column, an inline cell editor, and a task-panel property. The people registry,
-teams, assign-me, and bulk assignment are still TODO.
+column, an inline cell editor, and a task-panel property. A local people
+registry stores names, titles, email addresses, and avatar colours; teams are
+still TODO.
 
 ## Implemented
 
@@ -366,6 +367,13 @@ teams, assign-me, and bulk assignment are still TODO.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
   workload, and recent activity. Reference: `target/ui-lab/dashboard.png`.
+- The nav rail **People** opens a local member directory backed by `people:`
+  in `tasks/.maham.yaml`: add, edit, and remove people with a title, email,
+  avatar colour, and per-person task count. Assignee avatars, chips, filter and
+  group menus, workload, and the Home "Assigned to me" card resolve names and
+  colours from the same registry, and the panel picker offers Assign to me.
+  Reference: `target/ui-lab/people/people-added.png` and
+  `target/ui-lab/people4/assignee-single.png`.
 - The Board has status columns with counts, header add buttons, draggable cards,
   card status/list/tag/priority/due data, comment and attachment counts,
   assignee avatars, and a sticky per-column Add task row. Reference:
@@ -379,7 +387,8 @@ teams, assign-me, and bulk assignment are still TODO.
   extends the bulk selection, and editors/menus keep their own keys.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column
   with initial avatars, an inline cell editor, and a task-panel property with
-  add/remove chips. No people registry or team support yet.
+  add/remove chips. The People page manages the local registry that supplies
+  names and avatar colours; teams remain TODO.
 - Multi-select: each row has ClickUp's selection checkbox, each group header
   has a select-all checkbox, Ctrl/Cmd-click toggles rows, selected rows are
   highlighted, and the bottom bulk bar has status, priority, assignee, date,
@@ -535,10 +544,10 @@ short list below is the immediate sequence from that document.
    lists. Per-space icons, members, and folder colours are still open.
 4. **Task panel completeness.** Dependencies, subtasks, attachments, and
    watchers are not in the Markdown model. Assignees are now stored as names
-   in frontmatter and can be edited from the panel, but there is no people
-   registry or team support yet. Comments are implemented; activity was
-   removed at the user's request. Add frontmatter fields and UI only where the
-   local-first promise still holds.
+   in frontmatter and can be edited from the panel, and the People page manages
+   the local member registry; team support is still open. Comments are
+   implemented; activity was removed at the user's request. Add frontmatter
+   fields and UI only where the local-first promise still holds.
 5. **Row and cell interactions.** Inline status/priority/due editing from the
    table, multi-select, drag handles, and ClickUp's exact context menus.
 6. **Board view.** Match ClickUp's lanes, card anatomy, add-card row, and drag

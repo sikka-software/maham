@@ -29,8 +29,8 @@ pub use model::{
     is_valid_list_name, is_valid_task_id, list_folder, list_key, list_key_in, list_name,
     list_space, normalize_assignees, normalize_tags, parse_duration, slugify, split_list_key,
     split_task_key, task_id_for, task_key, title_from_id, ActivityEntry, Attachment, Checklist,
-    ChecklistItem, Comment, Doc, DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Priority,
-    Reaction, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch, TimeEntry,
+    ChecklistItem, Comment, Doc, DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Person,
+    Priority, Reaction, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch, TimeEntry,
 };
 pub use search::{search_workspace, SearchHit, SearchKind, SearchResults};
 #[cfg(not(target_arch = "wasm32"))]

@@ -67,7 +67,7 @@ substitutions must preserve the same user-visible outcomes.
 
 | ClickUp concept | Maham equivalent |
 | --- | --- |
-| Workspace members | Local `people` registry in `tasks/.maham/people.yaml` |
+| Workspace members | Local `people:` registry in `tasks/.maham.yaml` |
 | Invitations | Share the workspace folder, or export/import a signed workspace bundle |
 | Permissions | Local ACLs enforced by the app and exported as read-only shares |
 | Public links | Static HTML/JSON exports, or GitHub Pages from the web build |
@@ -98,6 +98,10 @@ re-plan them, not because they are at full ClickUp parity.
 - [x] Assignees persisted as names in task frontmatter, an Assignee table
       column with initial avatars, an inline cell editor, and a task-panel
       property with add/remove chips.
+- [x] Local People directory stored in `people:` inside `tasks/.maham.yaml`,
+      with add/edit/delete, title, email, avatar colour, task counts, and
+      registry-backed colours and suggestion menus across the table, panel,
+      bulk bar, filters, groups, dashboard workload, and Home card.
 - [x] Multi-select: Ctrl/Cmd-click rows, group select-all checkbox, selection
       highlight, and a bottom bulk bar for done, to-do, delete, and clear.
 - [x] Five custom field types (text, number, date, select, checkbox), column
@@ -226,7 +230,8 @@ building more screens.
       source of truth:
       - `tasks/.maham/workspace.yaml` — settings, statuses, task types, tags,
         ClickApps, work schedule.
-      - `tasks/.maham/people.yaml` — local people, teams, roles, and profiles.
+      - `tasks/.maham/people.yaml` — teams, roles, and profiles. Local people
+        currently live in `tasks/.maham.yaml` under `people:`.
       - `tasks/.maham/views/<view>.yaml` — view definitions.
       - `tasks/.maham/docs/<doc>/...` — pages and assets.
       - `tasks/.maham/whiteboards/<id>.json` + assets.
@@ -516,9 +521,10 @@ building more screens.
 - [ ] Priority with None/Low/Normal/High/Urgent, icons, colours, and inline
       quick-set.
 - [ ] **Partial:** multiple assignees exist as frontmatter names, an Assignee
-      table column, inline cell editing, and a task-panel property. Still
-      missing: people registry, teams, avatars on profiles, assign me,
-      reassign, mention/autocomplete search, and bulk assignment.
+      table column, inline cell editing, and a task-panel property backed by
+      the local People registry. Still missing: teams, profile photos, teams
+      and manager columns, reassign, mention/autocomplete search, and
+      online/away presence.
 - [ ] Watchers/followers: watch/unwatch, add/remove followers, auto-watch on
       comment or assignment.
 - [ ] Creator, created date, updated date, and closed date columns.
@@ -1034,7 +1040,8 @@ Implement every non-AI ClickUp field type:
 
 ### 8.4 Presence and collaboration
 
-- [ ] People avatars and online/away/focus status.
+- [ ] **Partial:** people have colour-initial avatars from the local registry;
+      online/away/focus status and profile photos remain.
 - [ ] Presence in tasks/Docs: who is viewing or editing.
 - [ ] Real-time collaborative editing for Docs, descriptions, comments,
       Whiteboards, and Dashboards.

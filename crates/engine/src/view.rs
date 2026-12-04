@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{list_space, slugify, FieldValue, Priority, Status, StatusDef};
+use crate::model::{list_space, slugify, FieldValue, Person, Priority, Status, StatusDef};
 
 pub const COL_TITLE: &str = "title";
 pub const COL_COMMENTS: &str = "comments";
@@ -316,6 +316,8 @@ pub struct WorkspaceConfig {
     /// workspace catalogue; a Space rename moves its entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub space_statuses: BTreeMap<String, Vec<StatusDef>>,
+    #[serde(default = "default_people")]
+    pub people: Vec<Person>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -331,6 +333,7 @@ impl Default for WorkspaceConfig {
             version: 1,
             statuses: default_statuses(),
             space_statuses: BTreeMap::new(),
+            people: default_people(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -439,6 +442,27 @@ impl WorkspaceConfig {
         });
         if self.views.is_empty() {
             self.views = default_views();
+        }
+
+        let mut seen_people_ids = std::collections::BTreeSet::new();
+        let mut seen_people_names = std::collections::BTreeSet::new();
+        self.people.retain_mut(|person| {
+            person.id = person.id.trim().to_owned();
+            person.name = person.name.trim().to_owned();
+            person.email = person.email.trim().to_owned();
+            person.title = person.title.trim().to_owned();
+            person.color = normalize_hex_color(&person.color);
+            if person.id.is_empty()
+                || person.name.is_empty()
+                || !seen_people_ids.insert(person.id.clone())
+                || !seen_people_names.insert(person.name.to_lowercase())
+            {
+                return false;
+            }
+            true
+        });
+        if self.people.is_empty() {
+            self.people = default_people();
         }
 
         let mut seen_fields = std::collections::BTreeSet::new();
@@ -864,6 +888,10 @@ pub fn next_view_name(views: &[ViewConfig], kind: ViewKind) -> String {
         }
     }
     unreachable!()
+}
+
+fn default_people() -> Vec<Person> {
+    vec![Person::new("you", "You")]
 }
 
 fn default_statuses() -> Vec<StatusDef> {

@@ -22,6 +22,7 @@ use crate::fonts;
 use crate::palette::{
     ListEditAction, ListEditorState, NewTaskDraft, NewTaskState, PaletteAction, PaletteState,
 };
+use crate::people::PeoplePage;
 use crate::platform::{Platform, WebPlatform};
 use crate::settings::{Preferences, SettingsAction, SettingsPage};
 use crate::statuses::StatusManager;
@@ -160,6 +161,8 @@ pub struct MahamApp {
     inbox_filter: InboxFilter,
     dashboard_view: bool,
     docs_view: bool,
+    people_view: bool,
+    people_page: PeoplePage,
     selected_doc: Option<String>,
     doc_title: String,
     doc_body: String,
@@ -320,6 +323,8 @@ impl MahamApp {
             inbox_filter: InboxFilter::All,
             dashboard_view: false,
             docs_view: false,
+            people_view: false,
+            people_page: PeoplePage::new(),
             selected_doc: None,
             doc_title: String::new(),
             doc_body: String::new(),
@@ -832,6 +837,9 @@ impl MahamApp {
             PaletteAction::Search => {
                 self.open_search(None);
             }
+            PaletteAction::People => {
+                self.open_people();
+            }
             PaletteAction::Refresh => match self.engine.execute(Command::Refresh) {
                 Ok(outcome) => {
                     if let Some(notice) = outcome.notice {
@@ -1020,11 +1028,7 @@ impl MahamApp {
             });
 
         if let Some(list) = chosen {
-            let _ = self.engine.execute(Command::SetFilter {
-                filter: Filter::All,
-            });
-            let _ = self.engine.execute(Command::SetListFilter { list });
-            self.prefs.board_view = false;
+            self.enter_list(list);
         }
     }
 
@@ -1098,6 +1102,8 @@ impl MahamApp {
                     )
                 } else if self.goals_view {
                     format!("Goals | {}", self.workspace_label())
+                } else if self.people_view {
+                    format!("People | {}", self.workspace_label())
                 } else {
                     format!(
                         "{} | {} ({})",
@@ -2167,6 +2173,11 @@ impl MahamApp {
                     {
                         self.open_goals();
                     }
+                    if rail_item(ui, &tokens, Icon::Users, "People", self.people_view, None)
+                        .clicked()
+                    {
+                        self.open_people();
+                    }
                     if rail_item(ui, &tokens, Icon::More, "More", false, None).clicked() {
                         self.palette.open();
                     }
@@ -2474,18 +2485,7 @@ impl MahamApp {
                         )
                         .clicked()
                         {
-                            let _ = self.engine.execute(Command::SetFilter {
-                                filter: Filter::All,
-                            });
-                            let _ = self.engine.execute(Command::SetListFilter {
-                                list: ListFilter::Any,
-                            });
-                            self.prefs.board_view = false;
-                            self.prefs.calendar_view = false;
-                            self.home_view = false;
-                            self.inbox_view = false;
-                            self.dashboard_view = false;
-                            self.docs_view = false;
+                            self.enter_list(ListFilter::Any);
                         }
                         if sidebar_row_icon(
                             ui,
@@ -2620,18 +2620,7 @@ impl MahamApp {
                         )
                         .clicked()
                         {
-                            let _ = self.engine.execute(Command::SetFilter {
-                                filter: Filter::All,
-                            });
-                            let _ = self.engine.execute(Command::SetListFilter {
-                                list: ListFilter::Any,
-                            });
-                            self.prefs.board_view = false;
-                            self.prefs.calendar_view = false;
-                            self.home_view = false;
-                            self.inbox_view = false;
-                            self.dashboard_view = false;
-                            self.docs_view = false;
+                            self.enter_list(ListFilter::Any);
                         }
 
                         let summaries = self.engine.list_summaries();
@@ -3275,13 +3264,7 @@ impl MahamApp {
                 if spaces_all_tasks_row(ui, tokens, &self.workspace_label(), all_tasks_selected)
                     .clicked()
                 {
-                    let _ = self.engine.execute(Command::SetFilter {
-                        filter: Filter::All,
-                    });
-                    let _ = self.engine.execute(Command::SetListFilter {
-                        list: ListFilter::Any,
-                    });
-                    self.prefs.board_view = false;
+                    self.enter_list(ListFilter::Any);
                 }
                 ui.add_space(2.0);
 
@@ -3873,6 +3856,55 @@ impl MahamApp {
                     self.editor.open_comments();
                 }
             });
+    }
+
+    /// Switches from any full-page surface to a task list.
+    fn enter_list(&mut self, list: ListFilter) {
+        if self.docs_view {
+            self.save_doc();
+        }
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.goals_view = false;
+        self.people_view = false;
+        self.comment_page = None;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self.engine.execute(Command::SetListFilter { list });
+    }
+
+    fn open_people(&mut self) {
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.goals_view = false;
+        self.people_view = true;
+        self.comment_page = None;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self
+            .engine
+            .execute(Command::SetStatusFilter { status: None });
+        let _ = self.engine.execute(Command::SetListFilter {
+            list: ListFilter::Any,
+        });
     }
 
     fn open_goals(&mut self) {
@@ -5079,6 +5111,11 @@ impl MahamApp {
                 )
             })
             .collect();
+        let me = self
+            .engine
+            .current_person()
+            .map(|person| person.name.clone())
+            .unwrap_or_else(|| "You".to_owned());
         let assigned: Vec<(String, String, Color32)> = self
             .engine
             .tasks()
@@ -5088,7 +5125,7 @@ impl MahamApp {
                     && task
                         .assignees
                         .iter()
-                        .any(|person| person.eq_ignore_ascii_case("You"))
+                        .any(|person| person.eq_ignore_ascii_case(&me))
             })
             .map(|task| {
                 (
@@ -5727,6 +5764,7 @@ impl MahamApp {
                 || self.inbox_view
                 || self.dashboard_view
                 || self.docs_view
+                || self.people_view
                 || self.comment_page.is_some()
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
@@ -5734,6 +5772,20 @@ impl MahamApp {
                 || self.prefs.calendar_view)
         {
             self.goals_view = false;
+        }
+        if self.people_view
+            && (self.home_view
+                || self.inbox_view
+                || self.dashboard_view
+                || self.docs_view
+                || self.goals_view
+                || self.comment_page.is_some()
+                || self.engine.list_filter().is_active()
+                || self.engine.filter() != Filter::All
+                || self.prefs.board_view
+                || self.prefs.calendar_view)
+        {
+            self.people_view = false;
         }
         if self.dashboard_view
             && (self.engine.list_filter().is_active()
@@ -5804,6 +5856,12 @@ impl MahamApp {
                 }
                 if self.goals_view {
                     self.show_goals(ui, &tokens);
+                    return;
+                }
+                if self.people_view {
+                    let tasks = self.engine.tasks().to_vec();
+                    self.people_page
+                        .show(ui, &tokens, &mut self.engine, &tasks, &mut self.toast);
                     return;
                 }
                 let include_subtasks = self.prefs.show_subtasks && !self.prefs.board_view;
@@ -5998,6 +6056,22 @@ impl MahamApp {
                             let assign = bulk_button(ui, tokens, Icon::Users, "Assignees", true);
                             egui::Popup::menu(&assign).show(|ui| {
                                 ui.set_min_width(220.0);
+                                widgets::menu_ui(ui, tokens);
+                                for name in self.engine.assignees() {
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::Users,
+                                        &name,
+                                        tokens.text_muted,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(BulkAction::Assign(name));
+                                        ui.close();
+                                    }
+                                }
+                                widgets::menu_separator(ui, tokens);
                                 let response = ui.add(
                                     egui::TextEdit::singleline(&mut self.bulk_assignee)
                                         .font(fonts::regular(12.0))
@@ -6917,6 +6991,15 @@ impl MahamApp {
         let layout = table::TableLayout::new(ui.available_width(), &config);
         let today = self.engine.today();
         let selected = self.engine.selected_key().map(str::to_owned);
+        let people: Vec<(String, Color32)> = self
+            .engine
+            .people()
+            .iter()
+            .filter_map(|person| {
+                crate::theme::parse_color(&person.color)
+                    .map(|color| (person.name.to_lowercase(), color))
+            })
+            .collect();
         let mut header_response = None;
 
         egui::ScrollArea::both()
@@ -6963,6 +7046,7 @@ impl MahamApp {
                         let header = table::group_header(
                             ui,
                             tokens,
+                            &people,
                             group_width,
                             table::GroupHeader {
                                 label: &label,
@@ -7112,6 +7196,7 @@ impl MahamApp {
                                     tokens,
                                     &layout,
                                     task,
+                                    &people,
                                     today,
                                     selected.as_deref() == Some(key.as_str()) || bulk_selected,
                                     bulk_selected,
@@ -7152,6 +7237,7 @@ impl MahamApp {
                             tokens,
                             &layout,
                             task,
+                            &people,
                             today,
                             selected.as_deref() == Some(key.as_str()) || bulk_selected,
                             bulk_selected,
@@ -11693,6 +11779,7 @@ impl eframe::App for MahamApp {
             && !self.dashboard_view
             && !self.docs_view
             && !self.goals_view
+            && !self.people_view
             && self.comment_page.is_none()
         {
             self.show_recent_strip(ui);

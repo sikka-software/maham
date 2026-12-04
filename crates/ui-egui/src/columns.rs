@@ -1017,25 +1017,49 @@ impl CellEditorState {
                                 };
                             }
                             COL_ASSIGNEE => {
-                                self.text_input(ui, "Zakher, Layla");
-                                action = match self.buttons(ui, tokens) {
-                                    EditorButtons::Save => Some(CellEditorAction::UpdateTask {
+                                let mut suggestion = None;
+                                let names = engine.assignees();
+                                if !names.is_empty() {
+                                    egui::ScrollArea::vertical()
+                                        .id_salt("assignee-suggestions")
+                                        .max_height(180.0)
+                                        .show(ui, |ui| {
+                                            for name in &names {
+                                                if ui.selectable_label(false, name).clicked() {
+                                                    suggestion = Some(name.clone());
+                                                }
+                                            }
+                                        });
+                                }
+                                if let Some(name) = suggestion {
+                                    action = Some(CellEditorAction::UpdateTask {
                                         key: self.key.clone(),
                                         patch: TaskPatch {
-                                            assignees: Some(
-                                                self.draft
-                                                    .split(',')
-                                                    .map(str::trim)
-                                                    .filter(|person| !person.is_empty())
-                                                    .map(str::to_owned)
-                                                    .collect(),
-                                            ),
+                                            assignees: Some(vec![name]),
                                             ..Default::default()
                                         },
-                                    }),
-                                    EditorButtons::Cancel => Some(CellEditorAction::Close),
-                                    EditorButtons::None => None,
-                                };
+                                    });
+                                } else {
+                                    self.text_input(ui, "Zakher, Layla");
+                                    action = match self.buttons(ui, tokens) {
+                                        EditorButtons::Save => Some(CellEditorAction::UpdateTask {
+                                            key: self.key.clone(),
+                                            patch: TaskPatch {
+                                                assignees: Some(
+                                                    self.draft
+                                                        .split(',')
+                                                        .map(str::trim)
+                                                        .filter(|person| !person.is_empty())
+                                                        .map(str::to_owned)
+                                                        .collect(),
+                                                ),
+                                                ..Default::default()
+                                            },
+                                        }),
+                                        EditorButtons::Cancel => Some(CellEditorAction::Close),
+                                        EditorButtons::None => None,
+                                    };
+                                }
                             }
                             COL_LIST => {
                                 action = self.list_editor(ui, tokens, engine);

@@ -274,6 +274,25 @@ pub enum Command {
     ResetStatuses {
         space: String,
     },
+    /// Adds a person to the local workspace registry.
+    AddPerson {
+        name: String,
+        email: String,
+        title: String,
+        color: String,
+    },
+    /// Updates a person's profile. Renaming updates task assignments.
+    UpdatePerson {
+        id: String,
+        name: String,
+        email: String,
+        title: String,
+        color: String,
+    },
+    /// Removes a person and clears their assignments from every task.
+    DeletePerson {
+        id: String,
+    },
     /// Persists one view's grouping, filter, sort, column, and display state.
     SaveViewSettings {
         id: String,

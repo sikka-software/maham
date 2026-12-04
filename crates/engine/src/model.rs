@@ -229,6 +229,39 @@ impl FieldValue {
     }
 }
 
+/// A local person in the workspace registry. Tasks keep storing names in
+/// frontmatter; the registry supplies stable colours, titles, and contact data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub email: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default = "default_person_color")]
+    pub color: String,
+    #[serde(default)]
+    pub archived: bool,
+}
+
+fn default_person_color() -> String {
+    "#7B68EE".to_owned()
+}
+
+impl Person {
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into().trim().to_owned(),
+            email: String::new(),
+            title: String::new(),
+            color: default_person_color(),
+            archived: false,
+        }
+    }
+}
+
 /// One checklist item inside a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChecklistItem {

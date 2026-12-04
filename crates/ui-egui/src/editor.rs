@@ -32,6 +32,7 @@ pub struct EditorState {
     due_text: String,
     tag_input: String,
     assignee_input: String,
+    assignee_menu: bool,
     subtask_input: String,
     checklist_inputs: BTreeMap<String, String>,
     attach_requested: bool,
@@ -139,6 +140,7 @@ impl EditorState {
             .unwrap_or_default();
         self.tag_input.clear();
         self.assignee_input.clear();
+        self.assignee_menu = false;
         self.subtask_input.clear();
         self.checklist_inputs.clear();
         self.dirty = false;
@@ -2224,7 +2226,11 @@ impl EditorState {
             let assignees = self.assignees.clone();
             let mut remove: Option<String> = None;
             for person in assignees {
-                if assignee_chip(ui, tokens, &person) {
+                let color = engine
+                    .person(&person)
+                    .and_then(|person| crate::theme::parse_color(&person.color))
+                    .unwrap_or_else(|| assignee_color(&person));
+                if assignee_chip(ui, tokens, &person, color) {
                     remove = Some(person);
                 }
             }
@@ -2260,10 +2266,118 @@ impl EditorState {
                 )
                 .accessible_name("Assign a person");
             let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if response.clicked() || response.gained_focus() {
+                self.assignee_menu = true;
+            }
             if enter && (response.has_focus() || response.lost_focus()) {
                 self.add_assignee(engine, toast);
+                self.assignee_menu = false;
+            } else if self.assignee_menu {
+                let mut chosen = None;
+                let names: Vec<String> = engine
+                    .assignees()
+                    .into_iter()
+                    .filter(|name| {
+                        !self
+                            .assignees
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(name))
+                    })
+                    .collect();
+                egui::Popup::menu(&response).show(|ui| {
+                    widgets::menu_ui(ui, tokens);
+                    if let Some(me) = engine.current_person().map(|person| person.name.clone()) {
+                        let assigned = self
+                            .assignees
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(&me));
+                        if !assigned {
+                            if widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::UserCheck,
+                                "Assign to me",
+                                tokens.text,
+                            )
+                            .clicked()
+                            {
+                                chosen = Some(me);
+                                ui.close();
+                            }
+                            widgets::menu_separator(ui, tokens);
+                        }
+                    }
+                    if names.is_empty() {
+                        ui.label(
+                            RichText::new("Type a name to add someone")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    for name in &names {
+                        let color = engine
+                            .person(name)
+                            .and_then(|person| crate::theme::parse_color(&person.color))
+                            .unwrap_or(tokens.text_muted);
+                        if widgets::menu_item(ui, tokens, Icon::Users, name, color).clicked() {
+                            chosen = Some(name.clone());
+                            ui.close();
+                        }
+                    }
+                });
+                if let Some(name) = chosen {
+                    self.add_assignee_name(engine, toast, &name);
+                    self.assignee_menu = false;
+                } else if ui.input(|input| input.pointer.any_click()) && !response.hovered() {
+                    self.assignee_menu = false;
+                }
             }
         });
+    }
+
+    fn add_assignee(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        let person = self
+            .assignee_input
+            .trim()
+            .trim_start_matches('@')
+            .trim()
+            .to_owned();
+        if person.is_empty() {
+            return;
+        }
+        if self.add_assignee_name(engine, toast, &person) {
+            self.assignee_input.clear();
+        }
+    }
+
+    fn add_assignee_name(
+        &mut self,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+        person: &str,
+    ) -> bool {
+        if self
+            .assignees
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(person))
+        {
+            return true;
+        }
+        let mut assignees = self.assignees.clone();
+        assignees.push(person.to_owned());
+        if self.dispatch_meta_patch(
+            engine,
+            toast,
+            TaskPatch {
+                assignees: Some(assignees),
+                ..Default::default()
+            },
+        ) {
+            self.assignee_input.clear();
+            true
+        } else {
+            false
+        }
     }
 
     fn move_to_list(
@@ -2753,30 +2867,6 @@ impl EditorState {
             Err(_) => {
                 self.due_invalid = true;
             }
-        }
-    }
-
-    fn add_assignee(&mut self, engine: &mut Engine, toast: &mut ToastState) {
-        let person = self
-            .assignee_input
-            .trim()
-            .trim_start_matches('@')
-            .trim()
-            .to_owned();
-        if person.is_empty() {
-            return;
-        }
-        let mut assignees = self.assignees.clone();
-        assignees.push(person);
-        if self.dispatch_meta_patch(
-            engine,
-            toast,
-            TaskPatch {
-                assignees: Some(assignees),
-                ..Default::default()
-            },
-        ) {
-            self.assignee_input.clear();
         }
     }
 
@@ -4526,7 +4616,7 @@ fn comment_toolbar(
                     .color(tokens.text_faint),
             );
             let mut names: Vec<&str> = assignees.iter().map(String::as_str).collect();
-            if !names.contains(&"You") {
+            if names.is_empty() {
                 names.push("You");
             }
             for name in names {
@@ -4777,7 +4867,7 @@ fn format_size(bytes: u64) -> String {
     }
 }
 
-fn assignee_chip(ui: &mut Ui, tokens: &Tokens, name: &str) -> bool {
+fn assignee_chip(ui: &mut Ui, tokens: &Tokens, name: &str, color: Color32) -> bool {
     let galley = ui.painter().layout_no_wrap(
         name.to_owned(),
         fonts::medium(11.0),
@@ -4785,6 +4875,9 @@ fn assignee_chip(ui: &mut Ui, tokens: &Tokens, name: &str) -> bool {
     );
     let size = egui::vec2(galley.size().x + 52.0, 22.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove assignee {name}"))
+    });
     let hovered = response.hovered();
     ui.painter().rect_filled(
         rect,
@@ -4796,8 +4889,7 @@ fn assignee_chip(ui: &mut Ui, tokens: &Tokens, name: &str) -> bool {
         },
     );
     let avatar = egui::pos2(rect.left() + 11.0, rect.center().y);
-    ui.painter()
-        .circle_filled(avatar, 8.0, assignee_color(name));
+    ui.painter().circle_filled(avatar, 8.0, color);
     ui.painter().text(
         avatar,
         Align2::CENTER_CENTER,

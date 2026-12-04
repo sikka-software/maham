@@ -419,6 +419,7 @@ pub struct GroupHeader<'a> {
 pub fn group_header(
     ui: &mut Ui,
     tokens: &Tokens,
+    people: &[(String, Color32)],
     width: f32,
     spec: GroupHeader<'_>,
 ) -> GroupResponse {
@@ -572,7 +573,7 @@ pub fn group_header(
         if let Some(name) = spec.avatar {
             let avatar =
                 Rect::from_center_size(pos2(content_left + 8.0, content_y), vec2(18.0, 18.0));
-            painter.circle_filled(avatar.center(), 9.0, person_color(name));
+            painter.circle_filled(avatar.center(), 9.0, person_color(name, people));
             painter.text(
                 avatar.center(),
                 Align2::CENTER_CENTER,
@@ -744,6 +745,7 @@ pub fn row(
     tokens: &Tokens,
     layout: &TableLayout,
     task: &Task,
+    people: &[(String, Color32)],
     today: chrono::NaiveDate,
     selected: bool,
     bulk_selected: bool,
@@ -1108,7 +1110,7 @@ pub fn row(
                 }
             }
             COL_ASSIGNEE => {
-                draw_assignees(&clip, tokens, inner, task);
+                draw_assignees(&clip, tokens, inner, task, people);
                 if cell_response.clicked() {
                     result.select = true;
                 }
@@ -1542,7 +1544,13 @@ fn draw_due(
     );
 }
 
-fn draw_assignees(painter: &egui::Painter, tokens: &Tokens, inner: Rect, task: &Task) {
+fn draw_assignees(
+    painter: &egui::Painter,
+    tokens: &Tokens,
+    inner: Rect,
+    task: &Task,
+    people: &[(String, Color32)],
+) {
     if task.assignees.is_empty() {
         widgets::paint_icon(
             painter,
@@ -1563,7 +1571,7 @@ fn draw_assignees(painter: &egui::Painter, tokens: &Tokens, inner: Rect, task: &
             break;
         }
         let center = pos2(x, inner.center().y);
-        painter.circle_filled(center, 9.0, person_color(person));
+        painter.circle_filled(center, 9.0, person_color(person, people));
         painter.text(
             center,
             Align2::CENTER_CENTER,
@@ -1596,7 +1604,11 @@ fn person_initials(name: &str) -> String {
     }
 }
 
-fn person_color(name: &str) -> Color32 {
+fn person_color(name: &str, people: &[(String, Color32)]) -> Color32 {
+    let lowered = name.to_lowercase();
+    if let Some((_, color)) = people.iter().find(|(person, _)| *person == lowered) {
+        return *color;
+    }
     let mut hash = 0u32;
     for byte in name.bytes() {
         hash = hash.wrapping_mul(31).wrapping_add(byte as u32);

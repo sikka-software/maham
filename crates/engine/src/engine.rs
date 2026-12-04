@@ -21,7 +21,8 @@ use crate::markdown::{parse_doc, serialize_doc, serialize_task};
 use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
     slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment, Doc,
-    DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Status, StatusDef, Task, TaskKey, TaskPatch,
+    DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, Person, Status, StatusDef, Task, TaskKey,
+    TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -374,9 +375,35 @@ impl Engine {
         tags
     }
 
+    pub fn people(&self) -> &[Person] {
+        &self.config.people
+    }
+
+    pub fn person(&self, name: &str) -> Option<&Person> {
+        self.config
+            .people
+            .iter()
+            .find(|person| !person.archived && person.name.eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// The person who owns this local workspace; the default is "You".
+    pub fn current_person(&self) -> Option<&Person> {
+        self.config
+            .people
+            .iter()
+            .find(|person| person.id == "you" && !person.archived)
+            .or_else(|| self.config.people.iter().find(|person| !person.archived))
+    }
+
     /// Unique assignee names in the workspace, case-insensitively sorted.
     pub fn assignees(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
+        let mut names: Vec<String> = self
+            .config
+            .people
+            .iter()
+            .filter(|person| !person.archived)
+            .map(|person| person.name.clone())
+            .collect();
         for task in &self.tasks {
             for person in &task.assignees {
                 if !names
@@ -774,6 +801,20 @@ impl Engine {
             Command::ReorderStatus { space, id, offset } => self.reorder_status(space, &id, offset),
             Command::SetDefaultStatus { space, id } => self.set_default_status(space, &id),
             Command::ResetStatuses { space } => self.reset_statuses(&space),
+            Command::AddPerson {
+                name,
+                email,
+                title,
+                color,
+            } => self.add_person(name, email, title, color),
+            Command::UpdatePerson {
+                id,
+                name,
+                email,
+                title,
+                color,
+            } => self.update_person(&id, name, email, title, color),
+            Command::DeletePerson { id } => self.delete_person(&id),
             Command::AddField { field } => self.add_field(field),
             Command::UpdateField { id, field } => self.update_field(&id, field),
             Command::DeleteField { id } => self.delete_field(&id),
@@ -2929,6 +2970,155 @@ impl Engine {
         )))
     }
 
+    fn add_person(
+        &mut self,
+        name: String,
+        email: String,
+        title: String,
+        color: String,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_person_name(name)?;
+        let mut next = self.config.clone();
+        if next
+            .people
+            .iter()
+            .any(|person| person.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(EngineError::InvalidField(format!(
+                "A person named '{name}' already exists"
+            )));
+        }
+        let mut id = slugify(&name);
+        if next.people.iter().any(|person| person.id == id) {
+            let base = id.clone();
+            let mut suffix = 2;
+            while next.people.iter().any(|person| person.id == id) {
+                id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+        }
+        next.people.push(Person {
+            id,
+            name: name.clone(),
+            email: email.trim().to_owned(),
+            title: title.trim().to_owned(),
+            color,
+            archived: false,
+        });
+        self.replace_config(next)?;
+        Ok(Outcome::notice(format!("Person '{name}' added")))
+    }
+
+    fn update_person(
+        &mut self,
+        id: &str,
+        name: String,
+        email: String,
+        title: String,
+        color: String,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_person_name(name)?;
+        let mut next = self.config.clone();
+        let index = next
+            .people
+            .iter()
+            .position(|person| person.id == id)
+            .ok_or_else(|| EngineError::InvalidField(format!("Person '{id}' was not found")))?;
+        if next
+            .people
+            .iter()
+            .any(|person| person.id != id && person.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(EngineError::InvalidField(format!(
+                "A person named '{name}' already exists"
+            )));
+        }
+        let old_name = next.people[index].name.clone();
+        next.people[index].name = name.clone();
+        next.people[index].email = email.trim().to_owned();
+        next.people[index].title = title.trim().to_owned();
+        next.people[index].color = color;
+
+        let renamed = !old_name.eq_ignore_ascii_case(&name);
+        let updates: Vec<Task> = if renamed {
+            self.tasks
+                .iter()
+                .filter(|task| task_references_person(task, &old_name))
+                .map(|task| {
+                    let mut task = task.clone();
+                    task.activity.push(ActivityEntry::new(
+                        "assignees",
+                        format!("renamed {old_name} to {name}"),
+                    ));
+                    rename_person_references(&mut task, &old_name, &name);
+                    task
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for updated in &updates {
+            if let Some(task) = self
+                .tasks
+                .iter_mut()
+                .find(|task| task.key() == updated.key())
+            {
+                *task = updated.clone();
+            }
+        }
+        self.replace_config(next)?;
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        for task in &updates {
+            store.write_task(task)?;
+        }
+        Ok(Outcome::notice("Person updated"))
+    }
+
+    fn delete_person(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let index = next
+            .people
+            .iter()
+            .position(|person| person.id == id)
+            .ok_or_else(|| EngineError::InvalidField(format!("Person '{id}' was not found")))?;
+        if next.people.len() <= 1 {
+            return Err(EngineError::InvalidField(
+                "A workspace needs at least one person".to_owned(),
+            ));
+        }
+        let name = next.people.remove(index).name;
+        let updates: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| task_has_assignee(task, &name))
+            .map(|task| {
+                let mut task = task.clone();
+                clear_person_references(&mut task, &name);
+                task.activity
+                    .push(ActivityEntry::new("assignees", format!("removed {name}")));
+                task
+            })
+            .collect();
+        for updated in &updates {
+            if let Some(task) = self
+                .tasks
+                .iter_mut()
+                .find(|task| task.key() == updated.key())
+            {
+                *task = updated.clone();
+            }
+        }
+        self.replace_config(next)?;
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        for task in &updates {
+            store.write_task(task)?;
+        }
+        Ok(Outcome::notice("Person removed"))
+    }
+
     fn add_field(&mut self, spec: FieldSpec) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let name = validate_field_name(spec.name.clone())?;
@@ -3295,6 +3485,100 @@ fn validate_status_name(name: String) -> Result<String, EngineError> {
         ));
     }
     Ok(name)
+}
+
+fn validate_person_name(name: String) -> Result<String, EngineError> {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err(EngineError::InvalidField(
+            "A person needs a name".to_owned(),
+        ));
+    }
+    if name.chars().count() > 60 {
+        return Err(EngineError::InvalidField(
+            "Person names are limited to 60 characters".to_owned(),
+        ));
+    }
+    Ok(name)
+}
+
+/// True when a rename has to touch this task, including comment authors and
+/// reaction authors that display the person's name.
+fn task_references_person(task: &Task, name: &str) -> bool {
+    task.assignees
+        .iter()
+        .any(|person| person.eq_ignore_ascii_case(name))
+        || task.comments.iter().any(|comment| {
+            comment.author.eq_ignore_ascii_case(name)
+                || comment
+                    .assigned_to
+                    .as_deref()
+                    .is_some_and(|person| person.eq_ignore_ascii_case(name))
+                || comment
+                    .reactions
+                    .iter()
+                    .any(|reaction| reaction.author.eq_ignore_ascii_case(name))
+        })
+        || task
+            .activity
+            .iter()
+            .any(|entry| entry.author.eq_ignore_ascii_case(name))
+}
+
+fn task_has_assignee(task: &Task, name: &str) -> bool {
+    task.assignees
+        .iter()
+        .any(|person| person.eq_ignore_ascii_case(name))
+        || task.comments.iter().any(|comment| {
+            comment
+                .assigned_to
+                .as_deref()
+                .is_some_and(|person| person.eq_ignore_ascii_case(name))
+        })
+}
+
+fn rename_person_references(task: &mut Task, old_name: &str, new_name: &str) {
+    for person in &mut task.assignees {
+        if person.eq_ignore_ascii_case(old_name) {
+            *person = new_name.to_owned();
+        }
+    }
+    for comment in &mut task.comments {
+        if comment.author.eq_ignore_ascii_case(old_name) {
+            comment.author = new_name.to_owned();
+        }
+        if comment
+            .assigned_to
+            .as_deref()
+            .is_some_and(|person| person.eq_ignore_ascii_case(old_name))
+        {
+            comment.assigned_to = Some(new_name.to_owned());
+        }
+        for reaction in &mut comment.reactions {
+            if reaction.author.eq_ignore_ascii_case(old_name) {
+                reaction.author = new_name.to_owned();
+            }
+        }
+    }
+    for entry in &mut task.activity {
+        if entry.author.eq_ignore_ascii_case(old_name) {
+            entry.author = new_name.to_owned();
+        }
+    }
+}
+
+fn clear_person_references(task: &mut Task, name: &str) {
+    task.assignees
+        .retain(|person| !person.eq_ignore_ascii_case(name));
+    for comment in &mut task.comments {
+        if comment
+            .assigned_to
+            .as_deref()
+            .is_some_and(|person| person.eq_ignore_ascii_case(name))
+        {
+            comment.assigned_to = None;
+        }
+    }
 }
 
 fn validate_field_name(name: String) -> Result<String, EngineError> {
@@ -4909,6 +5193,117 @@ mod tests {
                 value: Some(FieldValue::Text("you@example.com".to_owned())),
             })
             .unwrap();
+    }
+
+    #[test]
+    fn people_registry_renames_and_clears_assignments() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        assert_eq!(engine.people().len(), 1);
+        assert_eq!(engine.people()[0].name, "You");
+
+        engine
+            .execute(Command::AddPerson {
+                name: "Layla".to_owned(),
+                email: "layla@example.com".to_owned(),
+                title: "Designer".to_owned(),
+                color: "#B36BFF".to_owned(),
+            })
+            .unwrap();
+        let person = engine
+            .people()
+            .iter()
+            .find(|person| person.name == "Layla")
+            .cloned()
+            .unwrap();
+        let person_id = person.id.clone();
+
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Review the design".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    assignees: Some(vec!["layla".to_owned()]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().assignees,
+            vec!["layla".to_owned()]
+        );
+
+        engine
+            .execute(Command::UpdatePerson {
+                id: person.id.clone(),
+                name: "Layla Haddad".to_owned(),
+                email: person.email.clone(),
+                title: person.title.clone(),
+                color: person.color.clone(),
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().assignees,
+            vec!["Layla Haddad".to_owned()]
+        );
+        let file = std::fs::read_to_string(dir.path().join("tasks").join(format!("{key}.md")));
+        assert!(file.unwrap().contains("Layla Haddad"));
+
+        engine
+            .execute(Command::AddComment {
+                key: key.clone(),
+                body: "Please review the spacing".to_owned(),
+            })
+            .unwrap();
+        let comment_id = engine.task(&key).unwrap().comments[0].id.clone();
+        engine
+            .execute(Command::AssignComment {
+                key: key.clone(),
+                comment: comment_id,
+                assignee: Some("Layla Haddad".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::UpdatePerson {
+                id: person.id.clone(),
+                name: "Layla H.".to_owned(),
+                email: person.email.clone(),
+                title: person.title.clone(),
+                color: person.color.clone(),
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().comments[0]
+                .assigned_to
+                .as_deref(),
+            Some("Layla H.")
+        );
+        assert_eq!(
+            engine.task(&key).unwrap().assignees,
+            vec!["Layla H.".to_owned()]
+        );
+
+        engine
+            .execute(Command::DeletePerson {
+                id: person_id.clone(),
+            })
+            .unwrap();
+        assert!(engine.task(&key).unwrap().assignees.is_empty());
+        assert_eq!(engine.task(&key).unwrap().comments[0].assigned_to, None);
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(!reopened
+            .people()
+            .iter()
+            .any(|candidate| candidate.id == person_id));
+        assert_eq!(reopened.people()[0].name, "You");
+        assert_eq!(reopened.task(&key).unwrap().comments[0].assigned_to, None);
     }
 
     #[test]

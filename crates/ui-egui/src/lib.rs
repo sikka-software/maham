@@ -8,6 +8,7 @@ mod columns;
 mod editor;
 mod fonts;
 mod palette;
+mod people;
 mod platform;
 mod settings;
 mod statuses;
