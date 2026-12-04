@@ -1127,14 +1127,16 @@ Implement every non-AI ClickUp field type:
 
 - [x] **Partial:** a live, scrollable Dashboard with a configurable card set
       (Summary, Status, Priority, Goals, Workload, Activity), add/remove/reorder
-      persisted in preferences, and live figures. Dashboard filters, resizing,
-      per-card configuration, exports, public dashboards, and scheduled reports
-      remain.
+      persisted in preferences, live figures, and dashboard-level filters for
+      status, priority, assignee, and list. Resizing, per-card filters and
+      configuration, exports, public dashboards, and scheduled reports remain.
 - [ ] Dashboard view inside a Space/Folder/List.
 - [x] Card layout grid: add, remove, reorder, and configure the available
       cards.
 - [ ] Card resizing, duplication, and drag positioning.
-- [ ] Dashboard-level filters and per-card filters.
+- [x] **Partial:** dashboard-level status, priority, assignee, and list filters
+      with removable tokens and Clear. Per-card filters, date ranges, tags, and
+      saved filter sets remain.
 - [ ] Dashboard permissions and public links.
 - [ ] Save/export as PDF, PNG, JPEG, SVG; export card data as CSV.
 - [ ] Scheduled dashboard reports (local email/SMTP).
@@ -1178,9 +1180,11 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** Goals page with create/delete, persisted `.maham-goals.yaml`
       storage, descriptions, owners, folders, start/due dates, targets, an
       editor for metadata and target names/values/current progress, percent
-      bars, and a Dashboard Goals card. Folder management, key results,
-      task-derived targets, charts, and sharing remain.
-- [ ] Goals Hub with folders, search, filter, favourite, archive, and share.
+      bars, search, archive/restore with an archived section, and a Dashboard
+      Goals card. Folder management, key results, task-derived targets, charts,
+      and sharing remain.
+- [x] **Partial:** Goals Hub search, filter, and archive. Favourites, saved
+      filters, sorting, and sharing remain.
 - [ ] **Partial:** goal folders are inferred from each goal's folder name and
       render as grouped sections. Create/rename/delete folder entities,
       permissions, and drag-between-folders remain.

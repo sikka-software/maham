@@ -363,9 +363,12 @@ still TODO.
   for metadata and target names/values/current progress. Goals group under
   folder headings, Add target and the row pencil open the editor, targets can be
   added or removed, and the dashboard Goals card summarises progress and folders.
+  Search filters by name, description, folder, or owner; Archived toggles a
+  separate archived section, and each card can archive or restore the goal.
   Reference: `target/ui-lab/goals-target.png`,
-  `target/ui-lab/dashboard-goals3/goal-edit.png`, and
-  `target/ui-lab/dashboard-goals5/goals-folders.png`.
+  `target/ui-lab/dashboard-goals3/goal-edit.png`,
+  `target/ui-lab/dashboard-goals5/goals-folders.png`, and
+  `target/ui-lab/dashboard-goals6/goals-archived-one.png`.
 - The nav rail Docs opens a working Docs hub backed by
   `tasks/.maham-docs/*.md`: searchable nested page tree, Markdown editor,
   Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. The editor adds
@@ -381,8 +384,11 @@ still TODO.
   workload, recent activity, and a Goals card. **Manage cards** adds, removes,
   and reorders Summary, Status, Priority, Goals, Workload, and Activity cards,
   persisted in preferences; the page scrolls when enough cards are enabled.
-  Reference: `target/ui-lab/dashboard-goals2/dashboard-goals-visible.png` and
-  `target/ui-lab/dashboard-goals/dashboard-default.png`.
+  Filter narrows every card by status, priority, assignee, or list, shows
+  removable filter tokens with a Clear action, and reports "N of M tasks match".
+  Reference: `target/ui-lab/dashboard-goals2/dashboard-goals-visible.png`,
+  `target/ui-lab/dashboard-goals/dashboard-default.png`, and
+  `target/ui-lab/dashboard-filter/dashboard-filtered.png`.
 - The nav rail **Automations** opens a local manager backed by `automations:`
   in `tasks/.maham.yaml`. Each rule has one trigger and one action, an enable
   switch, edit/delete, and activity attribution. Triggers: task created, status

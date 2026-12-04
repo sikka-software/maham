@@ -177,7 +177,10 @@ pub struct MahamApp {
     home_task_open: bool,
     home_cards_open: bool,
     dashboard_cards_open: bool,
+    dashboard_filters: DashboardFilters,
     goal_editor: Option<GoalEditor>,
+    goal_search: String,
+    goal_show_archived: bool,
     task_expanded: bool,
     inbox_view: bool,
     inbox_task_open: bool,
@@ -225,6 +228,65 @@ pub struct MahamApp {
 struct RenameViewState {
     id: String,
     name: String,
+}
+
+#[derive(Debug, Clone, Default)]
+struct DashboardFilters {
+    status: Option<String>,
+    priority: Option<Priority>,
+    assignee: Option<String>,
+    list: Option<ListFilter>,
+}
+
+impl DashboardFilters {
+    fn is_empty(&self) -> bool {
+        self.status.is_none()
+            && self.priority.is_none()
+            && self.assignee.is_none()
+            && self.list.is_none()
+    }
+
+    fn matches(&self, task: &Task) -> bool {
+        if let Some(status) = &self.status {
+            if !task.status.eq_ignore_ascii_case(status)
+                && !task.status_name.eq_ignore_ascii_case(status)
+            {
+                return false;
+            }
+        }
+        if let Some(priority) = self.priority {
+            if task.priority != priority {
+                return false;
+            }
+        }
+        if let Some(assignee) = &self.assignee {
+            if !task
+                .assignees
+                .iter()
+                .any(|person| person.eq_ignore_ascii_case(assignee))
+            {
+                return false;
+            }
+        }
+        if let Some(list) = &self.list {
+            let matches = match list {
+                ListFilter::Any => true,
+                ListFilter::Inbox => task.list.is_none(),
+                ListFilter::Space(space) => {
+                    task.list.as_deref().and_then(list_space) == Some(space.as_str())
+                }
+                ListFilter::Folder { space, folder } => task.list.as_deref().is_some_and(|key| {
+                    list_space(key) == Some(space.as_str())
+                        && list_folder(key) == Some(folder.as_str())
+                }),
+                ListFilter::List(key) => task.list.as_deref() == Some(key.as_str()),
+            };
+            if !matches {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -412,7 +474,10 @@ impl MahamApp {
             home_task_open: false,
             home_cards_open: false,
             dashboard_cards_open: false,
+            dashboard_filters: DashboardFilters::default(),
             goal_editor: None,
+            goal_search: String::new(),
+            goal_show_archived: false,
             task_expanded: false,
             inbox_view: false,
             inbox_task_open: false,
@@ -4342,6 +4407,8 @@ impl MahamApp {
 
     fn show_goals(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let goals = self.engine.goals().to_vec();
+        let active_count = goals.iter().filter(|goal| !goal.archived).count();
+        let archived_count = goals.iter().filter(|goal| goal.archived).count();
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -4352,11 +4419,15 @@ impl MahamApp {
                 );
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new(format!(
-                        "{} goal{}",
-                        goals.len(),
-                        if goals.len() == 1 { "" } else { "s" }
-                    ))
+                    RichText::new(if archived_count > 0 {
+                        format!("{active_count} active · {archived_count} archived")
+                    } else {
+                        format!(
+                            "{} goal{}",
+                            active_count,
+                            if active_count == 1 { "" } else { "s" }
+                        )
+                    })
                     .font(fonts::regular(12.0))
                     .color(tokens.text_muted),
                 );
@@ -4386,7 +4457,36 @@ impl MahamApp {
                 }
             });
         });
-        ui.add_space(14.0);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let search = ui.add(
+                egui::TextEdit::singleline(&mut self.goal_search)
+                    .hint_text("Search goals")
+                    .font(fonts::regular(12.0))
+                    .desired_width(220.0)
+                    .id_salt("goal-search"),
+            );
+            search.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Search goals")
+            });
+            if widgets::selectable_pill(
+                ui,
+                tokens,
+                &format!("Archived {archived_count}"),
+                self.goal_show_archived,
+                tokens.accent,
+            )
+            .clicked()
+            {
+                self.goal_show_archived = !self.goal_show_archived;
+            }
+            if !self.goal_search.trim().is_empty()
+                && widgets::button(ui, tokens, "Clear", ButtonStyle::Ghost, false).clicked()
+            {
+                self.goal_search.clear();
+            }
+        });
+        ui.add_space(12.0);
 
         if goals.is_empty() {
             ui.add_space(50.0);
@@ -4408,21 +4508,68 @@ impl MahamApp {
             self.show_goal_editor(ui.ctx(), tokens);
             return;
         }
+        let query = self.goal_search.trim().to_lowercase();
+        let visible: Vec<&maham_engine::Goal> = goals
+            .iter()
+            .filter(|goal| self.goal_show_archived || !goal.archived)
+            .filter(|goal| {
+                query.is_empty()
+                    || goal.name.to_lowercase().contains(&query)
+                    || goal.description.to_lowercase().contains(&query)
+                    || goal
+                        .folder
+                        .as_deref()
+                        .is_some_and(|folder| folder.to_lowercase().contains(&query))
+                    || goal
+                        .owner
+                        .as_deref()
+                        .is_some_and(|owner| owner.to_lowercase().contains(&query))
+            })
+            .collect();
+        if visible.is_empty() {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("No goals match this search")
+                        .font(fonts::semibold(13.0))
+                        .color(tokens.text_muted),
+                );
+                ui.label(
+                    RichText::new("Try another name, folder, or owner.")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            });
+            self.show_goal_editor(ui.ctx(), tokens);
+            return;
+        }
+        let active: Vec<&maham_engine::Goal> = visible
+            .iter()
+            .copied()
+            .filter(|goal| !goal.archived)
+            .collect();
+        let archived: Vec<&maham_engine::Goal> = visible
+            .iter()
+            .copied()
+            .filter(|goal| goal.archived)
+            .collect();
         let gap = 10.0;
         let column_width = ((ui.available_width() - gap) / 2.0).max(260.0);
-        let mut folders: Vec<String> = goals
+        let mut folders: Vec<String> = active
             .iter()
             .filter_map(|goal| goal.folder.clone())
             .collect();
         folders.sort_by_key(|folder| folder.to_lowercase());
         folders.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
         if folders.is_empty() {
-            let refs: Vec<&maham_engine::Goal> = goals.iter().collect();
-            self.goal_grid(ui, tokens, &refs, column_width, "all");
+            if !active.is_empty() {
+                self.goal_grid(ui, tokens, &active, column_width, "all");
+            }
         } else {
             for folder in &folders {
-                let group: Vec<&maham_engine::Goal> = goals
+                let group: Vec<&maham_engine::Goal> = active
                     .iter()
+                    .copied()
                     .filter(|goal| goal.folder.as_deref() == Some(folder.as_str()))
                     .collect();
                 if group.is_empty() {
@@ -4438,8 +4585,11 @@ impl MahamApp {
                 self.goal_grid(ui, tokens, &group, column_width, folder);
                 ui.add_space(10.0);
             }
-            let unfiled: Vec<&maham_engine::Goal> =
-                goals.iter().filter(|goal| goal.folder.is_none()).collect();
+            let unfiled: Vec<&maham_engine::Goal> = active
+                .iter()
+                .copied()
+                .filter(|goal| goal.folder.is_none())
+                .collect();
             if !unfiled.is_empty() {
                 ui.add_space(6.0);
                 ui.label(
@@ -4450,6 +4600,16 @@ impl MahamApp {
                 ui.add_space(6.0);
                 self.goal_grid(ui, tokens, &unfiled, column_width, "none");
             }
+        }
+        if !archived.is_empty() {
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(format!("Archived ({})", archived.len()))
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text_faint),
+            );
+            ui.add_space(6.0);
+            self.goal_grid(ui, tokens, &archived, column_width, "archived");
         }
         self.show_goal_editor(ui.ctx(), tokens);
     }
@@ -4489,11 +4649,13 @@ impl MahamApp {
                 ui.set_width(width - 28.0);
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(&goal.name)
-                                .font(fonts::semibold(13.5))
-                                .color(tokens.text),
-                        );
+                        ui.label(RichText::new(&goal.name).font(fonts::semibold(13.5)).color(
+                            if goal.archived {
+                                tokens.text_muted
+                            } else {
+                                tokens.text
+                            },
+                        ));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if widgets::icon_button_sized(
                                 ui,
@@ -4522,6 +4684,31 @@ impl MahamApp {
                             .clicked()
                             {
                                 self.goal_editor = Some(GoalEditor::edit(goal));
+                            }
+                            let (archive_icon, archive_label) = if goal.archived {
+                                (Icon::ArchiveRestore, "Restore goal")
+                            } else {
+                                (Icon::Archive, "Archive goal")
+                            };
+                            if widgets::icon_button_sized(
+                                ui,
+                                tokens,
+                                archive_icon,
+                                archive_label,
+                                false,
+                                20.0,
+                            )
+                            .clicked()
+                            {
+                                if let Err(err) = self.engine.execute(Command::UpdateGoal {
+                                    id: goal.id.clone(),
+                                    patch: maham_engine::GoalPatch {
+                                        archived: Some(!goal.archived),
+                                        ..Default::default()
+                                    },
+                                }) {
+                                    self.toast.error(format!("Could not archive goal: {err}"));
+                                }
                             }
                         });
                     });
@@ -5601,7 +5788,15 @@ impl MahamApp {
     }
 
     fn show_dashboard(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        let tasks = self.engine.tasks().to_vec();
+        let all_task_count = self.engine.tasks().len();
+        let filters = self.dashboard_filters.clone();
+        let tasks: Vec<Task> = self
+            .engine
+            .tasks()
+            .iter()
+            .filter(|task| filters.matches(task))
+            .cloned()
+            .collect();
         let today = self.engine.today();
         let cards: Vec<String> = self
             .prefs
@@ -5621,11 +5816,19 @@ impl MahamApp {
                 );
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new(format!(
-                        "Workspace overview · {} live task{}",
-                        tasks.len(),
-                        if tasks.len() == 1 { "" } else { "s" }
-                    ))
+                    RichText::new(if filters.is_empty() {
+                        format!(
+                            "Workspace overview · {} live task{}",
+                            tasks.len(),
+                            if tasks.len() == 1 { "" } else { "s" }
+                        )
+                    } else {
+                        format!(
+                            "{} of {} tasks match the dashboard filters",
+                            tasks.len(),
+                            all_task_count
+                        )
+                    })
                     .font(fonts::regular(12.0))
                     .color(tokens.text_muted),
                 );
@@ -5637,6 +5840,201 @@ impl MahamApp {
                     self.dashboard_cards_open = true;
                 }
             });
+        });
+        ui.add_space(8.0);
+        let mut status_names: Vec<String> = self
+            .engine
+            .config()
+            .all_statuses()
+            .iter()
+            .map(|status| status.name.clone())
+            .collect();
+        status_names.sort_by_key(|name| name.to_lowercase());
+        status_names.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+        let people = self.engine.assignees();
+        let lists = self.engine.list_summaries();
+        ui.horizontal_wrapped(|ui| {
+            let filter_button = toolbar_pill(
+                ui,
+                tokens,
+                Icon::Sliders,
+                "Filter",
+                !self.dashboard_filters.is_empty(),
+                false,
+            );
+            egui::Popup::menu(&filter_button).show(|ui| {
+                ui.set_min_width(190.0);
+                widgets::menu_ui(ui, tokens);
+                ui.menu_button("Status", |ui| {
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item_selected(
+                        ui,
+                        tokens,
+                        Icon::Circle,
+                        "Any status",
+                        tokens.text_muted,
+                        self.dashboard_filters.status.is_none(),
+                    )
+                    .clicked()
+                    {
+                        self.dashboard_filters.status = None;
+                        ui.close();
+                    }
+                    for name in &status_names {
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::Circle,
+                            name,
+                            tokens.text,
+                            self.dashboard_filters.status.as_deref() == Some(name.as_str()),
+                        )
+                        .clicked()
+                        {
+                            self.dashboard_filters.status = Some(name.clone());
+                            ui.close();
+                        }
+                    }
+                });
+                ui.menu_button("Priority", |ui| {
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item_selected(
+                        ui,
+                        tokens,
+                        Icon::Flag,
+                        "Any priority",
+                        tokens.text_muted,
+                        self.dashboard_filters.priority.is_none(),
+                    )
+                    .clicked()
+                    {
+                        self.dashboard_filters.priority = None;
+                        ui.close();
+                    }
+                    for priority in Priority::ALL {
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::Flag,
+                            priority.label(),
+                            tokens.priority_color(priority),
+                            self.dashboard_filters.priority == Some(priority),
+                        )
+                        .clicked()
+                        {
+                            self.dashboard_filters.priority = Some(priority);
+                            ui.close();
+                        }
+                    }
+                });
+                ui.menu_button("Assignee", |ui| {
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item_selected(
+                        ui,
+                        tokens,
+                        Icon::Users,
+                        "Anyone",
+                        tokens.text_muted,
+                        self.dashboard_filters.assignee.is_none(),
+                    )
+                    .clicked()
+                    {
+                        self.dashboard_filters.assignee = None;
+                        ui.close();
+                    }
+                    for person in &people {
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::Users,
+                            person,
+                            tokens.text,
+                            self.dashboard_filters.assignee.as_deref() == Some(person.as_str()),
+                        )
+                        .clicked()
+                        {
+                            self.dashboard_filters.assignee = Some(person.clone());
+                            ui.close();
+                        }
+                    }
+                });
+                ui.menu_button("List", |ui| {
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item_selected(
+                        ui,
+                        tokens,
+                        Icon::List,
+                        "Any list",
+                        tokens.text_muted,
+                        self.dashboard_filters.list.is_none(),
+                    )
+                    .clicked()
+                    {
+                        self.dashboard_filters.list = None;
+                        ui.close();
+                    }
+                    if widgets::menu_item_selected(
+                        ui,
+                        tokens,
+                        Icon::Inbox,
+                        "Inbox",
+                        tokens.text,
+                        self.dashboard_filters.list == Some(ListFilter::Inbox),
+                    )
+                    .clicked()
+                    {
+                        self.dashboard_filters.list = Some(ListFilter::Inbox);
+                        ui.close();
+                    }
+                    for (key, _) in &lists {
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::List,
+                            list_name(key),
+                            tokens.text,
+                            self.dashboard_filters.list == Some(ListFilter::List(key.clone())),
+                        )
+                        .clicked()
+                        {
+                            self.dashboard_filters.list = Some(ListFilter::List(key.clone()));
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            if let Some(status) = &self.dashboard_filters.status {
+                if filter_token(ui, tokens, &format!("Status: {status}")).clicked() {
+                    self.dashboard_filters.status = None;
+                }
+            }
+            if let Some(priority) = self.dashboard_filters.priority {
+                if filter_token(ui, tokens, &format!("Priority: {}", priority.label())).clicked() {
+                    self.dashboard_filters.priority = None;
+                }
+            }
+            if let Some(person) = &self.dashboard_filters.assignee {
+                if filter_token(ui, tokens, &format!("Assignee: {person}")).clicked() {
+                    self.dashboard_filters.assignee = None;
+                }
+            }
+            if let Some(list) = &self.dashboard_filters.list {
+                let label = match list {
+                    ListFilter::Any => "All".to_owned(),
+                    ListFilter::Inbox => "Inbox".to_owned(),
+                    ListFilter::Space(space) => space.clone(),
+                    ListFilter::Folder { folder, .. } => folder.clone(),
+                    ListFilter::List(key) => list_name(key).to_owned(),
+                };
+                if filter_token(ui, tokens, &format!("List: {label}")).clicked() {
+                    self.dashboard_filters.list = None;
+                }
+            }
+            if !self.dashboard_filters.is_empty()
+                && widgets::button(ui, tokens, "Clear", ButtonStyle::Ghost, false).clicked()
+            {
+                self.dashboard_filters = DashboardFilters::default();
+            }
         });
         ui.add_space(14.0);
 

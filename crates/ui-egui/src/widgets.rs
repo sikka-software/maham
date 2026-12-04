@@ -308,6 +308,8 @@ pub enum Icon {
     Undo,
     Redo,
     Eye,
+    Archive,
+    ArchiveRestore,
 }
 
 pub fn icon_button(
@@ -1473,6 +1475,8 @@ impl Icon {
             Icon::Undo => L::Undo2,
             Icon::Redo => L::Redo2,
             Icon::Eye => L::Eye,
+            Icon::Archive => L::Archive,
+            Icon::ArchiveRestore => L::ArchiveRestore,
         }
     }
 }
