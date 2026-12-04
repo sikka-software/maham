@@ -42,5 +42,5 @@ pub use view::{
     next_view_id, next_view_name, ColumnConfig, FieldDef, FieldKind, FieldSpec, SortSpec,
     ViewConfig, ViewKind, ViewSettings, WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS,
     COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE,
-    COL_TITLE, COL_TRACKED_TIME,
+    COL_TITLE, COL_TRACKED_TIME, COL_WATCHERS,
 };

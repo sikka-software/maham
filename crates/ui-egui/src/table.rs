@@ -13,7 +13,7 @@ use egui::{
 use maham_engine::{
     format_duration, FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig,
     COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS,
-    COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
+    COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME, COL_WATCHERS,
 };
 
 use crate::fonts;
@@ -1110,7 +1110,13 @@ pub fn row(
                 }
             }
             COL_ASSIGNEE => {
-                draw_assignees(&clip, tokens, inner, task, people);
+                draw_people(&clip, tokens, inner, &task.assignees, people, Icon::Users);
+                if cell_response.clicked() {
+                    result.select = true;
+                }
+            }
+            COL_WATCHERS => {
+                draw_people(&clip, tokens, inner, &task.watchers, people, Icon::Eye);
                 if cell_response.clicked() {
                     result.select = true;
                 }
@@ -1544,18 +1550,19 @@ fn draw_due(
     );
 }
 
-fn draw_assignees(
+fn draw_people(
     painter: &egui::Painter,
     tokens: &Tokens,
     inner: Rect,
-    task: &Task,
+    names: &[String],
     people: &[(String, Color32)],
+    empty_icon: Icon,
 ) {
-    if task.assignees.is_empty() {
+    if names.is_empty() {
         widgets::paint_icon(
             painter,
             Rect::from_center_size(pos2(inner.left() + 7.0, inner.center().y), vec2(14.0, 14.0)),
-            Icon::Users,
+            empty_icon,
             tokens.text_faint,
             Color32::TRANSPARENT,
         );
@@ -1563,7 +1570,7 @@ fn draw_assignees(
     }
 
     let mut x = inner.left() + 9.0;
-    for (index, person) in task.assignees.iter().take(3).enumerate() {
+    for (index, person) in names.iter().take(3).enumerate() {
         if index > 0 {
             x += 16.0;
         }
@@ -1580,11 +1587,11 @@ fn draw_assignees(
             Color32::WHITE,
         );
     }
-    if task.assignees.len() > 3 {
+    if names.len() > 3 {
         painter.text(
             pos2(x + 15.0, inner.center().y),
             Align2::LEFT_CENTER,
-            format!("+{}", task.assignees.len() - 3),
+            format!("+{}", names.len() - 3),
             fonts::regular(10.0),
             tokens.text_muted,
         );
@@ -2000,6 +2007,7 @@ pub fn column_title(id: &str, field: Option<&FieldDef>) -> String {
         COL_TITLE => "Name".to_owned(),
         COL_COMMENTS => "Comments".to_owned(),
         COL_ASSIGNEE => "Assignee".to_owned(),
+        COL_WATCHERS => "Watchers".to_owned(),
         COL_STATUS => "Status".to_owned(),
         COL_PRIORITY => "Priority".to_owned(),
         COL_DUE_DATE => "Due date".to_owned(),

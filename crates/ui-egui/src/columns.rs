@@ -9,7 +9,7 @@ use maham_engine::{
     field_id_from_column, format_duration, parse_duration, ColumnConfig, Engine, FieldDef,
     FieldKind, FieldSpec, FieldValue, Priority, TaskPatch, WorkspaceConfig, COL_ASSIGNEE,
     COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE,
-    COL_TITLE,
+    COL_TITLE, COL_WATCHERS,
 };
 
 use crate::fonts;
@@ -723,6 +723,7 @@ fn field_icon(id: &str, field: Option<&FieldDef>) -> Icon {
     match id {
         COL_TITLE => Icon::List,
         COL_ASSIGNEE => Icon::Users,
+        COL_WATCHERS => Icon::Eye,
         COL_DUE_DATE => Icon::Calendar,
         COL_PRIORITY => Icon::Flag,
         COL_STATUS => Icon::Circle,
@@ -844,6 +845,7 @@ impl CellEditorState {
                 .unwrap_or_default(),
             COL_TAGS => task.tags.join(", "),
             COL_ASSIGNEE => task.assignees.join(", "),
+            COL_WATCHERS => task.watchers.join(", "),
             COL_LIST => task.list.clone().unwrap_or_default(),
             COL_TIME_ESTIMATE => task.time_estimate.map(format_duration).unwrap_or_default(),
             COL_STATUS | COL_PRIORITY | COL_CREATED_AT => String::new(),
@@ -1006,6 +1008,27 @@ impl CellEditorState {
                                                     .split(',')
                                                     .map(str::trim)
                                                     .filter(|tag| !tag.is_empty())
+                                                    .map(str::to_owned)
+                                                    .collect(),
+                                            ),
+                                            ..Default::default()
+                                        },
+                                    }),
+                                    EditorButtons::Cancel => Some(CellEditorAction::Close),
+                                    EditorButtons::None => None,
+                                };
+                            }
+                            COL_WATCHERS => {
+                                self.text_input(ui, "You, Layla");
+                                action = match self.buttons(ui, tokens) {
+                                    EditorButtons::Save => Some(CellEditorAction::UpdateTask {
+                                        key: self.key.clone(),
+                                        patch: TaskPatch {
+                                            watchers: Some(
+                                                self.draft
+                                                    .split(',')
+                                                    .map(str::trim)
+                                                    .filter(|person| !person.is_empty())
                                                     .map(str::to_owned)
                                                     .collect(),
                                             ),

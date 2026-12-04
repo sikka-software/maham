@@ -403,10 +403,12 @@ still TODO.
   with initial avatars, an inline cell editor, and a task-panel property with
   add/remove chips. The People page manages the local registry that supplies
   names and avatar colours; teams remain TODO.
-- Watchers are real: `watchers` in frontmatter, a task-panel property with
-  avatar chips and a one-click **Watch**, and automatic watching when a task is
-  assigned or a comment is posted. Removing a watcher chip stops following.
-  Reference: `target/ui-lab/watchers/watchers-watching.png`.
+- Watchers are real: `watchers` in frontmatter, a built-in Watchers table column,
+  a task-panel property with avatar chips and a one-click **Watch**, and
+  automatic watching when a task is assigned or a comment is posted. Removing a
+  watcher chip stops following. Reference:
+  `target/ui-lab/watchers/watchers-watching.png` and
+  `target/ui-lab/watchers-column/columns-watchers.png`.
 - Multi-select: each row has ClickUp's selection checkbox, each group header
   has a select-all checkbox, Ctrl/Cmd-click toggles rows, selected rows are
   highlighted, and the bottom bulk bar has status, priority, assignee, date,

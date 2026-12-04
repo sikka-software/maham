@@ -12624,6 +12624,7 @@ fn column_value_empty(task: &Task, column: &str) -> bool {
     match column {
         "comments" => task.comments.is_empty(),
         "assignee" => task.assignees.is_empty(),
+        "watchers" => task.watchers.is_empty(),
         "due_date" => task.due_date.is_none(),
         "tags" => task.tags.is_empty(),
         "time_estimate" => task.time_estimate.is_none(),

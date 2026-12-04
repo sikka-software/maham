@@ -16,6 +16,7 @@ use crate::model::{
 pub const COL_TITLE: &str = "title";
 pub const COL_COMMENTS: &str = "comments";
 pub const COL_ASSIGNEE: &str = "assignee";
+pub const COL_WATCHERS: &str = "watchers";
 pub const COL_STATUS: &str = "status";
 pub const COL_PRIORITY: &str = "priority";
 pub const COL_DUE_DATE: &str = "due_date";
@@ -662,6 +663,34 @@ impl WorkspaceConfig {
             }
         }
 
+        // Existing saved views predate newly introduced built-in columns.
+        // Add them hidden so a migration never changes the visible layout.
+        let builtin_columns: Vec<ColumnConfig> = self
+            .columns
+            .iter()
+            .filter(|column| is_builtin_column(&column.id))
+            .cloned()
+            .collect();
+        for view in &mut self.views {
+            if view.settings.columns.is_empty() {
+                continue;
+            }
+            for column in &builtin_columns {
+                if !view
+                    .settings
+                    .columns
+                    .iter()
+                    .any(|existing| existing.id == column.id)
+                {
+                    view.settings.columns.push(ColumnConfig::new(
+                        column.id.clone(),
+                        false,
+                        column.width,
+                    ));
+                }
+            }
+        }
+
         for field in &self.fields {
             let id = column_id_for_field(&field.id);
             if !seen_columns.contains(&id) {
@@ -914,6 +943,7 @@ pub fn is_builtin_column(id: &str) -> bool {
         COL_TITLE
             | COL_COMMENTS
             | COL_ASSIGNEE
+            | COL_WATCHERS
             | COL_STATUS
             | COL_PRIORITY
             | COL_DUE_DATE
@@ -1049,6 +1079,7 @@ fn default_columns() -> Vec<ColumnConfig> {
     vec![
         ColumnConfig::new(COL_TITLE, true, 340.0),
         ColumnConfig::new(COL_ASSIGNEE, true, 160.0),
+        ColumnConfig::new(COL_WATCHERS, false, 140.0),
         ColumnConfig::new(COL_DUE_DATE, true, 160.0),
         ColumnConfig::new(COL_PRIORITY, true, 160.0),
         ColumnConfig::new(COL_STATUS, false, 132.0),
@@ -1069,7 +1100,7 @@ mod tests {
     fn default_config_has_all_builtin_columns() {
         let config = WorkspaceConfig::default();
         assert_eq!(config.version, 1);
-        assert_eq!(config.columns.len(), 11);
+        assert_eq!(config.columns.len(), 12);
         assert!(config
             .column(COL_TITLE)
             .is_some_and(|column| column.visible));
