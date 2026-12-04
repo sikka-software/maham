@@ -257,11 +257,10 @@ impl ColumnManagerState {
 
                                     let shown_count = columns.iter().filter(|c| c.visible).count();
                                     fields_section(ui, tokens, "Shown", shown_count);
-                                    for index in 0..columns.len() {
-                                        if !columns[index].visible {
+                                    for (index, column) in columns.clone().into_iter().enumerate() {
+                                        if !column.visible {
                                             continue;
                                         }
-                                        let column = columns[index].clone();
                                         let field = field_id_from_column(&column.id)
                                             .and_then(|id| config.field(id));
                                         let title = table::column_title(&column.id, field);

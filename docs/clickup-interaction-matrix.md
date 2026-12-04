@@ -53,6 +53,7 @@ Screenshots go under `target/clickup/states/`; extracted style JSON goes under
 | Group header rest/hover | recorded | 36 px header, status pill, count, options, add |
 | Group select-all checked/unchecked | recorded | implemented |
 | Group options/add hover | recorded | collapse/expand/all, select all, add task |
+| Group add row | recorded | per-group Add Task row; inline draft row, Enter commits with group value |
 | Task row rest/hover/selected/completed | recorded | implemented |
 | Task row selection checkbox | recorded | implemented |
 | Task row hover quick actions | recorded | add subtask, edit tags, rename, assign |

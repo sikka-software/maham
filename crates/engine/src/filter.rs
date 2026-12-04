@@ -191,6 +191,12 @@ impl Counts {
 
 /// Shared ordering: active tasks first, then due date, priority, recency.
 pub fn compare_tasks(a: &Task, b: &Task) -> std::cmp::Ordering {
+    match (a.order, b.order) {
+        (Some(left), Some(right)) => return left.total_cmp(&right),
+        (Some(_), None) => return std::cmp::Ordering::Greater,
+        (None, Some(_)) => return std::cmp::Ordering::Less,
+        (None, None) => {}
+    }
     a.is_done()
         .cmp(&b.is_done())
         .then_with(|| a.due_rank().cmp(&b.due_rank()))
@@ -206,6 +212,18 @@ mod tests {
 
     fn date(day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
+    }
+
+    #[test]
+    fn explicit_order_sorts_after_default_tasks() {
+        let now = chrono::Utc::now();
+        let first = Task::new("a", "A", now);
+        let mut ordered = Task::new("b", "B", now);
+        ordered.order = Some(2.0);
+        assert_eq!(compare_tasks(&first, &ordered), std::cmp::Ordering::Less);
+        let mut later = Task::new("c", "C", now);
+        later.order = Some(3.0);
+        assert_eq!(compare_tasks(&ordered, &later), std::cmp::Ordering::Less);
     }
 
     #[test]

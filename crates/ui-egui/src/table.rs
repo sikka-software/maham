@@ -415,6 +415,7 @@ pub struct GroupHeader<'a> {
     pub all_selected: bool,
 }
 
+#[allow(clippy::needless_late_init)]
 pub fn group_header(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -734,6 +735,7 @@ impl InlineRename {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn row(
     ui: &mut Ui,
     tokens: &Tokens,

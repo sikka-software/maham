@@ -403,6 +403,10 @@ pub struct Task {
     pub assignees: Vec<String>,
     pub due_date: Option<NaiveDate>,
     pub created_at: DateTime<Utc>,
+    /// Manual position within a view. Tasks created inline keep this value so
+    /// they stay at the end of their group instead of jumping to the top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<f64>,
     /// Archived tasks stay on disk but disappear from normal views.
     #[serde(default)]
     pub archived: bool,
@@ -517,6 +521,7 @@ impl Task {
             assignees: Vec::new(),
             due_date: None,
             created_at,
+            order: None,
             archived: false,
             body: String::new(),
             fields: BTreeMap::new(),
@@ -672,6 +677,9 @@ impl Task {
         if let Some(estimate) = patch.time_estimate {
             self.time_estimate = estimate.filter(|seconds| *seconds > 0);
         }
+        if let Some(order) = patch.order {
+            self.order = Some(order);
+        }
     }
 }
 
@@ -687,6 +695,7 @@ pub struct TaskPatch {
     pub due_date: Option<Option<NaiveDate>>,
     pub body: Option<String>,
     pub time_estimate: Option<Option<u64>>,
+    pub order: Option<f64>,
 }
 
 impl TaskPatch {
@@ -700,6 +709,7 @@ impl TaskPatch {
             && self.due_date.is_none()
             && self.body.is_none()
             && self.time_estimate.is_none()
+            && self.order.is_none()
     }
 }
 

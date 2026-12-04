@@ -1181,6 +1181,7 @@ impl Engine {
         Ok(Outcome::notice("Time entry added"))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update_time_entry(
         &mut self,
         key: &str,

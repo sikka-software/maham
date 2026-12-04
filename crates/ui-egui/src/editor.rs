@@ -657,10 +657,7 @@ impl EditorState {
                 CommentFilter::Resolved => comment.resolved,
             })
             .filter(|comment| {
-                matches_query(comment)
-                    || replies_of(&comment.id)
-                        .iter()
-                        .any(|reply| matches_query(reply))
+                matches_query(comment) || replies_of(&comment.id).iter().any(matches_query)
             })
             .cloned()
             .collect();
@@ -4161,6 +4158,7 @@ fn relative_time(created: DateTime<Utc>) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn comment_toolbar(
     ui: &mut Ui,
     tokens: &Tokens,

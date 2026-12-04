@@ -83,9 +83,7 @@ pub struct MahamApp {
     tokens: Tokens,
     search_draft: String,
     focus_search: bool,
-    quick_add: String,
-    quick_add_focus: bool,
-    quick_add_editing: bool,
+    group_add: Option<GroupAddState>,
     group_field_menu: bool,
     group_panel_open: bool,
     group_panel_anchor: Option<Rect>,
@@ -219,9 +217,7 @@ impl MahamApp {
             tokens,
             search_draft,
             focus_search: false,
-            quick_add: String::new(),
-            quick_add_focus: false,
-            quick_add_editing: false,
+            group_add: None,
             group_field_menu: false,
             group_panel_open: false,
             group_panel_anchor: None,
@@ -3148,7 +3144,7 @@ impl MahamApp {
         let card_width = (ui.available_width() - gap) / 2.0;
 
         let mut recent_tasks: Vec<&Task> = self.engine.tasks().iter().collect();
-        recent_tasks.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        recent_tasks.sort_by_key(|task| std::cmp::Reverse(task.created_at));
         recent_tasks.truncate(8);
         let recents: Vec<(String, String, Status, String)> = recent_tasks
             .into_iter()
@@ -4035,6 +4031,7 @@ impl MahamApp {
                         icon: None,
                         avatar: None,
                         status: Some(status),
+                        value: GroupValue::Status(status),
                     });
                 }
             }
@@ -4055,8 +4052,9 @@ impl MahamApp {
                         color: Color32::TRANSPARENT,
                         filled: false,
                         icon: None,
-                        avatar: Some(name),
+                        avatar: Some(name.clone()),
                         status: None,
+                        value: GroupValue::Assignee(Some(name)),
                     });
                 }
                 groups.push(ListGroup {
@@ -4070,6 +4068,7 @@ impl MahamApp {
                     icon: None,
                     avatar: None,
                     status: None,
+                    value: GroupValue::Assignee(None),
                 });
             }
             "priority" => {
@@ -4085,6 +4084,7 @@ impl MahamApp {
                         icon: Some(Icon::Flag),
                         avatar: None,
                         status: None,
+                        value: GroupValue::Priority(priority),
                     });
                 }
             }
@@ -4110,6 +4110,7 @@ impl MahamApp {
                         icon: Some(icon),
                         avatar: None,
                         status: None,
+                        value: GroupValue::Due(label.to_owned()),
                     });
                 }
             }
@@ -4140,6 +4141,7 @@ impl MahamApp {
                         icon: Some(Icon::Tag),
                         avatar: None,
                         status: None,
+                        value: GroupValue::Tag(Some(tag)),
                     });
                 }
                 groups.push(ListGroup {
@@ -4150,6 +4152,7 @@ impl MahamApp {
                     icon: Some(Icon::Tag),
                     avatar: None,
                     status: None,
+                    value: GroupValue::Tag(None),
                 });
             }
             other => {
@@ -4176,6 +4179,7 @@ impl MahamApp {
                                 icon: Some(Icon::Layers),
                                 avatar: None,
                                 status: None,
+                                value: GroupValue::Field(field.id.clone(), option.clone()),
                             });
                         }
                     } else {
@@ -4193,13 +4197,14 @@ impl MahamApp {
                         values.sort_by_key(|(label, _)| label.to_lowercase());
                         for (label, tasks) in values {
                             groups.push(ListGroup {
-                                label,
+                                label: label.clone(),
                                 tasks,
                                 color: Color32::TRANSPARENT,
                                 filled: false,
                                 icon: Some(Icon::Layers),
                                 avatar: None,
                                 status: None,
+                                value: GroupValue::Field(field.id.clone(), label),
                             });
                         }
                     }
@@ -4213,6 +4218,265 @@ impl MahamApp {
             groups.reverse();
         }
         groups
+    }
+
+    fn show_group_add_row(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        layout: &table::TableLayout,
+        label: &str,
+        value: &GroupValue,
+        row_height: f32,
+    ) {
+        if self
+            .group_add
+            .as_ref()
+            .is_some_and(|state| state.group == label)
+        {
+            self.show_group_draft_row(ui, tokens, layout, label, value, row_height);
+            return;
+        }
+        let width = layout.total_width.max(ui.available_width());
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(width, row_height), Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Add task to {label}"))
+        });
+        let Some(title_slot) = layout.title_slot() else {
+            return;
+        };
+        let plus_center = egui::pos2(rect.left() + title_slot.x + 32.0, rect.center().y);
+        if response.hovered() {
+            ui.painter().rect_filled(
+                Rect::from_min_size(
+                    egui::pos2(rect.left() + title_slot.x + 18.0, rect.top() + 3.0),
+                    egui::vec2(140.0, rect.height() - 6.0),
+                ),
+                CornerRadius::same(4),
+                tokens.panel_hover,
+            );
+        }
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(plus_center, egui::vec2(14.0, 14.0)),
+            Icon::Plus,
+            if response.hovered() {
+                tokens.text
+            } else {
+                tokens.text_faint
+            },
+            Color32::TRANSPARENT,
+        );
+        ui.painter().text(
+            egui::pos2(plus_center.x + 8.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "Add Task",
+            fonts::regular(13.0),
+            tokens.text_muted,
+        );
+        if response.clicked() {
+            self.group_add = Some(GroupAddState {
+                group: label.to_owned(),
+                draft: String::new(),
+                focus: true,
+            });
+            self.collapsed_groups.remove(label);
+        }
+    }
+
+    fn show_group_draft_row(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        layout: &table::TableLayout,
+        label: &str,
+        value: &GroupValue,
+        row_height: f32,
+    ) {
+        let width = layout.total_width.max(ui.available_width());
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, row_height), Sense::hover());
+        ui.painter()
+            .rect_filled(rect, CornerRadius::ZERO, tokens.panel_alt);
+        ui.painter().hline(
+            rect.x_range(),
+            rect.top(),
+            Stroke::new(1.0, tokens.border_strong),
+        );
+        let Some(title_slot) = layout.title_slot() else {
+            return;
+        };
+        let status_center = egui::pos2(rect.left() + title_slot.x + 32.0, rect.center().y);
+        match value {
+            GroupValue::Status(status) => {
+                table::paint_task_status(ui.painter(), tokens, status_center, *status);
+            }
+            _ => {
+                ui.painter()
+                    .circle_stroke(status_center, 6.5, Stroke::new(1.5, tokens.text_faint));
+            }
+        }
+        let editor_rect = Rect::from_min_max(
+            egui::pos2(rect.left() + title_slot.x + 52.0, rect.center().y - 11.0),
+            egui::pos2(
+                rect.left() + title_slot.x + title_slot.width - 12.0,
+                rect.center().y + 11.0,
+            ),
+        );
+        let mut commit = false;
+        let mut cancel = false;
+        {
+            let Some(state) = self.group_add.as_mut() else {
+                return;
+            };
+            let mut editor = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(editor_rect)
+                    .layout(Layout::left_to_right(Align::Min))
+                    .id_salt(("group-add-editor", label)),
+            );
+            let response = editor
+                .add(
+                    egui::TextEdit::singleline(&mut state.draft)
+                        .font(fonts::medium(14.0))
+                        .text_color(tokens.text)
+                        .frame(Frame::NONE)
+                        .margin(Margin::symmetric(0, 4))
+                        .desired_width(editor_rect.width())
+                        .id_salt(("group-add-input", label)),
+                )
+                .accessible_name("New task name");
+            if state.focus {
+                response.request_focus();
+                state.focus = false;
+            }
+            if response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                commit = true;
+            }
+            if ui.input(|input| input.key_pressed(Key::Escape)) {
+                cancel = true;
+            }
+            if response.lost_focus() && !commit && !cancel {
+                if state.draft.trim().is_empty() {
+                    cancel = true;
+                } else {
+                    commit = true;
+                }
+            }
+        }
+        if commit {
+            let title = self
+                .group_add
+                .as_ref()
+                .map(|state| state.draft.trim().to_owned())
+                .unwrap_or_default();
+            if !title.is_empty() {
+                self.create_task_in_group(title, value.clone());
+                if let Some(state) = self.group_add.as_mut() {
+                    state.draft.clear();
+                    state.focus = true;
+                }
+            }
+        } else if cancel {
+            self.group_add = None;
+        }
+    }
+
+    fn create_task_in_group(&mut self, title: String, value: GroupValue) {
+        let previous = self.engine.selected_key().map(str::to_owned);
+        let outcome = match self.engine.execute(Command::CreateTask {
+            title,
+            list: self.default_list(),
+        }) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.toast.error(format!("Could not add task: {err}"));
+                return;
+            }
+        };
+        let Some(key) = outcome.created else {
+            return;
+        };
+        let today = self.engine.today();
+        let order = self
+            .engine
+            .tasks()
+            .iter()
+            .filter_map(|task| task.order)
+            .fold(0.0_f64, f64::max)
+            .max(chrono::Utc::now().timestamp_millis() as f64)
+            + 1.0;
+        let mut patch = TaskPatch {
+            order: Some(order),
+            ..Default::default()
+        };
+        let mut patch_changed = true;
+        let mut field_value: Option<(String, Option<FieldValue>)> = None;
+        match value {
+            GroupValue::Status(status) => {
+                patch.status = Some(status);
+                patch_changed = true;
+            }
+            GroupValue::Priority(priority) => {
+                patch.priority = Some(priority);
+                patch_changed = true;
+            }
+            GroupValue::Assignee(Some(name)) => {
+                patch.assignees = Some(vec![name]);
+                patch_changed = true;
+            }
+            GroupValue::Due(label) => {
+                patch.due_date = Some(due_date_for_bucket(&label, today));
+                patch_changed = true;
+            }
+            GroupValue::Tag(Some(tag)) => {
+                patch.tags = Some(vec![tag]);
+                patch_changed = true;
+            }
+            GroupValue::Field(id, label) => {
+                let kind = self
+                    .engine
+                    .config()
+                    .field(&id)
+                    .map(|field| field.kind)
+                    .unwrap_or(maham_engine::FieldKind::Text);
+                let value = match kind {
+                    maham_engine::FieldKind::Number => {
+                        label.parse::<f64>().ok().map(FieldValue::Number)
+                    }
+                    maham_engine::FieldKind::Checkbox => Some(FieldValue::Bool(label == "Checked")),
+                    _ => {
+                        if label == "Empty" || label.trim().is_empty() {
+                            None
+                        } else {
+                            Some(FieldValue::Text(label))
+                        }
+                    }
+                };
+                field_value = Some((id, value));
+            }
+            GroupValue::Tag(None) | GroupValue::Assignee(None) | GroupValue::None => {}
+        }
+        if patch_changed {
+            if let Err(err) = self.engine.execute(Command::UpdateTask {
+                key: key.clone(),
+                patch,
+            }) {
+                self.toast
+                    .error(format!("Could not match the group: {err}"));
+            }
+        }
+        if let Some((field, value)) = field_value {
+            if let Err(err) = self.engine.execute(Command::SetTaskField {
+                key: key.clone(),
+                field,
+                value,
+            }) {
+                self.toast
+                    .error(format!("Could not match the group: {err}"));
+            }
+        }
+        let _ = self.engine.execute(Command::SelectTask { key: previous });
     }
 
     fn show_list_view(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task], grouped: bool) {
@@ -4280,7 +4544,6 @@ impl MahamApp {
                         if let Some(more) = header.more {
                             let menu_label = label.clone();
                             let labels = all_labels.clone();
-                            let status = group.status;
                             egui::Popup::menu(&more).show(|ui| {
                                 widgets::menu_ui(ui, tokens);
                                 let collapse_label = if collapsed {
@@ -4369,11 +4632,12 @@ impl MahamApp {
                                 )
                                 .clicked()
                                 {
-                                    if let Some(status) = status {
-                                        self.new_task.open_with_status(self.default_list(), status);
-                                    } else {
-                                        self.open_new_task();
-                                    }
+                                    self.collapsed_groups.remove(&label);
+                                    self.group_add = Some(GroupAddState {
+                                        group: label.clone(),
+                                        draft: String::new(),
+                                        focus: true,
+                                    });
                                     ui.close();
                                 }
                             });
@@ -4396,11 +4660,12 @@ impl MahamApp {
                             }
                         }
                         if header.add {
-                            if let Some(status) = group.status {
-                                self.new_task.open_with_status(self.default_list(), status);
-                            } else {
-                                self.open_new_task();
-                            }
+                            self.collapsed_groups.remove(&label);
+                            self.group_add = Some(GroupAddState {
+                                group: label.clone(),
+                                draft: String::new(),
+                                focus: true,
+                            });
                         }
                         if !collapsed {
                             for node in nodes {
@@ -4424,6 +4689,14 @@ impl MahamApp {
                                 );
                                 self.handle_table_row(ui, task, row);
                             }
+                            self.show_group_add_row(
+                                ui,
+                                tokens,
+                                &layout,
+                                &label,
+                                &group.value,
+                                self.row_height(),
+                            );
                         }
                         if index + 1 < group_count {
                             ui.add_space(48.0);
@@ -4456,7 +4729,7 @@ impl MahamApp {
                     }
                 }
 
-                self.quick_add_row(ui, tokens, &layout, visible);
+                self.quick_add_row(ui, tokens, &layout, visible, !grouped);
                 ui.add_space(SPACE_5);
             });
 
@@ -5209,10 +5482,8 @@ impl MahamApp {
             }
             self.last_selected_task = Some(key.clone());
         }
-        if response.toggle_children {
-            if !self.collapsed_subtasks.insert(key.clone()) {
-                self.collapsed_subtasks.remove(&key);
-            }
+        if response.toggle_children && !self.collapsed_subtasks.insert(key.clone()) {
+            self.collapsed_subtasks.remove(&key);
         }
         if let Some(title) = response.rename {
             let title = title.trim().to_owned();
@@ -5402,141 +5673,123 @@ impl MahamApp {
         tokens: &Tokens,
         layout: &table::TableLayout,
         visible: &[Task],
+        show_add: bool,
     ) {
+        if show_add
+            && self
+                .group_add
+                .as_ref()
+                .is_some_and(|state| state.group.is_empty())
+        {
+            self.show_group_draft_row(ui, tokens, layout, "", &GroupValue::None, self.row_height());
+        }
+
+        let config = self.engine.config().clone();
+        let any_calculation = config
+            .visible_columns()
+            .any(|column| column.calculation.is_some());
+        if !show_add && !any_calculation {
+            return;
+        }
+
         let width = layout.total_width.max(ui.available_width());
         let (rect, _) =
             ui.allocate_exact_size(egui::vec2(width, table::ROW_HEIGHT), Sense::hover());
         let painter = ui.painter().clone();
         let mut calc_change: Option<(String, Option<String>)> = None;
 
-        if let Some(title_slot) = layout.title_slot() {
-            let plus_center = egui::pos2(rect.left() + title_slot.x + 32.0, rect.center().y);
-            let add_rect = Rect::from_min_size(
-                egui::pos2(rect.left() + title_slot.x + 18.0, rect.top()),
-                egui::vec2(138.0, table::ROW_HEIGHT),
-            );
-            let add = ui.interact(
-                add_rect,
-                ui.scope_id().with("quick-add-task"),
-                Sense::click(),
-            );
-            add.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Add Task"));
-            if add.hovered() || self.quick_add_editing {
-                painter.rect_filled(
-                    Rect::from_min_size(
-                        egui::pos2(add_rect.left(), rect.top() + 3.0),
-                        egui::vec2(148.0, rect.height() - 6.0),
-                    ),
-                    CornerRadius::same(4),
-                    tokens.panel_hover,
+        if show_add {
+            if let Some(title_slot) = layout.title_slot() {
+                let plus_center = egui::pos2(rect.left() + title_slot.x + 32.0, rect.center().y);
+                let add_rect = Rect::from_min_size(
+                    egui::pos2(rect.left() + title_slot.x + 18.0, rect.top()),
+                    egui::vec2(116.0, table::ROW_HEIGHT),
                 );
-            }
-            widgets::paint_icon(
-                &painter,
-                Rect::from_center_size(plus_center, egui::vec2(14.0, 14.0)),
-                Icon::Plus,
+                let add = ui.interact(
+                    add_rect,
+                    ui.scope_id().with("quick-add-task"),
+                    Sense::click(),
+                );
+                add.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Add Task"));
                 if add.hovered() {
-                    tokens.text
-                } else {
-                    tokens.text_muted
-                },
-                Color32::TRANSPARENT,
-            );
-            painter.text(
-                egui::pos2(plus_center.x + 8.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                "Add Task",
-                fonts::regular(13.0),
-                tokens.text,
-            );
-            let chevron_rect = Rect::from_center_size(
-                egui::pos2(plus_center.x + 69.0, rect.center().y),
-                egui::vec2(18.0, 18.0),
-            );
-            let chevron = ui.interact(
-                chevron_rect,
-                ui.scope_id().with("quick-add-options"),
-                Sense::click(),
-            );
-            chevron.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Add Task options")
-            });
-            if chevron.hovered() {
-                painter.rect_filled(chevron_rect, CornerRadius::same(4), tokens.panel_hover);
-            }
-            widgets::paint_icon(
-                &painter,
-                chevron_rect.shrink(5.0),
-                Icon::ChevronDown,
-                tokens.text_faint,
-                Color32::TRANSPARENT,
-            );
-            egui::Popup::menu(&chevron).show(|ui| {
-                widgets::menu_ui(ui, tokens);
-                if widgets::menu_item(ui, tokens, Icon::Plus, "New task", tokens.text_muted)
-                    .clicked()
-                {
-                    self.quick_add_editing = true;
-                    self.quick_add_focus = true;
-                    ui.close();
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            egui::pos2(add_rect.left(), rect.top() + 3.0),
+                            egui::vec2(116.0, rect.height() - 6.0),
+                        ),
+                        CornerRadius::same(4),
+                        tokens.panel_hover,
+                    );
                 }
-                if widgets::menu_item(ui, tokens, Icon::Layers, "New list", tokens.text_muted)
-                    .clicked()
-                {
-                    self.open_new_list(None);
-                    ui.close();
-                }
-            });
-            if (add.clicked() || chevron.clicked()) && !self.quick_add_editing {
-                self.quick_add_editing = true;
-                self.quick_add_focus = true;
-            }
-
-            if self.quick_add_editing {
-                let edit_rect = Rect::from_min_max(
-                    egui::pos2(plus_center.x + 16.0, rect.top() + 5.0),
-                    egui::pos2(
-                        rect.left() + title_slot.x + title_slot.width - 10.0,
-                        rect.bottom() - 5.0,
-                    ),
+                widgets::paint_icon(
+                    &painter,
+                    Rect::from_center_size(plus_center, egui::vec2(14.0, 14.0)),
+                    Icon::Plus,
+                    if add.hovered() {
+                        tokens.text
+                    } else {
+                        tokens.text_muted
+                    },
+                    Color32::TRANSPARENT,
                 );
-                let response = ui
-                    .put(
-                        edit_rect,
-                        egui::TextEdit::singleline(&mut self.quick_add)
-                            .frame(Frame::NONE)
-                            .hint_text("Task name")
-                            .font(fonts::regular(13.0))
-                            .id_salt("quick-add-input"),
-                    )
-                    .accessible_name("New task name");
-                if self.quick_add_focus {
-                    response.request_focus();
-                    self.quick_add_focus = false;
+                painter.text(
+                    egui::pos2(plus_center.x + 8.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    "Add Task",
+                    fonts::regular(13.0),
+                    tokens.text,
+                );
+                let chevron_rect = Rect::from_center_size(
+                    egui::pos2(plus_center.x + 69.0, rect.center().y),
+                    egui::vec2(18.0, 18.0),
+                );
+                let chevron = ui.interact(
+                    chevron_rect,
+                    ui.scope_id().with("quick-add-options"),
+                    Sense::click(),
+                );
+                chevron.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Add Task options")
+                });
+                if chevron.hovered() {
+                    painter.rect_filled(chevron_rect, CornerRadius::same(4), tokens.panel_hover);
                 }
-                let enter = ui.input(|input| input.key_pressed(Key::Enter));
-                if enter && !self.quick_add.trim().is_empty() {
-                    match self.engine.execute(Command::CreateTask {
-                        title: self.quick_add.trim().to_owned(),
-                        list: self.default_list(),
-                    }) {
-                        Ok(_) => {
-                            self.quick_add.clear();
-                            self.quick_add_focus = true;
-                        }
-                        Err(err) => self.toast.error(format!("Could not add task: {err}")),
+                widgets::paint_icon(
+                    &painter,
+                    chevron_rect.shrink(5.0),
+                    Icon::ChevronDown,
+                    tokens.text_faint,
+                    Color32::TRANSPARENT,
+                );
+                egui::Popup::menu(&chevron).show(|ui| {
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item(ui, tokens, Icon::Plus, "New task", tokens.text_muted)
+                        .clicked()
+                    {
+                        self.group_add = Some(GroupAddState {
+                            group: String::new(),
+                            draft: String::new(),
+                            focus: true,
+                        });
+                        ui.close();
                     }
-                }
-                if ui.input(|input| input.key_pressed(Key::Escape)) {
-                    self.quick_add.clear();
-                    self.quick_add_editing = false;
-                } else if response.lost_focus() && self.quick_add.trim().is_empty() {
-                    self.quick_add_editing = false;
+                    if widgets::menu_item(ui, tokens, Icon::Layers, "New list", tokens.text_muted)
+                        .clicked()
+                    {
+                        self.open_new_list(None);
+                        ui.close();
+                    }
+                });
+                if add.clicked() {
+                    self.group_add = Some(GroupAddState {
+                        group: String::new(),
+                        draft: String::new(),
+                        focus: true,
+                    });
                 }
             }
         }
 
-        let config = self.engine.config().clone();
         for slot in &layout.slots {
             if slot.id == COL_TITLE {
                 continue;
@@ -8459,6 +8712,42 @@ struct ListGroup<'a> {
     icon: Option<Icon>,
     avatar: Option<String>,
     status: Option<Status>,
+    value: GroupValue,
+}
+
+#[derive(Clone, Debug)]
+enum GroupValue {
+    None,
+    Status(Status),
+    Priority(Priority),
+    Assignee(Option<String>),
+    Due(String),
+    Tag(Option<String>),
+    Field(String, String),
+}
+
+struct GroupAddState {
+    group: String,
+    draft: String,
+    focus: bool,
+}
+
+fn due_date_for_bucket(label: &str, today: NaiveDate) -> Option<NaiveDate> {
+    let week_end =
+        today + chrono::Duration::days((6 - today.weekday().num_days_from_sunday()) as i64);
+    match label {
+        "Overdue" => Some(today - chrono::Duration::days(1)),
+        "Today" => Some(today),
+        "Tomorrow" => Some(today + chrono::Duration::days(1)),
+        "This week" => Some(if week_end <= today {
+            today + chrono::Duration::days(1)
+        } else {
+            week_end
+        }),
+        "Next week" => Some(week_end + chrono::Duration::days(3)),
+        "Later" => Some(today + chrono::Duration::days(14)),
+        _ => None,
+    }
 }
 
 fn due_bucket(task: &Task, today: NaiveDate) -> usize {

@@ -309,6 +309,14 @@ teams, assign-me, and bulk assignment are still TODO.
   avatars; priority, date, tag, and field groups use their type glyph. Group
   menus support collapse/expand, collapse all, expand all, select all, and add
   task. `Group: None` renders the flat list.
+- Every group ends with its own **Add Task** row. Clicking it opens a real draft
+  row at the end of that group; typing never overlaps the footer, Enter creates
+  the task with the group's value pre-filled (status, priority, assignee, due
+  bucket, tag, or custom-field option), and the draft stays open for the next
+  task. New tasks persist an `order` value in frontmatter so they stay at the
+  bottom of their group instead of jumping to the top. The group header `+`
+  and group menu `Add task` open the same draft. Ungrouped lists keep one Add
+  Task footer row.
 - The **Fields** panel is ClickUp's right-side 320 px surface: search, Create
   new / Add existing tabs, a `Shown` section with accent switches, a
   `Properties` section for hidden fields, and custom-field edit/delete context

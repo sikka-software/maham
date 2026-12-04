@@ -42,6 +42,8 @@ struct Frontmatter {
     #[serde(default, deserialize_with = "deserialize_created_at")]
     created_at: Option<DateTime<Utc>>,
     #[serde(default)]
+    order: Option<f64>,
+    #[serde(default)]
     fields: BTreeMap<String, FieldValue>,
     #[serde(default)]
     comments: Vec<crate::model::Comment>,
@@ -170,6 +172,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         assignees: normalize_assignees(frontmatter.assignees),
         due_date: frontmatter.due_date,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
+        order: frontmatter.order,
         archived: frontmatter.archived,
         body,
         fields: frontmatter.fields,
@@ -241,6 +244,9 @@ pub fn serialize_task(task: &Task) -> String {
         "created_at: {}",
         yaml_string(&task.created_at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
     );
+    if let Some(order) = task.order {
+        let _ = writeln!(out, "order: {order}");
+    }
     if !task.fields.is_empty() {
         out.push_str("fields:\n");
         for (key, value) in &task.fields {
@@ -491,6 +497,16 @@ mod tests {
         let original = sample();
         let parsed = parse_task(&serialize_task(&original), &original.id).unwrap();
         assert_eq!(parsed, original);
+    }
+
+    #[test]
+    fn round_trips_manual_order() {
+        let mut task = sample();
+        task.order = Some(42.0);
+        let text = serialize_task(&task);
+        assert!(text.contains("order: 42"));
+        let parsed = parse_task(&text, &task.id).unwrap();
+        assert_eq!(parsed.order, Some(42.0));
     }
 
     #[test]
