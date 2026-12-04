@@ -22,7 +22,7 @@ use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
     slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment,
     Automation, AutomationAction, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch,
-    GoalTarget, Person, Status, StatusDef, Task, TaskKey, TaskPatch, Whiteboard,
+    GoalTarget, GoalTargetKind, Person, Status, StatusDef, Task, TaskKey, TaskPatch, Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -266,6 +266,62 @@ impl Engine {
 
     pub fn goal(&self, id: &str) -> Option<&Goal> {
         self.goals.iter().find(|goal| goal.id == id)
+    }
+
+    /// Current and goal values for a target, resolving task-completion targets
+    /// against the live task store.
+    pub fn goal_target_values(&self, target: &GoalTarget) -> (f64, f64) {
+        match target.kind {
+            GoalTargetKind::Tasks => {
+                let matching: Vec<&Task> = self
+                    .tasks
+                    .iter()
+                    .filter(|task| !task.archived)
+                    .filter(|task| {
+                        target
+                            .linked_list
+                            .as_deref()
+                            .is_none_or(|list| task.list.as_deref() == Some(list))
+                    })
+                    .collect();
+                let done = matching.iter().filter(|task| task.is_done()).count();
+                (done as f64, matching.len() as f64)
+            }
+            GoalTargetKind::Boolean => (if target.current >= 1.0 { 1.0 } else { 0.0 }, 1.0),
+            GoalTargetKind::Number | GoalTargetKind::Currency => {
+                (target.current.max(0.0), target.target.max(1.0))
+            }
+        }
+    }
+
+    pub fn goal_target_progress(&self, target: &GoalTarget) -> f32 {
+        if target.kind == GoalTargetKind::Tasks {
+            let (current, total) = self.goal_target_values(target);
+            return if total <= 0.0 {
+                0.0
+            } else {
+                (current / total).clamp(0.0, 1.0) as f32
+            };
+        }
+        let (current, target_value) = self.goal_target_values(target);
+        let span = target_value - target.start;
+        if span.abs() < f64::EPSILON {
+            return if current >= target_value { 1.0 } else { 0.0 };
+        }
+        ((current - target.start) / span).clamp(0.0, 1.0) as f32
+    }
+
+    /// Average progress across a goal's targets, resolving task-derived
+    /// targets against live task completion.
+    pub fn goal_progress(&self, goal: &Goal) -> f32 {
+        if goal.targets.is_empty() {
+            return 0.0;
+        }
+        goal.targets
+            .iter()
+            .map(|target| self.goal_target_progress(target))
+            .sum::<f32>()
+            / goal.targets.len() as f32
     }
 
     pub fn lists(&self) -> &[String] {
@@ -1283,6 +1339,14 @@ impl Engine {
             } else {
                 0.0
             };
+            target.linked_list = target
+                .linked_list
+                .map(|list| list.trim().to_owned())
+                .filter(|list| !list.is_empty());
+            if target.kind == GoalTargetKind::Boolean {
+                target.target = 1.0;
+                target.current = if target.current >= 1.0 { 1.0 } else { 0.0 };
+            }
             target.id = target.id.trim().to_owned();
             if target.id.is_empty() || !seen.insert(target.id.clone()) {
                 target.id = GoalTarget::new(&target.name, target.target).id;
@@ -5727,6 +5791,73 @@ mod tests {
         assert_eq!(goal.targets.len(), 2);
         assert_eq!(goal.folder.as_deref(), Some("Company"));
         assert_eq!(goal.targets[0].current, 25_000.0);
+    }
+
+    #[test]
+    fn goal_task_targets_follow_task_completion() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let done = engine
+            .execute(Command::CreateTask {
+                title: "Ship the release".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let open = engine
+            .execute(Command::CreateTask {
+                title: "Draft the notes".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: done,
+                patch: TaskPatch {
+                    status: Some("done".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        let id = engine
+            .execute(Command::CreateGoal {
+                name: "Finish the launch".to_owned(),
+            })
+            .unwrap()
+            .goal
+            .unwrap();
+        let mut target = GoalTarget::new("Launch tasks", 1.0);
+        target.kind = GoalTargetKind::Tasks;
+        engine
+            .execute(Command::SetGoalTargets {
+                goal: id.clone(),
+                targets: vec![target],
+            })
+            .unwrap();
+        let goal = engine.goal(&id).unwrap();
+        assert_eq!(goal.targets[0].kind, GoalTargetKind::Tasks);
+        assert!((engine.goal_progress(goal) - 0.5).abs() < 0.01);
+
+        engine
+            .execute(Command::UpdateTask {
+                key: open,
+                patch: TaskPatch {
+                    status: Some("done".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let goal = engine.goal(&id).unwrap();
+        assert!((engine.goal_progress(goal) - 1.0).abs() < 0.01);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let goal = reopened.goal(&id).unwrap();
+        assert_eq!(goal.targets[0].kind, GoalTargetKind::Tasks);
+        assert!((reopened.goal_progress(goal) - 1.0).abs() < 0.01);
     }
 
     #[test]

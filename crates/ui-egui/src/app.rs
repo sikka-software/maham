@@ -346,6 +346,8 @@ struct GoalEditor {
 struct GoalTargetDraft {
     id: Option<String>,
     name: String,
+    kind: maham_engine::GoalTargetKind,
+    linked_list: Option<String>,
     target: String,
     current: String,
 }
@@ -365,6 +367,8 @@ impl GoalEditor {
             .map(|target| GoalTargetDraft {
                 id: Some(target.id.clone()),
                 name: target.name.clone(),
+                kind: target.kind,
+                linked_list: target.linked_list.clone(),
                 target: format!("{:.0}", target.target),
                 current: format!("{:.0}", target.current),
             })
@@ -4809,7 +4813,7 @@ impl MahamApp {
                         );
                     }
                     ui.add_space(8.0);
-                    let progress = goal.progress();
+                    let progress = self.engine.goal_progress(goal);
                     let (rect, _) = ui
                         .allocate_exact_size(egui::vec2(ui.available_width(), 8.0), Sense::hover());
                     ui.painter()
@@ -4846,6 +4850,25 @@ impl MahamApp {
                     });
                     ui.add_space(6.0);
                     for target in &goal.targets {
+                        let (current, total) = self.engine.goal_target_values(target);
+                        let summary = match target.kind {
+                            maham_engine::GoalTargetKind::Tasks => {
+                                format!("{current:.0}/{total:.0} tasks")
+                            }
+                            maham_engine::GoalTargetKind::Boolean => {
+                                if current >= 1.0 {
+                                    "Done".to_owned()
+                                } else {
+                                    "Not done".to_owned()
+                                }
+                            }
+                            maham_engine::GoalTargetKind::Currency => {
+                                format!("${current:.0}/${total:.0}")
+                            }
+                            maham_engine::GoalTargetKind::Number => {
+                                format!("{current:.0}/{total:.0}")
+                            }
+                        };
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(&target.name)
@@ -4854,26 +4877,29 @@ impl MahamApp {
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
-                                    RichText::new(format!(
-                                        "{:.0}/{:.0}",
-                                        target.current, target.target
-                                    ))
-                                    .font(fonts::regular(10.5))
-                                    .color(tokens.text_faint),
+                                    RichText::new(summary)
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
                                 );
-                                let mut current = target.current;
-                                let response = ui.add(
-                                    egui::DragValue::new(&mut current)
-                                        .speed(1.0)
-                                        .range(0.0..=target.target)
-                                        .fixed_decimals(0),
-                                );
-                                if response.changed() {
-                                    let _ = self.engine.execute(Command::SetGoalTarget {
-                                        goal: goal.id.clone(),
-                                        target: target.id.clone(),
-                                        current,
-                                    });
+                                if matches!(
+                                    target.kind,
+                                    maham_engine::GoalTargetKind::Number
+                                        | maham_engine::GoalTargetKind::Currency
+                                ) {
+                                    let mut current = current;
+                                    let response = ui.add(
+                                        egui::DragValue::new(&mut current)
+                                            .speed(1.0)
+                                            .range(0.0..=total)
+                                            .fixed_decimals(0),
+                                    );
+                                    if response.changed() {
+                                        let _ = self.engine.execute(Command::SetGoalTarget {
+                                            goal: goal.id.clone(),
+                                            target: target.id.clone(),
+                                            current,
+                                        });
+                                    }
                                 }
                             });
                         });
@@ -4887,6 +4913,8 @@ impl MahamApp {
             return;
         };
         let people = self.engine.assignees();
+        let lists = self.engine.list_summaries();
+        let tasks = self.engine.tasks().to_vec();
         let mut close = false;
         let mut save = false;
         let mut add_target = false;
@@ -5060,55 +5088,190 @@ impl MahamApp {
                 );
             }
             for (index, target) in editor.targets.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.add(
-                        TextEdit::singleline(&mut target.name)
-                            .font(fonts::regular(12.0))
-                            .hint_text("Target name")
-                            .desired_width(200.0)
-                            .margin(Margin::symmetric(8, 6))
-                            .id_salt(("goal-target-name", index)),
-                    )
-                    .accessible_name("Target name");
-                    ui.label(
-                        RichText::new("Goal")
-                            .font(fonts::regular(10.0))
-                            .color(tokens.text_faint),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut target.target)
-                            .font(fonts::regular(12.0))
-                            .desired_width(54.0)
-                            .margin(Margin::symmetric(6, 6))
-                            .id_salt(("goal-target-value", index)),
-                    )
-                    .accessible_name("Target value");
-                    ui.label(
-                        RichText::new("Current")
-                            .font(fonts::regular(10.0))
-                            .color(tokens.text_faint),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut target.current)
-                            .font(fonts::regular(12.0))
-                            .desired_width(54.0)
-                            .margin(Margin::symmetric(6, 6))
-                            .id_salt(("goal-target-current", index)),
-                    )
-                    .accessible_name("Current value");
-                    if widgets::icon_button_sized(
-                        ui,
-                        tokens,
-                        Icon::Trash,
-                        "Remove target",
-                        false,
-                        22.0,
-                    )
-                    .clicked()
-                    {
-                        remove_target = Some(index);
-                    }
-                });
+                Frame::NONE
+                    .fill(tokens.panel_alt)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_SM))
+                    .inner_margin(Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                TextEdit::singleline(&mut target.name)
+                                    .font(fonts::regular(12.0))
+                                    .hint_text("Target name")
+                                    .desired_width(180.0)
+                                    .margin(Margin::symmetric(8, 6))
+                                    .id_salt(("goal-target-name", index)),
+                            )
+                            .accessible_name("Target name");
+                            let kind_button = widgets::button(
+                                ui,
+                                tokens,
+                                target.kind.label(),
+                                ButtonStyle::Secondary,
+                                false,
+                            );
+                            egui::Popup::menu(&kind_button).show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                for kind in [
+                                    maham_engine::GoalTargetKind::Number,
+                                    maham_engine::GoalTargetKind::Currency,
+                                    maham_engine::GoalTargetKind::Boolean,
+                                    maham_engine::GoalTargetKind::Tasks,
+                                ] {
+                                    if widgets::menu_item_selected(
+                                        ui,
+                                        tokens,
+                                        Icon::Chart,
+                                        kind.label(),
+                                        tokens.text,
+                                        target.kind == kind,
+                                    )
+                                    .clicked()
+                                    {
+                                        target.kind = kind;
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if widgets::icon_button_sized(
+                                    ui,
+                                    tokens,
+                                    Icon::Trash,
+                                    "Remove target",
+                                    false,
+                                    22.0,
+                                )
+                                .clicked()
+                                {
+                                    remove_target = Some(index);
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        match target.kind {
+                            maham_engine::GoalTargetKind::Number
+                            | maham_engine::GoalTargetKind::Currency => {
+                                ui.horizontal(|ui| {
+                                    if target.kind == maham_engine::GoalTargetKind::Currency {
+                                        ui.label(
+                                            RichText::new("$")
+                                                .font(fonts::medium(11.0))
+                                                .color(tokens.text_faint),
+                                        );
+                                    }
+                                    ui.label(
+                                        RichText::new("Goal")
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.text_faint),
+                                    );
+                                    ui.add(
+                                        TextEdit::singleline(&mut target.target)
+                                            .font(fonts::regular(12.0))
+                                            .desired_width(64.0)
+                                            .margin(Margin::symmetric(6, 5))
+                                            .id_salt(("goal-target-value", index)),
+                                    )
+                                    .accessible_name("Target value");
+                                    ui.label(
+                                        RichText::new("Current")
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.text_faint),
+                                    );
+                                    ui.add(
+                                        TextEdit::singleline(&mut target.current)
+                                            .font(fonts::regular(12.0))
+                                            .desired_width(64.0)
+                                            .margin(Margin::symmetric(6, 5))
+                                            .id_salt(("goal-target-current", index)),
+                                    )
+                                    .accessible_name("Current value");
+                                });
+                            }
+                            maham_engine::GoalTargetKind::Boolean => {
+                                let mut done = matches!(
+                                    target.current.trim().to_ascii_lowercase().as_str(),
+                                    "1" | "true" | "done" | "yes"
+                                );
+                                if ui.checkbox(&mut done, "Completed").changed() {
+                                    target.current = if done { "1" } else { "0" }.to_owned();
+                                }
+                            }
+                            maham_engine::GoalTargetKind::Tasks => {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("Track")
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.text_faint),
+                                    );
+                                    let selected_list = target
+                                        .linked_list
+                                        .as_deref()
+                                        .map(maham_engine::list_name)
+                                        .unwrap_or("All tasks");
+                                    let list_button = widgets::button(
+                                        ui,
+                                        tokens,
+                                        selected_list,
+                                        ButtonStyle::Secondary,
+                                        false,
+                                    );
+                                    egui::Popup::menu(&list_button).show(|ui| {
+                                        widgets::menu_ui(ui, tokens);
+                                        if widgets::menu_item_selected(
+                                            ui,
+                                            tokens,
+                                            Icon::List,
+                                            "All tasks",
+                                            tokens.text,
+                                            target.linked_list.is_none(),
+                                        )
+                                        .clicked()
+                                        {
+                                            target.linked_list = None;
+                                            ui.close();
+                                        }
+                                        for (key, _) in &lists {
+                                            if widgets::menu_item_selected(
+                                                ui,
+                                                tokens,
+                                                Icon::List,
+                                                maham_engine::list_name(key),
+                                                tokens.text,
+                                                target.linked_list.as_deref() == Some(key.as_str()),
+                                            )
+                                            .clicked()
+                                            {
+                                                target.linked_list = Some(key.clone());
+                                                ui.close();
+                                            }
+                                        }
+                                    });
+                                    let matching: Vec<&Task> = tasks
+                                        .iter()
+                                        .filter(|task| !task.archived)
+                                        .filter(|task| {
+                                            target.linked_list.as_deref().is_none_or(|list| {
+                                                task.list.as_deref() == Some(list)
+                                            })
+                                        })
+                                        .collect();
+                                    let done =
+                                        matching.iter().filter(|task| task.is_done()).count();
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{done} of {} complete",
+                                            matching.len()
+                                        ))
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_muted),
+                                    );
+                                });
+                            }
+                        }
+                    });
+                ui.add_space(4.0);
             }
             if let Some(error) = &editor.error {
                 ui.add_space(SPACE_1);
@@ -5251,18 +5414,6 @@ impl MahamApp {
             if target_name.is_empty() {
                 continue;
             }
-            let target_value = draft
-                .target
-                .trim()
-                .parse::<f64>()
-                .map_err(|_| format!("Target '{target_name}' needs a number"))?
-                .max(1.0);
-            let current = draft
-                .current
-                .trim()
-                .parse::<f64>()
-                .map_err(|_| format!("Current value for '{target_name}' needs a number"))?
-                .max(0.0);
             let mut target = draft
                 .id
                 .as_ref()
@@ -5272,12 +5423,39 @@ impl MahamApp {
                         .and_then(|goal| goal.targets.iter().find(|target| &target.id == id))
                 })
                 .cloned()
-                .unwrap_or_else(|| {
-                    maham_engine::GoalTarget::new(target_name.to_owned(), target_value)
-                });
+                .unwrap_or_else(|| maham_engine::GoalTarget::new(target_name.to_owned(), 100.0));
+            match draft.kind {
+                maham_engine::GoalTargetKind::Tasks => {
+                    target.target = target.target.max(1.0);
+                }
+                maham_engine::GoalTargetKind::Boolean => {
+                    let done = matches!(
+                        draft.current.trim().to_ascii_lowercase().as_str(),
+                        "1" | "true" | "done" | "yes" | "complete" | "completed"
+                    );
+                    target.target = 1.0;
+                    target.current = if done { 1.0 } else { 0.0 };
+                }
+                maham_engine::GoalTargetKind::Number | maham_engine::GoalTargetKind::Currency => {
+                    let target_value = draft
+                        .target
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|_| format!("Target '{target_name}' needs a number"))?
+                        .max(1.0);
+                    let current = draft
+                        .current
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|_| format!("Current value for '{target_name}' needs a number"))?
+                        .max(0.0);
+                    target.target = target_value;
+                    target.current = current;
+                }
+            }
             target.name = target_name.to_owned();
-            target.target = target_value;
-            target.current = current;
+            target.kind = draft.kind;
+            target.linked_list = draft.linked_list.clone();
             targets.push(target);
         }
         self.engine
@@ -6845,7 +7023,7 @@ impl MahamApp {
                 .collect();
             goals.sort_by_key(|goal| {
                 (
-                    std::cmp::Reverse((goal.progress() * 100.0) as i32),
+                    std::cmp::Reverse((self.engine.goal_progress(goal) * 100.0) as i32),
                     goal.due_date,
                 )
             });
@@ -6857,6 +7035,7 @@ impl MahamApp {
                 );
             } else {
                 for goal in goals.into_iter().take(5) {
+                    let progress = self.engine.goal_progress(goal);
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(&goal.name)
@@ -6865,7 +7044,7 @@ impl MahamApp {
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.label(
-                                RichText::new(format!("{:.0}%", goal.progress() * 100.0))
+                                RichText::new(format!("{:.0}%", progress * 100.0))
                                     .font(fonts::medium(10.5))
                                     .color(tokens.text_muted),
                             );
@@ -6878,7 +7057,7 @@ impl MahamApp {
                     ui.painter().rect_filled(
                         Rect::from_min_size(
                             rect.min,
-                            egui::vec2(rect.width() * goal.progress(), rect.height()),
+                            egui::vec2(rect.width() * progress, rect.height()),
                         ),
                         CornerRadius::same(3),
                         tokens.accent,
@@ -7375,7 +7554,7 @@ impl MahamApp {
             .iter()
             .filter(|goal| !goal.archived)
             .take(5)
-            .map(|goal| (goal.name.clone(), goal.progress()))
+            .map(|goal| (goal.name.clone(), self.engine.goal_progress(goal)))
             .collect();
         let mut time_rows: Vec<(String, String, u64)> = self
             .engine

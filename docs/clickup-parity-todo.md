@@ -1184,17 +1184,21 @@ Implement every non-AI ClickUp card:
       storage, descriptions, owners, folders, start/due dates, targets, an
       editor for metadata and target names/values/current progress, percent
       bars, search, archive/restore with an archived section, and a Dashboard
-      Goals card. Folder management, key results, task-derived targets, charts,
-      and sharing remain.
+      Goals card. Targets support number, currency, true/false, and
+      task-completion kinds; task targets track all tasks or a chosen list.
+      Folder management, key results, charts, and sharing remain.
 - [x] **Partial:** Goals Hub search, filter, and archive. Favourites, saved
       filters, sorting, and sharing remain.
 - [ ] **Partial:** goal folders are inferred from each goal's folder name and
       render as grouped sections. Create/rename/delete folder entities,
       permissions, and drag-between-folders remain.
-- [ ] Goal targets: number, currency, true/false, task completion.
+- [x] **Partial:** goal targets support number, currency, true/false, and
+      task-completion kinds. Task targets track all tasks or a chosen list and
+      resolve progress from live task completion.
 - [x] Goal owners, start/due dates, description, folders, and target editing.
 - [ ] Key results and sub-goals.
-- [ ] Progress calculation from linked tasks, lists, fields, or manual updates.
+- [x] **Partial:** progress for task-completion targets derives from linked
+      tasks/lists. Task-picker scoping, custom fields, and manual updates remain.
 - [ ] Goal updates feed with comments and history.
 - [ ] Goal permissions and sharing.
 - [x] Goals card on Dashboards.

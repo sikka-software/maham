@@ -1179,6 +1179,27 @@ pub struct DocPatch {
 }
 
 /// A target inside a Goal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalTargetKind {
+    #[default]
+    Number,
+    Currency,
+    Boolean,
+    Tasks,
+}
+
+impl GoalTargetKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            GoalTargetKind::Number => "Number",
+            GoalTargetKind::Currency => "Currency",
+            GoalTargetKind::Boolean => "True / false",
+            GoalTargetKind::Tasks => "Task completion",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GoalTarget {
     #[serde(default)]
@@ -1186,6 +1207,12 @@ pub struct GoalTarget {
     pub name: String,
     #[serde(default)]
     pub unit: String,
+    #[serde(default)]
+    pub kind: GoalTargetKind,
+    /// For task-completion targets, the list to track. `None` tracks every
+    /// task in the workspace.
+    #[serde(default)]
+    pub linked_list: Option<String>,
     #[serde(default)]
     pub start: f64,
     pub target: f64,
@@ -1205,6 +1232,8 @@ impl GoalTarget {
             ),
             name: name.into(),
             unit: String::new(),
+            kind: GoalTargetKind::Number,
+            linked_list: None,
             start: 0.0,
             target,
             current: 0.0,
