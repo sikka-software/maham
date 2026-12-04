@@ -20,7 +20,8 @@ use crate::git::{GitRepoInfo, GitService, GitStatus};
 use crate::markdown::serialize_task;
 use crate::model::{
     is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space, split_list_key,
-    split_task_key, task_id_for, task_key, Attachment, FieldValue, Task, TaskKey, TaskPatch,
+    split_task_key, task_id_for, task_key, ActivityEntry, Attachment, FieldValue, Task, TaskKey,
+    TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -804,6 +805,8 @@ impl Engine {
         let mut task = Task::new(id.clone(), title, Utc::now());
         task.tags = Vec::new();
         task.list = list.clone();
+        task.activity
+            .push(ActivityEntry::new("created", "created this task"));
         let key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
@@ -849,6 +852,8 @@ impl Engine {
         let mut task = Task::new(id, title, Utc::now());
         task.list = parent_task.list.clone();
         task.parent = Some(parent_task.key());
+        task.activity
+            .push(ActivityEntry::new("created", "created this subtask"));
         let key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
@@ -1015,6 +1020,8 @@ impl Engine {
             let stored = store.save_asset(&name, &bytes)?;
             task.attachments
                 .push(Attachment::new(name, stored, bytes.len() as u64));
+            task.activity
+                .push(ActivityEntry::new("attachment", "attached a file"));
             let key = task.key();
             let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
             store.write_task(&task)?;
@@ -1175,6 +1182,10 @@ impl Engine {
         entry.billable = billable;
         entry.tags = crate::model::normalize_tags(tags);
         task.time_entries.push(entry);
+        task.activity.push(ActivityEntry::new(
+            "time",
+            format!("logged {}", crate::model::format_duration(duration)),
+        ));
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -1306,6 +1317,8 @@ impl Engine {
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
         let mut task = self.tasks[index].clone();
         task.comments.push(crate::model::Comment::new(body));
+        task.activity
+            .push(ActivityEntry::new("comment", "commented on this task"));
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;

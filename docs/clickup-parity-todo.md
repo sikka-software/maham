@@ -597,10 +597,12 @@ building more screens.
 
 ### 4.5 Task panel and full task view
 
-- [ ] Match ClickUp 3.x task panel anatomy: header, breadcrumb, list switcher,
-      task type, ID, title, properties, description, subtasks, checklists,
-      dependencies, relationships, custom fields, attachments, comments,
-      activity, time tracking, and right-hand tool rail.
+- [ ] **Partial:** the task panel now has a right-hand tool rail for Properties,
+      Activity, Comments, Files, and Time. Activity records local field changes,
+      task creation, comments, attachments, and logged time; Files lists
+      attachments; Time owns estimates and tracked entries. Email,
+      Relationships, References, Integrations, layout modes, and collaborative
+      presence remain.
 - [ ] Add the right-sidebar tabs ClickUp exposes: Details/Comments, Email,
       Activity, Files, Time, Relationships, References, Integrations.
 - [ ] Support panel, modal, full-screen, and split-screen layouts; remember the
@@ -613,8 +615,9 @@ building more screens.
 - [ ] Add keyboard navigation between fields and actions.
 - [ ] Add unsaved-change protection and autosave indicators.
 - [ ] Add empty, loading, error, deleted, and permission-denied states.
-- [ ] Add task activity: field-level changes, comments, automation events,
-      template/form/import sources, filters, and actor avatars.
+- [ ] **Partial:** task activity records field-level changes, comments,
+      attachments, and time entries with local actor/time. Automations,
+      template/form/import sources, filters, and actor avatars remain.
 - [x] Add "assigned comments" and "resolve comment" flows inside the panel.
 
 ### 4.6 Task comments and email

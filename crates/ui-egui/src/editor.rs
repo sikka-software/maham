@@ -113,7 +113,10 @@ const COMMENT_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "🎉", "🚀", 
 enum EditorTab {
     #[default]
     Properties,
+    Activity,
     Comments,
+    Files,
+    Time,
 }
 
 impl EditorState {
@@ -351,7 +354,7 @@ impl EditorState {
             let rail_pad = 2.0;
             let body_pad = match self.tab {
                 EditorTab::Properties => 42.0,
-                EditorTab::Comments => 17.0,
+                _ => 17.0,
             };
             let content_width =
                 (ui.available_width() - rail_width - rail_gap - rail_pad - body_pad - 1.0)
@@ -364,7 +367,10 @@ impl EditorState {
                     EditorTab::Properties => {
                         self.show_properties_tab(ui, tokens, engine, toast, &task)
                     }
+                    EditorTab::Activity => self.show_activity_tab(ui, tokens, &task),
                     EditorTab::Comments => self.show_comments_tab(ui, tokens, engine, toast, &task),
+                    EditorTab::Files => self.show_files_tab(ui, tokens, engine, toast),
+                    EditorTab::Time => self.show_time_tab(ui, tokens, engine, toast),
                 },
             );
             ui.add_space(rail_gap);
@@ -413,8 +419,6 @@ impl EditorState {
                 self.show_dependencies(ui, tokens, engine, toast);
                 self.show_subtasks(ui, tokens, engine, toast);
                 self.show_checklists(ui, tokens, engine, toast);
-                self.show_attachments(ui, tokens, engine, toast);
-                self.show_time_tracking(ui, tokens, engine, toast);
                 ui.add_space(SPACE_3);
             });
     }
@@ -1426,6 +1430,151 @@ impl EditorState {
         );
     }
 
+    fn show_activity_tab(&mut self, ui: &mut Ui, tokens: &Tokens, task: &Task) {
+        egui::ScrollArea::vertical()
+            .id_salt("activity-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(18.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    let (icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                    widgets::paint_icon(
+                        ui.painter(),
+                        icon,
+                        Icon::Bell,
+                        tokens.text_muted,
+                        Color32::TRANSPARENT,
+                    );
+                    ui.label(
+                        RichText::new("Activity")
+                            .font(fonts::semibold(13.0))
+                            .color(tokens.text),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(task.activity.len().to_string())
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                    );
+                });
+                ui.add_space(8.0);
+                widgets::divider(ui, tokens);
+                ui.add_space(8.0);
+
+                if task.activity.is_empty() {
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(14.0);
+                        ui.label(
+                            RichText::new("Changes to this task will appear here.")
+                                .font(fonts::regular(12.0))
+                                .color(tokens.text_faint),
+                        );
+                    });
+                    return;
+                }
+
+                for entry in task.activity.iter().rev() {
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(14.0);
+                        let (avatar, _) = ui.allocate_exact_size(vec2(24.0, 28.0), Sense::hover());
+                        let center = egui::pos2(avatar.left() + 12.0, avatar.top() + 12.0);
+                        ui.painter().circle_filled(center, 10.0, tokens.accent);
+                        ui.painter().text(
+                            center,
+                            Align2::CENTER_CENTER,
+                            entry
+                                .author
+                                .chars()
+                                .next()
+                                .unwrap_or('Y')
+                                .to_uppercase()
+                                .to_string(),
+                            fonts::medium(9.0),
+                            Color32::WHITE,
+                        );
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.horizontal_wrapped(|ui| {
+                                widgets::paint_icon(
+                                    ui.painter(),
+                                    Rect::from_center_size(
+                                        egui::pos2(
+                                            ui.cursor().left() + 7.0,
+                                            ui.cursor().top() + 7.0,
+                                        ),
+                                        vec2(12.0, 12.0),
+                                    ),
+                                    activity_icon(&entry.kind),
+                                    tokens.text_faint,
+                                    Color32::TRANSPARENT,
+                                );
+                                ui.add_space(18.0);
+                                ui.label(
+                                    RichText::new(format!("{} {}", entry.author, entry.message))
+                                        .font(fonts::regular(12.0))
+                                        .color(tokens.text_muted),
+                                );
+                            });
+                            ui.label(
+                                RichText::new(
+                                    entry
+                                        .created_at
+                                        .with_timezone(&Local)
+                                        .format("%b %-d, %H:%M")
+                                        .to_string(),
+                                )
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                            );
+                        });
+                    });
+                    ui.add_space(12.0);
+                }
+                ui.add_space(8.0);
+            });
+    }
+
+    fn show_files_tab(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        egui::ScrollArea::vertical()
+            .id_salt("files-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(18.0);
+                self.show_attachments(ui, tokens, engine, toast);
+                ui.add_space(SPACE_3);
+            });
+    }
+
+    fn show_time_tab(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        egui::ScrollArea::vertical()
+            .id_salt("time-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(18.0);
+                self.show_time_estimate(ui, tokens, engine, toast);
+                self.show_time_tracking(ui, tokens, engine, toast);
+                ui.add_space(SPACE_3);
+            });
+    }
+
     fn show_tools_rail(&mut self, ui: &mut Ui, tokens: &Tokens, toast: &mut ToastState) {
         ui.spacing_mut().item_spacing.y = 0.0;
         let tools = [
@@ -1434,7 +1583,10 @@ impl EditorState {
                 "Properties",
                 self.tab == EditorTab::Properties,
             ),
+            (Icon::Bell, "Activity", self.tab == EditorTab::Activity),
             (Icon::Comment, "Comments", self.tab == EditorTab::Comments),
+            (Icon::Paperclip, "Files", self.tab == EditorTab::Files),
+            (Icon::Clock, "Time", self.tab == EditorTab::Time),
             (Icon::Maximize, "Expand", false),
         ];
         for (icon, tip, active) in tools {
@@ -1468,9 +1620,12 @@ impl EditorState {
             if response.on_hover_text(tip).clicked() {
                 match tip {
                     "Properties" => self.tab = EditorTab::Properties,
+                    "Activity" => self.tab = EditorTab::Activity,
                     "Comments" => {
                         self.tab = EditorTab::Comments;
                     }
+                    "Files" => self.tab = EditorTab::Files,
+                    "Time" => self.tab = EditorTab::Time,
                     "Expand" => {
                         toast.info("The expanded task view isn't part of Maham yet");
                     }
@@ -2978,7 +3133,7 @@ impl EditorState {
                 Color32::TRANSPARENT,
             );
             ui.label(
-                RichText::new("Attachments")
+                RichText::new("Files")
                     .font(fonts::semibold(13.0))
                     .color(tokens.text),
             );
@@ -4375,6 +4530,21 @@ fn short_code(key: &str) -> u32 {
         hash = hash.wrapping_mul(16_777_619);
     }
     hash % 10_000
+}
+
+fn activity_icon(kind: &str) -> Icon {
+    match kind {
+        "status" => Icon::Circle,
+        "priority" => Icon::Flag,
+        "assignees" => Icon::Users,
+        "due" => Icon::Calendar,
+        "tags" => Icon::Tag,
+        "comment" => Icon::Comment,
+        "time" => Icon::Clock,
+        "attachment" => Icon::Paperclip,
+        "created" => Icon::CheckCircle,
+        _ => Icon::Pencil,
+    }
 }
 
 /// A `#tag` pill with a separate remove affordance.

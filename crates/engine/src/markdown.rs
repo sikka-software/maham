@@ -48,6 +48,8 @@ struct Frontmatter {
     #[serde(default)]
     comments: Vec<crate::model::Comment>,
     #[serde(default)]
+    activity: Vec<crate::model::ActivityEntry>,
+    #[serde(default)]
     checklists: Vec<crate::model::Checklist>,
     #[serde(default)]
     archived: bool,
@@ -177,6 +179,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         body,
         fields: frontmatter.fields,
         comments: frontmatter.comments,
+        activity: frontmatter.activity,
         checklists: frontmatter.checklists,
         attachments: frontmatter.attachments,
         cover: frontmatter.cover.filter(|cover| !cover.trim().is_empty()),
@@ -251,6 +254,24 @@ pub fn serialize_task(task: &Task) -> String {
         out.push_str("fields:\n");
         for (key, value) in &task.fields {
             let _ = writeln!(out, "  {}: {}", yaml_key(key), yaml_field_value(value));
+        }
+    }
+    if !task.activity.is_empty() {
+        out.push_str("activity:\n");
+        for entry in &task.activity {
+            let _ = writeln!(out, "  - id: {}", yaml_string(&entry.id));
+            let _ = writeln!(
+                out,
+                "    created_at: {}",
+                yaml_string(
+                    &entry
+                        .created_at
+                        .to_rfc3339_opts(SecondsFormat::AutoSi, true)
+                )
+            );
+            let _ = writeln!(out, "    author: {}", yaml_string(&entry.author));
+            let _ = writeln!(out, "    kind: {}", yaml_string(&entry.kind));
+            let _ = writeln!(out, "    message: {}", yaml_string(&entry.message));
         }
     }
     if !task.comments.is_empty() {
@@ -497,6 +518,20 @@ mod tests {
         let original = sample();
         let parsed = parse_task(&serialize_task(&original), &original.id).unwrap();
         assert_eq!(parsed, original);
+    }
+
+    #[test]
+    fn round_trips_activity_feed() {
+        let mut task = sample();
+        task.activity
+            .push(crate::model::ActivityEntry::new("status", "changed status"));
+        let text = serialize_task(&task);
+        assert!(text.contains("activity:\n"));
+        assert!(text.contains("message: \"changed status\""));
+        let parsed = parse_task(&text, &task.id).unwrap();
+        assert_eq!(parsed.activity.len(), 1);
+        assert_eq!(parsed.activity[0].kind, "status");
+        assert_eq!(parsed.activity[0].message, "changed status");
     }
 
     #[test]

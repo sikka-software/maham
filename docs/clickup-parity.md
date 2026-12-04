@@ -328,6 +328,12 @@ teams, assign-me, and bulk assignment are still TODO.
   `customize-panel.png`.
 - Column calculations persist in `tasks/.maham.yaml`: None, Count, Filled,
   Empty, Sum, Average, Min, and Max, with duration formatting for time fields.
+- Task panel adds Activity, Files, and Time tools beside Properties and
+  Comments. Activity is persisted in task frontmatter and records creation,
+  status/priority/due/assignee/tag/estimate changes, comments, attachments, and
+  logged time. Files owns attachments and Time owns estimates and entries.
+  Reference: `target/ui-lab/editor-activity-filled.png`, `editor-files.png`, and
+  `editor-time.png`.
 - List keyboard navigation: arrow keys move the selected row, Shift+arrow
   extends the bulk selection, and editors/menus keep their own keys.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column

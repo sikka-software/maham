@@ -433,6 +433,43 @@ pub struct Task {
     /// Tracked-time segments, newest last.
     #[serde(default)]
     pub time_entries: Vec<TimeEntry>,
+    /// Local change history shown in the task's Activity tab.
+    #[serde(default)]
+    pub activity: Vec<ActivityEntry>,
+}
+
+/// One entry in a task's local activity feed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityEntry {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default = "Utc::now")]
+    pub created_at: DateTime<Utc>,
+    #[serde(default = "default_author")]
+    pub author: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub message: String,
+}
+
+impl ActivityEntry {
+    pub fn new(kind: impl Into<String>, message: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        let now = Utc::now();
+        Self {
+            id: format!(
+                "e{}-{}",
+                now.timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            created_at: now,
+            author: default_author(),
+            kind: kind.into(),
+            message: message.into(),
+        }
+    }
 }
 
 /// One emoji reaction by one local author.
@@ -531,6 +568,7 @@ impl Task {
             cover: None,
             time_estimate: None,
             time_entries: Vec::new(),
+            activity: Vec::new(),
         }
     }
 
@@ -636,19 +674,60 @@ impl Task {
     /// Merges a patch into this task. Missing fields are left untouched.
     pub fn apply_patch(&mut self, patch: &TaskPatch) {
         if let Some(title) = &patch.title {
-            self.title = title.trim().to_owned();
+            let next = title.trim().to_owned();
+            if next != self.title {
+                self.activity.push(ActivityEntry::new(
+                    "title",
+                    format!("renamed this task to \"{next}\""),
+                ));
+                self.title = next;
+            }
         }
         if let Some(status) = patch.status {
-            self.status = status;
+            if status != self.status {
+                self.activity.push(ActivityEntry::new(
+                    "status",
+                    format!(
+                        "changed status from {} to {}",
+                        self.status.label(),
+                        status.label()
+                    ),
+                ));
+                self.status = status;
+            }
         }
         if let Some(priority) = patch.priority {
-            self.priority = priority;
+            if priority != self.priority {
+                self.activity.push(ActivityEntry::new(
+                    "priority",
+                    format!(
+                        "changed priority from {} to {}",
+                        self.priority.label(),
+                        priority.label()
+                    ),
+                ));
+                self.priority = priority;
+            }
         }
         if let Some(tags) = &patch.tags {
-            self.tags = normalize_tags(tags.iter().cloned());
+            let next = normalize_tags(tags.iter().cloned());
+            if next != self.tags {
+                self.activity
+                    .push(ActivityEntry::new("tags", "updated the tags"));
+                self.tags = next;
+            }
         }
         if let Some(assignees) = &patch.assignees {
-            self.assignees = normalize_assignees(assignees.iter().cloned());
+            let next = normalize_assignees(assignees.iter().cloned());
+            if next != self.assignees {
+                let message = if next.is_empty() {
+                    "unassigned this task".to_owned()
+                } else {
+                    format!("assigned to {}", next.join(", "))
+                };
+                self.activity.push(ActivityEntry::new("assignees", message));
+                self.assignees = next;
+            }
         }
         if let Some(checklists) = &patch.checklists {
             self.checklists = checklists
@@ -669,13 +748,25 @@ impl Task {
                 .collect();
         }
         if let Some(due) = patch.due_date {
-            self.due_date = due;
+            if due != self.due_date {
+                let message = match due {
+                    Some(date) => format!("set the due date to {}", date.format("%b %-d, %Y")),
+                    None => "removed the due date".to_owned(),
+                };
+                self.activity.push(ActivityEntry::new("due", message));
+                self.due_date = due;
+            }
         }
         if let Some(body) = &patch.body {
             self.body = body.clone();
         }
         if let Some(estimate) = patch.time_estimate {
-            self.time_estimate = estimate.filter(|seconds| *seconds > 0);
+            let next = estimate.filter(|seconds| *seconds > 0);
+            if next != self.time_estimate {
+                self.activity
+                    .push(ActivityEntry::new("estimate", "updated the time estimate"));
+                self.time_estimate = next;
+            }
         }
         if let Some(order) = patch.order {
             self.order = Some(order);
@@ -1061,6 +1152,36 @@ mod tests {
         task.list = Some("Team/Work".to_owned());
         assert_eq!(task.key(), "Team/Work/same-id");
         assert_eq!(task.relative_file_path(), "Team/Work/same-id.md");
+    }
+
+    #[test]
+    fn task_patch_records_activity() {
+        let mut task = Task::new("a", "Original", chrono::Utc::now());
+        task.apply_patch(&TaskPatch {
+            title: Some("Renamed".to_owned()),
+            status: Some(Status::InProgress),
+            priority: Some(Priority::High),
+            assignees: Some(vec!["Zakher".to_owned()]),
+            due_date: Some(Some(NaiveDate::from_ymd_opt(2026, 12, 10).unwrap())),
+            ..Default::default()
+        });
+        assert_eq!(task.title, "Renamed");
+        assert!(task
+            .activity
+            .iter()
+            .any(|entry| entry.kind == "status" && entry.message.contains("In progress")));
+        assert!(task
+            .activity
+            .iter()
+            .any(|entry| entry.kind == "priority" && entry.message.contains("High")));
+        assert!(task
+            .activity
+            .iter()
+            .any(|entry| entry.kind == "assignees" && entry.message.contains("Zakher")));
+        assert!(task
+            .activity
+            .iter()
+            .any(|entry| entry.kind == "due" && entry.message.contains("Dec 10")));
     }
 
     #[test]
