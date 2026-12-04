@@ -776,7 +776,7 @@ Implement every non-AI ClickUp field type:
 - [ ] Linked views that appear in multiple locations without duplicating data.
 - [ ] View permissions separate from location permissions.
 - [ ] View caching for fast reopening; invalidate on data changes.
-- [ ] View-level filter/group/sort/columns state persisted per view.
+- [x] View-level filter/group/sort/columns state persisted per view.
 - [ ] Assignee/people sidebar to filter a view by one or more people.
 - [ ] Per-view "Me Mode" toggle.
 - [ ] Default-private views option for a workspace, alongside protected and
@@ -844,8 +844,7 @@ Implement every non-AI ClickUp field type:
       status pills, priority flags, assignee avatars, tags, custom fields, row
       hover actions, footer Add Task, Fields panel, Customize view panel,
       filter builder, keyboard navigation, and bulk actions. Drag reorder,
-      saved view state, wrap text, task progress, export/print, and public view
-      remain.
+      wrap text, task progress, export/print, and public view remain.
 - [x] Choose which fields appear as columns and in what order.
 - [x] Collapse/expand subtasks and groups.
 - [ ] Export and print.

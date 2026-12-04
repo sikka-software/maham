@@ -285,9 +285,14 @@ teams, assign-me, and bulk assignment are still TODO.
 - View tabs: saved views from `views` in `tasks/.maham.yaml`. The default set is
   Board, Calendar, and List; `+ View` adds another List or Board view. Right
   click a tab for Rename and Delete (the last view cannot be deleted), with the
-  white active underline at y = 192 and a full-width rule across the central
-  pane below the tabs. Tab icons are 18 px and the first icon starts on the
-  content edge. Channel was removed at the user's request.
+  settings for grouping, filters, sort, columns, row height, subtasks, and
+  closed-task visibility stored on each view. The strip uses a white active
+  underline at y = 192 and a full-width rule across the central pane below the
+  tabs. Tab icons are 18 px and the first icon starts on the content edge.
+  Channel was removed at the user's request. Reference:
+  `target/ui-lab/view-state/list-restored.png`,
+  `target/ui-lab/view-filter/list-filter-restored.png`, and
+  `target/ui-lab/view-columns2/list-no-priority-restored.png`.
 - List toolbar: `Group: <field>` purple pill with layers glyph, `Subtasks`
   toggle, then Columns / Filter / Closed / Assignee / Customize / Add Task on
   the right. The group builder is a compact 374 px panel with a 28 px field
@@ -514,9 +519,9 @@ short list below is the immediate sequence from that document.
    four priority levels (Urgent/High/Normal/Low) plus unset. Maham now has
    per-Space custom status catalogues with workspace inheritance, and the same
    five priority levels.
-2. **Views.** Saved view tabs support adding, renaming, and deleting, but every
-   List view still shares the same columns/grouping. Per-view filters and
-   grouping need a larger view model in `tasks/.maham.yaml`.
+2. **Views.** Saved view tabs now persist their own grouping, filters, sort,
+   columns, and display settings in `tasks/.maham.yaml`. Linked views,
+   multi-level grouping, and view permissions remain.
 3. **Spaces/folders.** Spaces, optional folders, and nested lists map to real
    directories. Lists and tasks can be dragged between spaces, folders, and
    lists. Per-space icons, members, and folder colours are still open.

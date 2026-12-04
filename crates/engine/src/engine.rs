@@ -28,9 +28,9 @@ use crate::store::FsTaskStore;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ColumnConfig, FieldDef,
-    FieldKind, FieldSpec, SortSpec, ViewConfig, ViewKind, WorkspaceConfig, COL_CREATED_AT,
-    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE,
-    COL_TRACKED_TIME,
+    FieldKind, FieldSpec, SortSpec, ViewConfig, ViewKind, ViewSettings, WorkspaceConfig,
+    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE,
+    COL_TITLE, COL_TRACKED_TIME,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -743,6 +743,7 @@ impl Engine {
             Command::AddView { kind } => self.add_view(kind),
             Command::RenameView { id, name } => self.rename_view(&id, name),
             Command::DeleteView { id } => self.delete_view(&id),
+            Command::SaveViewSettings { id, settings } => self.save_view_settings(&id, settings),
             Command::AddStatus {
                 space,
                 name,
@@ -2610,6 +2611,26 @@ impl Engine {
         Ok(Outcome::none())
     }
 
+    fn save_view_settings(
+        &mut self,
+        id: &str,
+        settings: ViewSettings,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let view = next
+            .views
+            .iter_mut()
+            .find(|view| view.id == id)
+            .ok_or_else(|| EngineError::InvalidView(format!("View '{id}' was not found")))?;
+        if view.settings == settings {
+            return Ok(Outcome::none());
+        }
+        view.settings = settings;
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
     fn canonical_status_space(&self, space: &str) -> Result<String, EngineError> {
         self.spaces
             .iter()
@@ -2905,11 +2926,13 @@ impl Engine {
 
         let mut next = self.config.clone();
         next.fields.push(field);
-        next.columns.push(ColumnConfig::new(
-            column_id_for_field(&id),
-            true,
-            kind.default_width(),
-        ));
+        let column = ColumnConfig::new(column_id_for_field(&id), true, kind.default_width());
+        next.columns.push(column.clone());
+        for view in &mut next.views {
+            if !view.settings.columns.is_empty() {
+                view.settings.columns.push(column.clone());
+            }
+        }
         self.replace_config(next)?;
         Ok(Outcome::notice(format!("Column '{name}' added")))
     }
@@ -2941,6 +2964,11 @@ impl Engine {
         next.fields.retain(|field| field.id != id);
         next.columns
             .retain(|column| crate::view::field_id_from_column(&column.id) != Some(id));
+        for view in &mut next.views {
+            view.settings
+                .columns
+                .retain(|column| crate::view::field_id_from_column(&column.id) != Some(id));
+        }
         self.replace_config(next)?;
 
         let updates: Vec<Task> = self
@@ -3744,6 +3772,97 @@ mod tests {
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         assert!(!reopened.config().views.iter().any(|view| view.id == id));
         assert_eq!(reopened.config().views.len(), 3);
+    }
+
+    #[test]
+    fn view_settings_persist_independently() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let list_id = engine
+            .config()
+            .views
+            .iter()
+            .find(|view| view.kind == ViewKind::List)
+            .unwrap()
+            .id
+            .clone();
+        let board_id = engine
+            .config()
+            .views
+            .iter()
+            .find(|view| view.kind == ViewKind::Board)
+            .unwrap()
+            .id
+            .clone();
+
+        let mut settings = ViewSettings {
+            group_by: "priority".to_owned(),
+            group_descending: true,
+            show_empty_groups: true,
+            row_height: "tall".to_owned(),
+            show_subtasks: false,
+            show_closed: false,
+            filter: "todo".to_owned(),
+            status_filter: Some("todo".to_owned()),
+            priority_filter: Some(Priority::High),
+            due_filter: Some("today".to_owned()),
+            assignee_filter: Some("You".to_owned()),
+            tag_filter: Some("work".to_owned()),
+            sort: Some(SortSpec::new(COL_DUE_DATE, true)),
+            columns: engine.config().columns.clone(),
+        };
+        engine
+            .execute(Command::SaveViewSettings {
+                id: list_id.clone(),
+                settings: settings.clone(),
+            })
+            .unwrap();
+        assert_eq!(
+            engine
+                .config()
+                .views
+                .iter()
+                .find(|view| view.id == board_id)
+                .unwrap()
+                .settings,
+            ViewSettings::default()
+        );
+
+        engine
+            .execute(Command::AddField {
+                field: crate::view::FieldSpec {
+                    name: "Score".to_owned(),
+                    kind: FieldKind::Number,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let field_id = engine.fields()[0].id.clone();
+        settings.columns = engine.config().columns.clone();
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let list = reopened
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == list_id)
+            .unwrap();
+        assert_eq!(list.settings, settings);
+        assert!(list
+            .settings
+            .columns
+            .iter()
+            .any(|column| column.id == column_id_for_field(&field_id)));
+        assert_eq!(
+            reopened
+                .config()
+                .views
+                .iter()
+                .find(|view| view.id == board_id)
+                .unwrap()
+                .settings,
+            ViewSettings::default()
+        );
     }
 
     #[test]

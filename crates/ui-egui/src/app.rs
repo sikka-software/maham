@@ -13,7 +13,7 @@ use egui::{
 use maham_engine::{
     list_folder, list_name, list_space, ColumnConfig, Command, DueFilter, Engine, FieldValue,
     Filter, GitStatus, ListFilter, Priority, Status, StatusDef, Task, TaskPatch, Theme, ViewKind,
-    COL_TITLE,
+    ViewSettings, COL_TITLE,
 };
 
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
@@ -155,6 +155,8 @@ pub struct MahamApp {
     calendar_show_weekends: bool,
     last_tabs_bottom: f32,
     last_git_status: GitStatus,
+    last_view_id: Option<String>,
+    last_view_workspace: String,
     rename_view: Option<RenameViewState>,
     rename_view_focus: bool,
     tree_edit: Option<TreeEditState>,
@@ -309,6 +311,8 @@ impl MahamApp {
             calendar_show_weekends: true,
             last_tabs_bottom: 190.0,
             last_git_status,
+            last_view_id: None,
+            last_view_workspace: String::new(),
             rename_view: None,
             rename_view_focus: false,
             tree_edit: None,
@@ -7923,7 +7927,9 @@ impl MahamApp {
     }
 
     fn active_view_id(&self) -> Option<String> {
-        let kind = if self.prefs.board_view {
+        let kind = if self.prefs.calendar_view {
+            ViewKind::Calendar
+        } else if self.prefs.board_view {
             ViewKind::Board
         } else {
             ViewKind::List
@@ -7935,6 +7941,119 @@ impl MahamApp {
             .or_else(|| views.iter().find(|view| view.kind == kind))
             .or_else(|| views.first())
             .map(|view| view.id.clone())
+    }
+
+    fn current_view_settings(&self) -> ViewSettings {
+        ViewSettings {
+            group_by: self.prefs.group_by.clone(),
+            group_descending: self.prefs.group_descending,
+            show_empty_groups: self.prefs.show_empty_groups,
+            row_height: self.prefs.row_height.clone(),
+            show_subtasks: self.prefs.show_subtasks,
+            show_closed: self.engine.show_closed(),
+            filter: filter_key(self.engine.filter()).to_owned(),
+            status_filter: self.engine.status_filter().map(str::to_owned),
+            priority_filter: self.engine.priority_filter(),
+            due_filter: self.engine.due_filter().map(due_filter_key),
+            assignee_filter: self.engine.assignee_filter().map(str::to_owned),
+            tag_filter: self.engine.tag_filter().map(str::to_owned),
+            sort: self.engine.sort().cloned(),
+            columns: self.engine.config().columns.clone(),
+        }
+    }
+
+    fn apply_view_settings(&mut self, settings: &ViewSettings) {
+        self.prefs.group_by = settings.group_by.clone();
+        self.prefs.group_descending = settings.group_descending;
+        self.prefs.show_empty_groups = settings.show_empty_groups;
+        self.prefs.row_height = settings.row_height.clone();
+        self.prefs.show_subtasks = settings.show_subtasks;
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: filter_from_key(&settings.filter),
+        });
+        let _ = self.engine.execute(Command::SetStatusFilter {
+            status: settings.status_filter.clone(),
+        });
+        let _ = self.engine.execute(Command::SetPriorityFilter {
+            priority: settings.priority_filter,
+        });
+        let _ = self.engine.execute(Command::SetDueFilter {
+            due: settings.due_filter.as_deref().and_then(due_filter_from_key),
+        });
+        let _ = self.engine.execute(Command::SetAssigneeFilter {
+            assignee: settings.assignee_filter.clone(),
+        });
+        let _ = self.engine.execute(Command::SetTagFilter {
+            tag: settings.tag_filter.clone(),
+        });
+        let _ = self.engine.execute(Command::SetShowClosed {
+            show: settings.show_closed,
+        });
+        if self.engine.sort() != settings.sort.as_ref() {
+            let _ = self.engine.execute(Command::SetSort {
+                column: settings.sort.as_ref().map(|sort| sort.column.clone()),
+                descending: settings
+                    .sort
+                    .as_ref()
+                    .map(|sort| sort.descending)
+                    .unwrap_or(false),
+            });
+        }
+        if !settings.columns.is_empty() && self.engine.config().columns != settings.columns {
+            let _ = self.engine.execute(Command::SetColumns {
+                columns: settings.columns.clone(),
+            });
+        }
+    }
+
+    fn workspace_identity(&self) -> String {
+        self.engine
+            .workspace()
+            .map(|workspace| {
+                workspace
+                    .root
+                    .as_ref()
+                    .map(|root| root.display().to_string())
+                    .unwrap_or_else(|| workspace.label.clone())
+            })
+            .unwrap_or_default()
+    }
+
+    fn sync_view_state(&mut self) {
+        let workspace = self.workspace_identity();
+        if workspace != self.last_view_workspace {
+            self.last_view_workspace = workspace;
+            self.last_view_id = None;
+        }
+        let Some(id) = self.active_view_id() else {
+            return;
+        };
+        if self.last_view_id.as_deref() != Some(id.as_str()) {
+            if let Some(settings) = self
+                .engine
+                .config()
+                .views
+                .iter()
+                .find(|view| view.id == id)
+                .map(|view| view.settings.clone())
+            {
+                self.apply_view_settings(&settings);
+            }
+            self.last_view_id = Some(id.clone());
+        }
+        let settings = self.current_view_settings();
+        let changed = self
+            .engine
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .is_some_and(|view| view.settings != settings);
+        if changed {
+            let _ = self
+                .engine
+                .execute(Command::SaveViewSettings { id, settings });
+        }
     }
 
     fn add_view(&mut self, kind: ViewKind) {
@@ -10813,6 +10932,7 @@ impl eframe::App for MahamApp {
         }
         self.editor
             .maybe_autosave(&mut self.engine, &mut self.toast);
+        self.sync_view_state();
         paint_status_bar(&ctx, &self.tokens);
         self.toast.show(&ctx, &self.tokens);
         #[cfg(debug_assertions)]
@@ -11190,6 +11310,46 @@ fn due_bucket(task: &Task, today: NaiveDate) -> usize {
         return 4;
     }
     5
+}
+
+fn filter_key(filter: Filter) -> &'static str {
+    match filter {
+        Filter::All => "all",
+        Filter::Today => "today",
+        Filter::Todo => "todo",
+        Filter::InProgress => "in_progress",
+        Filter::Done => "done",
+    }
+}
+
+fn filter_from_key(key: &str) -> Filter {
+    match key {
+        "today" => Filter::Today,
+        "todo" => Filter::Todo,
+        "in_progress" => Filter::InProgress,
+        "done" => Filter::Done,
+        _ => Filter::All,
+    }
+}
+
+fn due_filter_key(filter: DueFilter) -> String {
+    match filter {
+        DueFilter::Today => "today",
+        DueFilter::Overdue => "overdue",
+        DueFilter::ThisWeek => "this_week",
+        DueFilter::NoDate => "no_date",
+    }
+    .to_owned()
+}
+
+fn due_filter_from_key(key: &str) -> Option<DueFilter> {
+    match key {
+        "today" => Some(DueFilter::Today),
+        "overdue" => Some(DueFilter::Overdue),
+        "this_week" => Some(DueFilter::ThisWeek),
+        "no_date" => Some(DueFilter::NoDate),
+        _ => None,
+    }
 }
 
 fn calculation_label(calculation: &str) -> &'static str {

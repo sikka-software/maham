@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{list_space, slugify, FieldValue, Status, StatusDef};
+use crate::model::{list_space, slugify, FieldValue, Priority, Status, StatusDef};
 
 pub const COL_TITLE: &str = "title";
 pub const COL_COMMENTS: &str = "comments";
@@ -52,6 +52,8 @@ pub struct ViewConfig {
     pub name: String,
     #[serde(default)]
     pub kind: ViewKind,
+    #[serde(default)]
+    pub settings: ViewSettings,
 }
 
 impl ViewConfig {
@@ -60,6 +62,52 @@ impl ViewConfig {
             id: id.into(),
             name: name.into(),
             kind,
+            settings: ViewSettings::default(),
+        }
+    }
+}
+
+/// Per-view presentation state. Each tab keeps its own grouping, filters,
+/// sort, columns, and display settings, matching ClickUp's saved views.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewSettings {
+    pub group_by: String,
+    pub group_descending: bool,
+    pub show_empty_groups: bool,
+    pub row_height: String,
+    pub show_subtasks: bool,
+    pub show_closed: bool,
+    /// `all`, `today`, `todo`, `in_progress`, or `done`.
+    pub filter: String,
+    pub status_filter: Option<String>,
+    pub priority_filter: Option<Priority>,
+    /// `today`, `overdue`, `this_week`, or `no_date`.
+    pub due_filter: Option<String>,
+    pub assignee_filter: Option<String>,
+    pub tag_filter: Option<String>,
+    pub sort: Option<SortSpec>,
+    /// Empty means the view has not captured its own column snapshot yet.
+    pub columns: Vec<ColumnConfig>,
+}
+
+impl Default for ViewSettings {
+    fn default() -> Self {
+        Self {
+            group_by: "status".to_owned(),
+            group_descending: false,
+            show_empty_groups: false,
+            row_height: "medium".to_owned(),
+            show_subtasks: true,
+            show_closed: true,
+            filter: "all".to_owned(),
+            status_filter: None,
+            priority_filter: None,
+            due_filter: None,
+            assignee_filter: None,
+            tag_filter: None,
+            sort: None,
+            columns: Vec::new(),
         }
     }
 }
@@ -356,6 +404,37 @@ impl WorkspaceConfig {
             if view.name.is_empty() {
                 view.name = view.kind.label().to_owned();
             }
+            let settings = &mut view.settings;
+            settings.group_by = settings.group_by.trim().to_owned();
+            if settings.group_by.is_empty() {
+                settings.group_by = "status".to_owned();
+            }
+            settings.row_height = match settings.row_height.trim() {
+                "compact" => "compact".to_owned(),
+                "tall" => "tall".to_owned(),
+                _ => "medium".to_owned(),
+            };
+            settings.filter = match settings.filter.trim() {
+                "today" => "today".to_owned(),
+                "todo" => "todo".to_owned(),
+                "in_progress" => "in_progress".to_owned(),
+                "done" => "done".to_owned(),
+                _ => "all".to_owned(),
+            };
+            settings.due_filter = settings.due_filter.take().and_then(|due| {
+                matches!(due.trim(), "today" | "overdue" | "this_week" | "no_date")
+                    .then(|| due.trim().to_owned())
+            });
+            for value in [
+                &mut settings.status_filter,
+                &mut settings.assignee_filter,
+                &mut settings.tag_filter,
+            ] {
+                if let Some(text) = value {
+                    let text = text.trim().to_owned();
+                    *value = (!text.is_empty()).then_some(text);
+                }
+            }
             true
         });
         if self.views.is_empty() {
@@ -399,6 +478,36 @@ impl WorkspaceConfig {
 
         let field_ids: std::collections::BTreeSet<String> =
             self.fields.iter().map(|field| field.id.clone()).collect();
+
+        for view in &mut self.views {
+            if view.settings.columns.is_empty() {
+                continue;
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            view.settings.columns.retain_mut(|column| {
+                column.id = column.id.trim().to_owned();
+                if column.id.is_empty() || !seen.insert(column.id.clone()) {
+                    return false;
+                }
+                if let Some(field_id) = field_id_from_column(&column.id) {
+                    if !field_ids.contains(field_id) {
+                        return false;
+                    }
+                }
+                column.width = column.width.clamp(80.0, 640.0);
+                true
+            });
+            for field in &self.fields {
+                let id = column_id_for_field(&field.id);
+                if !seen.contains(&id) {
+                    view.settings.columns.push(ColumnConfig::new(
+                        id,
+                        true,
+                        field.kind.default_width(),
+                    ));
+                }
+            }
+        }
 
         let mut seen_columns = std::collections::BTreeSet::new();
         self.columns.retain_mut(|column| {
@@ -455,6 +564,37 @@ impl WorkspaceConfig {
             if index != 0 {
                 let title = self.columns.remove(index);
                 self.columns.insert(0, title);
+            }
+        }
+
+        let status_ids: std::collections::BTreeSet<String> = self
+            .statuses
+            .iter()
+            .chain(self.space_statuses.values().flatten())
+            .map(|status| status.id.clone())
+            .collect();
+        let global_columns = &self.columns;
+        for view in &mut self.views {
+            let columns = if view.settings.columns.is_empty() {
+                global_columns.as_slice()
+            } else {
+                view.settings.columns.as_slice()
+            };
+            if let Some(sort) = &view.settings.sort {
+                let valid = columns
+                    .iter()
+                    .any(|column| column.id == sort.column && column.visible);
+                if !valid {
+                    view.settings.sort = None;
+                }
+            }
+            if view
+                .settings
+                .status_filter
+                .as_ref()
+                .is_some_and(|status| !status_ids.contains(status))
+            {
+                view.settings.status_filter = None;
             }
         }
 

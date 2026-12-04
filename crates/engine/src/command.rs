@@ -274,6 +274,11 @@ pub enum Command {
     ResetStatuses {
         space: String,
     },
+    /// Persists one view's grouping, filter, sort, column, and display state.
+    SaveViewSettings {
+        id: String,
+        settings: crate::view::ViewSettings,
+    },
     /// Adds a workspace custom field and a visible list column for it.
     AddField {
         field: crate::view::FieldSpec,

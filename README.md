@@ -53,6 +53,8 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
 - **Debounced autosave** — title and notes save automatically while you type.
 - **List and board views** — a dense grouped table with priority, due date, and
   status columns, or a kanban board grouped by the active Space's statuses.
+- **Saved views** — each List, Board, or Calendar tab keeps its own filters,
+  grouping, sort order, columns, and display settings.
 - **Custom statuses** — workspace and per-Space names, colours, order, kinds,
   and defaults, stored in `tasks/.maham.yaml`.
 - **Custom columns** - text, long text, number, currency, date, dropdown,
