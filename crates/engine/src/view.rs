@@ -532,6 +532,28 @@ impl WorkspaceConfig {
                 node.h = node.h.min(4000.0);
                 node.color = normalize_hex_color(&node.color);
             }
+            let node_ids: std::collections::BTreeSet<String> =
+                board.nodes.iter().map(|node| node.id.clone()).collect();
+            let mut seen_edge_ids = std::collections::BTreeSet::new();
+            let mut seen_edges = std::collections::BTreeSet::new();
+            board.edges.retain_mut(|edge| {
+                edge.id = edge.id.trim().to_owned();
+                if edge.id.is_empty() {
+                    edge.id = "e1".to_owned();
+                }
+                let base = edge.id.clone();
+                let mut suffix = 2;
+                while !seen_edge_ids.insert(edge.id.clone()) {
+                    edge.id = format!("{base}-{suffix}");
+                    suffix += 1;
+                }
+                edge.from = edge.from.trim().to_owned();
+                edge.to = edge.to.trim().to_owned();
+                edge.from != edge.to
+                    && node_ids.contains(&edge.from)
+                    && node_ids.contains(&edge.to)
+                    && seen_edges.insert((edge.from.clone(), edge.to.clone()))
+            });
         }
 
         let mut seen_fields = std::collections::BTreeSet::new();

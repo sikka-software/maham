@@ -5329,6 +5329,22 @@ mod tests {
         );
         node.text = "Ship it".to_owned();
         board.nodes.push(node);
+        let mut target = crate::model::WhiteboardNode::new(
+            "n2",
+            crate::model::WhiteboardNodeKind::Rectangle,
+            320.0,
+            60.0,
+            240.0,
+            160.0,
+        );
+        target.text = "Done".to_owned();
+        board.nodes.push(target);
+        board
+            .edges
+            .push(crate::model::WhiteboardEdge::new("e1", "n1", "n2"));
+        board
+            .edges
+            .push(crate::model::WhiteboardEdge::new("bad", "n1", "missing"));
         engine.execute(Command::UpdateWhiteboard { board }).unwrap();
 
         let mut reopened = Engine::new();
@@ -5336,8 +5352,11 @@ mod tests {
         let board = reopened.whiteboard(&id).unwrap();
         assert_eq!(board.name, "Sprint map v2");
         assert_eq!(board.background, "grid");
-        assert_eq!(board.nodes.len(), 1);
+        assert_eq!(board.nodes.len(), 2);
         assert_eq!(board.nodes[0].text, "Ship it");
+        assert_eq!(board.edges.len(), 1);
+        assert_eq!(board.edges[0].from, "n1");
+        assert_eq!(board.edges[0].to, "n2");
 
         reopened
             .execute(Command::DeleteWhiteboard { id: id.clone() })

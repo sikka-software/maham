@@ -1091,14 +1091,20 @@ Implement every non-AI ClickUp field type:
 ### 9.2 Whiteboards and Canvas
 
 - [x] Infinite canvas with pan/zoom and dot, grid, or plain backgrounds.
-- [x] Tools: select, hand, sticky note, rectangle, ellipse, and text.
-- [x] Move, select, recolour, edit text inline, and delete items; rename boards
-      and browse a hub with scaled previews and item counts.
-- [x] Persist boards under `whiteboards:` in `tasks/.maham.yaml` with autosave.
+- [x] Tools: select, hand, sticky note, rectangle, ellipse, text, and
+      connectors that stay attached to their nodes.
+- [x] Move, select, recolour, resize from the bottom-right, edit text inline,
+      and delete items; rename boards and browse a hub with scaled previews and
+      item counts.
+- [x] Undo/redo for adds, moves, resizes, colours, text edits, connectors,
+      backgrounds, and deletions.
+- [x] Persist boards and connectors under `whiteboards:` in
+      `tasks/.maham.yaml` with autosave.
 - [ ] Still missing: minimap; pen/highlighter/eraser, frame, image, embed, and
-      live task/Doc cards; resize, rotate, align, distribute, group, lock, and
-      layers; connectors; templates; presentation mode and export; comments;
-      private links; undo/redo; Whiteboard views and Doc embeds.
+      live task/Doc cards; rotate, align, distribute, group, lock, and layers;
+      edge selection and arrow styles; templates; presentation mode and export;
+      comments; private links; cross-session undo history; Whiteboard views and
+      Doc embeds.
 
 ### 9.3 Attachments and media
 

@@ -304,6 +304,9 @@ pub enum Icon {
     Hand,
     Sticky,
     Square,
+    Connector,
+    Undo,
+    Redo,
 }
 
 pub fn icon_button(
@@ -1465,6 +1468,9 @@ impl Icon {
             Icon::Hand => L::Hand,
             Icon::Sticky => L::StickyNote,
             Icon::Square => L::Square,
+            Icon::Connector => L::ArrowUpRight,
+            Icon::Undo => L::Undo2,
+            Icon::Redo => L::Redo2,
         }
     }
 }

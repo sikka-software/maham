@@ -325,6 +325,25 @@ impl WhiteboardNode {
     }
 }
 
+/// A directed connector between two Whiteboard nodes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WhiteboardEdge {
+    #[serde(default)]
+    pub id: String,
+    pub from: String,
+    pub to: String,
+}
+
+impl WhiteboardEdge {
+    pub fn new(id: impl Into<String>, from: impl Into<String>, to: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            from: from.into(),
+            to: to.into(),
+        }
+    }
+}
+
 /// A local infinite canvas stored with the workspace configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Whiteboard {
@@ -334,6 +353,8 @@ pub struct Whiteboard {
     pub background: String,
     #[serde(default)]
     pub nodes: Vec<WhiteboardNode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<WhiteboardEdge>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -350,6 +371,7 @@ impl Whiteboard {
             name: name.into().trim().to_owned(),
             background: default_whiteboard_background(),
             nodes: Vec::new(),
+            edges: Vec::new(),
             created_at: now,
             updated_at: now,
         }

@@ -379,11 +379,15 @@ still TODO.
   deletes boards with scaled node previews, item counts, and dates. The editor
   pans with the hand tool or wheel, zooms from 25% to 250%, switches between
   dot, grid, and plain backgrounds, and has a six-tool rail (select, hand,
-  sticky note, rectangle, ellipse, text). Items drag, select, recolour, edit
-  text inline (double-click or Enter), and delete with Delete/Backspace.
+  sticky note, rectangle, ellipse, text, and connector). Items drag, select,
+  recolour, resize from the bottom-right handle, edit text inline (double-click
+  or Enter), and delete with Delete/Backspace. Connectors are directed edges
+  that follow their nodes and are removed with them; undo/redo covers adds,
+  moves, resizes, colours, text edits, connectors, backgrounds, and deletions.
   Reference: `target/ui-lab/whiteboards3/wb-hub-preview.png`,
-  `target/ui-lab/whiteboards11/wb-two-cards.png`, and
-  `target/ui-lab/whiteboards10/wb-grid.png`.
+  `target/ui-lab/whiteboards11/wb-two-cards.png`,
+  `target/ui-lab/whiteboards10/wb-grid.png`, and
+  `target/ui-lab/whiteboards13/wb-connector.png`.
 - The Board has status columns with counts, header add buttons, draggable cards,
   card status/list/tag/priority/due data, comment and attachment counts,
   assignee avatars, and a sticky per-column Add task row. Reference:

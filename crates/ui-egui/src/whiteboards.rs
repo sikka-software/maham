@@ -8,7 +8,9 @@ use egui::{
     Align2, Color32, CornerRadius, Frame, Id, Layout, Margin, Modal, PointerButton, Pos2, Rect,
     RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
 };
-use maham_engine::{Command, Engine, Whiteboard, WhiteboardNode, WhiteboardNodeKind};
+use maham_engine::{
+    Command, Engine, Whiteboard, WhiteboardEdge, WhiteboardNode, WhiteboardNodeKind,
+};
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3};
@@ -31,6 +33,7 @@ enum Tool {
     Rectangle,
     Ellipse,
     Text,
+    Connector,
 }
 
 impl Tool {
@@ -42,6 +45,7 @@ impl Tool {
             Tool::Rectangle => "Rectangle",
             Tool::Ellipse => "Ellipse",
             Tool::Text => "Text",
+            Tool::Connector => "Connector",
         }
     }
 
@@ -53,6 +57,7 @@ impl Tool {
             Tool::Rectangle => Icon::Square,
             Tool::Ellipse => Icon::Circle,
             Tool::Text => Icon::Doc,
+            Tool::Connector => Icon::Connector,
         }
     }
 
@@ -62,7 +67,7 @@ impl Tool {
             Tool::Rectangle => Some(WhiteboardNodeKind::Rectangle),
             Tool::Ellipse => Some(WhiteboardNodeKind::Ellipse),
             Tool::Text => Some(WhiteboardNodeKind::Text),
-            Tool::Select | Tool::Hand => None,
+            Tool::Select | Tool::Hand | Tool::Connector => None,
         }
     }
 }
@@ -76,6 +81,13 @@ struct NodeDrag {
 
 #[derive(Debug, Clone)]
 struct PanDrag {
+    pointer: Pos2,
+    origin: Vec2,
+}
+
+#[derive(Debug, Clone)]
+struct ResizeDrag {
+    id: String,
     pointer: Pos2,
     origin: Vec2,
 }
@@ -95,6 +107,11 @@ pub struct WhiteboardsPage {
     zoom: f32,
     node_drag: Option<NodeDrag>,
     pan_drag: Option<PanDrag>,
+    resize_drag: Option<ResizeDrag>,
+    pending_connection: Option<String>,
+    history: Vec<Whiteboard>,
+    history_index: usize,
+    history_board: Option<String>,
     editing: Option<String>,
     edit_text: String,
     edit_focus: bool,
@@ -135,6 +152,7 @@ impl WhiteboardsPage {
 
     pub fn open_board(&mut self, engine: &Engine, id: &str) {
         if let Some(board) = engine.whiteboard(id).cloned() {
+            self.reset_history(&board);
             self.board = Some(board);
             self.pan = egui::vec2(80.0, 80.0);
             self.zoom = 1.0;
@@ -143,8 +161,62 @@ impl WhiteboardsPage {
             self.editing = None;
             self.node_drag = None;
             self.pan_drag = None;
+            self.resize_drag = None;
+            self.pending_connection = None;
             self.color = DEFAULT_STICKY.to_owned();
         }
+    }
+
+    fn reset_history(&mut self, board: &Whiteboard) {
+        self.history = vec![board.clone()];
+        self.history_index = 0;
+        self.history_board = Some(board.id.clone());
+    }
+
+    fn record_history(&mut self, board: &Whiteboard) {
+        if self.history_board.as_deref() != Some(board.id.as_str()) {
+            self.reset_history(board);
+            return;
+        }
+        if self
+            .history
+            .get(self.history_index)
+            .is_some_and(|snapshot| snapshot == board)
+        {
+            return;
+        }
+        if self.history_index + 1 < self.history.len() {
+            self.history.truncate(self.history_index + 1);
+        }
+        self.history.push(board.clone());
+        if self.history.len() > 50 {
+            self.history.remove(0);
+        }
+        self.history_index = self.history.len() - 1;
+    }
+
+    fn undo_history(&mut self) -> Option<Whiteboard> {
+        if self.history_index == 0 {
+            return None;
+        }
+        self.history_index -= 1;
+        self.history.get(self.history_index).cloned()
+    }
+
+    fn redo_history(&mut self) -> Option<Whiteboard> {
+        if self.history_index + 1 >= self.history.len() {
+            return None;
+        }
+        self.history_index += 1;
+        self.history.get(self.history_index).cloned()
+    }
+
+    fn can_undo(&self) -> bool {
+        self.history_index > 0
+    }
+
+    fn can_redo(&self) -> bool {
+        self.history_index + 1 < self.history.len()
     }
 
     fn commit(&self, engine: &mut Engine, toast: &mut ToastState, board: &Whiteboard) {
@@ -500,6 +572,8 @@ impl WhiteboardsPage {
         let mut zoom_by = 0.0f32;
         let mut reset_view = false;
         let mut share = false;
+        let mut undo = false;
+        let mut redo = false;
 
         ui.add_space(2.0);
         let header_height = 46.0;
@@ -608,12 +682,28 @@ impl WhiteboardsPage {
                     {
                         reset_view = true;
                     }
+                    ui.add_space(8.0);
+                    ui.add_enabled_ui(self.can_redo() && self.editing.is_none(), |ui| {
+                        if widgets::icon_button_sized(ui, tokens, Icon::Redo, "Redo", false, 28.0)
+                            .clicked()
+                        {
+                            redo = true;
+                        }
+                    });
+                    ui.add_enabled_ui(self.can_undo() && self.editing.is_none(), |ui| {
+                        if widgets::icon_button_sized(ui, tokens, Icon::Undo, "Undo", false, 28.0)
+                            .clicked()
+                        {
+                            undo = true;
+                        }
+                    });
                 });
             },
         );
 
         if let Some(background) = background_change {
             board.background = background.to_owned();
+            self.record_history(&board);
             save = true;
             self.pan = egui::vec2(80.0, 80.0);
             self.zoom = 1.0;
@@ -627,6 +717,39 @@ impl WhiteboardsPage {
         }
         if share {
             toast.info("Sharing whiteboards isn't part of Maham yet");
+        }
+
+        if self.editing.is_none() && !ui.ctx().egui_wants_keyboard_input() {
+            let (undo_key, redo_key) = ui.input(|input| {
+                let command = input.modifiers.command || input.modifiers.ctrl;
+                let z = input.key_pressed(egui::Key::Z);
+                let y = input.key_pressed(egui::Key::Y);
+                (
+                    command && z && !input.modifiers.shift,
+                    command && ((z && input.modifiers.shift) || y),
+                )
+            });
+            undo |= undo_key;
+            redo |= redo_key;
+        }
+        if undo || redo {
+            let restored = if undo {
+                self.undo_history()
+            } else {
+                self.redo_history()
+            };
+            if let Some(restored) = restored {
+                board = restored;
+                if self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|id| !board.nodes.iter().any(|node| &node.id == id))
+                {
+                    self.selected = None;
+                }
+                self.editing = None;
+                save = true;
+            }
         }
 
         ui.add_space(6.0);
@@ -675,7 +798,7 @@ impl WhiteboardsPage {
         // Floating tool rail.
         let toolbar = Rect::from_min_size(
             egui::pos2(canvas.left() + 14.0, canvas.top() + 14.0),
-            egui::vec2(42.0, 6.0 * 40.0 + 8.0),
+            egui::vec2(42.0, 7.0 * 40.0 + 8.0),
         );
         let mut chosen_tool = None;
         painter.rect(
@@ -692,6 +815,7 @@ impl WhiteboardsPage {
             Tool::Rectangle,
             Tool::Ellipse,
             Tool::Text,
+            Tool::Connector,
         ]
         .into_iter()
         .enumerate()
@@ -740,6 +864,9 @@ impl WhiteboardsPage {
         }
         if let Some(tool) = chosen_tool {
             self.tool = tool;
+            if tool != Tool::Connector {
+                self.pending_connection = None;
+            }
             if let Some(kind) = tool.node_kind() {
                 self.color = default_color(kind).to_owned();
             }
@@ -798,8 +925,11 @@ impl WhiteboardsPage {
             self.color = hex.to_owned();
             if let Some(id) = &self.selected {
                 if let Some(node) = board.nodes.iter_mut().find(|node| &node.id == id) {
-                    node.color = hex.to_owned();
-                    *save = true;
+                    if !node.color.eq_ignore_ascii_case(hex) {
+                        node.color = hex.to_owned();
+                        self.record_history(board);
+                        *save = true;
+                    }
                 }
             }
         }
@@ -818,6 +948,15 @@ impl WhiteboardsPage {
                 .find(|node| self.node_screen_rect(node, canvas).contains(pos))
                 .cloned()
         });
+        if self.tool == Tool::Select {
+            if let (Some(pos), Some(id)) = (pointer, &self.selected) {
+                if let Some(node) = board.nodes.iter().find(|node| &node.id == id) {
+                    if pos.distance(self.node_screen_rect(node, canvas).right_bottom()) <= 12.0 {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+                    }
+                }
+            }
+        }
 
         if ui.rect_contains_pointer(canvas) && !pointer_over_ui {
             let scroll = ui.input(|input| input.smooth_scroll_delta);
@@ -836,7 +975,29 @@ impl WhiteboardsPage {
         // Toolbar and colors sit above the canvas; handle canvas input last.
         if !pointer_over_ui {
             if canvas_response.clicked() {
-                if let (Some(tool), Some(world)) = (self.tool.node_kind(), world_pointer) {
+                if self.tool == Tool::Connector {
+                    if let Some(node) = hit.as_ref() {
+                        if let Some(from) = self.pending_connection.take() {
+                            let duplicate = board
+                                .edges
+                                .iter()
+                                .any(|edge| edge.from == from && edge.to == node.id);
+                            if from != node.id && !duplicate {
+                                let id = next_edge_id(board);
+                                board
+                                    .edges
+                                    .push(WhiteboardEdge::new(id, from, node.id.clone()));
+                                self.record_history(board);
+                                *save = true;
+                            }
+                        } else {
+                            self.pending_connection = Some(node.id.clone());
+                            self.selected = Some(node.id.clone());
+                        }
+                    } else {
+                        self.pending_connection = None;
+                    }
+                } else if let (Some(tool), Some(world)) = (self.tool.node_kind(), world_pointer) {
                     let (w, h) = default_size(tool);
                     let id = next_node_id(board);
                     let mut node = WhiteboardNode::new(
@@ -856,6 +1017,7 @@ impl WhiteboardsPage {
                         node.text = "Text".to_owned();
                     }
                     board.nodes.push(node);
+                    self.record_history(board);
                     self.selected = Some(id);
                     self.tool = Tool::Select;
                     *save = true;
@@ -881,7 +1043,23 @@ impl WhiteboardsPage {
                         });
                     }
                 } else if self.tool == Tool::Select {
-                    if let (Some(node), Some(pos)) = (hit.as_ref(), pointer) {
+                    let resize_handle = self
+                        .selected
+                        .as_ref()
+                        .and_then(|id| board.nodes.iter().find(|node| &node.id == id))
+                        .zip(pointer)
+                        .filter(|(node, pos)| {
+                            pos.distance(self.node_screen_rect(node, canvas).right_bottom()) <= 12.0
+                        })
+                        .map(|(node, pos)| (node.clone(), pos));
+                    if let Some((node, pos)) = resize_handle {
+                        self.resize_drag = Some(ResizeDrag {
+                            id: node.id.clone(),
+                            pointer: pos,
+                            origin: egui::vec2(node.w, node.h),
+                        });
+                        self.node_drag = None;
+                    } else if let (Some(node), Some(pos)) = (hit.as_ref(), pointer) {
                         self.selected = Some(node.id.clone());
                         self.node_drag = Some(NodeDrag {
                             id: node.id.clone(),
@@ -894,7 +1072,16 @@ impl WhiteboardsPage {
                 }
             }
             if canvas_response.dragged() {
-                if let Some(pan) = &mut self.pan_drag {
+                if let Some(resize) = &self.resize_drag {
+                    if let Some(pos) = pointer {
+                        let offset = (pos - resize.pointer) / self.zoom;
+                        if let Some(node) = board.nodes.iter_mut().find(|node| node.id == resize.id)
+                        {
+                            node.w = (resize.origin.x + offset.x).clamp(60.0, 4000.0);
+                            node.h = (resize.origin.y + offset.y).clamp(40.0, 4000.0);
+                        }
+                    }
+                } else if let Some(pan) = &mut self.pan_drag {
                     if let Some(pos) = pointer {
                         self.pan = pan.origin + (pos - pan.pointer);
                     }
@@ -909,10 +1096,38 @@ impl WhiteboardsPage {
                 }
             }
             if canvas_response.drag_stopped() {
+                if self.resize_drag.take().is_some() {
+                    self.record_history(board);
+                    *save = true;
+                }
                 if self.node_drag.take().is_some() {
+                    self.record_history(board);
                     *save = true;
                 }
                 self.pan_drag = None;
+            }
+        }
+
+        // Connectors are painted beneath the nodes so arrowheads meet edges.
+        for edge in &board.edges {
+            let Some(from) = board.nodes.iter().find(|node| node.id == edge.from) else {
+                continue;
+            };
+            let Some(to) = board.nodes.iter().find(|node| node.id == edge.to) else {
+                continue;
+            };
+            let from_rect = self.node_screen_rect(from, canvas);
+            let to_rect = self.node_screen_rect(to, canvas);
+            let start = from_rect.center();
+            let end = rect_edge_point(to_rect, start);
+            painter.line_segment([start, end], Stroke::new(1.6, tokens.text_muted));
+            paint_arrow_head(&painter, start, end, tokens.text_muted);
+        }
+        if let (Some(from_id), Some(pointer)) = (&self.pending_connection, pointer) {
+            if let Some(from) = board.nodes.iter().find(|node| &node.id == from_id) {
+                let start = self.node_screen_rect(from, canvas).center();
+                painter.line_segment([start, pointer], Stroke::new(1.6, tokens.accent));
+                paint_arrow_head(&painter, start, pointer, tokens.accent);
             }
         }
 
@@ -937,6 +1152,18 @@ impl WhiteboardsPage {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, label)
             });
             let selected = self.selected.as_deref() == Some(node.id.as_str());
+            if selected {
+                let handle_rect =
+                    Rect::from_center_size(rect.right_bottom(), egui::vec2(18.0, 18.0));
+                let handle = ui.interact(
+                    handle_rect,
+                    Id::unique(("whiteboard-resize", board.id.clone(), node.id.clone())),
+                    Sense::hover(),
+                );
+                handle.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Resize item")
+                });
+            }
             paint_node(
                 &painter,
                 tokens,
@@ -963,6 +1190,7 @@ impl WhiteboardsPage {
             Tool::Rectangle,
             Tool::Ellipse,
             Tool::Text,
+            Tool::Connector,
         ]
         .into_iter()
         .enumerate()
@@ -1040,10 +1268,18 @@ impl WhiteboardsPage {
                             }
                             let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
                             if response.lost_focus() || escape {
-                                if let Some(node) =
-                                    board.nodes.iter_mut().find(|node| node.id == id)
-                                {
-                                    node.text = self.edit_text.clone();
+                                let changed = board
+                                    .nodes
+                                    .iter()
+                                    .find(|node| node.id == id)
+                                    .is_some_and(|node| node.text != self.edit_text);
+                                if changed {
+                                    if let Some(node) =
+                                        board.nodes.iter_mut().find(|node| node.id == id)
+                                    {
+                                        node.text = self.edit_text.clone();
+                                    }
+                                    self.record_history(board);
                                 }
                                 self.editing = None;
                                 *save = true;
@@ -1073,12 +1309,15 @@ impl WhiteboardsPage {
             if delete {
                 if let Some(id) = self.selected.take() {
                     board.nodes.retain(|node| node.id != id);
+                    board.edges.retain(|edge| edge.from != id && edge.to != id);
+                    self.record_history(board);
                     *save = true;
                 }
             }
             if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                 self.selected = None;
                 self.tool = Tool::Select;
+                self.pending_connection = None;
             }
         }
     }
@@ -1127,6 +1366,17 @@ fn next_node_id(board: &Whiteboard) -> String {
     loop {
         let candidate = format!("n{index}");
         if !board.nodes.iter().any(|node| node.id == candidate) {
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
+fn next_edge_id(board: &Whiteboard) -> String {
+    let mut index = 1;
+    loop {
+        let candidate = format!("e{index}");
+        if !board.edges.iter().any(|edge| edge.id == candidate) {
             return candidate;
         }
         index += 1;
@@ -1268,13 +1518,17 @@ fn paint_node(
             Stroke::new(2.0, tokens.accent),
             StrokeKind::Outside,
         );
-        for corner in [
+        for (index, corner) in [
             rect.left_top(),
             rect.right_top(),
             rect.left_bottom(),
             rect.right_bottom(),
-        ] {
-            painter.circle_filled(corner, 3.5, tokens.accent);
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let radius = if index == 3 { 5.0 } else { 3.5 };
+            painter.circle_filled(corner, radius, tokens.accent);
         }
     }
 }
@@ -1362,6 +1616,34 @@ fn text_on(color: Color32) -> Color32 {
     } else {
         Color32::WHITE
     }
+}
+
+fn rect_edge_point(rect: Rect, toward: Pos2) -> Pos2 {
+    let delta = toward - rect.center();
+    let length = delta.length();
+    if length < 0.001 {
+        return rect.center();
+    }
+    let dir = delta / length;
+    let scale = (rect.width() * 0.5 / dir.x.abs().max(0.001))
+        .min(rect.height() * 0.5 / dir.y.abs().max(0.001));
+    rect.center() + dir * scale
+}
+
+fn paint_arrow_head(painter: &egui::Painter, start: Pos2, end: Pos2, color: Color32) {
+    let delta = end - start;
+    let length = delta.length();
+    if length < 0.001 {
+        return;
+    }
+    let dir = delta / length;
+    let back = end - dir * 10.0;
+    let side = egui::vec2(-dir.y, dir.x) * 5.0;
+    painter.add(egui::Shape::convex_polygon(
+        vec![end, back + side, back - side],
+        color,
+        Stroke::NONE,
+    ));
 }
 
 fn select_all_text(ui: &Ui, response: &egui::Response, text: &str) {
