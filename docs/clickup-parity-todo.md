@@ -1176,14 +1176,16 @@ Implement every non-AI ClickUp card:
 ## 11. Goals
 
 - [x] **Partial:** Goals page with create/delete, persisted `.maham-goals.yaml`
-      storage, descriptions, owners, due dates, targets, an editor for metadata
-      and target names/values/current progress, percent bars, and a Dashboard
-      Goals card. Folders, key results, task-derived targets, charts, and
-      sharing remain.
+      storage, descriptions, owners, folders, start/due dates, targets, an
+      editor for metadata and target names/values/current progress, percent
+      bars, and a Dashboard Goals card. Folder management, key results,
+      task-derived targets, charts, and sharing remain.
 - [ ] Goals Hub with folders, search, filter, favourite, archive, and share.
-- [ ] Goal Folders for teams/periods.
+- [ ] **Partial:** goal folders are inferred from each goal's folder name and
+      render as grouped sections. Create/rename/delete folder entities,
+      permissions, and drag-between-folders remain.
 - [ ] Goal targets: number, currency, true/false, task completion.
-- [x] Goal owners, start/due dates, description, and target editing.
+- [x] Goal owners, start/due dates, description, folders, and target editing.
 - [ ] Key results and sub-goals.
 - [ ] Progress calculation from linked tasks, lists, fields, or manual updates.
 - [ ] Goal updates feed with comments and history.

@@ -359,11 +359,13 @@ still TODO.
   `target/ui-lab/replies-page.png` and `assigned-comments-page.png`.
 - The Goals rail opens a Goals page with create/delete, persisted
   `tasks/.maham-goals.yaml` storage, measurable targets, manual progress values,
-  percent bars, due dates, description, owner, and a full editor for metadata
-  and target names/values/current progress. Add target and the row pencil open
-  the editor; targets can be added or removed, and the dashboard Goals card
-  summarises progress. Reference: `target/ui-lab/goals-target.png` and
-  `target/ui-lab/dashboard-goals3/goal-edit.png`.
+  percent bars, descriptions, owners, folders, start/due dates, and an editor
+  for metadata and target names/values/current progress. Goals group under
+  folder headings, Add target and the row pencil open the editor, targets can be
+  added or removed, and the dashboard Goals card summarises progress and folders.
+  Reference: `target/ui-lab/goals-target.png`,
+  `target/ui-lab/dashboard-goals3/goal-edit.png`, and
+  `target/ui-lab/dashboard-goals5/goals-folders.png`.
 - The nav rail Docs opens a working Docs hub backed by
   `tasks/.maham-docs/*.md`: searchable nested page tree, Markdown editor,
   Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. The editor adds

@@ -1187,6 +1187,14 @@ impl Engine {
         if let Some(owner) = patch.owner {
             goal.owner = owner.filter(|owner| !owner.trim().is_empty());
         }
+        if let Some(folder) = patch.folder {
+            goal.folder = folder
+                .map(|folder| folder.trim().to_owned())
+                .filter(|folder| !folder.is_empty());
+        }
+        if let Some(start) = patch.start_date {
+            goal.start_date = start;
+        }
         if let Some(due) = patch.due_date {
             goal.due_date = due;
         }
@@ -5687,6 +5695,8 @@ mod tests {
                     name: Some("Grow revenue to 100k".to_owned()),
                     description: Some("Quarterly revenue goal".to_owned()),
                     owner: Some(Some("You".to_owned())),
+                    folder: Some(Some("Company".to_owned())),
+                    start_date: Some(NaiveDate::from_ymd_opt(2026, 10, 1)),
                     due_date: Some(NaiveDate::from_ymd_opt(2026, 12, 31)),
                     archived: None,
                 },
@@ -5705,6 +5715,8 @@ mod tests {
         let goal = engine.goal(&id).unwrap();
         assert_eq!(goal.name, "Grow revenue to 100k");
         assert_eq!(goal.owner.as_deref(), Some("You"));
+        assert_eq!(goal.folder.as_deref(), Some("Company"));
+        assert_eq!(goal.start_date, NaiveDate::from_ymd_opt(2026, 10, 1));
         assert_eq!(goal.description, "Quarterly revenue goal");
         assert_eq!(goal.targets.len(), 2);
         assert!((goal.progress() - 0.25).abs() < 0.01);
@@ -5713,6 +5725,7 @@ mod tests {
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         let goal = reopened.goal(&id).unwrap();
         assert_eq!(goal.targets.len(), 2);
+        assert_eq!(goal.folder.as_deref(), Some("Company"));
         assert_eq!(goal.targets[0].current, 25_000.0);
     }
 

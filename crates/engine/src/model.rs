@@ -1234,6 +1234,10 @@ pub struct Goal {
     #[serde(default)]
     pub owner: Option<String>,
     #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default)]
+    pub start_date: Option<NaiveDate>,
+    #[serde(default)]
     pub due_date: Option<NaiveDate>,
     #[serde(default)]
     pub archived: bool,
@@ -1253,6 +1257,8 @@ impl Goal {
             name: name.into().trim().to_owned(),
             description: String::new(),
             owner: None,
+            folder: None,
+            start_date: None,
             due_date: None,
             archived: false,
             targets: Vec::new(),
@@ -1275,6 +1281,8 @@ pub struct GoalPatch {
     pub name: Option<String>,
     pub description: Option<String>,
     pub owner: Option<Option<String>>,
+    pub folder: Option<Option<String>>,
+    pub start_date: Option<Option<NaiveDate>>,
     pub due_date: Option<Option<NaiveDate>>,
     pub archived: Option<bool>,
 }

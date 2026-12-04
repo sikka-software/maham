@@ -233,6 +233,8 @@ struct GoalEditor {
     name: String,
     description: String,
     owner: Option<String>,
+    folder: String,
+    start_text: String,
     due_text: String,
     targets: Vec<GoalTargetDraft>,
     focus: bool,
@@ -271,6 +273,11 @@ impl GoalEditor {
             name: goal.name.clone(),
             description: goal.description.clone(),
             owner: goal.owner.clone(),
+            folder: goal.folder.clone().unwrap_or_default(),
+            start_text: goal
+                .start_date
+                .map(|date| date.format("%Y-%m-%d").to_string())
+                .unwrap_or_default(),
             due_text: goal
                 .due_date
                 .map(|date| date.format("%Y-%m-%d").to_string())
@@ -4403,7 +4410,60 @@ impl MahamApp {
         }
         let gap = 10.0;
         let column_width = ((ui.available_width() - gap) / 2.0).max(260.0);
-        egui::Grid::new("goals-grid")
+        let mut folders: Vec<String> = goals
+            .iter()
+            .filter_map(|goal| goal.folder.clone())
+            .collect();
+        folders.sort_by_key(|folder| folder.to_lowercase());
+        folders.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
+        if folders.is_empty() {
+            let refs: Vec<&maham_engine::Goal> = goals.iter().collect();
+            self.goal_grid(ui, tokens, &refs, column_width, "all");
+        } else {
+            for folder in &folders {
+                let group: Vec<&maham_engine::Goal> = goals
+                    .iter()
+                    .filter(|goal| goal.folder.as_deref() == Some(folder.as_str()))
+                    .collect();
+                if group.is_empty() {
+                    continue;
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(folder)
+                        .font(fonts::semibold(13.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(6.0);
+                self.goal_grid(ui, tokens, &group, column_width, folder);
+                ui.add_space(10.0);
+            }
+            let unfiled: Vec<&maham_engine::Goal> =
+                goals.iter().filter(|goal| goal.folder.is_none()).collect();
+            if !unfiled.is_empty() {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("No folder")
+                        .font(fonts::semibold(13.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(6.0);
+                self.goal_grid(ui, tokens, &unfiled, column_width, "none");
+            }
+        }
+        self.show_goal_editor(ui.ctx(), tokens);
+    }
+
+    fn goal_grid(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        goals: &[&maham_engine::Goal],
+        column_width: f32,
+        salt: &str,
+    ) {
+        let gap = 10.0;
+        egui::Grid::new(format!("goals-grid-{salt}"))
             .num_columns(2)
             .spacing([gap, gap])
             .show(ui, |ui| {
@@ -4417,7 +4477,6 @@ impl MahamApp {
                     ui.end_row();
                 }
             });
-        self.show_goal_editor(ui.ctx(), tokens);
     }
 
     fn goal_card(&mut self, ui: &mut Ui, tokens: &Tokens, goal: &maham_engine::Goal, width: f32) {
@@ -4466,13 +4525,35 @@ impl MahamApp {
                             }
                         });
                     });
-                    if let Some(due) = goal.due_date {
+                    if let Some(folder) = &goal.folder {
                         ui.label(
+                            RichText::new(format!("Folder · {folder}"))
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_muted),
+                        );
+                    }
+                    match (goal.start_date, goal.due_date) {
+                        (Some(start), Some(due)) => ui.label(
+                            RichText::new(format!(
+                                "{} – {}",
+                                start.format("%b %-d"),
+                                due.format("%b %-d, %Y")
+                            ))
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                        ),
+                        (None, Some(due)) => ui.label(
                             RichText::new(format!("Due {}", due.format("%b %-d, %Y")))
                                 .font(fonts::regular(10.5))
                                 .color(tokens.text_faint),
-                        );
-                    }
+                        ),
+                        (Some(start), None) => ui.label(
+                            RichText::new(format!("Starts {}", start.format("%b %-d, %Y")))
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                        ),
+                        (None, None) => ui.label(RichText::new("")),
+                    };
                     if let Some(owner) = &goal.owner {
                         ui.horizontal(|ui| {
                             let (avatar, _) =
@@ -4679,6 +4760,41 @@ impl MahamApp {
                 ui.add_space(SPACE_3);
                 ui.vertical(|ui| {
                     ui.label(
+                        RichText::new("Folder")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut editor.folder)
+                            .font(fonts::regular(12.5))
+                            .hint_text("Company OKRs")
+                            .desired_width(180.0)
+                            .margin(Margin::symmetric(10, 7))
+                            .id_salt("goal-folder"),
+                    )
+                    .accessible_name("Goal folder");
+                });
+            });
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Start date")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut editor.start_text)
+                            .font(fonts::regular(12.5))
+                            .hint_text("YYYY-MM-DD")
+                            .desired_width(140.0)
+                            .margin(Margin::symmetric(10, 7))
+                            .id_salt("goal-start"),
+                    );
+                });
+                ui.add_space(SPACE_3);
+                ui.vertical(|ui| {
+                    ui.label(
                         RichText::new("Due date")
                             .font(fonts::medium(11.0))
                             .color(tokens.text_muted),
@@ -4851,6 +4967,15 @@ impl MahamApp {
                 .map(|date| Some(Some(date)))
                 .map_err(|_| "Use YYYY-MM-DD for the due date".to_owned())?
         };
+        let start_date = if editor.start_text.trim().is_empty() {
+            Some(None)
+        } else {
+            chrono::NaiveDate::parse_from_str(editor.start_text.trim(), "%Y-%m-%d")
+                .map(|date| Some(Some(date)))
+                .map_err(|_| "Use YYYY-MM-DD for the start date".to_owned())?
+        };
+        let folder =
+            Some((!editor.folder.trim().is_empty()).then(|| editor.folder.trim().to_owned()));
         let goal_id = if let Some(id) = &editor.id {
             self.engine
                 .execute(Command::UpdateGoal {
@@ -4859,6 +4984,8 @@ impl MahamApp {
                         name: Some(name),
                         description: Some(editor.description.trim().to_owned()),
                         owner: Some(editor.owner.clone()),
+                        folder,
+                        start_date,
                         due_date,
                         archived: None,
                     },
@@ -4880,6 +5007,8 @@ impl MahamApp {
                     patch: maham_engine::GoalPatch {
                         description: Some(editor.description.trim().to_owned()),
                         owner: Some(editor.owner.clone()),
+                        folder,
+                        start_date,
                         due_date,
                         ..Default::default()
                     },
@@ -6044,13 +6173,20 @@ impl MahamApp {
                         CornerRadius::same(3),
                         tokens.accent,
                     );
-                    let meta = match (goal.owner.as_deref(), goal.due_date) {
-                        (Some(owner), Some(due)) => {
-                            format!("{owner} · due {}", due.format("%b %-d"))
-                        }
-                        (Some(owner), None) => owner.to_owned(),
-                        (None, Some(due)) => format!("Due {}", due.format("%b %-d")),
-                        (None, None) => "No owner or due date".to_owned(),
+                    let mut meta_parts: Vec<String> = Vec::new();
+                    if let Some(folder) = &goal.folder {
+                        meta_parts.push(folder.clone());
+                    }
+                    if let Some(owner) = &goal.owner {
+                        meta_parts.push(owner.clone());
+                    }
+                    if let Some(due) = goal.due_date {
+                        meta_parts.push(format!("due {}", due.format("%b %-d")));
+                    }
+                    let meta = if meta_parts.is_empty() {
+                        "No folder, owner, or due date".to_owned()
+                    } else {
+                        meta_parts.join(" · ")
                     };
                     ui.label(
                         RichText::new(meta)

@@ -240,9 +240,10 @@ pub fn search_workspace(
         }
         let title = goal.name.to_lowercase();
         let description = goal.description.to_lowercase();
+        let folder = goal.folder.as_deref().unwrap_or_default().to_lowercase();
         if !terms
             .iter()
-            .all(|term| title.contains(term) || description.contains(term))
+            .all(|term| title.contains(term) || description.contains(term) || folder.contains(term))
         {
             continue;
         }
