@@ -321,6 +321,10 @@ fn task_haystack(task: &Task) -> String {
         text.push('\n');
         text.push_str(assignee);
     }
+    for watcher in &task.watchers {
+        text.push('\n');
+        text.push_str(watcher);
+    }
     for comment in &task.comments {
         text.push('\n');
         text.push_str(&comment.body);

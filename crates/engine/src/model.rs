@@ -645,6 +645,9 @@ pub struct Task {
     /// later; the Markdown file stays readable without one.
     #[serde(default)]
     pub assignees: Vec<String>,
+    /// People following the task; names stay readable without a registry.
+    #[serde(default)]
+    pub watchers: Vec<String>,
     pub due_date: Option<NaiveDate>,
     pub created_at: DateTime<Utc>,
     /// Manual position within a view. Tasks created inline keep this value so
@@ -803,6 +806,7 @@ impl Task {
             priority: Priority::None,
             tags: Vec::new(),
             assignees: Vec::new(),
+            watchers: Vec::new(),
             due_date: None,
             created_at,
             order: None,
@@ -977,6 +981,18 @@ impl Task {
                 };
                 self.activity.push(ActivityEntry::new("assignees", message));
                 self.assignees = next;
+            }
+        }
+        if let Some(watchers) = &patch.watchers {
+            let next = normalize_assignees(watchers.iter().cloned());
+            if next != self.watchers {
+                let message = if next.is_empty() {
+                    "stopped watching this task".to_owned()
+                } else {
+                    format!("watching with {}", next.join(", "))
+                };
+                self.activity.push(ActivityEntry::new("watchers", message));
+                self.watchers = next;
             }
         }
         if let Some(checklists) = &patch.checklists {
@@ -1175,6 +1191,7 @@ pub struct TaskPatch {
     pub priority: Option<Priority>,
     pub tags: Option<Vec<String>>,
     pub assignees: Option<Vec<String>>,
+    pub watchers: Option<Vec<String>>,
     pub checklists: Option<Vec<Checklist>>,
     pub due_date: Option<Option<NaiveDate>>,
     pub body: Option<String>,
@@ -1189,6 +1206,7 @@ impl TaskPatch {
             && self.priority.is_none()
             && self.tags.is_none()
             && self.assignees.is_none()
+            && self.watchers.is_none()
             && self.checklists.is_none()
             && self.due_date.is_none()
             && self.body.is_none()

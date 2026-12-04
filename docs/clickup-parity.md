@@ -403,6 +403,10 @@ still TODO.
   with initial avatars, an inline cell editor, and a task-panel property with
   add/remove chips. The People page manages the local registry that supplies
   names and avatar colours; teams remain TODO.
+- Watchers are real: `watchers` in frontmatter, a task-panel property with
+  avatar chips and a one-click **Watch**, and automatic watching when a task is
+  assigned or a comment is posted. Removing a watcher chip stops following.
+  Reference: `target/ui-lab/watchers/watchers-watching.png`.
 - Multi-select: each row has ClickUp's selection checkbox, each group header
   has a select-all checkbox, Ctrl/Cmd-click toggles rows, selected rows are
   highlighted, and the bottom bulk bar has status, priority, assignee, date,
@@ -517,8 +521,9 @@ still TODO.
   slots are gone; the Expand slot now opens the full task view.
 - Task panel: up to 600 px wide (half of the space left of the rail/sidebar,
   minimum 360), ClickUp header with list switcher, task-type pill,
-  generated `MAHAM-xxxx` id, 24 px title, five 35 px property rows (Status,
-  Assignees, Dates, Priority, Tags) with inline values and popup menus,
+  generated `MAHAM-xxxx` id, 24 px title, 35 px property rows (Status,
+  Assignees, Dates, Priority, Time estimate, Tags, Watchers) with inline values
+  and popup menus,
   Description, custom fields, and the right-hand tool rail. There is no
   autosave/created/delete footer; Delete lives in the `...` menu and only shows
   a bottom confirmation bar when invoked.

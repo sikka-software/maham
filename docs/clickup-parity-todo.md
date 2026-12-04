@@ -528,8 +528,10 @@ building more screens.
       the local People registry. Still missing: teams, profile photos, teams
       and manager columns, reassign, mention/autocomplete search, and
       online/away presence.
-- [ ] Watchers/followers: watch/unwatch, add/remove followers, auto-watch on
-      comment or assignment.
+- [ ] **Partial:** watchers are stored in `watchers:` frontmatter with panel
+      chips, one-click watch, and auto-watch on assignment/comment. Still
+      missing: a Watchers table column, follower management from comments, and
+      notification delivery.
 - [ ] Creator, created date, updated date, and closed date columns.
 - [ ] Tags: add/remove, create on the fly, colour, search, bulk edit, and tag
       manager.

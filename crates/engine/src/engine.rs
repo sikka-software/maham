@@ -1718,6 +1718,17 @@ impl Engine {
         let mut task = self.tasks[index].clone();
         task.apply_patch(&patch);
         validate_title(&task.title)?;
+        if patch.assignees.is_some() {
+            for person in task.assignees.clone() {
+                if !task
+                    .watchers
+                    .iter()
+                    .any(|watcher| watcher.eq_ignore_ascii_case(&person))
+                {
+                    task.watchers.push(person);
+                }
+            }
+        }
         if patch.status.is_some() {
             let requested = task.status.trim().to_owned();
             let canonical = crate::model::canonical_status_key(&requested);
@@ -1766,7 +1777,20 @@ impl Engine {
             .position(|task| task.key() == key)
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
         let mut task = self.tasks[index].clone();
-        task.comments.push(crate::model::Comment::new(body));
+        let author = self
+            .current_person()
+            .map(|person| person.name.clone())
+            .unwrap_or_else(|| "You".to_owned());
+        let mut comment = crate::model::Comment::new(body);
+        comment.author = author.clone();
+        task.comments.push(comment);
+        if !task
+            .watchers
+            .iter()
+            .any(|watcher| watcher.eq_ignore_ascii_case(&author))
+        {
+            task.watchers.push(author);
+        }
         task.activity
             .push(ActivityEntry::new("comment", "commented on this task"));
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
@@ -1794,8 +1818,20 @@ impl Engine {
                 "The parent comment no longer exists".to_owned(),
             ));
         }
-        task.comments
-            .push(crate::model::Comment::reply(parent, body));
+        let author = self
+            .current_person()
+            .map(|person| person.name.clone())
+            .unwrap_or_else(|| "You".to_owned());
+        let mut reply = crate::model::Comment::reply(parent, body);
+        reply.author = author.clone();
+        task.comments.push(reply);
+        if !task
+            .watchers
+            .iter()
+            .any(|watcher| watcher.eq_ignore_ascii_case(&author))
+        {
+            task.watchers.push(author);
+        }
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -3616,6 +3652,10 @@ fn task_references_person(task: &Task, name: &str) -> bool {
     task.assignees
         .iter()
         .any(|person| person.eq_ignore_ascii_case(name))
+        || task
+            .watchers
+            .iter()
+            .any(|person| person.eq_ignore_ascii_case(name))
         || task.comments.iter().any(|comment| {
             comment.author.eq_ignore_ascii_case(name)
                 || comment
@@ -3637,6 +3677,10 @@ fn task_has_assignee(task: &Task, name: &str) -> bool {
     task.assignees
         .iter()
         .any(|person| person.eq_ignore_ascii_case(name))
+        || task
+            .watchers
+            .iter()
+            .any(|person| person.eq_ignore_ascii_case(name))
         || task.comments.iter().any(|comment| {
             comment
                 .assigned_to
@@ -3647,6 +3691,11 @@ fn task_has_assignee(task: &Task, name: &str) -> bool {
 
 fn rename_person_references(task: &mut Task, old_name: &str, new_name: &str) {
     for person in &mut task.assignees {
+        if person.eq_ignore_ascii_case(old_name) {
+            *person = new_name.to_owned();
+        }
+    }
+    for person in &mut task.watchers {
         if person.eq_ignore_ascii_case(old_name) {
             *person = new_name.to_owned();
         }
@@ -3677,6 +3726,8 @@ fn rename_person_references(task: &mut Task, old_name: &str, new_name: &str) {
 
 fn clear_person_references(task: &mut Task, name: &str) {
     task.assignees
+        .retain(|person| !person.eq_ignore_ascii_case(name));
+    task.watchers
         .retain(|person| !person.eq_ignore_ascii_case(name));
     for comment in &mut task.comments {
         if comment
@@ -5362,6 +5413,48 @@ mod tests {
             .execute(Command::DeleteWhiteboard { id: id.clone() })
             .unwrap();
         assert!(reopened.whiteboard(&id).is_none());
+    }
+
+    #[test]
+    fn watchers_persist_and_comments_auto_watch() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Watch this".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    watchers: Some(vec!["Layla".to_owned()]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().watchers,
+            vec!["Layla".to_owned()]
+        );
+        let file = std::fs::read_to_string(dir.path().join("tasks").join(format!("{key}.md")));
+        assert!(file.unwrap().contains("watchers: [\"Layla\"]"));
+
+        engine
+            .execute(Command::AddComment {
+                key: key.clone(),
+                body: "Watching this one".to_owned(),
+            })
+            .unwrap();
+        let watchers = engine.task(&key).unwrap().watchers.clone();
+        assert!(watchers.iter().any(|person| person == "You"));
+        assert!(watchers.iter().any(|person| person == "Layla"));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.task(&key).unwrap().watchers, watchers);
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub struct EditorState {
     body: String,
     tags: Vec<String>,
     assignees: Vec<String>,
+    watchers: Vec<String>,
     checklists: Vec<Checklist>,
     due_text: String,
     tag_input: String,
@@ -133,6 +134,7 @@ impl EditorState {
         self.body = task.body.clone();
         self.tags = task.tags.clone();
         self.assignees = task.assignees.clone();
+        self.watchers = task.watchers.clone();
         self.checklists = task.checklists.clone();
         self.due_text = task
             .due_date
@@ -307,6 +309,7 @@ impl EditorState {
                     self.base = Some(task.clone());
                     self.tags = task.tags.clone();
                     self.assignees = task.assignees.clone();
+                    self.watchers = task.watchers.clone();
                     self.checklists = task.checklists.clone();
                 }
                 true
@@ -422,6 +425,7 @@ impl EditorState {
                 self.show_priority(ui, tokens, engine, toast);
                 self.show_time_estimate(ui, tokens, engine, toast);
                 self.show_tags(ui, tokens, engine, toast);
+                self.show_watchers(ui, tokens, engine, toast);
 
                 ui.add_space(SPACE_4);
                 widgets::divider(ui, tokens);
@@ -2234,7 +2238,7 @@ impl EditorState {
                     .person(&person)
                     .and_then(|person| crate::theme::parse_color(&person.color))
                     .unwrap_or_else(|| assignee_color(&person));
-                if assignee_chip(ui, tokens, &person, color) {
+                if assignee_chip(ui, tokens, &person, color, "assignee") {
                     remove = Some(person);
                 }
             }
@@ -2407,6 +2411,83 @@ impl EditorState {
                 false
             }
         }
+    }
+
+    fn show_watchers(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let me = engine.current_person().map(|person| person.name.clone());
+        property_row(ui, tokens, Icon::Eye, "Watchers", |ui| {
+            ui.add_space(8.0);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let watchers = self.watchers.clone();
+            let mut remove: Option<String> = None;
+            for person in watchers {
+                let color = engine
+                    .person(&person)
+                    .and_then(|person| crate::theme::parse_color(&person.color))
+                    .unwrap_or_else(|| assignee_color(&person));
+                if assignee_chip(ui, tokens, &person, color, "watcher") {
+                    remove = Some(person);
+                }
+            }
+            if let Some(person) = remove {
+                let next: Vec<String> = self
+                    .watchers
+                    .iter()
+                    .filter(|existing| **existing != person)
+                    .cloned()
+                    .collect();
+                if self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        watchers: Some(next),
+                        ..Default::default()
+                    },
+                ) {
+                    self.watchers.retain(|existing| existing != &person);
+                }
+            }
+            if let Some(me) = me {
+                let watching = self
+                    .watchers
+                    .iter()
+                    .any(|person| person.eq_ignore_ascii_case(&me));
+                if !watching {
+                    let button = ui.add(
+                        egui::Label::new(
+                            RichText::new("+ Watch")
+                                .font(fonts::medium(11.0))
+                                .color(tokens.text_muted),
+                        )
+                        .sense(Sense::click()),
+                    );
+                    button.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, "Watch task")
+                    });
+                    if button
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        let mut next = self.watchers.clone();
+                        next.push(me);
+                        self.dispatch_meta_patch(
+                            engine,
+                            toast,
+                            TaskPatch {
+                                watchers: Some(next),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+            }
+        });
     }
 
     fn show_due_date(
@@ -4871,7 +4952,7 @@ fn format_size(bytes: u64) -> String {
     }
 }
 
-fn assignee_chip(ui: &mut Ui, tokens: &Tokens, name: &str, color: Color32) -> bool {
+fn assignee_chip(ui: &mut Ui, tokens: &Tokens, name: &str, color: Color32, noun: &str) -> bool {
     let galley = ui.painter().layout_no_wrap(
         name.to_owned(),
         fonts::medium(11.0),
@@ -4880,7 +4961,7 @@ fn assignee_chip(ui: &mut Ui, tokens: &Tokens, name: &str, color: Color32) -> bo
     let size = egui::vec2(galley.size().x + 52.0, 22.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove assignee {name}"))
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {noun} {name}"))
     });
     let hovered = response.hovered();
     ui.painter().rect_filled(

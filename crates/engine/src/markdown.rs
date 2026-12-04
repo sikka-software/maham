@@ -37,6 +37,8 @@ struct Frontmatter {
     tags: Vec<String>,
     #[serde(default)]
     assignees: Vec<String>,
+    #[serde(default)]
+    watchers: Vec<String>,
     #[serde(default, deserialize_with = "deserialize_due_date")]
     due_date: Option<NaiveDate>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
@@ -292,6 +294,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         priority: frontmatter.priority,
         tags: normalize_tags(frontmatter.tags),
         assignees: normalize_assignees(frontmatter.assignees),
+        watchers: normalize_assignees(frontmatter.watchers),
         due_date: frontmatter.due_date,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
         order: frontmatter.order,
@@ -347,6 +350,16 @@ pub fn serialize_task(task: &Task) -> String {
     if !task.assignees.is_empty() {
         out.push_str("assignees: [");
         for (index, person) in task.assignees.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&yaml_string(person));
+        }
+        out.push_str("]\n");
+    }
+    if !task.watchers.is_empty() {
+        out.push_str("watchers: [");
+        for (index, person) in task.watchers.iter().enumerate() {
             if index > 0 {
                 out.push_str(", ");
             }
@@ -613,6 +626,7 @@ mod tests {
         task.priority = Priority::High;
         task.tags = vec!["work".to_owned(), "mvp".to_owned()];
         task.assignees = vec!["Zakher".to_owned(), "Layla".to_owned()];
+        task.watchers = vec!["Zakher".to_owned(), "Layla".to_owned()];
         let mut checklist = crate::model::Checklist::new("Launch");
         checklist
             .items
@@ -633,6 +647,7 @@ mod tests {
         assert!(text.contains("priority: \"high\""));
         assert!(text.contains("tags: [\"work\", \"mvp\"]"));
         assert!(text.contains("assignees: [\"Zakher\", \"Layla\"]"));
+        assert!(text.contains("watchers: [\"Zakher\", \"Layla\"]"));
         assert!(text.contains("checklists:\n"));
         assert!(text.contains("text: \"Ship the build\""));
         assert!(text.contains("due_date: \"2026-12-01\""));

@@ -307,6 +307,7 @@ pub enum Icon {
     Connector,
     Undo,
     Redo,
+    Eye,
 }
 
 pub fn icon_button(
@@ -1471,6 +1472,7 @@ impl Icon {
             Icon::Connector => L::ArrowUpRight,
             Icon::Undo => L::Undo2,
             Icon::Redo => L::Redo2,
+            Icon::Eye => L::Eye,
         }
     }
 }
