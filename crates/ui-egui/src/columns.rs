@@ -31,6 +31,8 @@ struct FieldEdit {
 #[derive(Debug, Default)]
 pub struct ColumnManagerState {
     open: bool,
+    search: String,
+    create_tab: bool,
     new_name: String,
     new_kind: FieldKind,
     new_options: String,
@@ -88,6 +90,7 @@ impl ColumnManagerState {
         ctx: &egui::Context,
         tokens: &Tokens,
         config: &WorkspaceConfig,
+        top: f32,
     ) -> Option<ColumnManagerAction> {
         if !self.open {
             return None;
@@ -95,333 +98,293 @@ impl ColumnManagerState {
 
         let mut action = None;
         let mut close = false;
-        egui::Window::new("customize-view")
-            .id(Id::unique("maham-customize-view"))
-            .title_bar(false)
-            .resizable(false)
-            .collapsible(false)
-            .fixed_size(vec2(376.0, 560.0))
-            .anchor(Align2::RIGHT_TOP, vec2(-16.0, 60.0))
-            .frame(Frame::NONE)
+        let screen = ctx.content_rect();
+        let width = 320.0;
+        let height = (screen.bottom() - top).max(220.0);
+        let pos = pos2(screen.right() - width, top);
+        egui::Area::new(Id::unique("maham-fields-panel"))
+            .fixed_pos(pos)
+            .order(egui::Order::Foreground)
             .show(ctx, |ui| {
+                ui.set_width(width);
+                ui.set_height(height);
                 Frame::NONE
                     .fill(tokens.card)
                     .stroke(egui::Stroke::new(1.0, tokens.border))
-                    .corner_radius(CornerRadius::same(RADIUS_MD))
-                    .inner_margin(Margin::same(14))
+                    .inner_margin(Margin::symmetric(16, 12))
                     .show(ui, |ui| {
-                        ui.set_width(348.0);
+                        ui.set_width(width - 32.0);
+                        ui.set_height(height - 24.0);
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new("Customize view")
+                                RichText::new("Fields")
                                     .font(fonts::semibold(14.0))
                                     .color(tokens.text),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if widgets::icon_button(
-                                    ui,
-                                    tokens,
-                                    Icon::Close,
-                                    "Close",
-                                    false,
-                                )
-                                .clicked()
+                                if widgets::icon_button(ui, tokens, Icon::Close, "Close", false)
+                                    .clicked()
                                 {
                                     close = true;
                                 }
+                                widgets::icon_button(
+                                    ui,
+                                    tokens,
+                                    Icon::Settings,
+                                    "Field settings",
+                                    false,
+                                );
                             });
                         });
-                        ui.label(
-                            RichText::new("Choose the columns shown in the list view.")
-                                .font(fonts::regular(11.0))
-                                .color(tokens.text_faint),
-                        );
-                        ui.add_space(SPACE_3);
-                        ui.separator();
-                        ui.add_space(SPACE_2);
+                        ui.add_space(10.0);
 
-                        egui::ScrollArea::vertical()
-                            .id_salt("column-manager-scroll")
-                            .auto_shrink([false, false])
-                            .max_height(330.0)
+                        Frame::NONE
+                            .fill(tokens.bg)
+                            .stroke(egui::Stroke::new(1.0, tokens.border_strong))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(8, 4))
                             .show(ui, |ui| {
-                                let mut columns = config.columns.clone();
-                                let mut changed = false;
-                                let mut index = 0;
-                                while index < columns.len() {
-                                    let mut column = columns[index].clone();
-                                    let field = field_id_from_column(&column.id)
-                                        .and_then(|id| config.field(id));
-                                    let title = table::column_title(&column.id, field);
-                                    let is_title = column.id == COL_TITLE;
+                                ui.set_width(width - 32.0 - 16.0);
+                                ui.horizontal(|ui| {
+                                    let (icon_rect, _) = ui.allocate_exact_size(
+                                        vec2(14.0, 20.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    widgets::paint_icon(
+                                        ui.painter(),
+                                        icon_rect,
+                                        Icon::Search,
+                                        tokens.text_faint,
+                                        egui::Color32::TRANSPARENT,
+                                    );
+                                    ui.add(
+                                        TextEdit::singleline(&mut self.search)
+                                            .hint_text("Search Task Fields")
+                                            .font(fonts::regular(12.5))
+                                            .text_color(tokens.text)
+                                            .frame(Frame::NONE)
+                                            .margin(Margin::ZERO)
+                                            .desired_width(f32::INFINITY)
+                                            .id_salt("fields-search"),
+                                    )
+                                    .accessible_name("Search Task Fields");
+                                });
+                            });
+                        ui.add_space(10.0);
 
-                                    ui.horizontal(|ui| {
-                                        let mut visible = column.visible;
-                                        let toggle = ui.add_enabled(
-                                            !is_title,
-                                            egui::Checkbox::new(&mut visible, ""),
+                        ui.horizontal(|ui| {
+                            let (create_rect, create) =
+                                ui.allocate_exact_size(vec2(86.0, 26.0), egui::Sense::click());
+                            create.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::Button,
+                                    true,
+                                    self.create_tab,
+                                    "Create new",
+                                )
+                            });
+                            ui.painter().text(
+                                pos2(create_rect.left(), create_rect.center().y),
+                                Align2::LEFT_CENTER,
+                                "Create new",
+                                fonts::medium(12.5),
+                                if self.create_tab {
+                                    tokens.text
+                                } else {
+                                    tokens.text_muted
+                                },
+                            );
+                            if create.clicked() {
+                                self.create_tab = true;
+                            }
+                            let (existing_rect, existing) =
+                                ui.allocate_exact_size(vec2(92.0, 26.0), egui::Sense::click());
+                            existing.widget_info(|| {
+                                egui::WidgetInfo::selected(
+                                    egui::Role::Button,
+                                    true,
+                                    !self.create_tab,
+                                    "Add existing",
+                                )
+                            });
+                            ui.painter().text(
+                                pos2(existing_rect.left(), existing_rect.center().y),
+                                Align2::LEFT_CENTER,
+                                "Add existing",
+                                fonts::medium(12.5),
+                                if !self.create_tab {
+                                    tokens.text
+                                } else {
+                                    tokens.text_muted
+                                },
+                            );
+                            if existing.clicked() {
+                                self.create_tab = false;
+                            }
+                        });
+                        let active = if self.create_tab {
+                            (screen.right() - width + 16.0, 86.0)
+                        } else {
+                            (screen.right() - width + 106.0, 92.0)
+                        };
+                        ui.painter().hline(
+                            (screen.right() - width + 16.0)..=(screen.right() - 16.0),
+                            ui.cursor().top() - 2.0,
+                            egui::Stroke::new(1.0, tokens.border),
+                        );
+                        ui.painter().hline(
+                            active.0..=(active.0 + active.1),
+                            ui.cursor().top() - 2.0,
+                            egui::Stroke::new(2.0, tokens.accent),
+                        );
+                        ui.add_space(6.0);
+
+                        if self.create_tab {
+                            egui::ScrollArea::vertical()
+                                .id_salt("fields-create-scroll")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    self.show_field_form(ui, tokens, &mut action);
+                                });
+                        } else {
+                            egui::ScrollArea::vertical()
+                                .id_salt("fields-list-scroll")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    let query = self.search.trim().to_lowercase();
+                                    let mut columns = config.columns.clone();
+                                    let mut changed = false;
+
+                                    let shown_count = columns.iter().filter(|c| c.visible).count();
+                                    fields_section(ui, tokens, "Shown", shown_count);
+                                    for index in 0..columns.len() {
+                                        if !columns[index].visible {
+                                            continue;
+                                        }
+                                        let column = columns[index].clone();
+                                        let field = field_id_from_column(&column.id)
+                                            .and_then(|id| config.field(id));
+                                        let title = table::column_title(&column.id, field);
+                                        if !query.is_empty()
+                                            && !title.to_lowercase().contains(&query)
+                                        {
+                                            continue;
+                                        }
+                                        let is_title = column.id == COL_TITLE;
+                                        let row = field_row(
+                                            ui,
+                                            tokens,
+                                            field_icon(&column.id, field),
+                                            &title,
+                                            column.visible,
                                         );
-                                        let toggle = toggle
-                                            .accessible_name(format!("Show {title} column"));
-                                        if toggle.changed() {
-                                            column.visible = visible;
-                                            columns[index].visible = visible;
+                                        if row.clicked && !is_title {
+                                            columns[index].visible = false;
                                             changed = true;
                                         }
-
-                                        let label = ui.add(
-                                            Label::new(
-                                                RichText::new(&title)
-                                                    .font(fonts::medium(11.5))
-                                                    .color(tokens.text),
-                                            )
-                                            .truncate(),
-                                        );
                                         if let Some(field) = field {
-                                            label.on_hover_text(format!(
-                                                "{} - {}",
-                                                field.kind.label(),
-                                                column.id
-                                            ));
+                                            row.response.context_menu(|ui| {
+                                                if widgets::menu_item(
+                                                    ui,
+                                                    tokens,
+                                                    Icon::Pencil,
+                                                    "Edit field",
+                                                    tokens.text_muted,
+                                                )
+                                                .clicked()
+                                                {
+                                                    self.editing = Some(FieldEdit {
+                                                        id: field.id.clone(),
+                                                        name: field.name.clone(),
+                                                        kind: field.kind,
+                                                        options: field.options.join(", "),
+                                                    });
+                                                    self.create_tab = true;
+                                                    ui.close();
+                                                }
+                                                if widgets::menu_item(
+                                                    ui,
+                                                    tokens,
+                                                    Icon::Trash,
+                                                    "Delete field",
+                                                    tokens.danger,
+                                                )
+                                                .clicked()
+                                                {
+                                                    self.delete_confirm = Some(field.id.clone());
+                                                    ui.close();
+                                                }
+                                            });
                                         }
+                                    }
 
-                                        ui.with_layout(
-                                            Layout::right_to_left(Align::Center),
-                                            |ui| {
-                                                if !is_title
-                                                    && ui
-                                                        .small_button("v")
-                                                        .on_hover_text("Move down")
-                                                        .clicked()
-                                                {
-                                                    let target = (index + 1).min(columns.len() - 1);
-                                                    columns.swap(index, target);
-                                                    changed = true;
-                                                }
-                                                if index > 0
-                                                    && ui
-                                                        .small_button("^")
-                                                        .on_hover_text("Move up")
-                                                        .clicked()
-                                                {
-                                                    columns.swap(index, index - 1);
-                                                    changed = true;
-                                                }
-                                                if let Some(field) = field {
-                                                    if ui
-                                                        .small_button("x")
-                                                        .on_hover_text("Delete field")
-                                                        .clicked()
-                                                    {
-                                                        self.delete_confirm =
-                                                            Some(field.id.clone());
-                                                    }
-                                                    if ui
-                                                        .small_button("Edit")
-                                                        .on_hover_text("Edit field")
-                                                        .clicked()
-                                                    {
-                                                        self.editing = Some(FieldEdit {
-                                                            id: field.id.clone(),
-                                                            name: field.name.clone(),
-                                                            kind: field.kind,
-                                                            options: field.options.join(", "),
-                                                        });
-                                                    }
-                                                }
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "{:.0}px",
-                                                        column.width
-                                                    ))
-                                                    .font(fonts::regular(9.5))
-                                                    .color(tokens.text_faint),
-                                                );
-                                            },
+                                    let hidden: Vec<usize> = (0..columns.len())
+                                        .filter(|index| !columns[*index].visible)
+                                        .collect();
+                                    ui.add_space(6.0);
+                                    fields_section(ui, tokens, "Properties", hidden.len());
+                                    for index in hidden {
+                                        let column = columns[index].clone();
+                                        let field = field_id_from_column(&column.id)
+                                            .and_then(|id| config.field(id));
+                                        let title = table::column_title(&column.id, field);
+                                        if !query.is_empty()
+                                            && !title.to_lowercase().contains(&query)
+                                        {
+                                            continue;
+                                        }
+                                        let row = field_row(
+                                            ui,
+                                            tokens,
+                                            field_icon(&column.id, field),
+                                            &title,
+                                            false,
                                         );
-                                    });
-                                    index += 1;
-                                }
-                                if changed {
-                                    action = Some(ColumnManagerAction::SetColumns(columns));
-                                }
-                            });
-
-                        ui.add_space(SPACE_2);
-                        if let Some(field_id) = self.delete_confirm.clone() {
-                            let field_name = config
-                                .field(&field_id)
-                                .map(|field| field.name.clone())
-                                .unwrap_or_else(|| "this field".to_owned());
-                            Frame::NONE
-                                .fill(tokens.danger_soft)
-                                .stroke(egui::Stroke::new(1.0, tokens.danger_border))
-                                .corner_radius(CornerRadius::same(RADIUS_SM))
-                                .inner_margin(Margin::same(10))
-                                .show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Delete \"{field_name}\"? Values are removed from every task."
-                                        ))
-                                        .font(fonts::regular(10.5))
-                                        .color(tokens.text),
-                                    );
-                                    ui.horizontal(|ui| {
-                                        if ui.small_button("Delete").clicked() {
-                                            action = Some(ColumnManagerAction::DeleteField(
-                                                field_id.clone(),
-                                            ));
-                                            self.delete_confirm = None;
+                                        if row.clicked {
+                                            columns[index].visible = true;
+                                            changed = true;
                                         }
-                                        if ui.small_button("Cancel").clicked() {
-                                            self.delete_confirm = None;
-                                        }
-                                    });
-                                });
-                            ui.add_space(SPACE_2);
-                        }
-
-                        if let Some(editing) = self.editing.clone() {
-                            ui.separator();
-                            ui.add_space(SPACE_2);
-                            ui.label(
-                                RichText::new("Edit field")
-                                    .font(fonts::medium(11.5))
-                                    .color(tokens.text),
-                            );
-                            ui.add_space(SPACE_1);
-                            let name_response = ui.add(
-                                TextEdit::singleline(&mut self.editing.as_mut().unwrap().name)
-                                    .hint_text("Field name")
-                                    .desired_width(f32::INFINITY),
-                            );
-                            if name_response.clicked() {
-                                name_response.request_focus();
-                            }
-                            ui.add_space(SPACE_1);
-                            ComboBox::from_id_salt("edit-field-kind")
-                                .selected_text(editing.kind.label())
-                                .show_ui(ui, |ui| {
-                                    for kind in FieldKind::ALL {
-                                        if ui
-                                            .selectable_label(editing.kind == kind, kind.label())
-                                            .clicked()
-                                        {
-                                            self.editing.as_mut().unwrap().kind = kind;
+                                        if let Some(field) = field {
+                                            row.response.context_menu(|ui| {
+                                                if widgets::menu_item(
+                                                    ui,
+                                                    tokens,
+                                                    Icon::Pencil,
+                                                    "Edit field",
+                                                    tokens.text_muted,
+                                                )
+                                                .clicked()
+                                                {
+                                                    self.editing = Some(FieldEdit {
+                                                        id: field.id.clone(),
+                                                        name: field.name.clone(),
+                                                        kind: field.kind,
+                                                        options: field.options.join(", "),
+                                                    });
+                                                    self.create_tab = true;
+                                                    ui.close();
+                                                }
+                                                if widgets::menu_item(
+                                                    ui,
+                                                    tokens,
+                                                    Icon::Trash,
+                                                    "Delete field",
+                                                    tokens.danger,
+                                                )
+                                                .clicked()
+                                                {
+                                                    self.delete_confirm = Some(field.id.clone());
+                                                    ui.close();
+                                                }
+                                            });
                                         }
                                     }
-                                });
-                            if editing.kind == FieldKind::Select {
-                                ui.add_space(SPACE_1);
-                                ui.add(
-                                    TextEdit::singleline(
-                                        &mut self.editing.as_mut().unwrap().options,
-                                    )
-                                    .hint_text("Options, comma separated")
-                                    .desired_width(f32::INFINITY),
-                                );
-                            }
-                            ui.horizontal(|ui| {
-                                if widgets::button(
-                                    ui,
-                                    tokens,
-                                    "Save field",
-                                    ButtonStyle::Primary,
-                                    false,
-                                )
-                                .clicked()
-                                {
-                                    let editing = self.editing.clone().unwrap();
-                                    action = Some(ColumnManagerAction::UpdateField {
-                                        id: editing.id,
-                                        name: self.editing.as_ref().unwrap().name.clone(),
-                                        kind: self.editing.as_ref().unwrap().kind,
-                                        options: split_options(
-                                            &self.editing.as_ref().unwrap().options,
-                                        ),
-                                    });
-                                    self.editing = None;
-                                }
-                                if widgets::button(
-                                    ui,
-                                    tokens,
-                                    "Cancel",
-                                    ButtonStyle::Ghost,
-                                    false,
-                                )
-                                .clicked()
-                                {
-                                    self.editing = None;
-                                }
-                            });
-                            ui.add_space(SPACE_2);
-                        }
 
-                        ui.separator();
-                        ui.add_space(SPACE_3);
-                        ui.label(
-                            RichText::new("Add a field")
-                                .font(fonts::medium(11.5))
-                                .color(tokens.text),
-                        );
-                        ui.add_space(SPACE_1);
-                        let new_name_response = ui.add(
-                            TextEdit::singleline(&mut self.new_name)
-                                .hint_text("Field name")
-                                .desired_width(f32::INFINITY),
-                        );
-                        if new_name_response.clicked() {
-                            new_name_response.request_focus();
-                        }
-                        ui.add_space(SPACE_1);
-                        ui.horizontal(|ui| {
-                            ComboBox::from_id_salt("new-field-kind")
-                                .selected_text(self.new_kind.label())
-                                .show_ui(ui, |ui| {
-                                    for kind in FieldKind::ALL {
-                                        if ui
-                                            .selectable_label(self.new_kind == kind, kind.label())
-                                            .clicked()
-                                        {
-                                            self.new_kind = kind;
-                                        }
+                                    if changed {
+                                        action = Some(ColumnManagerAction::SetColumns(columns));
                                     }
                                 });
-                            if self.new_kind == FieldKind::Select {
-                                ui.add(
-                                    TextEdit::singleline(&mut self.new_options)
-                                        .hint_text("Options, comma separated")
-                                        .desired_width(170.0),
-                                );
-                            }
-                        });
-                        ui.add_space(SPACE_2);
-                        let submit = (new_name_response.has_focus()
-                            || new_name_response.lost_focus())
-                            && ui.input(|input| input.key_pressed(egui::Key::Enter));
-                        let add_clicked = widgets::button(
-                            ui,
-                            tokens,
-                            "Add field",
-                            ButtonStyle::Primary,
-                            true,
-                        )
-                        .clicked();
-                        if (add_clicked || submit) && !self.new_name.trim().is_empty() {
-                            action = Some(ColumnManagerAction::AddField {
-                                name: self.new_name.trim().to_owned(),
-                                kind: self.new_kind,
-                                options: split_options(&self.new_options),
-                            });
-                            self.new_name.clear();
-                            self.new_options.clear();
                         }
-                        ui.add_space(SPACE_2);
-                        ui.label(
-                            RichText::new("Saved to tasks/.maham.yaml")
-                                .font(fonts::regular(9.5))
-                                .color(tokens.text_faint),
-                        );
                     });
             });
 
@@ -430,6 +393,274 @@ impl ColumnManagerState {
             return Some(ColumnManagerAction::Close);
         }
         action
+    }
+
+    fn show_field_form(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        action: &mut Option<ColumnManagerAction>,
+    ) {
+        if let Some(field_id) = self.delete_confirm.clone() {
+            Frame::NONE
+                .fill(tokens.danger_soft)
+                .stroke(egui::Stroke::new(1.0, tokens.danger_border))
+                .corner_radius(CornerRadius::same(RADIUS_SM))
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new("Delete this field? Values are removed from every task.")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text),
+                    );
+                    ui.horizontal(|ui| {
+                        if widgets::button(ui, tokens, "Delete", ButtonStyle::Primary, false)
+                            .clicked()
+                        {
+                            *action = Some(ColumnManagerAction::DeleteField(field_id.clone()));
+                            self.delete_confirm = None;
+                        }
+                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                            .clicked()
+                        {
+                            self.delete_confirm = None;
+                        }
+                    });
+                });
+            ui.add_space(SPACE_3);
+        }
+
+        if let Some(editing) = self.editing.clone() {
+            ui.label(
+                RichText::new("Edit field")
+                    .font(fonts::medium(12.0))
+                    .color(tokens.text),
+            );
+            ui.add_space(SPACE_1);
+            ui.add(
+                TextEdit::singleline(&mut self.editing.as_mut().unwrap().name)
+                    .hint_text("Field name")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(SPACE_1);
+            ComboBox::from_id_salt("edit-field-kind")
+                .selected_text(editing.kind.label())
+                .show_ui(ui, |ui| {
+                    for kind in FieldKind::ALL {
+                        if ui
+                            .selectable_label(editing.kind == kind, kind.label())
+                            .clicked()
+                        {
+                            self.editing.as_mut().unwrap().kind = kind;
+                        }
+                    }
+                });
+            if editing.kind == FieldKind::Select {
+                ui.add_space(SPACE_1);
+                ui.add(
+                    TextEdit::singleline(&mut self.editing.as_mut().unwrap().options)
+                        .hint_text("Options, comma separated")
+                        .desired_width(f32::INFINITY),
+                );
+            }
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "Save field", ButtonStyle::Primary, false).clicked()
+                {
+                    let editing = self.editing.clone().unwrap();
+                    *action = Some(ColumnManagerAction::UpdateField {
+                        id: editing.id,
+                        name: self.editing.as_ref().unwrap().name.clone(),
+                        kind: self.editing.as_ref().unwrap().kind,
+                        options: split_options(&self.editing.as_ref().unwrap().options),
+                    });
+                    self.editing = None;
+                }
+                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                    self.editing = None;
+                }
+            });
+            ui.add_space(SPACE_3);
+        }
+
+        ui.label(
+            RichText::new("New field")
+                .font(fonts::medium(12.0))
+                .color(tokens.text),
+        );
+        ui.label(
+            RichText::new("Custom fields are saved in tasks/.maham.yaml.")
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+        );
+        ui.add_space(SPACE_2);
+        let name_response = ui.add(
+            TextEdit::singleline(&mut self.new_name)
+                .hint_text("Field name")
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(SPACE_1);
+        ComboBox::from_id_salt("new-field-kind")
+            .selected_text(self.new_kind.label())
+            .show_ui(ui, |ui| {
+                for kind in FieldKind::ALL {
+                    if ui
+                        .selectable_label(self.new_kind == kind, kind.label())
+                        .clicked()
+                    {
+                        self.new_kind = kind;
+                    }
+                }
+            });
+        if self.new_kind == FieldKind::Select {
+            ui.add_space(SPACE_1);
+            ui.add(
+                TextEdit::singleline(&mut self.new_options)
+                    .hint_text("Options, comma separated")
+                    .desired_width(f32::INFINITY),
+            );
+        }
+        ui.add_space(SPACE_2);
+        let submit = (name_response.has_focus() || name_response.lost_focus())
+            && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        let add_clicked =
+            widgets::button(ui, tokens, "Create field", ButtonStyle::Primary, true).clicked();
+        if (add_clicked || submit) && !self.new_name.trim().is_empty() {
+            *action = Some(ColumnManagerAction::AddField {
+                name: self.new_name.trim().to_owned(),
+                kind: self.new_kind,
+                options: split_options(&self.new_options),
+            });
+            self.new_name.clear();
+            self.new_options.clear();
+        }
+    }
+}
+
+struct FieldRow {
+    response: egui::Response,
+    clicked: bool,
+}
+
+fn fields_section(ui: &mut Ui, tokens: &Tokens, label: &str, count: usize) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), egui::Sense::hover());
+    ui.painter().text(
+        pos2(rect.left() + 2.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        fonts::medium(11.5),
+        tokens.text_faint,
+    );
+    ui.painter().text(
+        pos2(rect.right() - 6.0, rect.center().y),
+        Align2::RIGHT_CENTER,
+        count.to_string(),
+        fonts::regular(11.0),
+        tokens.text_faint,
+    );
+    widgets::paint_icon(
+        ui.painter(),
+        egui::Rect::from_center_size(pos2(rect.left() + 8.0, rect.center().y), vec2(10.0, 10.0)),
+        Icon::ChevronDown,
+        tokens.text_faint,
+        egui::Color32::TRANSPARENT,
+    );
+}
+
+fn field_row(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, visible: bool) -> FieldRow {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 34.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, visible, label));
+    if response.hovered() {
+        ui.painter().rect_filled(
+            rect.shrink2(vec2(2.0, 1.0)),
+            CornerRadius::same(6),
+            tokens.panel_hover,
+        );
+    }
+    widgets::paint_icon(
+        ui.painter(),
+        egui::Rect::from_center_size(pos2(rect.left() + 11.0, rect.center().y), vec2(14.0, 14.0)),
+        icon,
+        tokens.text_muted,
+        egui::Color32::TRANSPARENT,
+    );
+    let mut clip = ui.painter().clone();
+    clip.set_clip_rect(egui::Rect::from_min_max(
+        pos2(rect.left() + 24.0, rect.top()),
+        pos2(rect.right() - 44.0, rect.bottom()),
+    ));
+    clip.text(
+        pos2(rect.left() + 24.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        fonts::regular(13.0),
+        tokens.text_muted,
+    );
+
+    let switch =
+        egui::Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(30.0, 18.0));
+    ui.painter().rect(
+        switch,
+        CornerRadius::same(9),
+        if visible {
+            tokens.accent
+        } else if tokens.dark {
+            egui::Color32::from_rgb(56, 56, 56)
+        } else {
+            tokens.panel_alt
+        },
+        egui::Stroke::new(
+            1.0,
+            if visible {
+                tokens.accent
+            } else {
+                tokens.border_strong
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().circle_filled(
+        pos2(
+            if visible {
+                switch.right() - 9.0
+            } else {
+                switch.left() + 9.0
+            },
+            switch.center().y,
+        ),
+        6.5,
+        if visible {
+            egui::Color32::WHITE
+        } else {
+            tokens.text_muted
+        },
+    );
+    FieldRow {
+        clicked: response.clicked(),
+        response,
+    }
+}
+
+fn field_icon(id: &str, field: Option<&FieldDef>) -> Icon {
+    match id {
+        COL_TITLE => Icon::List,
+        COL_ASSIGNEE => Icon::Users,
+        COL_DUE_DATE => Icon::Calendar,
+        COL_PRIORITY => Icon::Flag,
+        COL_STATUS => Icon::Circle,
+        "comments" => Icon::Comment,
+        COL_TAGS => Icon::Tag,
+        COL_LIST => Icon::List,
+        COL_CREATED_AT => Icon::Clock,
+        COL_TIME_ESTIMATE => Icon::Clock,
+        "tracked_time" => Icon::Clock,
+        _ => match field.map(|field| field.kind) {
+            Some(FieldKind::Number) => Icon::Sliders,
+            Some(FieldKind::Date) => Icon::Calendar,
+            Some(FieldKind::Checkbox) => Icon::CheckCircle,
+            _ => Icon::Layers,
+        },
     }
 }
 

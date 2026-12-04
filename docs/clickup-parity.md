@@ -288,20 +288,40 @@ teams, assign-me, and bulk assignment are still TODO.
   white active underline at y = 192 and a full-width rule across the central
   pane below the tabs. Tab icons are 18 px and the first icon starts on the
   content edge. Channel was removed at the user's request.
-- Filter row: purple `Category` group-by chip with layers glyph, filter popup,
-  and removable tag token. The 24 px chip is top-aligned in the 32 px row at
-  y = 202, exactly as in ClickUp.
-- ClickUp table: rule above the header at y = 238, 39 px header with labels at
-  y = 248, 36 px group headers with colored 24 px chips and hover-only add
-  buttons, 36 px rows separated by a 1 px rule with 14 px titles, hover-only
-  checkboxes, tinted status pills, priority flags, colored due dates, a faint
-  comment icon with its count (including `0`) and a faint calendar placeholder
-  in empty cells, completed titles struck through at the text's optical middle,
-  and a quiet quick-add row. Every column exposes an 8 px resize handle on its
-  trailing edge; the Name column stores an optional manual width and otherwise
-  fills the remaining space. Comments and Category follow it with the panel
-  open or closed. Assignee is a built-in column again; empty cells show the
-  faint person glyph and assigned cells show initial avatars.
+- List toolbar: `Group: <field>` purple pill with layers glyph, `Subtasks`
+  toggle, then Columns / Filter / Closed / Assignee / Customize / Add Task on
+  the right. The group builder is a compact 374 px panel with a 28 px field
+  select, Ascending/Descending select, delete control, and a field menu for
+  Status, Assignee, Priority, Tags, Due date, custom fields, and None.
+  Reference: `target/clickup/clickup-group-menu.png`,
+  `target/ui-lab/group-builder.png`, and `group-priority.png`.
+- ClickUp table: grouped List with 36 px group headers (14 px checkbox at +23,
+  20 px caret at +40, coloured group pill at +60, count, options, add task),
+  48 px between groups, 36 px rows separated by a 1 px rule, 12 px/500 header
+  labels, sortable header menus (Sort, Group, Move to start/end, Hide column),
+  resizable columns, and an add-column circle at the table edge. The footer row
+  carries `+ Add Task` with its options menu and a per-column `Calculate`
+  control. Reference: `target/clickup/clickup-list-current.png` and
+  `target/ui-lab/list-footer.png`.
+- Grouping works by Status, Assignee, Priority, Due date (Overdue / Today /
+  Tomorrow / This week / Next week / Later / No due date), Tags, and custom
+  fields. Status groups use filled status-coloured pills; assignee groups use
+  avatars; priority, date, tag, and field groups use their type glyph. Group
+  menus support collapse/expand, collapse all, expand all, select all, and add
+  task. `Group: None` renders the flat list.
+- The **Fields** panel is ClickUp's right-side 320 px surface: search, Create
+  new / Add existing tabs, a `Shown` section with accent switches, a
+  `Properties` section for hidden fields, and custom-field edit/delete context
+  menus. The **Customize view** panel adds Show empty statuses, Show task
+  locations, Show closed tasks, Compact/Medium/Tall row height, and link rows
+  for Fields, Filter, Group, and Subtasks. Reference:
+  `target/clickup/clickup-columns-panel.png`,
+  `target/clickup/clickup-customize.png`, `target/ui-lab/fields-panel.png`, and
+  `customize-panel.png`.
+- Column calculations persist in `tasks/.maham.yaml`: None, Count, Filled,
+  Empty, Sum, Average, Min, and Max, with duration formatting for time fields.
+- List keyboard navigation: arrow keys move the selected row, Shift+arrow
+  extends the bulk selection, and editors/menus keep their own keys.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column
   with initial avatars, an inline cell editor, and a task-panel property with
   add/remove chips. No people registry or team support yet.
@@ -310,17 +330,28 @@ teams, assign-me, and bulk assignment are still TODO.
   highlighted, and the bottom bulk bar has status, priority, assignee, date,
   tag, move/add, copy, duplicate, archive, delete, and clear actions.
 - Task-row hover reveals ClickUp's quick actions at the right edge of the Name
-  cell: add subtask, edit tags, and rename, plus the far-right more menu. The
-  status icon before the title opens ClickUp's status picker (215 px panel,
-  32 px segmented Status / Task Type tabs, 28 px search field, section headings,
-  28 px option rows with 16 px status icons, and a selected-row check).
+  cell: add subtask, edit tags, rename, and assign, plus the far-right more
+  menu. The status icon before the title opens ClickUp's status picker (215 px
+  panel, 32 px segmented Status / Task Type tabs, 28 px search field, section
+  headings, 28 px option rows with 16 px status icons, and a selected-row
+  check).
+- Home now opens a ClickUp-style **My Tasks** dashboard instead of the raw
+  All Tasks list: `My Tasks` header with Manage cards/settings, a time-based
+  greeting, and a 2×2 card grid (Recents, Agenda, My Work, Assigned to me) with
+  ClickUp card surfaces, empty states, and provider rows. The task inspector is
+  closed on Home and only opens when a recent task is chosen. Reference:
+  `target/clickup/clickup-home.png` and `target/ui-lab/home.png`.
+- Calendar is now a working month view: Today/Month controls, previous/next
+  month, month label, Filter/Closed/Customize, weekday header, six-week grid,
+  today marker, status-coloured task chips, overflow counts, and task opening.
+  Customize toggles weekends and shows the colour dimension. Reference:
+  `target/clickup/clickup-calendar.png` and `target/ui-lab/calendar2.png`.
 - The list toolbar has a **Filter** pill that opens a 640 px ClickUp-style panel
   with a `Filters` header, Saved filters, a `Select filter` search field, inline
-  field picker, and condition rows. Status, Priority, and Due date conditions
-  are supported, with chips in the toolbar and a Clear all action. Existing
-  assignee/tag/closed controls remain separate. Reference captures:
-  `target/ui-lab/filter-panel.png`, `filter-add-inline.png`,
-  `filter-status-added.png`, and `filter-priority.png`.
+  field picker, and condition rows. Status, Priority, Due date, Assignee, Tag,
+  and Closed conditions are supported, with chips in the toolbar and a Clear
+  all action. Reference captures: `target/ui-lab/filter-panel.png`,
+  `filter-assignee2.png`, and `filter-fields2.png`.
 - Task names rename in place from the row pencil. The static and editable text
   share the same 500-weight 14 px face and baseline, and the editor is rendered
   in a child UI that cannot advance the row cursor, so row height and text

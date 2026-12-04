@@ -87,8 +87,8 @@ re-plan them, not because they are at full ClickUp parity.
 - [x] Workspace bar, recent-item strip, icon rail, Home and Spaces sidebars.
 - [x] Spaces, folders, and lists as real directories, with create/rename/delete
       dialogs and drag-to-move.
-- [x] Saved view tabs with add/rename/delete for List and Board; Calendar is
-      declared but not implemented.
+- [x] Saved view tabs with add/rename/delete for List, Board, and a working
+      month Calendar.
 - [x] Dense grouped List table: resizable columns, status pills, priority flags,
       due labels, comment counts, quick add.
 - [x] Board grouped by the three fixed statuses, with drag-to-change-status.
@@ -362,6 +362,10 @@ building more screens.
 
 ### 2.3 Home / My Tasks page
 
+- [ ] **Partial:** My Tasks greeting and the Recents, Agenda, My Work, and
+      Assigned to me cards are implemented with ClickUp card surfaces and empty
+      states. Card reordering/configuration, view-history recents, calendar
+      connections, and the remaining cards are still open.
 - [ ] Build the My Tasks landing page with draggable/reorderable cards:
       My Work, Assigned Comments, Personal List, Priorities, Recents, Reminders,
       Agenda, and custom cards.
@@ -767,54 +771,63 @@ Implement every non-AI ClickUp field type:
 
 ### 6.2 Filters
 
-- [ ] Quick filter chips above the view.
-- [ ] Advanced filter builder with AND/OR groups, nested conditions,
-      field-specific operators, multi-value conditions, and relative dates.
-- [ ] Filter by status, assignee, priority, dates, tags, custom fields, task
-      type, creator, watcher, comments, attachments, time tracked, estimate,
-      location, and relationships.
+- [x] Quick filter chips above the view.
+- [ ] **Partial:** advanced filter builder with inline condition chips for Status,
+      Priority, Due date, Assignee, and Tag. AND is supported; OR groups, nested
+      conditions, field-specific operators, multi-value conditions, and relative
+      dates remain.
+- [ ] **Partial:** filter by status, assignee, priority, dates, and tags works.
+      Custom fields, task type, creator, watcher, comments, attachments, time,
+      location, and relationships remain.
 - [ ] "Me" operators for assignee, creator, watcher, and comment assignee.
 - [ ] Filter counts and result previews.
 - [ ] Save filter combinations as personal or workspace filters.
 - [ ] Apply saved filters to any view.
-- [ ] Clear all, remove individual chips, edit a chip inline.
+- [x] Clear all, remove individual chips, edit a chip inline.
 - [ ] Pre-fill new tasks with active filter values.
 - [ ] Search within a filtered view.
 - [ ] Empty-state copy that explains which filters are hiding tasks.
 
 ### 6.3 Grouping, sorting, and display
 
-- [ ] Group by any field, including custom fields, dates, assignees, tags,
-      task type, priority, and status.
+- [x] **Partial:** group by Status, Assignee, Priority, Due date, Tags, and
+      custom fields. Task type remains.
 - [ ] Multiple grouping levels with a defined order.
-- [ ] Collapse/expand groups; remember state; collapse all.
-- [ ] Show empty groups.
-- [ ] Group summaries and counts.
-- [ ] Group colours and status ordering.
+- [x] Collapse/expand groups; remember state; collapse all.
+- [x] Show empty groups.
+- [x] Group summaries and counts.
+- [x] Group colours and status ordering.
 - [ ] Board swimlanes/subgroups by a second field.
 - [ ] Reorder groups and drag tasks between groups.
 - [ ] Multi-column sorting with direction and priority.
 - [ ] Manual drag order per view; reset.
-- [ ] Display settings: columns/fields, order, widths, pin/freeze, wrap text,
-      row height, subtask visibility, task locations, closed tasks, empty
-      statuses, status progress, task colours, and calculations.
-- [ ] Column calculations: count, sum, average, min, max, filled/empty, percent
-      for number/date/rating/time fields.
+- [ ] **Partial:** display settings cover columns/fields, order, widths, row
+      height, subtask visibility, task locations, closed tasks, and empty
+      groups. Pin/freeze, wrap text, task progress, and task colours remain.
+- [x] **Partial:** column calculations for count, filled, empty, sum, average,
+      min, and max, with duration formatting for time fields. Percent and
+      rating/date-specific calculations remain.
 - [ ] Copy-down/copy-paste cell values.
 - [ ] Row numbers and frozen columns in Table view.
-- [ ] Inline edit every visible field from every view that ClickUp supports.
-- [ ] Multi-select and bulk action bar across all views.
+- [ ] **Partial:** inline edit for title, status, priority, assignee, due date,
+      tags, list, time estimate, and custom fields. Every field type and view is
+      not covered yet.
+- [x] Multi-select and bulk action bar across list and board views.
 
 ### 6.4 View types
 
 #### List
 
-- [ ] Full ClickUp List parity: group headers, inline fields, subtasks, quick
-      add, drag reorder, calculations, task progress, comments, attachments,
-      status pills, priority flags, avatars, tags, custom fields, and row hover
-      actions.
-- [ ] Choose which fields appear as columns and in what order.
-- [ ] Collapse/expand subtasks and groups.
+- [ ] **Partial:** ClickUp List parity now includes group headers with status
+      pills and counts, per-field grouping, group options, inline fields,
+      recursive subtasks, quick add, footer calculations, comments, attachments,
+      status pills, priority flags, assignee avatars, tags, custom fields, row
+      hover actions, footer Add Task, Fields panel, Customize view panel,
+      filter builder, keyboard navigation, and bulk actions. Drag reorder,
+      saved view state, wrap text, task progress, export/print, and public view
+      remain.
+- [x] Choose which fields appear as columns and in what order.
+- [x] Collapse/expand subtasks and groups.
 - [ ] Export and print.
 - [ ] Public List view.
 
@@ -833,6 +846,9 @@ Implement every non-AI ClickUp field type:
 
 #### Calendar
 
+- [ ] **Partial:** month view with navigation, today marker, status chips,
+      overflow counts, weekend toggle, and task opening. Day/week/year/agenda,
+      drag-to-reschedule, mini calendar, and external sync remain.
 - [ ] Day, week, month, year, and agenda views.
 - [ ] Show tasks by start date and/or due date; all-day and timed rows.
 - [ ] Multi-day task bars and recurring future occurrences.

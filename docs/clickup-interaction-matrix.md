@@ -40,24 +40,31 @@ Screenshots go under `target/clickup/states/`; extracted style JSON goes under
 | Breadcrumb rest/hover | pending | partial |
 | View tab rest/hover/active/context menu | partial | partial |
 | Add-view menu | pending | partial |
-| Group-by chip rest/hover/open | recorded | implemented |
-| Subtasks chip | pending | not implemented |
-| Columns pill rest/hover/open | recorded | implemented (opens column manager) |
-| Filter pill rest/hover/open | partial | partial |
+| Group-by chip rest/hover/open | recorded | `Group: <field>` pill opens builder with field/order/delete and field menu |
+| Subtasks chip | recorded | implemented (expanded/collapsed toggle) |
+| Columns pill rest/hover/open | recorded | opens 320 px Fields panel with search, Shown/Properties, switches |
+| Filter pill rest/hover/open | recorded | 640 px panel, condition builder, Status/Priority/Due/Assignee/Tag |
 | Closed toggle off/on/hover | recorded | implemented |
 | Assignee filter rest/hover/open | recorded | implemented |
-| Customize pill rest/hover/open | recorded | implemented (opens column manager) |
-| Add Task pill rest/hover | recorded | implemented |
+| Customize pill rest/hover/open | recorded | 320 px Customize view panel with display toggles and row height |
+| Add Task split pill rest/hover | recorded | white 89 px split button with options menu |
 | View search open/focus | pending | not implemented |
-| Table header rest/hover/menu/resize | partial | partial |
-| Group header rest/hover | recorded | implemented |
+| Table header rest/hover/menu/resize | recorded | sort/group/move/hide menu, resize, add-column circle |
+| Group header rest/hover | recorded | 36 px header, status pill, count, options, add |
 | Group select-all checked/unchecked | recorded | implemented |
-| Group options/add hover | pending | partial |
+| Group options/add hover | recorded | collapse/expand/all, select all, add task |
 | Task row rest/hover/selected/completed | recorded | implemented |
 | Task row selection checkbox | recorded | implemented |
-| Task row hover quick actions | recorded | add subtask, edit tags, rename |
+| Task row hover quick actions | recorded | add subtask, edit tags, rename, assign |
 | Task row status cell hover/menu | recorded | opens 215 px status picker with tabs, search, sections, and check |
-| Toolbar Filter pill/panel | recorded | 640 px panel, condition builder, status/priority/due conditions, chips |
+| List footer Add Task / Calculate | recorded | add-task row with options and per-column calculations |
+| List keyboard navigation | pending | arrow selection, Shift+arrow bulk extend |
+| Home / My Tasks dashboard | recorded | greeting + 2×2 cards, recents, agenda, empty states; My Tasks sidebar selected |
+| Home recents / task open | recorded | recent task rows open the inspector over Home |
+| Home cards empty states | recorded | Agenda, My Work, Assigned to me with CTAs |
+| Calendar month grid | recorded | month navigation, weekday header, today marker, task chips |
+| Calendar task chip | recorded | click opens task; status colour and overflow count |
+| Toolbar Filter pill/panel | recorded | 640 px panel, condition builder, status/priority/due/assignee/tag conditions, chips |
 | Filter condition rows | recorded | inline chips, remove, clear all |
 | Bulk bar rest/hover/actions | recorded | 48 px bar; status/priority/assignee/date/fields/tag/move/copy/duplicate/archive/subtask/delete |
 | Task row assignee cell hover/menu | recorded | implemented (inline editor) |

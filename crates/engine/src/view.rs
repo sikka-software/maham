@@ -139,6 +139,9 @@ pub struct ColumnConfig {
     pub visible: bool,
     #[serde(default = "default_column_width")]
     pub width: f32,
+    /// Optional footer calculation: count, filled, empty, sum, average, min, max.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calculation: Option<String>,
 }
 
 impl ColumnConfig {
@@ -147,6 +150,7 @@ impl ColumnConfig {
             id: id.into(),
             visible,
             width,
+            calculation: None,
         }
     }
 }
@@ -287,7 +291,7 @@ impl WorkspaceConfig {
         initial.retain(|column| !seen_columns.contains(&column.id));
         self.columns.extend(initial);
 
-        // Put a newly introduced Assignee column immediately after Comments,
+        // Put a newly introduced Assignee column immediately after Name,
         // where ClickUp keeps it, without overriding a saved user order.
         if !had_assignee {
             if let Some(index) = self
@@ -299,7 +303,7 @@ impl WorkspaceConfig {
                 let target = self
                     .columns
                     .iter()
-                    .position(|column| column.id == COL_COMMENTS)
+                    .position(|column| column.id == COL_TITLE)
                     .map_or(1, |index| index + 1);
                 self.columns.insert(target.min(self.columns.len()), column);
             }
@@ -462,13 +466,14 @@ pub fn next_view_name(views: &[ViewConfig], kind: ViewKind) -> String {
 }
 
 fn default_columns() -> Vec<ColumnConfig> {
+    // ClickUp's default List: Name, Assignee, Due date, Priority.
     vec![
         ColumnConfig::new(COL_TITLE, true, 340.0),
-        ColumnConfig::new(COL_COMMENTS, true, 100.0),
-        ColumnConfig::new(COL_ASSIGNEE, true, 140.0),
+        ColumnConfig::new(COL_ASSIGNEE, true, 160.0),
+        ColumnConfig::new(COL_DUE_DATE, true, 160.0),
+        ColumnConfig::new(COL_PRIORITY, true, 160.0),
         ColumnConfig::new(COL_STATUS, false, 132.0),
-        ColumnConfig::new(COL_PRIORITY, false, 112.0),
-        ColumnConfig::new(COL_DUE_DATE, false, 132.0),
+        ColumnConfig::new(COL_COMMENTS, false, 100.0),
         ColumnConfig::new(COL_TAGS, false, 160.0),
         ColumnConfig::new(COL_LIST, false, 130.0),
         ColumnConfig::new(COL_CREATED_AT, false, 132.0),
@@ -491,9 +496,12 @@ mod tests {
             .is_some_and(|column| column.visible));
         assert!(config
             .column(COL_COMMENTS)
-            .is_some_and(|column| column.visible));
+            .is_some_and(|column| !column.visible));
         assert!(config
             .column(COL_ASSIGNEE)
+            .is_some_and(|column| column.visible));
+        assert!(config
+            .column(COL_DUE_DATE)
             .is_some_and(|column| column.visible));
         assert!(config
             .column(COL_CREATED_AT)

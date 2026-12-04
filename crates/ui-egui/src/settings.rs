@@ -31,10 +31,20 @@ pub struct Preferences {
     pub scale: f32,
     /// Open the workspace in the board view.
     pub board_view: bool,
+    /// Open the workspace in the calendar view.
+    pub calendar_view: bool,
     /// Id of the saved view tab the user last selected.
     pub active_view: String,
     /// Show completed tasks under their own heading.
     pub group_completed: bool,
+    /// Current list grouping: status, assignee, priority, due, tags, field id, or none.
+    pub group_by: String,
+    /// Reverse the order of groups in the list.
+    pub group_descending: bool,
+    /// Keep groups with no matching tasks visible.
+    pub show_empty_groups: bool,
+    /// List row density: compact, medium, or tall.
+    pub row_height: String,
     /// Show subtasks nested under their parent in the list.
     pub show_subtasks: bool,
     /// Pre-fill the new-task dialog with the list currently being viewed.
@@ -54,8 +64,13 @@ impl Default for Preferences {
             accent: AccentScheme::Violet,
             scale: 1.0,
             board_view: false,
+            calendar_view: false,
             active_view: String::new(),
             group_completed: true,
+            group_by: "status".to_owned(),
+            group_descending: false,
+            show_empty_groups: false,
+            row_height: "medium".to_owned(),
             show_subtasks: true,
             new_tasks_in_current_list: true,
             collapsed_spaces: Vec::new(),
@@ -542,8 +557,13 @@ mod tests {
             accent: AccentScheme::Teal,
             scale: 1.1,
             board_view: true,
+            calendar_view: false,
             active_view: "view-list".to_owned(),
             group_completed: false,
+            group_by: "priority".to_owned(),
+            group_descending: true,
+            show_empty_groups: true,
+            row_height: "compact".to_owned(),
             show_subtasks: false,
             new_tasks_in_current_list: false,
             collapsed_spaces: vec!["Work".to_owned()],
