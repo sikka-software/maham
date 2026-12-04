@@ -337,6 +337,10 @@ teams, assign-me, and bulk assignment are still TODO.
   logged time. Files owns attachments and Time owns estimates and entries.
   Reference: `target/ui-lab/editor-activity-filled.png`, `editor-files.png`, and
   `editor-time.png`.
+- The nav rail Docs opens a working Docs hub backed by
+  `tasks/.maham-docs/*.md`: searchable nested page tree, Markdown editor,
+  Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. Reference:
+  `target/ui-lab/docs-empty.png`, `docs-editor.png`, and `docs-saved.png`.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
   workload, and recent activity. Reference: `target/ui-lab/dashboard.png`.

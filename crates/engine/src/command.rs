@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
-use crate::model::{FieldValue, TaskKey, TaskPatch};
+use crate::model::{DocPatch, FieldValue, TaskKey, TaskPatch};
 use crate::view::{ColumnConfig, FieldKind, ViewKind};
 
 #[derive(Debug, Clone)]
@@ -16,6 +16,17 @@ pub enum Command {
         title: String,
         /// Target list folder. `None` creates an unfiled task in the inbox.
         list: Option<String>,
+    },
+    CreateDoc {
+        title: String,
+        parent: Option<String>,
+    },
+    UpdateDoc {
+        id: String,
+        patch: DocPatch,
+    },
+    DeleteDoc {
+        id: String,
     },
     /// Creates a child task in the parent's list.
     CreateSubtask {
@@ -300,6 +311,8 @@ pub struct Outcome {
     pub task: Option<TaskKey>,
     /// Id of the saved view created by `AddView`.
     pub view: Option<String>,
+    /// Id of the Doc created or updated by this command, if any.
+    pub doc: Option<String>,
     pub notice: Option<String>,
 }
 
@@ -313,6 +326,7 @@ impl Outcome {
             created: Some(key.clone()),
             task: Some(key),
             view: None,
+            doc: None,
             notice: None,
         }
     }
@@ -322,6 +336,7 @@ impl Outcome {
             created: None,
             task: Some(key),
             view: None,
+            doc: None,
             notice: None,
         }
     }
@@ -331,7 +346,15 @@ impl Outcome {
             created: None,
             task: Some(key),
             view: None,
+            doc: None,
             notice: Some(message.into()),
+        }
+    }
+
+    pub fn doc(id: impl Into<String>) -> Self {
+        Self {
+            doc: Some(id.into()),
+            ..Self::default()
         }
     }
 
@@ -340,6 +363,7 @@ impl Outcome {
             created: None,
             task: None,
             view: None,
+            doc: None,
             notice: Some(message.into()),
         }
     }

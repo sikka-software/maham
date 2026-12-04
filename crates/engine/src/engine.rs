@@ -17,11 +17,11 @@ use crate::command::{Command, Outcome};
 use crate::error::EngineError;
 use crate::filter::{compare_tasks, Counts, Filter, ListFilter};
 use crate::git::{GitRepoInfo, GitService, GitStatus};
-use crate::markdown::serialize_task;
+use crate::markdown::{parse_doc, serialize_doc, serialize_task};
 use crate::model::{
-    is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space, split_list_key,
-    split_task_key, task_id_for, task_key, ActivityEntry, Attachment, FieldValue, Task, TaskKey,
-    TaskPatch,
+    doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
+    split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment, Doc,
+    DocPatch, FieldValue, Task, TaskKey, TaskPatch,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -63,6 +63,7 @@ pub struct Engine {
     store: Option<Box<dyn TaskStore>>,
     workspace: Option<WorkspaceInfo>,
     tasks: Vec<Task>,
+    docs: Vec<Doc>,
     lists: Vec<String>,
     folders: Vec<String>,
     spaces: Vec<String>,
@@ -96,6 +97,7 @@ impl Engine {
             store: None,
             workspace: None,
             tasks: Vec::new(),
+            docs: Vec::new(),
             lists: Vec::new(),
             folders: Vec::new(),
             spaces: Vec::new(),
@@ -136,6 +138,7 @@ impl Engine {
                 root: None,
             }),
             tasks,
+            docs: Vec::new(),
             lists,
             folders,
             spaces,
@@ -200,6 +203,7 @@ impl Engine {
             store: Some(store),
             workspace: Some(workspace),
             tasks,
+            docs: Vec::new(),
             lists,
             folders,
             spaces,
@@ -233,6 +237,15 @@ impl Engine {
 
     pub fn tasks(&self) -> &[Task] {
         &self.tasks
+    }
+
+    /// All Docs-hub pages, newest update first.
+    pub fn docs(&self) -> &[Doc] {
+        &self.docs
+    }
+
+    pub fn doc(&self, id: &str) -> Option<&Doc> {
+        self.docs.iter().find(|doc| doc.id == id)
     }
 
     pub fn lists(&self) -> &[String] {
@@ -548,6 +561,7 @@ impl Engine {
             self.store = Some(Box::new(store));
             self.workspace = Some(workspace);
             self.tasks = tasks;
+            self.docs = root.as_deref().map(load_docs).unwrap_or_default();
             self.lists = lists;
             self.folders = folders;
             self.spaces = spaces;
@@ -590,6 +604,9 @@ impl Engine {
     pub fn execute(&mut self, command: Command) -> Result<Outcome, EngineError> {
         match command {
             Command::CreateTask { title, list } => self.create_task(title, list),
+            Command::CreateDoc { title, parent } => self.create_doc(title, parent),
+            Command::UpdateDoc { id, patch } => self.update_doc(&id, patch),
+            Command::DeleteDoc { id } => self.delete_doc(&id),
             Command::CreateSubtask { parent, title } => self.create_subtask(&parent, title),
             Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
             Command::DuplicateTask { key } => self.duplicate_task(&key),
@@ -824,6 +841,137 @@ impl Engine {
         }
         self.selected_key = Some(key.clone());
         Ok(Outcome::created(key))
+    }
+
+    fn create_doc(
+        &mut self,
+        title: String,
+        parent: Option<String>,
+    ) -> Result<Outcome, EngineError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A Doc title cannot be empty".to_owned(),
+            ));
+        }
+        let mut doc = Doc::new(doc_id_for(title), title);
+        doc.parent = parent.filter(|parent| !parent.trim().is_empty());
+        self.write_doc(&doc)?;
+        let id = doc.id.clone();
+        self.docs.push(doc);
+        self.docs
+            .sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
+        Ok(Outcome::doc(id))
+    }
+
+    fn update_doc(&mut self, id: &str, patch: DocPatch) -> Result<Outcome, EngineError> {
+        let index = self
+            .docs
+            .iter()
+            .position(|doc| doc.id == id)
+            .ok_or_else(|| EngineError::TaskNotFound(id.to_owned()))?;
+        let mut doc = self.docs[index].clone();
+        if let Some(title) = patch.title {
+            let title = title.trim().to_owned();
+            if title.is_empty() {
+                return Err(EngineError::InvalidTask(
+                    "A Doc title cannot be empty".to_owned(),
+                ));
+            }
+            doc.title = title;
+        }
+        if let Some(body) = patch.body {
+            doc.body = body;
+        }
+        if let Some(parent) = patch.parent {
+            doc.parent = parent.filter(|parent| !parent.trim().is_empty());
+        }
+        if let Some(icon) = patch.icon {
+            doc.icon = icon.filter(|icon| !icon.trim().is_empty());
+        }
+        if let Some(favorite) = patch.favorite {
+            doc.favorite = favorite;
+        }
+        doc.updated_at = Utc::now();
+        self.write_doc(&doc)?;
+        self.docs[index] = doc;
+        self.docs
+            .sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
+        Ok(Outcome::doc(id.to_owned()))
+    }
+
+    fn delete_doc(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        let Some(index) = self.docs.iter().position(|doc| doc.id == id) else {
+            return Ok(Outcome::none());
+        };
+        self.docs.remove(index);
+        let reparented: Vec<Doc> = self
+            .docs
+            .iter_mut()
+            .filter_map(|doc| {
+                if doc.parent.as_deref() == Some(id) {
+                    doc.parent = None;
+                    Some(doc.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for doc in reparented {
+            let _ = self.write_doc(&doc);
+        }
+        self.delete_doc_file(id)?;
+        Ok(Outcome::notice("Doc deleted"))
+    }
+
+    fn write_doc(&self, doc: &Doc) -> Result<(), EngineError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = doc;
+            Ok(())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let root = self
+                .workspace
+                .as_ref()
+                .and_then(|workspace| workspace.root.as_deref())
+                .ok_or(EngineError::NoWorkspace)?;
+            let dir = root.join("tasks").join(".maham-docs");
+            std::fs::create_dir_all(&dir).map_err(|err| {
+                EngineError::InvalidTask(format!("Could not create Docs folder: {err}"))
+            })?;
+            let path = dir.join(format!("{}.md", doc.id));
+            std::fs::write(path, serialize_doc(doc))
+                .map_err(|err| EngineError::InvalidTask(format!("Could not write Doc: {err}")))
+        }
+    }
+
+    fn delete_doc_file(&self, id: &str) -> Result<(), EngineError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = id;
+            Ok(())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let root = self
+                .workspace
+                .as_ref()
+                .and_then(|workspace| workspace.root.as_deref())
+                .ok_or(EngineError::NoWorkspace)?;
+            let path = root
+                .join("tasks")
+                .join(".maham-docs")
+                .join(format!("{id}.md"));
+            match std::fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(EngineError::InvalidTask(format!(
+                    "Could not delete Doc: {err}"
+                ))),
+            }
+        }
     }
 
     fn create_subtask(&mut self, parent: &str, title: String) -> Result<Outcome, EngineError> {
@@ -2773,6 +2921,33 @@ fn compare_field_value(kind: FieldKind, a: &FieldValue, b: &FieldValue) -> std::
             .to_lowercase()
             .cmp(&b.as_text().unwrap_or("").to_lowercase()),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_docs(root: &std::path::Path) -> Vec<Doc> {
+    let dir = root.join("tasks").join(".maham-docs");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut docs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("md") {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let Ok(source) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        match parse_doc(&source, id) {
+            Ok(doc) => docs.push(doc),
+            Err(err) => eprintln!("maham: skipping Doc {}: {err}", path.display()),
+        }
+    }
+    docs.sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
+    docs
 }
 
 #[cfg(test)]

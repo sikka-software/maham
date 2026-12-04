@@ -12,8 +12,8 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Deserializer};
 
 use crate::model::{
-    is_valid_task_id, normalize_assignees, normalize_tags, title_from_id, FieldValue, Priority,
-    Status, Task,
+    is_valid_task_id, normalize_assignees, normalize_tags, title_from_id, Doc, FieldValue,
+    Priority, Status, Task,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -115,6 +115,94 @@ fn parse_timestamp(raw: &str) -> Option<DateTime<Utc>> {
 /// `fallback_id` is normally the file stem. Frontmatter id wins when present.
 /// A file without frontmatter is still treated as a task, using the Markdown
 /// body as its notes.
+#[derive(Debug, Default, Deserialize)]
+struct DocFrontmatter {
+    id: Option<String>,
+    title: Option<String>,
+    #[serde(default)]
+    parent: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    favorite: bool,
+    #[serde(default, deserialize_with = "deserialize_created_at")]
+    created_at: Option<DateTime<Utc>>,
+    #[serde(default, deserialize_with = "deserialize_created_at")]
+    updated_at: Option<DateTime<Utc>>,
+}
+
+/// Parses a Docs-hub Markdown file.
+pub fn parse_doc(source: &str, fallback_id: &str) -> Result<Doc, MarkdownError> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let normalized = source.replace("\r\n", "\n");
+    let (frontmatter, body) = match split_frontmatter(&normalized) {
+        Some((yaml, body)) => {
+            let parsed = if yaml.trim().is_empty() {
+                DocFrontmatter::default()
+            } else {
+                serde_yaml_ng::from_str::<DocFrontmatter>(yaml)
+                    .map_err(|err| MarkdownError::Yaml(err.to_string()))?
+            };
+            (parsed, body)
+        }
+        None => (DocFrontmatter::default(), normalized.as_str()),
+    };
+    let id = frontmatter
+        .id
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| fallback_id.to_owned());
+    let title = frontmatter
+        .title
+        .map(|title| title.trim().to_owned())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| title_from_id(&id));
+    Ok(Doc {
+        id,
+        title,
+        parent: frontmatter
+            .parent
+            .filter(|parent| !parent.trim().is_empty()),
+        icon: frontmatter.icon.filter(|icon| !icon.trim().is_empty()),
+        favorite: frontmatter.favorite,
+        created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
+        updated_at: frontmatter
+            .updated_at
+            .or(frontmatter.created_at)
+            .unwrap_or_else(Utc::now),
+        body: body.to_owned(),
+    })
+}
+
+/// Serializes a Doc as YAML frontmatter followed by its Markdown body.
+pub fn serialize_doc(doc: &Doc) -> String {
+    let mut out = String::with_capacity(doc.body.len() + 256);
+    out.push_str("---\n");
+    let _ = writeln!(out, "id: {}", yaml_string(&doc.id));
+    let _ = writeln!(out, "title: {}", yaml_string(&doc.title));
+    if let Some(parent) = &doc.parent {
+        let _ = writeln!(out, "parent: {}", yaml_string(parent));
+    }
+    if let Some(icon) = &doc.icon {
+        let _ = writeln!(out, "icon: {}", yaml_string(icon));
+    }
+    if doc.favorite {
+        out.push_str("favorite: true\n");
+    }
+    let _ = writeln!(
+        out,
+        "created_at: {}",
+        yaml_string(&doc.created_at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+    );
+    let _ = writeln!(
+        out,
+        "updated_at: {}",
+        yaml_string(&doc.updated_at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+    );
+    out.push_str("---\n");
+    out.push_str(&doc.body);
+    out
+}
+
 pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");

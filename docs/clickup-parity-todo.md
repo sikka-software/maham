@@ -1035,6 +1035,10 @@ Implement every non-AI ClickUp field type:
 
 ### 9.1 Docs and wikis
 
+- [ ] **Partial:** a Docs hub with a searchable nested page tree, Markdown
+      create/edit/save/delete, and `.maham-docs` storage. Rich text, slash
+      commands, comments, history, permissions, embeds, exports, and wiki
+      features remain.
 - [ ] Docs Hub: browse, search, sort, filter, favourite, create, duplicate,
       archive, delete, and bulk actions.
 - [ ] Doc tree with nested pages, drag reorder, page icons, covers, and

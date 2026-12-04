@@ -131,6 +131,12 @@ pub struct MahamApp {
     inbox_task_open: bool,
     inbox_filter: InboxFilter,
     dashboard_view: bool,
+    docs_view: bool,
+    selected_doc: Option<String>,
+    doc_title: String,
+    doc_body: String,
+    doc_dirty: bool,
+    doc_search: String,
     calendar_month: NaiveDate,
     calendar_anchor: NaiveDate,
     calendar_mode: CalendarMode,
@@ -271,6 +277,12 @@ impl MahamApp {
             inbox_task_open: false,
             inbox_filter: InboxFilter::All,
             dashboard_view: false,
+            docs_view: false,
+            selected_doc: None,
+            doc_title: String::new(),
+            doc_body: String::new(),
+            doc_dirty: false,
+            doc_search: String::new(),
             calendar_month: {
                 let today = chrono::Local::now().date_naive();
                 NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today)
@@ -621,10 +633,14 @@ impl MahamApp {
         }
 
         if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S)) {
-            let was_dirty = self.editor.is_dirty();
-            self.editor.flush(&mut self.engine, &mut self.toast);
-            if was_dirty && !self.editor.is_dirty() {
-                self.toast.success("Saved");
+            if self.docs_view {
+                self.save_doc();
+            } else {
+                let was_dirty = self.editor.is_dirty();
+                self.editor.flush(&mut self.engine, &mut self.toast);
+                if was_dirty && !self.editor.is_dirty() {
+                    self.toast.success("Saved");
+                }
             }
         }
 
@@ -944,6 +960,8 @@ impl MahamApp {
                     format!("Inbox | {}", self.workspace_label())
                 } else if self.dashboard_view {
                     format!("Dashboard | {}", self.workspace_label())
+                } else if self.docs_view {
+                    format!("Docs | {}", self.workspace_label())
                 } else {
                     format!(
                         "{} | {} ({})",
@@ -1289,6 +1307,7 @@ impl MahamApp {
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
+                self.docs_view = false;
             }
             Some(ChromeAction::BoardView) => {
                 self.prefs.board_view = true;
@@ -1296,6 +1315,7 @@ impl MahamApp {
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
+                self.docs_view = false;
             }
             Some(ChromeAction::CalendarView) => {
                 self.prefs.board_view = false;
@@ -1303,6 +1323,7 @@ impl MahamApp {
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
+                self.docs_view = false;
             }
             Some(ChromeAction::ToggleGrouping) => {
                 self.prefs.group_by = if self.prefs.group_by == "none" {
@@ -1635,6 +1656,7 @@ impl MahamApp {
                             self.home_view = true;
                             self.inbox_view = false;
                             self.dashboard_view = false;
+                            self.docs_view = false;
                             self.home_task_open = false;
                             let _ = self.engine.execute(Command::SelectTask { key: None });
                         }
@@ -1648,8 +1670,8 @@ impl MahamApp {
                             self.sidebar_collapsed = false;
                         }
                     }
-                    if rail_item(ui, &tokens, Icon::Doc, "Docs", false, None).clicked() {
-                        self.toast.info("Docs aren't part of Maham yet");
+                    if rail_item(ui, &tokens, Icon::Doc, "Docs", self.docs_view, None).clicked() {
+                        self.open_docs();
                     }
                     if rail_item(
                         ui,
@@ -1926,6 +1948,7 @@ impl MahamApp {
                             self.home_view = false;
                             self.inbox_view = false;
                             self.dashboard_view = false;
+                            self.docs_view = false;
                         }
                         if sidebar_row_icon(
                             ui,
@@ -1949,6 +1972,7 @@ impl MahamApp {
                             self.home_view = false;
                             self.inbox_view = false;
                             self.dashboard_view = false;
+                            self.docs_view = false;
                         }
                         if sidebar_row_icon(
                             ui,
@@ -1972,6 +1996,7 @@ impl MahamApp {
                             self.home_view = true;
                             self.inbox_view = false;
                             self.dashboard_view = false;
+                            self.docs_view = false;
                             self.home_task_open = false;
                             let _ = self.engine.execute(Command::SelectTask { key: None });
                         }
@@ -1996,6 +2021,7 @@ impl MahamApp {
                             self.home_view = false;
                             self.inbox_view = false;
                             self.dashboard_view = false;
+                            self.docs_view = false;
                         }
                         let personal_selected = personal
                             .as_ref()
@@ -2022,6 +2048,7 @@ impl MahamApp {
                                 self.home_view = false;
                                 self.inbox_view = false;
                                 self.dashboard_view = false;
+                                self.docs_view = false;
                             } else {
                                 self.toast.info("No Personal list yet");
                             }
@@ -2058,6 +2085,7 @@ impl MahamApp {
                             self.home_view = false;
                             self.inbox_view = false;
                             self.dashboard_view = false;
+                            self.docs_view = false;
                         }
 
                         ui.add_space(8.0);
@@ -2090,6 +2118,7 @@ impl MahamApp {
                             self.home_view = false;
                             self.inbox_view = false;
                             self.dashboard_view = false;
+                            self.docs_view = false;
                         }
 
                         let summaries = self.engine.list_summaries();
@@ -3140,6 +3169,381 @@ impl MahamApp {
         }
     }
 
+    fn open_docs(&mut self) {
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = true;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+        if self.selected_doc.is_none() {
+            if let Some(doc) = self.engine.docs().first() {
+                let id = doc.id.clone();
+                self.select_doc(&id);
+            }
+        }
+    }
+
+    fn select_doc(&mut self, id: &str) {
+        self.save_doc();
+        let Some(doc) = self.engine.doc(id).cloned() else {
+            return;
+        };
+        self.selected_doc = Some(doc.id);
+        self.doc_title = doc.title;
+        self.doc_body = doc.body;
+        self.doc_dirty = false;
+    }
+
+    fn save_doc(&mut self) {
+        if !self.doc_dirty {
+            return;
+        }
+        let Some(id) = self.selected_doc.clone() else {
+            return;
+        };
+        let title = self.doc_title.trim().to_owned();
+        if title.is_empty() {
+            self.toast.error("A Doc title cannot be empty");
+            return;
+        }
+        let patch = maham_engine::DocPatch {
+            title: Some(title),
+            body: Some(self.doc_body.clone()),
+            ..Default::default()
+        };
+        match self.engine.execute(Command::UpdateDoc { id, patch }) {
+            Ok(_) => self.doc_dirty = false,
+            Err(err) => self.toast.error(format!("Could not save Doc: {err}")),
+        }
+    }
+
+    fn show_docs(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        if ui
+            .ctx()
+            .input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S))
+        {
+            self.save_doc();
+        }
+        let docs: Vec<(String, String, bool, Option<String>)> = self
+            .engine
+            .docs()
+            .iter()
+            .map(|doc| {
+                (
+                    doc.id.clone(),
+                    doc.title.clone(),
+                    doc.favorite,
+                    doc.parent.clone(),
+                )
+            })
+            .collect();
+        let rows = doc_tree_rows(&docs);
+        ui.add_space(18.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Docs")
+                        .font(fonts::semibold(20.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(format!(
+                        "{} page{}",
+                        docs.len(),
+                        if docs.len() == 1 { "" } else { "s" }
+                    ))
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, tokens, "New Doc", ButtonStyle::Primary, false).clicked() {
+                    match self.engine.execute(Command::CreateDoc {
+                        title: "Untitled Doc".to_owned(),
+                        parent: None,
+                    }) {
+                        Ok(outcome) => {
+                            if let Some(id) = outcome.doc {
+                                self.selected_doc = Some(id.clone());
+                                self.doc_title = "Untitled Doc".to_owned();
+                                self.doc_body.clear();
+                                self.doc_dirty = false;
+                            }
+                        }
+                        Err(err) => self.toast.error(format!("Could not create Doc: {err}")),
+                    }
+                }
+            });
+        });
+        ui.add_space(12.0);
+
+        let width = ui.available_width();
+        let tree_width = 250.0;
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(tree_width, ui.available_height()),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(tree_width - 10.0);
+                    Frame::NONE
+                        .fill(tokens.panel_alt)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(tree_width - 26.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.doc_search)
+                                    .hint_text("Search Docs")
+                                    .font(fonts::regular(12.0))
+                                    .desired_width(f32::INFINITY)
+                                    .id_salt("docs-search"),
+                            )
+                            .accessible_name("Search Docs");
+                            ui.add_space(6.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("docs-tree")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    let query = self.doc_search.trim().to_lowercase();
+                                    let mut chosen = None;
+                                    for (id, title, favorite, depth) in &rows {
+                                        if !query.is_empty()
+                                            && !title.to_lowercase().contains(&query)
+                                        {
+                                            continue;
+                                        }
+                                        let selected =
+                                            self.selected_doc.as_deref() == Some(id.as_str());
+                                        let (rect, response) = ui.allocate_exact_size(
+                                            egui::vec2(ui.available_width(), 28.0),
+                                            Sense::click(),
+                                        );
+                                        response.widget_info(|| {
+                                            egui::WidgetInfo::selected(
+                                                egui::Role::Button,
+                                                true,
+                                                selected,
+                                                title,
+                                            )
+                                        });
+                                        if selected || response.hovered() {
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                CornerRadius::same(5),
+                                                if selected {
+                                                    tokens.pill
+                                                } else {
+                                                    tokens.panel_hover
+                                                },
+                                            );
+                                        }
+                                        let indent = 8.0 + *depth as f32 * 14.0;
+                                        widgets::paint_icon(
+                                            ui.painter(),
+                                            Rect::from_center_size(
+                                                egui::pos2(
+                                                    rect.left() + indent + 6.0,
+                                                    rect.center().y,
+                                                ),
+                                                egui::vec2(13.0, 13.0),
+                                            ),
+                                            Icon::Doc,
+                                            tokens.text_muted,
+                                            Color32::TRANSPARENT,
+                                        );
+                                        ui.painter().text(
+                                            egui::pos2(
+                                                rect.left() + indent + 20.0,
+                                                rect.center().y,
+                                            ),
+                                            Align2::LEFT_CENTER,
+                                            title,
+                                            if selected {
+                                                fonts::medium(12.5)
+                                            } else {
+                                                fonts::regular(12.5)
+                                            },
+                                            tokens.text,
+                                        );
+                                        if *favorite {
+                                            widgets::paint_icon(
+                                                ui.painter(),
+                                                Rect::from_center_size(
+                                                    egui::pos2(
+                                                        rect.right() - 12.0,
+                                                        rect.center().y,
+                                                    ),
+                                                    egui::vec2(11.0, 11.0),
+                                                ),
+                                                Icon::Star,
+                                                tokens.warning,
+                                                Color32::TRANSPARENT,
+                                            );
+                                        }
+                                        if response.clicked() {
+                                            chosen = Some(id.clone());
+                                        }
+                                    }
+                                    if let Some(id) = chosen {
+                                        self.select_doc(&id);
+                                    }
+                                });
+                        });
+                },
+            );
+            ui.add_space(12.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(width - tree_width - 12.0, ui.available_height()),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    if self.selected_doc.is_none() {
+                        Frame::NONE
+                            .fill(tokens.card)
+                            .stroke(Stroke::new(1.0, tokens.border))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::same(28))
+                            .show(ui, |ui| {
+                                ui.set_min_height(280.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(30.0);
+                                    widgets::paint_icon(
+                                        ui.painter(),
+                                        Rect::from_center_size(
+                                            ui.cursor().min + egui::vec2(0.0, 20.0),
+                                            egui::vec2(38.0, 38.0),
+                                        ),
+                                        Icon::Doc,
+                                        tokens.text_faint,
+                                        Color32::TRANSPARENT,
+                                    );
+                                    ui.add_space(44.0);
+                                    ui.label(
+                                        RichText::new("Create your first Doc")
+                                            .font(fonts::semibold(15.0))
+                                            .color(tokens.text),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        RichText::new(
+                                            "Docs are stored as Markdown in tasks/.maham-docs.",
+                                        )
+                                        .font(fonts::regular(11.5))
+                                        .color(tokens.text_faint),
+                                    );
+                                });
+                            });
+                        return;
+                    }
+
+                    Frame::NONE
+                        .fill(tokens.card)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::same(18))
+                        .show(ui, |ui| {
+                            ui.set_width((width - tree_width - 12.0) - 38.0);
+                            ui.horizontal(|ui| {
+                                let title_changed = ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut self.doc_title)
+                                            .font(fonts::semibold(22.0))
+                                            .text_color(tokens.text)
+                                            .frame(Frame::NONE)
+                                            .hint_text("Untitled Doc")
+                                            .desired_width(ui.available_width() - 130.0)
+                                            .id_salt("doc-title"),
+                                    )
+                                    .accessible_name("Doc title")
+                                    .changed();
+                                if title_changed {
+                                    self.doc_dirty = true;
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::button(
+                                        ui,
+                                        tokens,
+                                        if self.doc_dirty { "Save" } else { "Saved" },
+                                        if self.doc_dirty {
+                                            ButtonStyle::Primary
+                                        } else {
+                                            ButtonStyle::Ghost
+                                        },
+                                        self.doc_dirty,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.save_doc();
+                                    }
+                                    if widgets::button(
+                                        ui,
+                                        tokens,
+                                        "Delete",
+                                        ButtonStyle::Ghost,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        if let Some(id) = self.selected_doc.clone() {
+                                            match self.engine.execute(Command::DeleteDoc { id }) {
+                                                Ok(_) => {
+                                                    self.selected_doc = None;
+                                                    self.doc_title.clear();
+                                                    self.doc_body.clear();
+                                                    self.doc_dirty = false;
+                                                    if let Some(doc) = self.engine.docs().first() {
+                                                        let id = doc.id.clone();
+                                                        self.select_doc(&id);
+                                                    }
+                                                }
+                                                Err(err) => self
+                                                    .toast
+                                                    .error(format!("Could not delete Doc: {err}")),
+                                            }
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(8.0);
+                            widgets::divider(ui, tokens);
+                            ui.add_space(8.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("doc-body-scroll")
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    let body_changed = ui
+                                        .add(
+                                            egui::TextEdit::multiline(&mut self.doc_body)
+                                                .font(fonts::regular(13.0))
+                                                .text_color(tokens.text_muted)
+                                                .frame(Frame::NONE)
+                                                .desired_width(f32::INFINITY)
+                                                .desired_rows(24)
+                                                .hint_text("Write in Markdown…")
+                                                .id_salt("doc-body"),
+                                        )
+                                        .accessible_name("Doc body")
+                                        .changed();
+                                    if body_changed {
+                                        self.doc_dirty = true;
+                                    }
+                                });
+                        });
+                },
+            );
+        });
+        if self.doc_dirty {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(2));
+        }
+    }
+
     fn open_dashboard(&mut self) {
         self.home_view = false;
         self.inbox_view = false;
@@ -3985,6 +4389,18 @@ impl MahamApp {
     }
 
     fn show_central(&mut self, ui: &mut Ui) {
+        if !self.docs_view && self.doc_dirty {
+            self.save_doc();
+        }
+        if self.docs_view
+            && (self.engine.list_filter().is_active()
+                || self.engine.filter() != Filter::All
+                || self.prefs.board_view
+                || self.prefs.calendar_view)
+        {
+            self.save_doc();
+            self.docs_view = false;
+        }
         if self.dashboard_view
             && (self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
@@ -3992,6 +4408,7 @@ impl MahamApp {
                 || self.prefs.calendar_view)
         {
             self.dashboard_view = false;
+            self.docs_view = false;
         }
         if self.inbox_view
             && (self.engine.list_filter().is_active()
@@ -4001,6 +4418,7 @@ impl MahamApp {
         {
             self.inbox_view = false;
             self.dashboard_view = false;
+            self.docs_view = false;
         }
         if self.home_view
             && (self.engine.list_filter().is_active() || self.engine.filter() != Filter::All)
@@ -4008,11 +4426,13 @@ impl MahamApp {
             self.home_view = false;
             self.inbox_view = false;
             self.dashboard_view = false;
+            self.docs_view = false;
         }
         let tokens = self.tokens;
         if self.home_view
             || self.inbox_view
             || self.dashboard_view
+            || self.docs_view
             || self.prefs.calendar_view
             || self.prefs.board_view
         {
@@ -4036,6 +4456,10 @@ impl MahamApp {
                 }
                 if self.dashboard_view {
                     self.show_dashboard(ui, &tokens);
+                    return;
+                }
+                if self.docs_view {
+                    self.show_docs(ui, &tokens);
                     return;
                 }
                 let include_subtasks = self.prefs.show_subtasks && !self.prefs.board_view;
@@ -7658,6 +8082,7 @@ impl MahamApp {
                                     self.home_view = false;
                                     self.inbox_view = false;
                                     self.dashboard_view = false;
+                                    self.docs_view = false;
                                     self.column_manager.close();
                                 }
                                 ViewKind::List => {
@@ -7667,6 +8092,7 @@ impl MahamApp {
                                     self.home_view = false;
                                     self.inbox_view = false;
                                     self.dashboard_view = false;
+                                    self.docs_view = false;
                                 }
                                 ViewKind::Calendar => {
                                     self.prefs.board_view = false;
@@ -7675,6 +8101,7 @@ impl MahamApp {
                                     self.home_view = false;
                                     self.inbox_view = false;
                                     self.dashboard_view = false;
+                                    self.docs_view = false;
                                     self.column_manager.close();
                                 }
                             }
@@ -9569,7 +9996,7 @@ impl eframe::App for MahamApp {
         self.editor.sync(&mut self.engine, &mut self.toast);
 
         self.show_chrome(ui);
-        if !self.home_view && !self.inbox_view && !self.dashboard_view {
+        if !self.home_view && !self.inbox_view && !self.dashboard_view && !self.docs_view {
             self.show_recent_strip(ui);
         }
         if self.settings.is_open() {
@@ -9805,6 +10232,56 @@ fn dashboard_bar(
         );
     }
     ui.add_space(8.0);
+}
+
+fn doc_tree_rows(
+    docs: &[(String, String, bool, Option<String>)],
+) -> Vec<(String, String, bool, usize)> {
+    fn walk(
+        docs: &[(String, String, bool, Option<String>)],
+        parent: Option<&str>,
+        depth: usize,
+        visited: &mut HashSet<String>,
+        out: &mut Vec<(String, String, bool, usize)>,
+    ) {
+        let mut children: Vec<&(String, String, bool, Option<String>)> = docs
+            .iter()
+            .filter(|(id, _, _, doc_parent)| {
+                !visited.contains(id)
+                    && doc_parent
+                        .as_deref()
+                        .map_or(parent.is_none(), |doc_parent| parent == Some(doc_parent))
+            })
+            .collect();
+        children.sort_by_key(|(_, title, _, _)| title.to_lowercase());
+        for (id, title, favorite, _) in children {
+            if !visited.insert(id.clone()) {
+                continue;
+            }
+            out.push((id.clone(), title.clone(), *favorite, depth));
+            walk(docs, Some(id), depth + 1, visited, out);
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut visited = HashSet::new();
+    let known: HashSet<&str> = docs.iter().map(|(id, _, _, _)| id.as_str()).collect();
+    let mut roots: Vec<&(String, String, bool, Option<String>)> = docs
+        .iter()
+        .filter(|(_, _, _, parent)| {
+            parent
+                .as_deref()
+                .is_none_or(|parent| !known.contains(parent))
+        })
+        .collect();
+    roots.sort_by_key(|(_, title, _, _)| title.to_lowercase());
+    for (id, title, favorite, _) in roots {
+        if visited.insert(id.clone()) {
+            out.push((id.clone(), title.clone(), *favorite, 0));
+            walk(docs, Some(id), 1, &mut visited, &mut out);
+        }
+    }
+    out
 }
 
 fn home_card(

@@ -774,6 +774,48 @@ impl Task {
     }
 }
 
+/// A Markdown document in the workspace Docs hub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Doc {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub favorite: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub body: String,
+}
+
+impl Doc {
+    pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        let now = Utc::now();
+        Self {
+            id: id.into(),
+            title: title.into().trim().to_owned(),
+            parent: None,
+            icon: None,
+            favorite: false,
+            created_at: now,
+            updated_at: now,
+            body: String::new(),
+        }
+    }
+}
+
+/// Partial update to a Doc.
+#[derive(Debug, Clone, Default)]
+pub struct DocPatch {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub parent: Option<Option<String>>,
+    pub icon: Option<Option<String>>,
+    pub favorite: Option<bool>,
+}
+
 /// Partial update to a task. `due_date: Some(None)` explicitly clears the date.
 #[derive(Debug, Clone, Default)]
 pub struct TaskPatch {
@@ -877,6 +919,13 @@ pub fn slugify(title: &str) -> String {
 /// Builds a date-prefixed id, e.g. `2026-11-27-buy-groceries`.
 pub fn task_id_for(title: &str, date: NaiveDate) -> String {
     format!("{}-{}", date.format("%Y-%m-%d"), slugify(title))
+}
+
+/// Stable, filesystem-safe Doc id.
+pub fn doc_id_for(title: &str) -> String {
+    let slug = slugify(title);
+    let slug = if slug.is_empty() { "untitled" } else { &slug };
+    format!("d{}-{slug}", Utc::now().timestamp_millis())
 }
 
 /// Recovers a readable title from an id when a file has no frontmatter.

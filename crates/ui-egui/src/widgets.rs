@@ -298,6 +298,7 @@ pub enum Icon {
     Paperclip,
     Mic,
     AtSign,
+    Star,
     Maximize,
 }
 
@@ -1454,6 +1455,7 @@ impl Icon {
             Icon::Paperclip => L::Paperclip,
             Icon::Mic => L::Mic,
             Icon::AtSign => L::AtSign,
+            Icon::Star => L::Star,
             Icon::Maximize => L::Maximize2,
         }
     }
