@@ -360,11 +360,12 @@ teams, assign-me, and bulk assignment are still TODO.
   ClickUp card surfaces, empty states, and provider rows. The task inspector is
   closed on Home and only opens when a recent task is chosen. Reference:
   `target/clickup/clickup-home.png` and `target/ui-lab/home.png`.
-- Calendar is now a working month view: Today/Month controls, previous/next
-  month, month label, Filter/Closed/Customize, weekday header, six-week grid,
-  today marker, status-coloured task chips, overflow counts, and task opening.
-  Customize toggles weekends and shows the colour dimension. Reference:
-  `target/clickup/clickup-calendar.png` and `target/ui-lab/calendar2.png`.
+- Calendar is now a working month/week/day view: Today/Month/Week/Day controls,
+  previous/next period, range label, Filter/Closed/Customize, weekday headers,
+  today marker, status-coloured task chips, overflow counts, task opening, and
+  drag-to-reschedule in month and week views. Reference:
+  `target/clickup/clickup-calendar.png`, `target/ui-lab/calendar2.png`,
+  `calendar-week.png`, and `calendar-day.png`.
 - The list toolbar has a **Filter** pill that opens a 640 px ClickUp-style panel
   with a `Filters` header, Saved filters, a `Select filter` search field, inline
   field picker, and condition rows. Status, Priority, Due date, Assignee, Tag,

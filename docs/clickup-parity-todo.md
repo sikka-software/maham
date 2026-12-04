@@ -849,9 +849,10 @@ Implement every non-AI ClickUp field type:
 
 #### Calendar
 
-- [ ] **Partial:** month view with navigation, today marker, status chips,
-      overflow counts, weekend toggle, and task opening. Day/week/year/agenda,
-      drag-to-reschedule, mini calendar, and external sync remain.
+- [ ] **Partial:** month, week, and day calendar views with navigation, today
+      marker, status-coloured chips, overflow counts, weekend toggle, task
+      opening, and drag-to-reschedule. Agenda/year views, timed tasks, external
+      sync, and task creation from a day remain.
 - [ ] Day, week, month, year, and agenda views.
 - [ ] Show tasks by start date and/or due date; all-day and timed rows.
 - [ ] Multi-day task bars and recurring future occurrences.

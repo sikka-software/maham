@@ -41,6 +41,13 @@ const MENU_PURPLE: Color32 = Color32::from_rgb(168, 85, 247);
 const MENU_ORANGE: Color32 = Color32::from_rgb(249, 115, 22);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum CalendarMode {
+    Month,
+    Week,
+    Day,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum InboxFilter {
     All,
     Assigned,
@@ -124,6 +131,8 @@ pub struct MahamApp {
     inbox_task_open: bool,
     inbox_filter: InboxFilter,
     calendar_month: NaiveDate,
+    calendar_anchor: NaiveDate,
+    calendar_mode: CalendarMode,
     calendar_show_weekends: bool,
     last_tabs_bottom: f32,
     last_git_status: GitStatus,
@@ -264,6 +273,8 @@ impl MahamApp {
                 let today = chrono::Local::now().date_naive();
                 NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today)
             },
+            calendar_anchor: chrono::Local::now().date_naive(),
+            calendar_mode: CalendarMode::Month,
             calendar_show_weekends: true,
             last_tabs_bottom: 190.0,
             last_git_status,
@@ -8126,50 +8137,74 @@ impl MahamApp {
                     let today = chrono::Local::now().date_naive();
                     self.calendar_month =
                         NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
+                    self.calendar_anchor = today;
                 }
-                let month_button = toolbar_pill(ui, tokens, Icon::Calendar, "Month", false, false);
+                let mode_label = match self.calendar_mode {
+                    CalendarMode::Month => "Month",
+                    CalendarMode::Week => "Week",
+                    CalendarMode::Day => "Day",
+                };
+                let month_button =
+                    toolbar_pill(ui, tokens, Icon::Calendar, mode_label, false, false);
                 egui::Popup::menu(&month_button).show(|ui| {
                     widgets::menu_ui(ui, tokens);
-                    if widgets::menu_item_selected(
-                        ui,
-                        tokens,
-                        Icon::Calendar,
-                        "Month",
-                        tokens.text,
-                        true,
-                    )
-                    .clicked()
-                    {
-                        ui.close();
-                    }
-                    if widgets::menu_item(ui, tokens, Icon::Clock, "Week", tokens.text_muted)
+                    for (mode, label) in [
+                        (CalendarMode::Month, "Month"),
+                        (CalendarMode::Week, "Week"),
+                        (CalendarMode::Day, "Day"),
+                    ] {
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::Calendar,
+                            label,
+                            tokens.text,
+                            self.calendar_mode == mode,
+                        )
                         .clicked()
-                    {
-                        self.toast.info("Week calendar isn't part of Maham yet");
-                        ui.close();
-                    }
-                    if widgets::menu_item(ui, tokens, Icon::Clock, "Day", tokens.text_muted)
-                        .clicked()
-                    {
-                        self.toast.info("Day calendar isn't part of Maham yet");
-                        ui.close();
+                        {
+                            self.calendar_mode = mode;
+                            if mode != CalendarMode::Month {
+                                self.calendar_anchor = chrono::Local::now().date_naive();
+                            }
+                            ui.close();
+                        }
                     }
                 });
-                if widgets::icon_button(ui, tokens, Icon::ArrowLeft, "Previous month", false)
-                    .clicked()
+                let (previous_tip, next_tip) = match self.calendar_mode {
+                    CalendarMode::Month => ("Previous month", "Next month"),
+                    CalendarMode::Week => ("Previous week", "Next week"),
+                    CalendarMode::Day => ("Previous day", "Next day"),
+                };
+                if widgets::icon_button(ui, tokens, Icon::ArrowLeft, previous_tip, false).clicked()
                 {
-                    self.calendar_month = shift_month(self.calendar_month, -1);
+                    match self.calendar_mode {
+                        CalendarMode::Month => {
+                            self.calendar_month = shift_month(self.calendar_month, -1)
+                        }
+                        CalendarMode::Week => self.calendar_anchor -= chrono::Duration::days(7),
+                        CalendarMode::Day => self.calendar_anchor -= chrono::Duration::days(1),
+                    }
                 }
-                if widgets::icon_button(ui, tokens, Icon::ArrowRight, "Next month", false).clicked()
-                {
-                    self.calendar_month = shift_month(self.calendar_month, 1);
+                if widgets::icon_button(ui, tokens, Icon::ArrowRight, next_tip, false).clicked() {
+                    match self.calendar_mode {
+                        CalendarMode::Month => {
+                            self.calendar_month = shift_month(self.calendar_month, 1)
+                        }
+                        CalendarMode::Week => self.calendar_anchor += chrono::Duration::days(7),
+                        CalendarMode::Day => self.calendar_anchor += chrono::Duration::days(1),
+                    }
                 }
                 ui.label(
-                    RichText::new(format!(
-                        "{} {}",
-                        month_name(self.calendar_month.month()),
-                        self.calendar_month.year()
-                    ))
+                    RichText::new(match self.calendar_mode {
+                        CalendarMode::Month => format!(
+                            "{} {}",
+                            month_name(self.calendar_month.month()),
+                            self.calendar_month.year()
+                        ),
+                        CalendarMode::Week => calendar_week_label(self.calendar_anchor),
+                        CalendarMode::Day => calendar_day_label(self.calendar_anchor),
+                    })
                     .font(fonts::semibold(13.0))
                     .color(tokens.text),
                 );
@@ -8212,7 +8247,280 @@ impl MahamApp {
         );
     }
 
+    fn show_calendar_week(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        let today = chrono::Local::now().date_naive();
+        let start = week_start(self.calendar_anchor);
+        let days: Vec<NaiveDate> = if self.calendar_show_weekends {
+            (0..7)
+                .map(|offset| start + chrono::Duration::days(offset))
+                .collect()
+        } else {
+            (1..6)
+                .map(|offset| start + chrono::Duration::days(offset))
+                .collect()
+        };
+        let width = ui.available_width();
+        let height = ui.available_height().max(200.0);
+        let header_h = 44.0;
+        let cols = days.len();
+        let col_w = width / cols as f32;
+        let (grid, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+        let painter = ui.painter().clone();
+        let mut chosen: Option<String> = None;
+        let mut pending_drop: Option<(String, NaiveDate)> = None;
+        let dragging = egui::DragAndDrop::payload::<widgets::BoardDrag>(ui.ctx()).is_some();
+
+        for (index, date) in days.iter().copied().enumerate() {
+            let cell = Rect::from_min_size(
+                egui::pos2(grid.left() + col_w * index as f32, grid.top()),
+                egui::vec2(col_w, height),
+            );
+            painter.vline(cell.left(), cell.y_range(), Stroke::new(1.0, tokens.border));
+            if date == today {
+                painter.rect_filled(
+                    Rect::from_min_size(cell.min, egui::vec2(col_w, header_h)),
+                    CornerRadius::ZERO,
+                    tokens.accent_soft,
+                );
+            }
+            painter.text(
+                egui::pos2(cell.center().x, cell.top() + 13.0),
+                Align2::CENTER_CENTER,
+                weekday_name(date.weekday()),
+                fonts::medium(11.5),
+                if date == today {
+                    tokens.accent
+                } else {
+                    tokens.text_muted
+                },
+            );
+            painter.text(
+                egui::pos2(cell.center().x, cell.top() + 30.0),
+                Align2::CENTER_CENTER,
+                date.format("%-d").to_string(),
+                fonts::semibold(14.0),
+                tokens.text,
+            );
+            painter.hline(
+                cell.x_range(),
+                cell.top() + header_h,
+                Stroke::new(1.0, tokens.border),
+            );
+            let drop_target = dragging && ui.ctx().rect_contains_pointer(ui.layer_id(), cell);
+            if drop_target {
+                painter.rect_filled(
+                    cell.shrink2(egui::vec2(1.0, 1.0)),
+                    CornerRadius::ZERO,
+                    tokens.accent_soft,
+                );
+                if ui.ctx().input(|input| input.pointer.primary_released()) {
+                    if let Some(drag) =
+                        egui::DragAndDrop::take_payload::<widgets::BoardDrag>(ui.ctx())
+                    {
+                        pending_drop = Some((drag.key.clone(), date));
+                    }
+                }
+            }
+            let mut chip_y = cell.top() + header_h + 8.0;
+            let max_chips = (((cell.bottom() - chip_y - 8.0) / 24.0).floor().max(0.0)) as usize;
+            let mut shown = 0usize;
+            let mut overflow = 0usize;
+            for task in visible.iter().filter(|task| task.due_date == Some(date)) {
+                if shown >= max_chips {
+                    overflow += 1;
+                    continue;
+                }
+                let chip = Rect::from_min_size(
+                    egui::pos2(cell.left() + 6.0, chip_y),
+                    egui::vec2(cell.width() - 12.0, 22.0),
+                );
+                let response = ui.interact(
+                    chip,
+                    ui.scope_id().with(("calendar-week-task", task.key())),
+                    Sense::click_and_drag(),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, &task.title)
+                });
+                painter.rect_filled(
+                    chip,
+                    CornerRadius::same(4),
+                    if response.hovered() {
+                        tokens.panel_hover
+                    } else {
+                        tokens.panel_alt
+                    },
+                );
+                painter.circle_filled(
+                    egui::pos2(chip.left() + 8.0, chip.center().y),
+                    3.5,
+                    tokens.status_color(task.status),
+                );
+                let mut clip = painter.clone();
+                clip.set_clip_rect(chip.shrink2(egui::vec2(16.0, 0.0)));
+                clip.text(
+                    egui::pos2(chip.left() + 15.0, chip.center().y),
+                    Align2::LEFT_CENTER,
+                    &task.title,
+                    fonts::regular(11.0),
+                    tokens.text,
+                );
+                let task_key = task.key();
+                if response.clicked() {
+                    chosen = Some(task_key.clone());
+                }
+                if response.drag_started() {
+                    egui::DragAndDrop::set_payload(ui.ctx(), widgets::BoardDrag { key: task_key });
+                }
+                chip_y += 24.0;
+                shown += 1;
+            }
+            if overflow > 0 {
+                painter.text(
+                    egui::pos2(cell.left() + 8.0, chip_y + 2.0),
+                    Align2::LEFT_TOP,
+                    format!("+{overflow} more"),
+                    fonts::regular(10.0),
+                    tokens.text_faint,
+                );
+            }
+        }
+        if let Some(key) = chosen {
+            let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+        }
+        if let Some((key, date)) = pending_drop {
+            if let Err(err) = self.engine.execute(Command::UpdateTask {
+                key,
+                patch: TaskPatch {
+                    due_date: Some(Some(date)),
+                    ..Default::default()
+                },
+            }) {
+                self.toast
+                    .error(format!("Could not reschedule task: {err}"));
+            }
+        }
+    }
+
+    fn show_calendar_day(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        let date = self.calendar_anchor;
+        let tasks: Vec<&Task> = visible
+            .iter()
+            .filter(|task| task.due_date == Some(date))
+            .collect();
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(calendar_day_label(date))
+                    .font(fonts::semibold(15.0))
+                    .color(tokens.text),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!(
+                    "{} task{}",
+                    tasks.len(),
+                    if tasks.len() == 1 { "" } else { "s" }
+                ))
+                .font(fonts::regular(12.0))
+                .color(tokens.text_faint),
+            );
+        });
+        ui.add_space(8.0);
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .id_salt("calendar-day")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if tasks.is_empty() {
+                    ui.add_space(40.0);
+                    ui.vertical_centered(|ui| {
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                ui.cursor().min + egui::vec2(0.0, 16.0),
+                                egui::vec2(32.0, 32.0),
+                            ),
+                            Icon::Calendar,
+                            tokens.text_faint,
+                            Color32::TRANSPARENT,
+                        );
+                        ui.add_space(40.0);
+                        ui.label(
+                            RichText::new("No tasks due on this day")
+                                .font(fonts::regular(12.0))
+                                .color(tokens.text_muted),
+                        );
+                    });
+                    return;
+                }
+                let mut chosen: Option<String> = None;
+                for task in tasks {
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 40.0),
+                        Sense::click(),
+                    );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, &task.title)
+                    });
+                    if response.hovered() {
+                        ui.painter().rect_filled(
+                            rect.shrink2(egui::vec2(2.0, 1.0)),
+                            CornerRadius::same(6),
+                            tokens.panel_hover,
+                        );
+                    }
+                    ui.painter().circle_filled(
+                        egui::pos2(rect.left() + 16.0, rect.center().y),
+                        5.0,
+                        tokens.status_color(task.status),
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 30.0, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        &task.title,
+                        fonts::regular(13.0),
+                        tokens.text,
+                    );
+                    ui.painter().text(
+                        egui::pos2(rect.right() - 12.0, rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        format!(
+                            "{} · {}",
+                            task.priority.label(),
+                            task.list
+                                .as_deref()
+                                .map(maham_engine::list_name)
+                                .unwrap_or("Inbox")
+                        ),
+                        fonts::regular(11.0),
+                        tokens.text_muted,
+                    );
+                    ui.painter().hline(
+                        rect.x_range(),
+                        rect.bottom(),
+                        Stroke::new(1.0, tokens.border),
+                    );
+                    if response.clicked() {
+                        chosen = Some(task.key());
+                    }
+                }
+                if let Some(key) = chosen {
+                    let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+                }
+            });
+    }
+
     fn show_calendar(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        if self.calendar_mode == CalendarMode::Week {
+            self.show_calendar_week(ui, tokens, visible);
+            return;
+        }
+        if self.calendar_mode == CalendarMode::Day {
+            self.show_calendar_day(ui, tokens, visible);
+            return;
+        }
         let month = self.calendar_month;
         let today = chrono::Local::now().date_naive();
         let show_weekends = self.calendar_show_weekends;
@@ -8268,6 +8576,8 @@ impl MahamApp {
             Stroke::new(1.0, tokens.border),
         );
         let mut chosen: Option<String> = None;
+        let mut pending_drop: Option<(String, NaiveDate)> = None;
+        let dragging = egui::DragAndDrop::payload::<widgets::BoardDrag>(ui.ctx()).is_some();
         for index in 0..(weeks * cols) {
             let col = index % cols;
             let row = index / cols;
@@ -8287,6 +8597,21 @@ impl MahamApp {
             let date = start + chrono::Duration::days(index as i64);
             let in_month = date.month() == month.month();
             let is_today = date == today;
+            let drop_target = dragging && ui.ctx().rect_contains_pointer(ui.layer_id(), cell);
+            if drop_target {
+                painter.rect_filled(
+                    cell.shrink2(egui::vec2(1.0, 1.0)),
+                    CornerRadius::ZERO,
+                    tokens.accent_soft,
+                );
+                if ui.ctx().input(|input| input.pointer.primary_released()) {
+                    if let Some(drag) =
+                        egui::DragAndDrop::take_payload::<widgets::BoardDrag>(ui.ctx())
+                    {
+                        pending_drop = Some((drag.key.clone(), date));
+                    }
+                }
+            }
             let number_pos = egui::pos2(cell.right() - 16.0, cell.top() + 14.0);
             if is_today {
                 painter.circle_filled(number_pos, 10.0, tokens.accent);
@@ -8323,7 +8648,7 @@ impl MahamApp {
                 let response = ui.interact(
                     chip,
                     ui.scope_id().with(("calendar-task", task.key())),
-                    Sense::click(),
+                    Sense::click_and_drag(),
                 );
                 response.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::Button, true, &task.title)
@@ -8354,6 +8679,12 @@ impl MahamApp {
                 if response.clicked() {
                     chosen = Some(task.key());
                 }
+                if response.drag_started() {
+                    egui::DragAndDrop::set_payload(
+                        ui.ctx(),
+                        widgets::BoardDrag { key: task.key() },
+                    );
+                }
                 chip_y += 20.0;
                 shown += 1;
             }
@@ -8369,6 +8700,18 @@ impl MahamApp {
         }
         if let Some(key) = chosen {
             let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+        }
+        if let Some((key, date)) = pending_drop {
+            if let Err(err) = self.engine.execute(Command::UpdateTask {
+                key,
+                patch: TaskPatch {
+                    due_date: Some(Some(date)),
+                    ..Default::default()
+                },
+            }) {
+                self.toast
+                    .error(format!("Could not reschedule task: {err}"));
+            }
         }
     }
 
@@ -8945,6 +9288,72 @@ impl eframe::App for MahamApp {
         }
         self.schedule_repaint(&ctx);
     }
+}
+
+fn week_start(date: NaiveDate) -> NaiveDate {
+    date - chrono::Duration::days(date.weekday().num_days_from_sunday() as i64)
+}
+
+fn weekday_name(weekday: chrono::Weekday) -> &'static str {
+    use chrono::Weekday;
+    match weekday {
+        Weekday::Mon => "Mon",
+        Weekday::Tue => "Tue",
+        Weekday::Wed => "Wed",
+        Weekday::Thu => "Thu",
+        Weekday::Fri => "Fri",
+        Weekday::Sat => "Sat",
+        Weekday::Sun => "Sun",
+    }
+}
+
+fn calendar_week_label(anchor: NaiveDate) -> String {
+    let start = week_start(anchor);
+    let end = start + chrono::Duration::days(6);
+    if start.month() == end.month() {
+        format!(
+            "{} {} – {}, {}",
+            month_short(start.month()),
+            start.day(),
+            end.day(),
+            start.year()
+        )
+    } else if start.year() == end.year() {
+        format!(
+            "{} {} – {} {}, {}",
+            month_short(start.month()),
+            start.day(),
+            month_short(end.month()),
+            end.day(),
+            start.year()
+        )
+    } else {
+        format!(
+            "{} {} {} – {} {} {}",
+            month_short(start.month()),
+            start.day(),
+            start.year(),
+            month_short(end.month()),
+            end.day(),
+            end.year()
+        )
+    }
+}
+
+fn calendar_day_label(date: NaiveDate) -> String {
+    format!(
+        "{}, {} {}, {}",
+        date.format("%A"),
+        month_name(date.month()),
+        date.day(),
+        date.year()
+    )
+}
+
+fn month_short(month: u32) -> &'static str {
+    [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][(month.saturating_sub(1) as usize).min(11)]
 }
 
 fn shift_month(date: NaiveDate, delta: i32) -> NaiveDate {
