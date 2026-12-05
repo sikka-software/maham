@@ -379,6 +379,10 @@ still TODO.
   Settings lists templates with delete. Reference:
   `target/ui-lab/task-templates/template-menu.png` and
   `target/ui-lab/templates-settings2/settings-templates-scrolled.png`.
+- Task dates: the Dates popup edits start and due dates, shows a
+  `Start – Due` range with recurrence state, clears both, and keeps the
+  existing repeat and reminder sections. Reference:
+  `target/ui-lab/start-date2/start-date-row2.png`.
 - Task reminders live in the Dates popup: no reminder, at 09:00 local on the
   due date, or 1 hour, 1 day, or 1 week before. While the app is open, due
   reminders show a toast and persist a fired flag; changing the due date re-arms

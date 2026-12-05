@@ -41,6 +41,8 @@ struct Frontmatter {
     watchers: Vec<String>,
     #[serde(default, deserialize_with = "deserialize_due_date")]
     due_date: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "deserialize_due_date")]
+    start_date: Option<NaiveDate>,
     #[serde(default)]
     recurrence: Option<Recurrence>,
     #[serde(default)]
@@ -300,6 +302,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         assignees: normalize_assignees(frontmatter.assignees),
         watchers: normalize_assignees(frontmatter.watchers),
         due_date: frontmatter.due_date,
+        start_date: frontmatter.start_date,
         recurrence: frontmatter.recurrence.map(Recurrence::normalized),
         reminders: frontmatter.reminders,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
@@ -379,6 +382,13 @@ pub fn serialize_task(task: &Task) -> String {
             out,
             "due_date: {}",
             yaml_string(&due.format("%Y-%m-%d").to_string())
+        );
+    }
+    if let Some(start) = task.start_date {
+        let _ = writeln!(
+            out,
+            "start_date: {}",
+            yaml_string(&start.format("%Y-%m-%d").to_string())
         );
     }
     if let Some(recurrence) = &task.recurrence {

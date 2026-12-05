@@ -1328,7 +1328,9 @@ Implement every non-AI ClickUp card:
 
 ### 15.2 Scheduling and planning
 
-- [ ] Start and due dates with times, durations, and all-day handling.
+- [x] **Partial:** date-only start and due dates in task frontmatter and the
+      Dates popup, with start–due ranges. Times, durations, all-day handling,
+      and duration-based shifts remain.
 - [ ] Natural-language date input ("next Friday", "in 3 days", "end of month").
 - [ ] Duration-based scheduling that shifts start/due automatically.
 - [ ] Skip non-working days and holidays.

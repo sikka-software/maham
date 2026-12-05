@@ -6292,6 +6292,38 @@ mod tests {
     }
 
     #[test]
+    fn task_start_date_round_trips() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Plan the launch".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    start_date: Some(NaiveDate::from_ymd_opt(2026, 12, 1)),
+                    due_date: Some(NaiveDate::from_ymd_opt(2026, 12, 15)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.start_date, NaiveDate::from_ymd_opt(2026, 12, 1));
+        assert_eq!(task.due_date, NaiveDate::from_ymd_opt(2026, 12, 15));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let task = reopened.task(&key).unwrap();
+        assert_eq!(task.start_date, NaiveDate::from_ymd_opt(2026, 12, 1));
+        assert_eq!(task.due_date, NaiveDate::from_ymd_opt(2026, 12, 15));
+    }
+
+    #[test]
     fn task_templates_save_and_apply() {
         let (mut engine, dir) = engine_with_temp_workspace();
         let key = engine

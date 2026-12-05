@@ -964,7 +964,10 @@ pub struct Task {
     /// People following the task; names stay readable without a registry.
     #[serde(default)]
     pub watchers: Vec<String>,
+    #[serde(default)]
     pub due_date: Option<NaiveDate>,
+    #[serde(default)]
+    pub start_date: Option<NaiveDate>,
     /// When set, completing this task creates the next occurrence.
     #[serde(default)]
     pub recurrence: Option<Recurrence>,
@@ -1129,6 +1132,7 @@ impl Task {
             assignees: Vec::new(),
             watchers: Vec::new(),
             due_date: None,
+            start_date: None,
             recurrence: None,
             reminders: Vec::new(),
             created_at,
@@ -1347,6 +1351,18 @@ impl Task {
                 for reminder in &mut self.reminders {
                     reminder.fired = false;
                 }
+            }
+        }
+        if let Some(start) = patch.start_date {
+            if start != self.start_date {
+                let message = match start {
+                    Some(date) => {
+                        format!("set the start date to {}", date.format("%b %-d, %Y"))
+                    }
+                    None => "removed the start date".to_owned(),
+                };
+                self.activity.push(ActivityEntry::new("start", message));
+                self.start_date = start;
             }
         }
         if let Some(recurrence) = &patch.recurrence {
@@ -1634,6 +1650,7 @@ pub struct TaskPatch {
     pub watchers: Option<Vec<String>>,
     pub checklists: Option<Vec<Checklist>>,
     pub due_date: Option<Option<NaiveDate>>,
+    pub start_date: Option<Option<NaiveDate>>,
     /// `Some(None)` clears the recurrence rule.
     pub recurrence: Option<Option<Recurrence>>,
     pub reminders: Option<Vec<Reminder>>,
@@ -1652,6 +1669,7 @@ impl TaskPatch {
             && self.watchers.is_none()
             && self.checklists.is_none()
             && self.due_date.is_none()
+            && self.start_date.is_none()
             && self.recurrence.is_none()
             && self.reminders.is_none()
             && self.body.is_none()

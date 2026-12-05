@@ -32,6 +32,7 @@ pub struct EditorState {
     watchers: Vec<String>,
     checklists: Vec<Checklist>,
     due_text: String,
+    start_text: String,
     tag_input: String,
     assignee_input: String,
     assignee_menu: bool,
@@ -47,6 +48,7 @@ pub struct EditorState {
     last_edit: Option<Instant>,
     confirm_delete: bool,
     due_invalid: bool,
+    start_invalid: bool,
     title_error: bool,
     base: Option<Task>,
     field_drafts: BTreeMap<String, String>,
@@ -142,6 +144,10 @@ impl EditorState {
             .due_date
             .map(|date| date.format("%Y-%m-%d").to_string())
             .unwrap_or_default();
+        self.start_text = task
+            .start_date
+            .map(|date| date.format("%Y-%m-%d").to_string())
+            .unwrap_or_default();
         self.tag_input.clear();
         self.assignee_input.clear();
         self.assignee_menu = false;
@@ -152,6 +158,7 @@ impl EditorState {
         self.last_edit = None;
         self.confirm_delete = false;
         self.due_invalid = false;
+        self.start_invalid = false;
         self.title_error = false;
         self.base = Some(task.clone());
         self.field_drafts = task
@@ -2534,24 +2541,32 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        let invalid = self.due_invalid;
+        let invalid = self.due_invalid || self.start_invalid;
         property_row(ui, tokens, Icon::Calendar, "Dates", |ui| {
             let due = self.base.as_ref().and_then(|task| task.due_date);
+            let start = self.base.as_ref().and_then(|task| task.start_date);
             let recurrence = self.base.as_ref().and_then(|task| task.recurrence.clone());
-            let label = match (due, recurrence.as_ref()) {
-                (Some(date), Some(rule)) => {
-                    format!("{} · {}", date.format("%b %-d, %Y"), rule.label())
+            let base = match (start, due) {
+                (Some(start), Some(due)) => {
+                    format!("{} – {}", start.format("%b %-d"), due.format("%b %-d, %Y"))
                 }
-                (Some(date), None) => date.format("%b %-d, %Y").to_string(),
-                (None, Some(rule)) => format!("Start → Due · {}", rule.label()),
+                (Some(start), None) => {
+                    format!("Starts {}", start.format("%b %-d, %Y"))
+                }
+                (None, Some(due)) => due.format("%b %-d, %Y").to_string(),
                 (None, None) => "Start → Due".to_owned(),
             };
+            let label = match recurrence.as_ref() {
+                Some(rule) => format!("{base} · {}", rule.label()),
+                None => base,
+            };
+            let muted = start.is_none() && due.is_none();
             let response = inline_value(
                 ui,
                 tokens,
                 Icon::Calendar,
                 &label,
-                due.is_none(),
+                muted,
                 if invalid {
                     tokens.danger
                 } else {
@@ -2563,12 +2578,34 @@ impl EditorState {
                 .show(|ui| {
                     ui.set_min_width(210.0);
                     ui.label(
+                        RichText::new("Start date")
+                            .font(fonts::medium(12.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add_space(4.0);
+                    let start_field = ui
+                        .add(
+                            TextEdit::singleline(&mut self.start_text)
+                                .font(fonts::regular(12.5))
+                                .hint_text("YYYY-MM-DD")
+                                .desired_width(180.0)
+                                .id_salt("editor-start"),
+                        )
+                        .accessible_name("Start date");
+                    if start_field.lost_focus() {
+                        self.apply_start_text(engine, toast);
+                        if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                            ui.close();
+                        }
+                    }
+                    ui.add_space(6.0);
+                    ui.label(
                         RichText::new("Due date")
                             .font(fonts::medium(12.0))
                             .color(tokens.text_muted),
                     );
                     ui.add_space(4.0);
-                    let field = ui
+                    let due_field = ui
                         .add(
                             TextEdit::singleline(&mut self.due_text)
                                 .font(fonts::regular(12.5))
@@ -2577,20 +2614,24 @@ impl EditorState {
                                 .id_salt("editor-due"),
                         )
                         .accessible_name("Due date");
-                    field.request_focus();
-                    if field.lost_focus() || ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    if due_field.lost_focus() {
                         self.apply_due_text(engine, toast);
-                        ui.close();
+                        if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                            ui.close();
+                        }
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("Clear").clicked() {
+                        if ui.button("Clear dates").clicked() {
+                            self.start_text.clear();
                             self.due_text.clear();
                             self.due_invalid = false;
+                            self.start_invalid = false;
                             self.dispatch_meta_patch(
                                 engine,
                                 toast,
                                 TaskPatch {
                                     due_date: Some(None),
+                                    start_date: Some(None),
                                     ..Default::default()
                                 },
                             );
@@ -3190,6 +3231,38 @@ impl EditorState {
             }
             Err(_) => {
                 self.due_invalid = true;
+            }
+        }
+    }
+
+    fn apply_start_text(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        let raw = self.start_text.trim();
+        if raw.is_empty() {
+            self.start_invalid = false;
+            self.dispatch_meta_patch(
+                engine,
+                toast,
+                TaskPatch {
+                    start_date: Some(None),
+                    ..Default::default()
+                },
+            );
+            return;
+        }
+        match NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+            Ok(date) => {
+                self.start_invalid = false;
+                self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        start_date: Some(Some(date)),
+                        ..Default::default()
+                    },
+                );
+            }
+            Err(_) => {
+                self.start_invalid = true;
             }
         }
     }
