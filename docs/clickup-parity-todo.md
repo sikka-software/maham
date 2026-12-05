@@ -918,12 +918,12 @@ Implement every non-AI ClickUp field type:
 
 #### Calendar
 
-- [x] **Partial:** month, week, and day calendar views with navigation, today
-      marker, status-coloured chips, overflow counts, task opening,
-      drag-to-reschedule, and projected future occurrences for recurring tasks.
-      Agenda/year views, timed tasks, external sync, and task creation from a
+- [x] **Partial:** day, week, month, year, and agenda calendar views with
+      navigation, today marker, status-coloured chips and year dots, overflow
+      counts, task opening, drag-to-reschedule, and projected future occurrences
+      for recurring tasks. Timed tasks, external sync, and task creation from a
       day remain.
-- [x] Day, week, and month views. Year and agenda views remain.
+- [x] Day, week, month, year, and agenda views.
 - [ ] Show tasks by start date and/or due date; all-day and timed rows.
 - [x] **Partial:** multi-day task bars and recurring future occurrences in
       Calendar. Future occurrences in Timeline, Gantt, and Workload remain.

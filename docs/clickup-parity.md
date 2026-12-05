@@ -606,13 +606,19 @@ still TODO.
   `target/ui-lab/home-cards/home-three-cards.png`. The task inspector is
   closed on Home and only opens when a recent task is chosen. Reference:
   `target/clickup/clickup-home.png` and `target/ui-lab/home.png`.
-- Calendar is now a working month/week/day view: Today/Month/Week/Day controls,
-  previous/next period, range label, Filter/Closed/Customize, weekday headers,
-  today marker, status-coloured task chips, overflow counts, task opening, and
-  drag-to-reschedule in month and week views. Unfinished recurring tasks project
-  future occurrences for the visible month, week, or day with a repeat glyph.
+- Calendar is now a working day/week/month/year/agenda view: Today and a mode
+  menu, previous/next period, range label, Filter/Closed/Customize, weekday
+  headers, today marker, status-coloured task chips, overflow counts, task
+  opening, and drag-to-reschedule in month and week views. Year shows twelve
+  mini months with a compact seven-column grid, up to three status-coloured
+  task dots per day, a today outline, and click-through to Day mode. Agenda
+  lists the next 30 days grouped by date with weekday, status, priority, and
+  due metadata, and steps by 30 days. Unfinished recurring tasks project future
+  occurrences for every calendar mode with a repeat glyph.
   Reference: `target/clickup/clickup-calendar.png`, `target/ui-lab/calendar2.png`,
-  `calendar-week.png`, `calendar-day.png`, and
+  `calendar-week.png`, `calendar-day.png`,
+  `target/ui-lab/calendar-year-agenda/year.png`,
+  `target/ui-lab/calendar-year-agenda/agenda.png`, and
   `target/ui-lab/calendar-recurring3/calendar-recurring2.png`.
 - The list toolbar has a **Filter** pill that opens a 640 px ClickUp-style panel
   with a `Filters` header, Saved filters, a `Select filter` dropdown, and

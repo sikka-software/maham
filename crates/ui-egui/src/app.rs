@@ -43,6 +43,9 @@ use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 const CENTRAL_PAD_LEFT: f32 = 16.0;
 const CENTRAL_PAD_RIGHT: f32 = 8.0;
 
+/// Length of the agenda window, in days.
+const AGENDA_DAYS: i64 = 30;
+
 /// ClickUp tints its menu icons by object type.
 const MENU_BLUE: Color32 = Color32::from_rgb(74, 158, 255);
 const MENU_PURPLE: Color32 = Color32::from_rgb(168, 85, 247);
@@ -105,9 +108,25 @@ const DASHBOARD_TEMPLATES: [(&str, &[&str]); 4] = [
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CalendarMode {
-    Month,
-    Week,
     Day,
+    Week,
+    Month,
+    Year,
+    Agenda,
+}
+
+impl CalendarMode {
+    const ALL: [Self; 5] = [Self::Day, Self::Week, Self::Month, Self::Year, Self::Agenda];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Day => "Day",
+            Self::Week => "Week",
+            Self::Month => "Month",
+            Self::Year => "Year",
+            Self::Agenda => "Agenda",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15571,6 +15590,18 @@ impl MahamApp {
         }
     }
 
+    fn set_calendar_mode(&mut self, mode: CalendarMode) {
+        if self.calendar_mode == mode {
+            return;
+        }
+        if mode == CalendarMode::Month {
+            self.calendar_month = month_start(self.calendar_anchor);
+        } else if self.calendar_mode == CalendarMode::Month {
+            self.calendar_anchor = date_in_month_like(self.calendar_anchor, self.calendar_month);
+        }
+        self.calendar_mode = mode;
+    }
+
     fn show_calendar_toolbar(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let width = ui.available_width();
         ui.allocate_ui_with_layout(
@@ -15580,75 +15611,102 @@ impl MahamApp {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 if toolbar_pill(ui, tokens, Icon::CalendarDays, "Today", false, false).clicked() {
                     let today = chrono::Local::now().date_naive();
-                    self.calendar_month =
-                        NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
+                    self.calendar_month = month_start(today);
                     self.calendar_anchor = today;
                 }
-                let mode_label = match self.calendar_mode {
-                    CalendarMode::Month => "Month",
-                    CalendarMode::Week => "Week",
-                    CalendarMode::Day => "Day",
-                };
-                let month_button =
-                    toolbar_pill(ui, tokens, Icon::Calendar, mode_label, false, false);
-                egui::Popup::menu(&month_button).show(|ui| {
+                let mode_button = toolbar_pill(
+                    ui,
+                    tokens,
+                    Icon::Calendar,
+                    self.calendar_mode.label(),
+                    false,
+                    false,
+                );
+                egui::Popup::menu(&mode_button).show(|ui| {
                     widgets::menu_ui(ui, tokens);
-                    for (mode, label) in [
-                        (CalendarMode::Month, "Month"),
-                        (CalendarMode::Week, "Week"),
-                        (CalendarMode::Day, "Day"),
-                    ] {
+                    for mode in CalendarMode::ALL {
                         if widgets::menu_item_selected(
                             ui,
                             tokens,
                             Icon::Calendar,
-                            label,
+                            mode.label(),
                             tokens.text,
                             self.calendar_mode == mode,
                         )
                         .clicked()
                         {
-                            self.calendar_mode = mode;
-                            if mode != CalendarMode::Month {
-                                self.calendar_anchor = chrono::Local::now().date_naive();
-                            }
+                            self.set_calendar_mode(mode);
                             ui.close();
                         }
                     }
                 });
                 let (previous_tip, next_tip) = match self.calendar_mode {
-                    CalendarMode::Month => ("Previous month", "Next month"),
-                    CalendarMode::Week => ("Previous week", "Next week"),
                     CalendarMode::Day => ("Previous day", "Next day"),
+                    CalendarMode::Week => ("Previous week", "Next week"),
+                    CalendarMode::Month => ("Previous month", "Next month"),
+                    CalendarMode::Year => ("Previous year", "Next year"),
+                    CalendarMode::Agenda => ("Previous 30 days", "Next 30 days"),
                 };
                 if widgets::icon_button(ui, tokens, Icon::ArrowLeft, previous_tip, false).clicked()
                 {
                     match self.calendar_mode {
-                        CalendarMode::Month => {
-                            self.calendar_month = shift_month(self.calendar_month, -1)
+                        CalendarMode::Day => {
+                            self.calendar_anchor -= chrono::Duration::days(1);
+                            self.calendar_month = month_start(self.calendar_anchor);
                         }
-                        CalendarMode::Week => self.calendar_anchor -= chrono::Duration::days(7),
-                        CalendarMode::Day => self.calendar_anchor -= chrono::Duration::days(1),
+                        CalendarMode::Week => {
+                            self.calendar_anchor -= chrono::Duration::days(7);
+                            self.calendar_month = month_start(self.calendar_anchor);
+                        }
+                        CalendarMode::Month => {
+                            self.calendar_month = shift_month(self.calendar_month, -1);
+                            self.calendar_anchor =
+                                date_in_month_like(self.calendar_anchor, self.calendar_month);
+                        }
+                        CalendarMode::Year => {
+                            self.calendar_anchor = shift_year(self.calendar_anchor, -1);
+                            self.calendar_month = month_start(self.calendar_anchor);
+                        }
+                        CalendarMode::Agenda => {
+                            self.calendar_anchor -= chrono::Duration::days(AGENDA_DAYS);
+                        }
                     }
                 }
                 if widgets::icon_button(ui, tokens, Icon::ArrowRight, next_tip, false).clicked() {
                     match self.calendar_mode {
-                        CalendarMode::Month => {
-                            self.calendar_month = shift_month(self.calendar_month, 1)
+                        CalendarMode::Day => {
+                            self.calendar_anchor += chrono::Duration::days(1);
+                            self.calendar_month = month_start(self.calendar_anchor);
                         }
-                        CalendarMode::Week => self.calendar_anchor += chrono::Duration::days(7),
-                        CalendarMode::Day => self.calendar_anchor += chrono::Duration::days(1),
+                        CalendarMode::Week => {
+                            self.calendar_anchor += chrono::Duration::days(7);
+                            self.calendar_month = month_start(self.calendar_anchor);
+                        }
+                        CalendarMode::Month => {
+                            self.calendar_month = shift_month(self.calendar_month, 1);
+                            self.calendar_anchor =
+                                date_in_month_like(self.calendar_anchor, self.calendar_month);
+                        }
+                        CalendarMode::Year => {
+                            self.calendar_anchor = shift_year(self.calendar_anchor, 1);
+                            self.calendar_month = month_start(self.calendar_anchor);
+                        }
+                        CalendarMode::Agenda => {
+                            self.calendar_anchor += chrono::Duration::days(AGENDA_DAYS);
+                        }
                     }
                 }
                 ui.label(
                     RichText::new(match self.calendar_mode {
+                        CalendarMode::Day => calendar_day_label(self.calendar_anchor),
+                        CalendarMode::Week => calendar_week_label(self.calendar_anchor),
                         CalendarMode::Month => format!(
                             "{} {}",
                             month_name(self.calendar_month.month()),
                             self.calendar_month.year()
                         ),
-                        CalendarMode::Week => calendar_week_label(self.calendar_anchor),
-                        CalendarMode::Day => calendar_day_label(self.calendar_anchor),
+                        CalendarMode::Year => self.calendar_anchor.year().to_string(),
+                        CalendarMode::Agenda => calendar_agenda_label(self.calendar_anchor),
                     })
                     .font(fonts::semibold(13.0))
                     .color(tokens.text),
@@ -16022,6 +16080,338 @@ impl MahamApp {
                     let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
                 }
             });
+    }
+
+    fn show_calendar_year(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        let year = self.calendar_anchor.year();
+        let today = chrono::Local::now().date_naive();
+        let mut chosen: Option<NaiveDate> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("calendar-year")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let width = ui.available_width();
+                let gap = 14.0;
+                let min_month_width = 188.0;
+                let columns =
+                    (((width + gap) / (min_month_width + gap)).floor() as usize).clamp(1, 4);
+                let month_width = (width - gap * columns.saturating_sub(1) as f32) / columns as f32;
+                let card_height = 182.0;
+                let rows = 12usize.div_ceil(columns);
+                let total_height =
+                    rows as f32 * card_height + rows.saturating_sub(1) as f32 * gap + 4.0;
+                let (grid, _) =
+                    ui.allocate_exact_size(egui::vec2(width, total_height), Sense::hover());
+                let painter = ui.painter().clone();
+
+                for month_index in 0..12u32 {
+                    let column = month_index as usize % columns;
+                    let row = month_index as usize / columns;
+                    let card = Rect::from_min_size(
+                        egui::pos2(
+                            grid.left() + column as f32 * (month_width + gap),
+                            grid.top() + row as f32 * (card_height + gap),
+                        ),
+                        egui::vec2(month_width, card_height),
+                    );
+                    painter.rect_filled(card, CornerRadius::same(RADIUS_LG), tokens.card);
+                    painter.rect_stroke(
+                        card,
+                        CornerRadius::same(RADIUS_LG),
+                        Stroke::new(1.0, tokens.border),
+                        StrokeKind::Inside,
+                    );
+                    let inner = card.shrink2(egui::vec2(8.0, 6.0));
+                    let title_height = 22.0;
+                    let weekday_height = 15.0;
+                    let cell_height = (inner.height() - title_height - weekday_height) / 6.0;
+                    let cell_width = inner.width() / 7.0;
+
+                    painter.text(
+                        egui::pos2(inner.left(), inner.top()),
+                        Align2::LEFT_TOP,
+                        month_name(month_index + 1),
+                        fonts::semibold(12.5),
+                        tokens.text,
+                    );
+                    for (index, label) in ["S", "M", "T", "W", "T", "F", "S"].iter().enumerate() {
+                        painter.text(
+                            egui::pos2(
+                                inner.left() + cell_width * (index as f32 + 0.5),
+                                inner.top() + title_height + weekday_height * 0.5,
+                            ),
+                            Align2::CENTER_CENTER,
+                            *label,
+                            fonts::regular(8.5),
+                            tokens.text_faint,
+                        );
+                    }
+
+                    let first = NaiveDate::from_ymd_opt(year, month_index + 1, 1)
+                        .unwrap_or(self.calendar_anchor);
+                    let offset = first.weekday().num_days_from_sunday() as i64;
+                    let days = (shift_month(first, 1) - first).num_days();
+                    for day in 1..=days {
+                        let index = offset + day - 1;
+                        let day_row = index / 7;
+                        if day_row >= 6 {
+                            continue;
+                        }
+                        let date = first + chrono::Duration::days(day - 1);
+                        let cell = Rect::from_min_size(
+                            egui::pos2(
+                                inner.left() + cell_width * (index % 7) as f32,
+                                inner.top()
+                                    + title_height
+                                    + weekday_height
+                                    + cell_height * day_row as f32,
+                            ),
+                            egui::vec2(cell_width, cell_height),
+                        );
+                        let response = ui.interact(
+                            cell,
+                            ui.scope_id().with(("calendar-year-day", date)),
+                            Sense::click(),
+                        );
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                true,
+                                calendar_day_label(date),
+                            )
+                        });
+                        if response.hovered() {
+                            painter.rect_filled(
+                                cell.shrink(1.0),
+                                CornerRadius::same(3),
+                                tokens.panel_hover,
+                            );
+                        }
+                        let is_today = date == today;
+                        if is_today {
+                            painter.rect_stroke(
+                                cell.shrink(1.5),
+                                CornerRadius::same(3),
+                                Stroke::new(1.2, tokens.accent),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        painter.text(
+                            egui::pos2(cell.center().x, cell.top() + 8.0),
+                            Align2::CENTER_CENTER,
+                            day.to_string(),
+                            if is_today {
+                                fonts::semibold(9.5)
+                            } else {
+                                fonts::regular(9.5)
+                            },
+                            if is_today {
+                                tokens.accent
+                            } else if date.weekday() == chrono::Weekday::Sat
+                                || date.weekday() == chrono::Weekday::Sun
+                            {
+                                tokens.text_faint
+                            } else {
+                                tokens.text_muted
+                            },
+                        );
+
+                        let day_tasks: Vec<&Task> = visible
+                            .iter()
+                            .filter(|task| calendar_task_on(task, date))
+                            .take(3)
+                            .collect();
+                        let dots_width = day_tasks.len().saturating_sub(1) as f32 * 5.0;
+                        let start_x = cell.center().x - dots_width * 0.5;
+                        for (dot_index, task) in day_tasks.iter().enumerate() {
+                            painter.circle_filled(
+                                egui::pos2(start_x + dot_index as f32 * 5.0, cell.bottom() - 4.0),
+                                2.0,
+                                tokens.task_status_color(task),
+                            );
+                        }
+
+                        if response.clicked() {
+                            chosen = Some(date);
+                        }
+                    }
+                }
+                ui.add_space(6.0);
+            });
+
+        if let Some(date) = chosen {
+            self.calendar_anchor = date;
+            self.calendar_month = month_start(date);
+            self.calendar_mode = CalendarMode::Day;
+        }
+    }
+
+    fn show_calendar_agenda(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        let start = self.calendar_anchor;
+        let today = chrono::Local::now().date_naive();
+        let mut groups: Vec<(NaiveDate, Vec<&Task>)> = Vec::new();
+        for offset in 0..AGENDA_DAYS {
+            let date = start + chrono::Duration::days(offset);
+            let tasks: Vec<&Task> = visible
+                .iter()
+                .filter(|task| calendar_task_on(task, date))
+                .collect();
+            if !tasks.is_empty() {
+                groups.push((date, tasks));
+            }
+        }
+
+        let mut chosen: Option<String> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("calendar-agenda")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if groups.is_empty() {
+                    home_empty_state(ui, tokens, Icon::Calendar, "No tasks in this 30-day window");
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("Tasks with due dates appear here as they come up.")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    });
+                    return;
+                }
+
+                for (date, tasks) in groups {
+                    ui.add_space(10.0);
+                    let (header, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 26.0),
+                        Sense::hover(),
+                    );
+                    ui.painter().text(
+                        egui::pos2(header.left() + 4.0, header.center().y),
+                        Align2::LEFT_CENTER,
+                        calendar_day_label(date),
+                        fonts::medium(11.0),
+                        if date == today {
+                            tokens.accent
+                        } else {
+                            tokens.text_muted
+                        },
+                    );
+                    ui.painter().text(
+                        egui::pos2(header.right() - 4.0, header.center().y),
+                        Align2::RIGHT_CENTER,
+                        format!(
+                            "{} task{}",
+                            tasks.len(),
+                            if tasks.len() == 1 { "" } else { "s" }
+                        ),
+                        fonts::regular(10.0),
+                        tokens.text_faint,
+                    );
+
+                    for task in tasks {
+                        let projected = task.due_date != Some(date);
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 46.0),
+                            Sense::click(),
+                        );
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, &task.title)
+                        });
+                        if response.hovered() {
+                            ui.painter().rect_filled(
+                                rect.shrink2(egui::vec2(2.0, 1.0)),
+                                CornerRadius::same(6),
+                                tokens.panel_hover,
+                            );
+                        }
+                        let status_center = egui::pos2(rect.left() + 16.0, rect.center().y);
+                        if task.milestone {
+                            widgets::diamond(ui.painter(), status_center, 5.5, tokens.warning);
+                        } else {
+                            let color = tokens.task_status_color(task);
+                            if task.is_done() {
+                                ui.painter().circle_filled(status_center, 6.0, color);
+                                ui.painter().circle_filled(status_center, 2.5, tokens.card);
+                            } else {
+                                ui.painter().circle_stroke(
+                                    status_center,
+                                    6.0,
+                                    Stroke::new(1.5, color),
+                                );
+                            }
+                        }
+
+                        let mut clip = ui.painter().clone();
+                        clip.set_clip_rect(Rect::from_min_max(
+                            egui::pos2(rect.left() + 30.0, rect.top()),
+                            egui::pos2(rect.right() - 196.0, rect.bottom()),
+                        ));
+                        clip.text(
+                            egui::pos2(rect.left() + 30.0, rect.top() + 9.0),
+                            Align2::LEFT_TOP,
+                            &task.title,
+                            fonts::medium(12.5),
+                            if task.is_done() {
+                                tokens.text_muted
+                            } else {
+                                tokens.text
+                            },
+                        );
+                        let list = task
+                            .list
+                            .as_deref()
+                            .map(maham_engine::list_name)
+                            .unwrap_or("Inbox");
+                        clip.text(
+                            egui::pos2(rect.left() + 30.0, rect.top() + 27.0),
+                            Align2::LEFT_TOP,
+                            format!(
+                                "{list} · {}{}",
+                                task.status_name,
+                                if projected { " · Repeats" } else { "" }
+                            ),
+                            fonts::regular(10.5),
+                            tokens.text_faint,
+                        );
+
+                        ui.painter().text(
+                            egui::pos2(rect.right() - 116.0, rect.center().y),
+                            Align2::RIGHT_CENTER,
+                            task.priority.label(),
+                            fonts::regular(10.5),
+                            if task.priority == Priority::None {
+                                tokens.text_faint
+                            } else {
+                                tokens.priority_color(task.priority)
+                            },
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.right() - 10.0, rect.center().y),
+                            Align2::RIGHT_CENTER,
+                            format!("Due {}", date.format("%b %-d")),
+                            fonts::regular(10.5),
+                            if date < today && !task.is_done() {
+                                tokens.danger
+                            } else {
+                                tokens.text_faint
+                            },
+                        );
+                        ui.painter().hline(
+                            rect.x_range(),
+                            rect.bottom(),
+                            Stroke::new(1.0, tokens.border),
+                        );
+                        if response.clicked() {
+                            chosen = Some(task.key());
+                        }
+                    }
+                }
+                ui.add_space(12.0);
+            });
+
+        if let Some(key) = chosen {
+            let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+        }
     }
 
     fn show_workload_toolbar(&mut self, ui: &mut Ui, tokens: &Tokens) {
@@ -16762,13 +17152,24 @@ impl MahamApp {
     }
 
     fn show_calendar(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
-        if self.calendar_mode == CalendarMode::Week {
-            self.show_calendar_week(ui, tokens, visible);
-            return;
-        }
-        if self.calendar_mode == CalendarMode::Day {
-            self.show_calendar_day(ui, tokens, visible);
-            return;
+        match self.calendar_mode {
+            CalendarMode::Day => {
+                self.show_calendar_day(ui, tokens, visible);
+                return;
+            }
+            CalendarMode::Week => {
+                self.show_calendar_week(ui, tokens, visible);
+                return;
+            }
+            CalendarMode::Year => {
+                self.show_calendar_year(ui, tokens, visible);
+                return;
+            }
+            CalendarMode::Agenda => {
+                self.show_calendar_agenda(ui, tokens, visible);
+                return;
+            }
+            CalendarMode::Month => {}
         }
         let month = self.calendar_month;
         let today = chrono::Local::now().date_naive();
@@ -17875,7 +18276,14 @@ fn weekday_name(weekday: chrono::Weekday) -> &'static str {
 
 fn calendar_week_label(anchor: NaiveDate) -> String {
     let start = week_start(anchor);
-    let end = start + chrono::Duration::days(6);
+    calendar_range_label(start, start + chrono::Duration::days(6))
+}
+
+fn calendar_agenda_label(anchor: NaiveDate) -> String {
+    calendar_range_label(anchor, anchor + chrono::Duration::days(AGENDA_DAYS - 1))
+}
+
+fn calendar_range_label(start: NaiveDate, end: NaiveDate) -> String {
     if start.month() == end.month() {
         format!(
             "{} {} – {}, {}",
@@ -17904,6 +18312,23 @@ fn calendar_week_label(anchor: NaiveDate) -> String {
             end.year()
         )
     }
+}
+
+fn month_start(date: NaiveDate) -> NaiveDate {
+    NaiveDate::from_ymd_opt(date.year(), date.month(), 1).unwrap_or(date)
+}
+
+/// The same day-of-month in `month`, clamped to that month's last day.
+fn date_in_month_like(date: NaiveDate, month: NaiveDate) -> NaiveDate {
+    let first = month_start(month);
+    let last_day = (shift_month(first, 1) - chrono::Duration::days(1)).day();
+    NaiveDate::from_ymd_opt(first.year(), first.month(), date.day().min(last_day)).unwrap_or(first)
+}
+
+fn shift_year(date: NaiveDate, delta: i32) -> NaiveDate {
+    let year = date.year() + delta;
+    let month = NaiveDate::from_ymd_opt(year, date.month(), 1).unwrap_or(date);
+    date_in_month_like(date, month)
 }
 
 fn calendar_day_label(date: NaiveDate) -> String {
@@ -20562,5 +20987,33 @@ mod tests {
         stale.status = "done".to_owned();
         stale.status_kind = Status::Done;
         assert!(!task_completed_in_week(&stale, week));
+    }
+
+    #[test]
+    fn shift_year_clamps_a_leap_day() {
+        assert_eq!(shift_year(date(2024, 2, 29), 1), date(2025, 2, 28));
+        assert_eq!(shift_year(date(2024, 2, 29), -1), date(2023, 2, 28));
+        assert_eq!(shift_year(date(2026, 12, 5), 1), date(2027, 12, 5));
+    }
+
+    #[test]
+    fn date_in_month_like_keeps_the_day_and_clamps_at_month_end() {
+        assert_eq!(
+            date_in_month_like(date(2026, 1, 31), date(2026, 2, 1)),
+            date(2026, 2, 28)
+        );
+        assert_eq!(
+            date_in_month_like(date(2026, 1, 15), date(2026, 3, 1)),
+            date(2026, 3, 15)
+        );
+    }
+
+    #[test]
+    fn calendar_agenda_label_covers_thirty_days() {
+        assert_eq!(
+            calendar_agenda_label(date(2026, 12, 5)),
+            "Dec 5 2026 – Jan 3 2027"
+        );
+        assert_eq!(calendar_agenda_label(date(2026, 6, 1)), "Jun 1 – 30, 2026");
     }
 }
