@@ -1192,18 +1192,19 @@ Implement every non-AI ClickUp field type:
 
 Implement every non-AI ClickUp card:
 
-- [ ] Assigned and unassigned task counts.
+- [x] Assigned and unassigned task counts.
 - [ ] Tasks by assignee (bar/pie/battery).
 - [x] **Partial:** Completed this week stat card with a weekly window and a
       filtered-task comparison. Custom periods remain.
 - [ ] Custom charts and calculations.
 - [ ] Bar, line, pie, battery, and calculation cards.
 - [ ] Portfolio card across Lists/Folders.
-- [ ] Bookmark card.
+- [x] Bookmark card.
 - [ ] Embed cards for web pages and supported services.
 - [ ] Figma, Google Docs, Google Sheets, Google Slides, YouTube, Vimeo,
       Typeform, X, InVision, Loom, Miro, Airtable embeds.
-- [ ] Notes card with rich text and images.
+- [x] **Partial:** plain-text Notes card saved with preferences; rich text,
+      images, and multiple notes remain.
 - [ ] Priority breakdown and priority over time.
 - [ ] Status breakdown, status over time, and time in status.
 - [ ] Tasks in progress/closed/completed.

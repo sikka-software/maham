@@ -29,6 +29,16 @@ const MAX_RECENT_SEARCHES: usize = 8;
 /// How many named searches the user can keep.
 const MAX_SAVED_SEARCHES: usize = 20;
 
+/// A saved link shown on the Dashboard.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DashboardBookmark {
+    /// Label shown above the link.
+    pub title: String,
+    /// Absolute http or https URL.
+    pub url: String,
+}
+
 /// A named query pinned in the global search overlay.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -97,6 +107,12 @@ pub struct Preferences {
     /// Per-status board WIP limits keyed by status id.
     #[serde(default)]
     pub wip_limits: BTreeMap<String, usize>,
+    /// Free-form note shown on the Dashboard, saved with preferences.
+    #[serde(default)]
+    pub dashboard_note: String,
+    /// Title and URL shown by the Dashboard bookmark card.
+    #[serde(default)]
+    pub dashboard_bookmark: DashboardBookmark,
     /// Queries opened from the global search overlay, newest first.
     #[serde(default)]
     pub recent_searches: Vec<String>,
@@ -146,6 +162,8 @@ impl Default for Preferences {
             ],
             dashboard_cards: default_dashboard_cards(),
             wip_limits: BTreeMap::new(),
+            dashboard_note: String::new(),
+            dashboard_bookmark: DashboardBookmark::default(),
             recent_searches: Vec::new(),
             saved_searches: Vec::new(),
         }
@@ -853,6 +871,11 @@ mod tests {
             home_cards: vec!["recents".to_owned(), "goals".to_owned()],
             dashboard_cards: vec!["stats".to_owned(), "goals".to_owned()],
             wip_limits: BTreeMap::from([("todo".to_owned(), 2)]),
+            dashboard_note: "Review the roadmap".to_owned(),
+            dashboard_bookmark: DashboardBookmark {
+                title: "Maham".to_owned(),
+                url: "https://example.com/maham".to_owned(),
+            },
             recent_searches: vec!["roadmap".to_owned(), "design".to_owned()],
             saved_searches: vec![SavedSearch {
                 id: "roadmap".to_owned(),
@@ -873,6 +896,8 @@ mod tests {
         assert!(prefs.group_completed);
         assert!(prefs.recent_searches.is_empty());
         assert!(prefs.saved_searches.is_empty());
+        assert!(prefs.dashboard_note.is_empty());
+        assert_eq!(prefs.dashboard_bookmark, DashboardBookmark::default());
     }
 
     #[test]

@@ -505,7 +505,10 @@ still TODO.
   workload, recent activity, and a Goals card. **Manage cards** adds, removes,
   and reorders Summary, Status, Priority, Tag usage, Weekly completion,
   Workload-by-status, Goals, Workload, and Activity cards, persisted in
-  preferences; the page scrolls when enough cards are enabled.
+  preferences; the page scrolls when enough cards are enabled. Utility cards add
+  assigned and unassigned counts with a proportion bar, a local plain-text note,
+  and a titled bookmark that opens http/https links, all persisted in
+  preferences and available through **Manage cards**.
   Filter narrows every card by status, priority, assignee, or list, shows
   removable filter tokens with a Clear action, and reports "N of M tasks match".
   Summary stats and status/priority/workload bars open a task drill-down modal
@@ -519,8 +522,9 @@ still TODO.
   `target/ui-lab/dashboard-goals/dashboard-default.png`,
   `target/ui-lab/dashboard-filter/dashboard-filtered.png`,
   `target/ui-lab/dashboard-drill/dashboard-drill-open.png`,
-  `target/ui-lab/dashboard-templates/dashboard-templates.png`, and
-  `target/ui-lab/dashboard-new-cards/dashboard-new-cards.png`.
+  `target/ui-lab/dashboard-templates/dashboard-templates.png`,
+  `target/ui-lab/dashboard-new-cards/dashboard-new-cards.png`, and
+  `target/ui-lab/dashboard-utility-cards/dashboard-utility-cards.png`.
 - The nav rail **Automations** opens a local manager backed by `automations:`
   in `tasks/.maham.yaml`. Each rule has one trigger and one action, an enable
   switch, edit/delete, and activity attribution. Triggers: task created, status

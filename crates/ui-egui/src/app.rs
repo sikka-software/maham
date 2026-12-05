@@ -63,7 +63,7 @@ const HOME_CARD_DEFS: [(&str, &str, &str); 7] = [
     ("time", "Time tracked", "Recent time entries"),
 ];
 
-const DASHBOARD_CARD_DEFS: [(&str, &str, &str); 9] = [
+const DASHBOARD_CARD_DEFS: [(&str, &str, &str); 12] = [
     ("stats", "Summary", "Total, open, completed, and overdue"),
     (
         "status",
@@ -89,6 +89,13 @@ const DASHBOARD_CARD_DEFS: [(&str, &str, &str); 9] = [
         "Workload by status",
         "Per-status workload in the catalogue",
     ),
+    (
+        "assignment",
+        "Assigned and unassigned",
+        "Tasks with and without assignees",
+    ),
+    ("notes", "Notes", "A local note saved with preferences"),
+    ("bookmark", "Bookmark", "A saved link with a title"),
 ];
 
 const DASHBOARD_TEMPLATES: [(&str, &[&str]); 4] = [
@@ -7611,7 +7618,7 @@ impl MahamApp {
     }
 
     fn dashboard_card_by_id(
-        &self,
+        &mut self,
         ui: &mut Ui,
         tokens: &Tokens,
         card: &str,
@@ -7628,6 +7635,9 @@ impl MahamApp {
             "tags" => self.dashboard_tags_card(ui, tokens, tasks, drill),
             "completed_week" => self.dashboard_completed_week_card(ui, tokens, tasks, drill),
             "status_workload" => self.dashboard_status_workload_card(ui, tokens, tasks, drill),
+            "assignment" => self.dashboard_assignment_card(ui, tokens, tasks),
+            "notes" => self.dashboard_notes_card(ui, tokens),
+            "bookmark" => self.dashboard_bookmark_card(ui, tokens),
             _ => {}
         }
     }
@@ -8261,6 +8271,168 @@ impl MahamApp {
                         kind: DashboardDrillKind::Status(status.id.clone()),
                     });
                 }
+            }
+        });
+    }
+
+    fn dashboard_assignment_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task]) {
+        dashboard_card(ui, tokens, "Assigned and unassigned", |ui| {
+            if tasks.is_empty() {
+                dashboard_empty_state(ui, tokens, "No tasks match this dashboard");
+                return;
+            }
+            let total = tasks.len();
+            let assigned = tasks
+                .iter()
+                .filter(|task| !task.assignees.is_empty())
+                .count();
+            let unassigned = total - assigned;
+            let share = assigned as f32 / total as f32;
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(assigned.to_string())
+                            .font(fonts::semibold(26.0))
+                            .color(tokens.accent),
+                    );
+                    ui.label(
+                        RichText::new("Assigned")
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                    );
+                });
+                ui.add_space(30.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(unassigned.to_string())
+                            .font(fonts::semibold(26.0))
+                            .color(tokens.text),
+                    );
+                    ui.label(
+                        RichText::new("Unassigned")
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                    );
+                });
+            });
+            ui.add_space(10.0);
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::hover());
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(3), tokens.panel_alt);
+            if assigned > 0 {
+                ui.painter().rect_filled(
+                    Rect::from_min_size(rect.min, egui::vec2(rect.width() * share, rect.height())),
+                    CornerRadius::same(3),
+                    tokens.accent,
+                );
+            }
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "{:.0}% of {} tasks have an assignee",
+                    share * 100.0,
+                    total
+                ))
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+            );
+        });
+    }
+
+    fn dashboard_notes_card(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        dashboard_card(ui, tokens, "Notes", |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut self.prefs.dashboard_note)
+                    .font(fonts::regular(12.0))
+                    .text_color(tokens.text)
+                    .hint_text("Capture a decision, an idea, or a reminder…")
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(5)
+                    .margin(Margin::symmetric(10, 8))
+                    .id_salt("dashboard-note"),
+            )
+            .accessible_name("Dashboard note");
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Saved locally")
+                    .font(fonts::regular(10.0))
+                    .color(tokens.text_faint),
+            );
+        });
+    }
+
+    fn dashboard_bookmark_card(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        dashboard_card(ui, tokens, "Bookmark", |ui| {
+            ui.label(
+                RichText::new("Title")
+                    .font(fonts::medium(10.5))
+                    .color(tokens.text_muted),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.prefs.dashboard_bookmark.title)
+                    .font(fonts::regular(12.0))
+                    .text_color(tokens.text)
+                    .hint_text("Bookmark title")
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::symmetric(10, 7))
+                    .id_salt("dashboard-bookmark-title"),
+            )
+            .accessible_name("Bookmark title");
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new("Link")
+                    .font(fonts::medium(10.5))
+                    .color(tokens.text_muted),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.prefs.dashboard_bookmark.url)
+                    .font(fonts::regular(12.0))
+                    .text_color(tokens.text)
+                    .hint_text("https://example.com")
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::symmetric(10, 7))
+                    .id_salt("dashboard-bookmark-url"),
+            )
+            .accessible_name("Bookmark link");
+            ui.add_space(8.0);
+
+            let title = self.prefs.dashboard_bookmark.title.trim().to_owned();
+            let url = self.prefs.dashboard_bookmark.url.trim().to_owned();
+            let valid = bookmark_url_is_valid(&url);
+            if url.is_empty() {
+                dashboard_empty_state(
+                    ui,
+                    tokens,
+                    if title.is_empty() {
+                        "Add a title and link to pin a page here."
+                    } else {
+                        "Add a link to open this bookmark."
+                    },
+                );
+            } else if !valid {
+                ui.label(
+                    RichText::new("Use a link that starts with http:// or https://")
+                        .font(fonts::regular(10.5))
+                        .color(tokens.danger),
+                );
+                ui.add_space(4.0);
+            }
+            let open = ui
+                .add_enabled_ui(valid, |ui| {
+                    widgets::button_icon(
+                        ui,
+                        tokens,
+                        Icon::ExternalLink,
+                        "Open",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .clicked()
+                })
+                .inner;
+            if open {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             }
         });
     }
@@ -18387,6 +18559,13 @@ fn dashboard_empty_state(ui: &mut Ui, tokens: &Tokens, message: &str) {
     );
 }
 
+/// Bookmark links must be absolute web URLs before the card opens them.
+fn bookmark_url_is_valid(url: &str) -> bool {
+    let url = url.trim();
+    (url.starts_with("http://") && url.len() > "http://".len())
+        || (url.starts_with("https://") && url.len() > "https://".len())
+}
+
 /// Tag usage for the dashboard, ordered by count then case-insensitive name.
 fn dashboard_tag_counts(tasks: &[Task]) -> Vec<(String, usize)> {
     let mut tags: BTreeMap<String, (String, usize)> = BTreeMap::new();
@@ -21015,5 +21194,15 @@ mod tests {
             "Dec 5 2026 – Jan 3 2027"
         );
         assert_eq!(calendar_agenda_label(date(2026, 6, 1)), "Jun 1 – 30, 2026");
+    }
+
+    #[test]
+    fn bookmark_urls_must_be_absolute_http_links() {
+        assert!(bookmark_url_is_valid("https://example.com"));
+        assert!(bookmark_url_is_valid("  http://example.com/path  "));
+        assert!(!bookmark_url_is_valid(""));
+        assert!(!bookmark_url_is_valid("https://"));
+        assert!(!bookmark_url_is_valid("example.com"));
+        assert!(!bookmark_url_is_valid("ftp://example.com"));
     }
 }
