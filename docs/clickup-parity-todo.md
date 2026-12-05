@@ -209,7 +209,7 @@ building more screens.
       notifications, and background delivery remain.
 - [ ] **Partial:** running timer, manual entries with description/tags/billable,
       task estimates, tracked table columns, and subtask rollups work. Missing:
-      approvals, estimates per assignee, and timesheets.
+      approvals, estimates per assignee, and the week/month timesheet grid.
 - [ ] Add custom task IDs: per-Space prefix, sequence, formatting, uniqueness,
       migration when a task moves.
 - [ ] Add task types: id, singular/plural name, icon, description, status set,
@@ -1369,6 +1369,10 @@ Implement every non-AI ClickUp card:
 - [ ] Time entry editing, deleting, splitting, and duplicating.
 - [ ] Estimates (task and per assignee) and remaining time.
 - [x] Time tracking rollups for subtasks.
+- [x] **Partial:** the task Time tab groups entries by local calendar day with
+      Today/Yesterday headers, per-day totals, clock ranges, and total,
+      billable, non-billable, and this-week summaries. A week/month grid,
+      per-person views, approvals, and locking remain.
 - [ ] Timesheets: week/month grid, per person, edit, submit, approve/reject.
 - [ ] Timesheet approvals and locking.
 - [ ] Billable reports and invoicing export.

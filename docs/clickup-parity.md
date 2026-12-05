@@ -740,10 +740,13 @@ still TODO.
 - Time tracking stores `time_estimate:` seconds and `time_entries:` with
   `start`, `end`, `duration`, `description`, `billable`, and `tags`. The panel
   has an inline estimate editor, a start/stop timer, progress against the
-  estimate, an "incl. subtasks" rollup, and editable/deletable entries. Manual
-  entries use a centered dialog. The list has **Time estimate** (inline
-  editable) and **Tracked** columns; both are off by default in the column
-  manager.
+  estimate, an "incl. subtasks" rollup, and editable/deletable entries. Entries
+  are grouped into a timesheet by local calendar day, newest first, with
+  Today/Yesterday headers, per-day totals, clock ranges, and a summary of total,
+  billable, non-billable, and this week's time. Manual entries use a centered
+  dialog. The list has **Time estimate** (inline editable) and **Tracked**
+  columns; both are off by default in the column manager. Reference:
+  `target/ui-lab/timesheet/timesheet.png`.
   Images get thumbnails and a full-width cover banner; image and text
   attachments open in a preview window.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows

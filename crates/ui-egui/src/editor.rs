@@ -4628,90 +4628,113 @@ impl EditorState {
             });
         }
 
+        let today = Local::now().date_naive();
+        let sheet = time_sheet(
+            &task.time_entries,
+            now,
+            today,
+            timesheet_week_start(today),
+            |utc| utc.with_timezone(&Local).date_naive(),
+        );
+
         let mut edit: Option<String> = None;
         let mut delete: Option<String> = None;
-        for entry in task.time_entries.iter().rev() {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.add_space(14.0);
-                ui.vertical(|ui| {
-                    if entry.description.is_empty() {
-                        ui.label(
-                            RichText::new("No description")
-                                .font(fonts::regular(11.5))
-                                .color(tokens.text_muted),
-                        );
-                    } else {
-                        ui.label(
-                            RichText::new(&entry.description)
-                                .font(fonts::regular(11.5))
-                                .color(tokens.text),
-                        );
-                    }
+        if !task.time_entries.is_empty() {
+            show_timesheet_summary(ui, tokens, &sheet);
+            for day in &sheet.days {
+                ui.add_space(SPACE_3);
+                show_timesheet_day_header(ui, tokens, day, today);
+                for entry in &day.entries {
+                    ui.add_space(5.0);
                     ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(
-                            RichText::new(
-                                entry
-                                    .start
-                                    .with_timezone(&Local)
-                                    .format("%b %-d, %-I:%M %p")
-                                    .to_string(),
+                        ui.add_space(20.0);
+                        ui.vertical(|ui| {
+                            if entry.description.is_empty() {
+                                ui.label(
+                                    RichText::new("No description")
+                                        .font(fonts::regular(11.5))
+                                        .color(tokens.text_muted),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new(&entry.description)
+                                        .font(fonts::regular(11.5))
+                                        .color(tokens.text),
+                                );
+                            }
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(
+                                    RichText::new(timesheet_time_range(entry))
+                                        .font(fonts::regular(9.5))
+                                        .color(tokens.text_faint),
+                                );
+                                if entry.billable {
+                                    ui.label(
+                                        RichText::new("$")
+                                            .font(fonts::semibold(9.5))
+                                            .color(tokens.success),
+                                    )
+                                    .on_hover_text("Billable");
+                                }
+                                for tag in &entry.tags {
+                                    ui.label(
+                                        RichText::new(format!("#{tag}"))
+                                            .font(fonts::regular(9.5))
+                                            .color(tokens.accent),
+                                    );
+                                }
+                            });
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::icon_button(
+                                ui,
+                                tokens,
+                                Icon::Trash,
+                                "Delete time entry",
+                                false,
                             )
-                            .font(fonts::regular(9.5))
-                            .color(tokens.text_faint),
-                        );
-                        if entry.billable {
-                            ui.label(
-                                RichText::new("$")
-                                    .font(fonts::semibold(9.5))
-                                    .color(tokens.success),
-                            );
-                        }
-                        for tag in &entry.tags {
-                            ui.label(
-                                RichText::new(format!("#{tag}"))
-                                    .font(fonts::regular(9.5))
-                                    .color(tokens.accent),
-                            );
-                        }
-                    });
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::icon_button(ui, tokens, Icon::Trash, "Delete time entry", false)
-                        .clicked()
-                    {
-                        delete = Some(entry.id.clone());
-                    }
-                    if !entry.is_running()
-                        && widgets::icon_button(ui, tokens, Icon::Pencil, "Edit time entry", false)
                             .clicked()
-                    {
-                        edit = Some(entry.id.clone());
-                    }
-                    let seconds = entry.seconds_at(now);
-                    ui.label(
-                        RichText::new(format_duration(seconds))
-                            .font(if entry.is_running() {
-                                fonts::semibold(11.5)
-                            } else {
-                                fonts::regular(11.5)
-                            })
-                            .color(if entry.is_running() {
-                                tokens.accent
-                            } else {
-                                tokens.text
-                            }),
-                    );
-                    if entry.is_running() {
-                        ui.label(
-                            RichText::new("Running")
-                                .font(fonts::regular(9.5))
-                                .color(tokens.accent),
-                        );
-                    }
-                });
-            });
+                            {
+                                delete = Some(entry.id.clone());
+                            }
+                            if !entry.is_running()
+                                && widgets::icon_button(
+                                    ui,
+                                    tokens,
+                                    Icon::Pencil,
+                                    "Edit time entry",
+                                    false,
+                                )
+                                .clicked()
+                            {
+                                edit = Some(entry.id.clone());
+                            }
+                            let seconds = entry.seconds_at(now);
+                            ui.label(
+                                RichText::new(format_duration(seconds))
+                                    .font(if entry.is_running() {
+                                        fonts::semibold(11.5)
+                                    } else {
+                                        fonts::regular(11.5)
+                                    })
+                                    .color(if entry.is_running() {
+                                        tokens.accent
+                                    } else {
+                                        tokens.text
+                                    }),
+                            );
+                            if entry.is_running() {
+                                ui.label(
+                                    RichText::new("Running")
+                                        .font(fonts::regular(9.5))
+                                        .color(tokens.accent),
+                                );
+                            }
+                        });
+                    });
+                }
+            }
         }
         if task.time_entries.is_empty() {
             ui.horizontal(|ui| {
@@ -5087,6 +5110,176 @@ impl EditorState {
             });
         });
     }
+}
+
+/// One local calendar day of tracked time.
+#[derive(Debug, Default)]
+struct TimeSheetDay<'a> {
+    date: NaiveDate,
+    entries: Vec<&'a TimeEntry>,
+    total: u64,
+}
+
+/// Tracked time arranged as a timesheet: newest day first, plus the totals the
+/// Time tab reports.
+#[derive(Debug, Default)]
+struct TimeSheet<'a> {
+    days: Vec<TimeSheetDay<'a>>,
+    total: u64,
+    billable: u64,
+    this_week: u64,
+}
+
+impl TimeSheet<'_> {
+    fn non_billable(&self) -> u64 {
+        self.total.saturating_sub(self.billable)
+    }
+}
+
+/// Groups entries by the local calendar day they started on. A segment that
+/// crosses midnight belongs to its start day, so every second is counted once.
+/// Entries within a day keep the newest-first order of the stored list.
+fn time_sheet<'a>(
+    entries: &'a [TimeEntry],
+    now: DateTime<Utc>,
+    today: NaiveDate,
+    week_start: NaiveDate,
+    local_date: impl Fn(DateTime<Utc>) -> NaiveDate,
+) -> TimeSheet<'a> {
+    let mut sheet = TimeSheet::default();
+    let mut days: BTreeMap<NaiveDate, TimeSheetDay<'a>> = BTreeMap::new();
+    for entry in entries.iter().rev() {
+        let seconds = entry.seconds_at(now);
+        let date = local_date(entry.start);
+        sheet.total += seconds;
+        if entry.billable {
+            sheet.billable += seconds;
+        }
+        if date >= week_start && date <= today {
+            sheet.this_week += seconds;
+        }
+        let day = days.entry(date).or_insert_with(|| TimeSheetDay {
+            date,
+            entries: Vec::new(),
+            total: 0,
+        });
+        day.total += seconds;
+        day.entries.push(entry);
+    }
+    sheet.days = days.into_values().rev().collect();
+    sheet
+}
+
+/// Sunday starts the week, matching the calendar and dashboard.
+fn timesheet_week_start(date: NaiveDate) -> NaiveDate {
+    date - chrono::Duration::days(date.weekday().num_days_from_sunday() as i64)
+}
+
+/// "Today" and "Yesterday" for the two most recent days; otherwise the weekday
+/// and date, with the year only when it differs from `today`.
+fn timesheet_day_label(date: NaiveDate, today: NaiveDate) -> String {
+    let label = date.format("%a, %b %-d").to_string();
+    match (date - today).num_days() {
+        0 => format!("Today · {label}"),
+        -1 => format!("Yesterday · {label}"),
+        _ if date.year() == today.year() => label,
+        _ => date.format("%a, %b %-d, %Y").to_string(),
+    }
+}
+
+/// The entry's local clock range. An end on another day carries its date so a
+/// segment that crosses midnight stays unambiguous.
+fn timesheet_time_range(entry: &TimeEntry) -> String {
+    let start = entry.start.with_timezone(&Local);
+    let start_time = start.format("%-I:%M %p").to_string();
+    match entry.end {
+        Some(end) => {
+            let end = end.with_timezone(&Local);
+            if end.date_naive() == start.date_naive() {
+                format!("{start_time} – {}", end.format("%-I:%M %p"))
+            } else {
+                format!("{start_time} – {}", end.format("%b %-d, %-I:%M %p"))
+            }
+        }
+        None => format!("{start_time} – now"),
+    }
+}
+
+fn show_timesheet_summary(ui: &mut Ui, tokens: &Tokens, sheet: &TimeSheet<'_>) {
+    ui.add_space(SPACE_3);
+    Frame::NONE
+        .fill(tokens.panel_alt)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(RADIUS_SM))
+        .inner_margin(Margin {
+            left: 14,
+            right: 14,
+            top: 10,
+            bottom: 10,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.columns(4, |columns| {
+                let stats = [
+                    ("Total tracked", format_duration(sheet.total), tokens.text),
+                    ("Billable", format_duration(sheet.billable), tokens.success),
+                    (
+                        "Non-billable",
+                        format_duration(sheet.non_billable()),
+                        tokens.text_muted,
+                    ),
+                    ("This week", format_duration(sheet.this_week), tokens.accent),
+                ];
+                for (column, (label, value, color)) in columns.iter_mut().zip(stats) {
+                    column.label(
+                        RichText::new(label)
+                            .font(fonts::regular(9.5))
+                            .color(tokens.text_faint),
+                    );
+                    column.add_space(2.0);
+                    column.label(
+                        RichText::new(value)
+                            .font(fonts::semibold(13.0))
+                            .color(color),
+                    );
+                }
+            });
+        });
+}
+
+fn show_timesheet_day_header(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    day: &TimeSheetDay<'_>,
+    today: NaiveDate,
+) {
+    ui.horizontal(|ui| {
+        ui.add_space(14.0);
+        let (icon, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+        widgets::paint_icon(
+            ui.painter(),
+            icon,
+            Icon::CalendarDays,
+            tokens.text_faint,
+            Color32::TRANSPARENT,
+        );
+        ui.label(
+            RichText::new(timesheet_day_label(day.date, today))
+                .font(fonts::semibold(11.0))
+                .color(tokens.text),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(format_duration(day.total))
+                    .font(fonts::semibold(11.0))
+                    .color(tokens.text_muted),
+            );
+        });
+    });
+    let y = ui.cursor().min.y + 2.0;
+    ui.painter()
+        .hline(ui.max_rect().x_range(), y, Stroke::new(1.0, tokens.border));
+    ui.add_space(1.0);
 }
 
 /// A row with a fixed label column and a control column, used by the inspector.
@@ -6162,5 +6355,160 @@ fn parse_field_input(field: &FieldDef, raw: &str) -> Result<Option<FieldValue>, 
             Ok(Some(FieldValue::Text(raw.to_owned())))
         }
         FieldKind::Select | FieldKind::Labels | FieldKind::Checkbox => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).expect("valid date")
+    }
+
+    fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
+        date(year, month, day)
+            .and_hms_opt(hour, minute, 0)
+            .expect("valid time")
+            .and_utc()
+    }
+
+    fn entry(start: DateTime<Utc>, seconds: u64, description: &str, billable: bool) -> TimeEntry {
+        let mut entry = TimeEntry::manual(start, seconds);
+        entry.description = description.to_owned();
+        entry.billable = billable;
+        entry
+    }
+
+    fn utc_date(utc: DateTime<Utc>) -> NaiveDate {
+        utc.date_naive()
+    }
+
+    #[test]
+    fn timesheet_groups_by_start_day_and_sums_billable_flags() {
+        let today = date(2026, 12, 2);
+        let week_start = timesheet_week_start(today);
+        assert_eq!(week_start, date(2026, 11, 29));
+
+        let entries = vec![
+            entry(at(2026, 11, 28, 10, 0), 2 * 3600, "Previous week", false),
+            entry(at(2026, 11, 29, 9, 0), 15 * 60, "Week start", true),
+            entry(at(2026, 12, 1, 23, 30), 40 * 60, "Late", true),
+            entry(at(2026, 12, 2, 10, 0), 30 * 60, "Morning", false),
+            entry(at(2026, 12, 2, 14, 0), 3600, "Afternoon", true),
+        ];
+        let sheet = time_sheet(
+            &entries,
+            at(2026, 12, 2, 18, 0),
+            today,
+            week_start,
+            utc_date,
+        );
+
+        assert_eq!(sheet.total, 4 * 3600 + 25 * 60);
+        assert_eq!(sheet.billable, 3600 + 40 * 60 + 15 * 60);
+        assert_eq!(sheet.non_billable(), 2 * 3600 + 30 * 60);
+        assert_eq!(sheet.this_week, 3600 + 40 * 60 + 30 * 60 + 15 * 60);
+
+        let days: Vec<NaiveDate> = sheet.days.iter().map(|day| day.date).collect();
+        assert_eq!(
+            days,
+            vec![
+                date(2026, 12, 2),
+                date(2026, 12, 1),
+                date(2026, 11, 29),
+                date(2026, 11, 28),
+            ]
+        );
+        assert_eq!(sheet.days[0].total, 90 * 60);
+        assert_eq!(sheet.days[1].total, 40 * 60);
+        assert_eq!(sheet.days[3].total, 2 * 3600);
+
+        let newest_today: Vec<&str> = sheet.days[0]
+            .entries
+            .iter()
+            .map(|entry| entry.description.as_str())
+            .collect();
+        assert_eq!(newest_today, vec!["Afternoon", "Morning"]);
+    }
+
+    #[test]
+    fn timesheet_keeps_a_midnight_segment_on_its_start_day() {
+        let today = date(2026, 12, 2);
+        let entries = vec![entry(at(2026, 12, 1, 23, 30), 40 * 60, "Late", true)];
+        let sheet = time_sheet(
+            &entries,
+            at(2026, 12, 2, 9, 0),
+            today,
+            timesheet_week_start(today),
+            utc_date,
+        );
+
+        assert_eq!(sheet.days.len(), 1);
+        assert_eq!(sheet.days[0].date, date(2026, 12, 1));
+        assert_eq!(sheet.days[0].total, 40 * 60);
+        assert_eq!(sheet.this_week, 40 * 60);
+    }
+
+    #[test]
+    fn timesheet_counts_a_running_entry_at_now() {
+        let today = date(2026, 12, 2);
+        let mut running = TimeEntry::running(at(2026, 12, 2, 10, 0));
+        running.description = "Live".to_owned();
+        running.billable = true;
+        let entries = vec![running];
+        let sheet = time_sheet(
+            &entries,
+            at(2026, 12, 2, 10, 30),
+            today,
+            timesheet_week_start(today),
+            utc_date,
+        );
+
+        assert_eq!(sheet.total, 30 * 60);
+        assert_eq!(sheet.billable, 30 * 60);
+        assert_eq!(sheet.non_billable(), 0);
+        assert_eq!(sheet.this_week, 30 * 60);
+        assert_eq!(sheet.days[0].total, 30 * 60);
+    }
+
+    #[test]
+    fn timesheet_day_labels_name_recent_days_and_keep_the_year() {
+        let today = date(2026, 12, 2);
+
+        assert_eq!(
+            timesheet_day_label(date(2026, 12, 2), today),
+            "Today · Wed, Dec 2"
+        );
+        assert_eq!(
+            timesheet_day_label(date(2026, 12, 1), today),
+            "Yesterday · Tue, Dec 1"
+        );
+        assert_eq!(
+            timesheet_day_label(date(2026, 11, 29), today),
+            "Sun, Nov 29"
+        );
+        assert_eq!(
+            timesheet_day_label(date(2025, 1, 1), today),
+            "Wed, Jan 1, 2025"
+        );
+    }
+
+    #[test]
+    fn empty_timesheet_has_no_days_or_totals() {
+        let today = date(2026, 12, 2);
+        let sheet = time_sheet(
+            &[],
+            at(2026, 12, 2, 18, 0),
+            today,
+            timesheet_week_start(today),
+            utc_date,
+        );
+
+        assert!(sheet.days.is_empty());
+        assert_eq!(sheet.total, 0);
+        assert_eq!(sheet.billable, 0);
+        assert_eq!(sheet.non_billable(), 0);
+        assert_eq!(sheet.this_week, 0);
     }
 }
