@@ -1014,7 +1014,8 @@ Implement every non-AI ClickUp field type:
       removable chips. Dates, custom fields, location groups, and multi-value
       filters remain.
 - [ ] Search operators and natural phrases.
-- [ ] Recent searches and saved searches.
+- [x] Recent searches, recorded when a result is opened and shown in the empty
+      overlay with Clear. Saved searches remain.
 - [ ] Search within the current view and within comments.
 - [ ] Connected search for configured integrations (Drive, GitHub, Slack, etc.).
 - [ ] Search result actions: open, open in new window, preview, copy link.
