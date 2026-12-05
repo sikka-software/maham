@@ -819,7 +819,8 @@ Implement every non-AI ClickUp field type:
 - [ ] Linked views that appear in multiple locations without duplicating data.
 - [ ] View permissions separate from location permissions.
 - [ ] View caching for fast reopening; invalidate on data changes.
-- [x] View-level filter/group/sort/columns state persisted per view.
+- [x] View-level filter/group/sort/columns state persisted per view, including
+      the task-type filter.
 - [ ] Assignee/people sidebar to filter a view by one or more people.
 - [x] **Partial:** Me Mode toggle sets the normal assignee filter to the current
       user and persists with the saved view. Me operators for creator, watcher,

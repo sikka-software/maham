@@ -619,7 +619,9 @@ still TODO.
   conditions de-duplicate custom statuses against the built-in To do /
   In progress / Done labels, so the row stays one compact line. Status,
   Priority, Due date, Assignee, Tag, Task type, and Closed conditions are
-  supported, with chips in the toolbar and a Clear all action. **Saved filters**
+  supported, with chips in the toolbar and a Clear all action. The task-type
+  filter is captured in the saved view's settings with the other conditions, so
+  switching tabs restores it and a view without one clears it. **Saved filters**
   opens an inline 260 px panel that saves the current combination, lists saved
   snapshots, applies one on click, renames inline with the pencil control, and
   deletes with its trash control; snapshots persist in `tasks/.maham.yaml`.
