@@ -5175,6 +5175,7 @@ mod tests {
             group_descending: true,
             show_empty_groups: true,
             row_height: "tall".to_owned(),
+            board_card_size: "large".to_owned(),
             show_subtasks: false,
             show_closed: false,
             filter: "todo".to_owned(),

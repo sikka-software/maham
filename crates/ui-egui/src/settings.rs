@@ -87,6 +87,9 @@ pub struct Preferences {
     pub show_empty_groups: bool,
     /// List row density: compact, medium, or tall.
     pub row_height: String,
+    /// Board card density: compact, medium, or large.
+    #[serde(default = "default_board_card_size")]
+    pub board_card_size: String,
     /// Show subtasks nested under their parent in the list.
     pub show_subtasks: bool,
     /// Pre-fill the new-task dialog with the list currently being viewed.
@@ -130,6 +133,10 @@ fn default_dashboard_cards() -> Vec<String> {
     .collect()
 }
 
+fn default_board_card_size() -> String {
+    "medium".to_owned()
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
@@ -148,6 +155,7 @@ impl Default for Preferences {
             group_descending: false,
             show_empty_groups: false,
             row_height: "medium".to_owned(),
+            board_card_size: default_board_card_size(),
             show_subtasks: true,
             new_tasks_in_current_list: true,
             collapsed_spaces: Vec::new(),
@@ -184,6 +192,11 @@ impl Preferences {
             self.scale = 1.0;
         }
         self.scale = self.scale.clamp(0.8, 1.4);
+        self.board_card_size = match self.board_card_size.trim() {
+            "compact" => "compact".to_owned(),
+            "large" => "large".to_owned(),
+            _ => "medium".to_owned(),
+        };
         let mut seen = std::collections::BTreeSet::new();
         self.home_cards = self
             .home_cards
@@ -862,6 +875,7 @@ mod tests {
             group_descending: true,
             show_empty_groups: true,
             row_height: "compact".to_owned(),
+            board_card_size: "large".to_owned(),
             show_subtasks: false,
             new_tasks_in_current_list: false,
             collapsed_spaces: vec!["Work".to_owned()],
@@ -894,10 +908,22 @@ mod tests {
         assert_eq!(prefs.theme, Theme::Dark);
         assert_eq!(prefs.accent, AccentScheme::Violet);
         assert!(prefs.group_completed);
+        assert_eq!(prefs.board_card_size, "medium");
         assert!(prefs.recent_searches.is_empty());
         assert!(prefs.saved_searches.is_empty());
         assert!(prefs.dashboard_note.is_empty());
         assert_eq!(prefs.dashboard_bookmark, DashboardBookmark::default());
+    }
+
+    #[test]
+    fn preferences_normalize_board_card_size() {
+        let prefs =
+            Preferences::from_json(r#"{"board_card_size": " Huge "}"#).expect("preferences load");
+        assert_eq!(prefs.board_card_size, "medium");
+
+        let prefs = Preferences::from_json(r#"{"board_card_size": " compact "}"#)
+            .expect("preferences load");
+        assert_eq!(prefs.board_card_size, "compact");
     }
 
     #[test]

@@ -991,15 +991,15 @@ pub fn board_add_card(ui: &mut Ui, tokens: &Tokens, highlight: bool) -> Response
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn board_person_avatar(ui: &mut Ui, tokens: &Tokens, name: &str) {
-    let (rect, response) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+fn board_person_avatar(ui: &mut Ui, tokens: &Tokens, name: &str, size: f32) {
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     ui.painter()
-        .circle_filled(rect.center(), 10.0, board_person_color(name));
+        .circle_filled(rect.center(), size / 2.0, board_person_color(name));
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         board_person_initials(name),
-        fonts::medium(8.0),
+        fonts::medium(size * 0.4),
         Color32::WHITE,
     );
     response
@@ -1053,13 +1053,82 @@ pub struct BoardCardType<'a> {
     pub color: Color32,
 }
 
+/// Board card density, persisted per saved view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoardCardSize {
+    Compact,
+    Medium,
+    Large,
+}
+
+impl BoardCardSize {
+    pub fn from_key(key: &str) -> Self {
+        match key.trim() {
+            "compact" => Self::Compact,
+            "large" => Self::Large,
+            _ => Self::Medium,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BoardCardMetrics {
+    padding: f32,
+    title_size: f32,
+    icon_size: f32,
+    avatar_size: f32,
+    avatar_gap: f32,
+    section_gap: f32,
+    meta_gap: f32,
+    footer_gap: f32,
+}
+
+impl BoardCardSize {
+    fn metrics(self) -> BoardCardMetrics {
+        match self {
+            Self::Compact => BoardCardMetrics {
+                padding: 8.0,
+                title_size: 12.0,
+                icon_size: 11.0,
+                avatar_size: 18.0,
+                avatar_gap: 1.5,
+                section_gap: 4.0,
+                meta_gap: 6.0,
+                footer_gap: 5.0,
+            },
+            Self::Medium => BoardCardMetrics {
+                padding: 12.0,
+                title_size: 13.5,
+                icon_size: 12.0,
+                avatar_size: 20.0,
+                avatar_gap: 2.0,
+                section_gap: 6.0,
+                meta_gap: 10.0,
+                footer_gap: 7.0,
+            },
+            Self::Large => BoardCardMetrics {
+                padding: 16.0,
+                title_size: 14.0,
+                icon_size: 14.0,
+                avatar_size: 24.0,
+                avatar_gap: 3.0,
+                section_gap: 8.0,
+                meta_gap: 12.0,
+                footer_gap: 9.0,
+            },
+        }
+    }
+}
+
 pub fn board_card(
     ui: &mut Ui,
     tokens: &Tokens,
     task: &Task,
     task_type: BoardCardType<'_>,
+    size: BoardCardSize,
     selected: bool,
 ) -> TaskRowResponse {
+    let metrics = size.metrics();
     let today = Local::now().date_naive();
     let width = ui.available_width();
     let frame = Frame::NONE
@@ -1077,16 +1146,16 @@ pub fn board_card(
             },
         ))
         .corner_radius(CornerRadius::same(RADIUS_MD))
-        .inner_margin(Margin::same(12));
+        .inner_margin(Margin::same(metrics.padding as i8));
     let inner = frame.show(ui, |ui| {
-        ui.set_width((width - 24.0).max(80.0));
+        ui.set_width((width - metrics.padding * 2.0).max(80.0));
         ui.vertical(|ui| {
             let mut title = RichText::new(if task.milestone {
                 format!("◆ {}", task.title)
             } else {
                 task.title.clone()
             })
-            .font(fonts::medium(13.5))
+            .font(fonts::medium(metrics.title_size))
             .color(if task.is_done() {
                 tokens.text_faint
             } else {
@@ -1097,11 +1166,16 @@ pub fn board_card(
             }
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                let (icon_rect, icon_response) =
-                    ui.allocate_exact_size(vec2(12.0, 17.0), Sense::hover());
+                let (icon_rect, icon_response) = ui.allocate_exact_size(
+                    vec2(metrics.icon_size, metrics.title_size + 3.0),
+                    Sense::hover(),
+                );
                 paint_icon(
                     ui.painter(),
-                    Rect::from_center_size(icon_rect.center(), vec2(12.0, 12.0)),
+                    Rect::from_center_size(
+                        icon_rect.center(),
+                        vec2(metrics.icon_size, metrics.icon_size),
+                    ),
                     task_type.icon,
                     task_type.color,
                     Color32::TRANSPARENT,
@@ -1111,7 +1185,7 @@ pub fn board_card(
             });
 
             if task.list.is_some() || !task.tags.is_empty() {
-                ui.add_space(6.0);
+                ui.add_space(metrics.section_gap);
                 ui.horizontal_wrapped(|ui| {
                     if let Some(list) = &task.list {
                         list_pill(ui, tokens, list_name(list));
@@ -1122,7 +1196,7 @@ pub fn board_card(
                 });
             }
 
-            ui.add_space(10.0);
+            ui.add_space(metrics.meta_gap);
             ui.horizontal(|ui| {
                 priority_badge(ui, tokens, task.priority);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1143,7 +1217,7 @@ pub fn board_card(
                 || !task.attachments.is_empty()
                 || !task.assignees.is_empty()
             {
-                ui.add_space(7.0);
+                ui.add_space(metrics.footer_gap);
                 ui.horizontal(|ui| {
                     if !task.comments.is_empty() {
                         paint_icon(
@@ -1184,8 +1258,8 @@ pub fn board_card(
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         for person in task.assignees.iter().rev().take(3) {
-                            board_person_avatar(ui, tokens, person);
-                            ui.add_space(2.0);
+                            board_person_avatar(ui, tokens, person, metrics.avatar_size);
+                            ui.add_space(metrics.avatar_gap);
                         }
                     });
                 });

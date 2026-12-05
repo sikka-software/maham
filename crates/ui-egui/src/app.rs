@@ -9920,7 +9920,6 @@ impl MahamApp {
             || self.prefs.gantt_view
             || self.prefs.activity_view
             || self.prefs.timeline_view
-            || self.prefs.board_view
         {
             self.customize_view_open = false;
         }
@@ -13502,6 +13501,7 @@ impl MahamApp {
         let mut pending_drop: Option<BoardDrop> = None;
         let statuses = self.scope_statuses();
         let wip_limits = self.prefs.wip_limits.clone();
+        let card_size = widgets::BoardCardSize::from_key(&self.prefs.board_card_size);
 
         egui::ScrollArea::horizontal()
             .id_salt("board-scroll")
@@ -13805,6 +13805,7 @@ impl MahamApp {
                                                         tokens,
                                                         task,
                                                         task_type,
+                                                        card_size,
                                                         selected.as_deref()
                                                             == Some(task.key().as_str()),
                                                     );
@@ -13924,6 +13925,7 @@ impl MahamApp {
             group_descending: self.prefs.group_descending,
             show_empty_groups: self.prefs.show_empty_groups,
             row_height: self.prefs.row_height.clone(),
+            board_card_size: self.prefs.board_card_size.clone(),
             show_subtasks: self.prefs.show_subtasks,
             show_closed: self.engine.show_closed(),
             filter: filter_key(self.engine.filter()).to_owned(),
@@ -13944,6 +13946,7 @@ impl MahamApp {
         self.prefs.group_descending = settings.group_descending;
         self.prefs.show_empty_groups = settings.show_empty_groups;
         self.prefs.row_height = settings.row_height.clone();
+        self.prefs.board_card_size = settings.board_card_size.clone();
         self.prefs.show_subtasks = settings.show_subtasks;
         self.prefs.wip_limits = settings.wip_limits.clone();
         let _ = self.engine.execute(Command::SetFilter {
@@ -15672,14 +15675,22 @@ impl MahamApp {
                                 egui::pos2(view_rect.left() + 14.0, view_rect.center().y),
                                 egui::vec2(14.0, 14.0),
                             ),
-                            Icon::List,
+                            if self.prefs.board_view {
+                                Icon::Board
+                            } else {
+                                Icon::List
+                            },
                             tokens.text_muted,
                             Color32::TRANSPARENT,
                         );
                         ui.painter().text(
                             egui::pos2(view_rect.left() + 26.0, view_rect.center().y),
                             Align2::LEFT_CENTER,
-                            "List",
+                            if self.prefs.board_view {
+                                "Board"
+                            } else {
+                                "List"
+                            },
                             fonts::regular(13.0),
                             tokens.text,
                         );
@@ -15724,62 +15735,38 @@ impl MahamApp {
                         }
 
                         ui.add_space(4.0);
-                        ui.label(
-                            RichText::new("Row height")
-                                .font(fonts::regular(11.0))
-                                .color(tokens.text_faint),
-                        );
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            for (value, label) in [
+                        let row_height = self.prefs.row_height.clone();
+                        if let Some(value) = customize_segmented_row(
+                            ui,
+                            tokens,
+                            "Row height",
+                            &[
                                 ("compact", "Compact"),
                                 ("medium", "Medium"),
                                 ("tall", "Tall"),
-                            ] {
-                                let active = self.prefs.row_height == value;
-                                let (rect, response) =
-                                    ui.allocate_exact_size(egui::vec2(86.0, 26.0), Sense::click());
-                                response.widget_info(|| {
-                                    egui::WidgetInfo::selected(
-                                        egui::Role::Button,
-                                        true,
-                                        active,
-                                        label,
-                                    )
-                                });
-                                ui.painter().rect(
-                                    rect,
-                                    CornerRadius::same(6),
-                                    if active {
-                                        tokens.accent_soft
-                                    } else if response.hovered() {
-                                        tokens.panel_hover
-                                    } else {
-                                        tokens.panel_alt
-                                    },
-                                    Stroke::new(
-                                        1.0,
-                                        if active { tokens.accent } else { tokens.border },
-                                    ),
-                                    egui::StrokeKind::Inside,
-                                );
-                                ui.painter().text(
-                                    rect.center(),
-                                    Align2::CENTER_CENTER,
-                                    label,
-                                    fonts::regular(12.0),
-                                    if active {
-                                        tokens.text
-                                    } else {
-                                        tokens.text_muted
-                                    },
-                                );
-                                if response.clicked() {
-                                    self.prefs.row_height = value.to_owned();
-                                }
+                            ],
+                            &row_height,
+                        ) {
+                            self.prefs.row_height = value;
+                        }
+
+                        if self.prefs.board_view {
+                            ui.add_space(10.0);
+                            let card_size = self.prefs.board_card_size.clone();
+                            if let Some(value) = customize_segmented_row(
+                                ui,
+                                tokens,
+                                "Board card size",
+                                &[
+                                    ("compact", "Small"),
+                                    ("medium", "Medium"),
+                                    ("large", "Large"),
+                                ],
+                                &card_size,
+                            ) {
+                                self.prefs.board_card_size = value;
                             }
-                        });
+                        }
 
                         ui.add_space(12.0);
                         widgets::menu_separator(ui, tokens);
@@ -21018,6 +21005,61 @@ fn bulk_icon_button(
     } else {
         response
     }
+}
+
+/// Paints a small heading and a segmented control. Returns the clicked value.
+fn customize_segmented_row(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    heading: &str,
+    options: &[(&str, &str)],
+    current: &str,
+) -> Option<String> {
+    ui.label(
+        RichText::new(heading)
+            .font(fonts::regular(11.0))
+            .color(tokens.text_faint),
+    );
+    ui.add_space(4.0);
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for (value, label) in options {
+            let active = current == *value;
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(86.0, 26.0), Sense::click());
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, true, active, *label)
+            });
+            ui.painter().rect(
+                rect,
+                CornerRadius::same(6),
+                if active {
+                    tokens.accent_soft
+                } else if response.hovered() {
+                    tokens.panel_hover
+                } else {
+                    tokens.panel_alt
+                },
+                Stroke::new(1.0, if active { tokens.accent } else { tokens.border }),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                *label,
+                fonts::regular(12.0),
+                if active {
+                    tokens.text
+                } else {
+                    tokens.text_muted
+                },
+            );
+            if response.clicked() {
+                picked = Some((*value).to_owned());
+            }
+        }
+    });
+    picked
 }
 
 fn customize_toggle_row(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> bool {

@@ -134,6 +134,9 @@ pub struct ViewSettings {
     pub group_descending: bool,
     pub show_empty_groups: bool,
     pub row_height: String,
+    /// Board card density: `compact`, `medium`, or `large`.
+    #[serde(default = "default_board_card_size")]
+    pub board_card_size: String,
     pub show_subtasks: bool,
     pub show_closed: bool,
     /// `all`, `today`, `todo`, `in_progress`, or `done`.
@@ -161,6 +164,7 @@ impl Default for ViewSettings {
             group_descending: false,
             show_empty_groups: false,
             row_height: "medium".to_owned(),
+            board_card_size: default_board_card_size(),
             show_subtasks: true,
             show_closed: true,
             filter: "all".to_owned(),
@@ -536,6 +540,11 @@ impl WorkspaceConfig {
             settings.row_height = match settings.row_height.trim() {
                 "compact" => "compact".to_owned(),
                 "tall" => "tall".to_owned(),
+                _ => "medium".to_owned(),
+            };
+            settings.board_card_size = match settings.board_card_size.trim() {
+                "compact" => "compact".to_owned(),
+                "large" => "large".to_owned(),
                 _ => "medium".to_owned(),
             };
             settings.filter = match settings.filter.trim() {
@@ -1147,6 +1156,10 @@ fn default_column_width() -> f32 {
     140.0
 }
 
+fn default_board_card_size() -> String {
+    "medium".to_owned()
+}
+
 pub fn default_views() -> Vec<ViewConfig> {
     vec![
         ViewConfig::new("view-board", "Board", ViewKind::Board),
@@ -1366,6 +1379,43 @@ views:
         assert_eq!(settings.group_by, "priority");
         assert_eq!(settings.status_filter.as_deref(), Some("todo"));
         assert_eq!(settings.task_type_filter, None);
+        assert_eq!(settings.board_card_size, "medium");
+    }
+
+    #[test]
+    fn board_card_size_serializes_and_defaults_to_medium() {
+        assert_eq!(ViewSettings::default().board_card_size, "medium");
+        assert_eq!(
+            WorkspaceConfig::default().views[0].settings.board_card_size,
+            "medium"
+        );
+
+        let settings = ViewSettings {
+            board_card_size: "large".to_owned(),
+            ..Default::default()
+        };
+        let yaml = serde_yaml_ng::to_string(&settings).expect("view settings serialize");
+        assert!(yaml.contains("board_card_size: large"));
+        let parsed: ViewSettings = serde_yaml_ng::from_str(&yaml).expect("view settings load");
+        assert_eq!(parsed, settings);
+    }
+
+    #[test]
+    fn normalize_board_card_size_falls_back_to_medium() {
+        let mut config = WorkspaceConfig::default();
+        let settings = &mut config.views[0].settings;
+
+        settings.board_card_size = "compact".to_owned();
+        config.normalize();
+        assert_eq!(config.views[0].settings.board_card_size, "compact");
+
+        config.views[0].settings.board_card_size = " large ".to_owned();
+        config.normalize();
+        assert_eq!(config.views[0].settings.board_card_size, "large");
+
+        config.views[0].settings.board_card_size = "huge".to_owned();
+        config.normalize();
+        assert_eq!(config.views[0].settings.board_card_size, "medium");
     }
 
     #[test]

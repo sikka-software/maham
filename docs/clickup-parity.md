@@ -351,14 +351,19 @@ still TODO.
   when over capacity. WIP limits persist per saved board view. Cards use the
   same relative due labels as the table (`Today`, `Tomorrow`, weekday), keeping
   danger/warning colours for overdue and today. Every card also shows its
-  workspace task-type glyph in the type colour on the title row. Reference:
+  workspace task-type glyph in the type colour on the title row. Board card
+  density is saved per view: Customize view offers Small/Medium/Large, which
+  change padding, title size, and avatar scale while keeping the type glyph,
+  priority, due chip, and assignees visible. Reference:
   `target/ui-lab/wip/board-wip-limit.png`,
   `target/ui-lab/board-relative-dates.png`,
   `target/ui-lab/board-types/board-types.png`,
   `target/ui-lab/board-inline/board-inline-created.png`,
   `target/ui-lab/board-reorder/board-reorder-insertion.png`,
-  `target/ui-lab/board-reorder/board-reorder-after.png`, and
-  `target/ui-lab/board-reorder/board-reorder-sorted-hint.png`.
+  `target/ui-lab/board-reorder/board-reorder-after.png`,
+  `target/ui-lab/board-reorder/board-reorder-sorted-hint.png`,
+  `target/ui-lab/board-cards-density/board-cards-compact.png`, and
+  `target/ui-lab/board-cards-density/board-cards-large.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its
   own tab, active underline, and window title. A 36 px gutter before the
