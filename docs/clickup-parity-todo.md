@@ -943,13 +943,10 @@ Implement every non-AI ClickUp field type:
 
 #### Workload
 
-- [ ] Per-person rows and time buckets; capacity per day/week/month.
-- [ ] Effort from estimates, points, or task counts.
-- [ ] Work-by-day distribution.
-- [ ] Over/under-capacity colours and warnings.
-- [ ] Group by team, task type, or other fields.
-- [ ] Time off/holidays and working hours.
-- [ ] Drag to reassign or reschedule; drill down to tasks.
+- [x] **Partial:** weekly Workload view with per-person and Unassigned rows,
+      per-day task counts, tinted capacity cells, weekly totals, estimate
+      rollups, and Today/previous/next navigation. Capacity settings, buckets by
+      day/week/month, time-off, drag-to-reassign, and drill-down remain.
 
 #### Box / Team
 
@@ -1259,6 +1256,9 @@ Implement every non-AI ClickUp card:
 - [ ] Sprint reports: burndown, burnup, velocity, cumulative flow, cycle time,
       lead time, sprint task report.
 - [ ] Sprint Dashboard cards.
+- [x] **Partial:** Workload weekly grid with person/day task counts, estimates,
+      totals, and over-capacity tint. Remaining capacity and scheduling details
+      are still open.
 - [ ] Sprint view/workload integration.
 - [ ] Milestones in List, Board, Calendar, Gantt, Timeline, and filters.
 - [x] **Partial:** board WIP limits per status with presets, custom values,

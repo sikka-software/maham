@@ -129,6 +129,7 @@ enum ChromeAction {
     ListView,
     BoardView,
     CalendarView,
+    WorkloadView,
     ToggleGrouping,
     SyncGit,
     Minimize,
@@ -1346,7 +1347,9 @@ impl MahamApp {
                         .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                 }
 
-                let kind = if self.prefs.calendar_view {
+                let kind = if self.prefs.workload_view {
+                    "Workload"
+                } else if self.prefs.calendar_view {
                     "Calendar"
                 } else if self.prefs.board_view {
                     "Board"
@@ -1594,6 +1597,10 @@ impl MahamApp {
                             action = Some(ChromeAction::CalendarView);
                             ui.close();
                         }
+                        if ui.button("Workload").clicked() {
+                            action = Some(ChromeAction::WorkloadView);
+                            ui.close();
+                        }
                         ui.separator();
                         if widgets::menu_item_selected(
                             ui,
@@ -1724,6 +1731,7 @@ impl MahamApp {
             Some(ChromeAction::ListView) => {
                 self.prefs.board_view = false;
                 self.prefs.calendar_view = false;
+                self.prefs.workload_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -1732,6 +1740,7 @@ impl MahamApp {
             Some(ChromeAction::BoardView) => {
                 self.prefs.board_view = true;
                 self.prefs.calendar_view = false;
+                self.prefs.workload_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -1740,6 +1749,16 @@ impl MahamApp {
             Some(ChromeAction::CalendarView) => {
                 self.prefs.board_view = false;
                 self.prefs.calendar_view = true;
+                self.prefs.workload_view = false;
+                self.home_view = false;
+                self.inbox_view = false;
+                self.dashboard_view = false;
+                self.docs_view = false;
+            }
+            Some(ChromeAction::WorkloadView) => {
+                self.prefs.board_view = false;
+                self.prefs.calendar_view = false;
+                self.prefs.workload_view = true;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2021,6 +2040,7 @@ impl MahamApp {
         self.comment_page = None;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -2583,6 +2603,7 @@ impl MahamApp {
                             });
                             self.prefs.board_view = false;
                             self.prefs.calendar_view = false;
+                            self.prefs.workload_view = false;
                             self.home_view = true;
                             self.inbox_view = false;
                             self.dashboard_view = false;
@@ -2986,6 +3007,7 @@ impl MahamApp {
                             });
                             self.prefs.board_view = false;
                             self.prefs.calendar_view = false;
+                            self.prefs.workload_view = false;
                             self.home_view = true;
                             self.inbox_view = false;
                             self.dashboard_view = false;
@@ -4176,6 +4198,7 @@ impl MahamApp {
         self.comment_page = Some(page);
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -4379,6 +4402,7 @@ impl MahamApp {
         self.comment_page = None;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
         let _ = self.engine.execute(Command::SetFilter {
             filter: Filter::All,
         });
@@ -4400,6 +4424,7 @@ impl MahamApp {
         self.comment_page = None;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -4429,6 +4454,7 @@ impl MahamApp {
         self.comment_page = None;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -4456,6 +4482,7 @@ impl MahamApp {
         self.comment_page = None;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -4482,6 +4509,7 @@ impl MahamApp {
         self.goals_view = true;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -5740,6 +5768,7 @@ impl MahamApp {
         self.docs_view = true;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -6295,6 +6324,7 @@ impl MahamApp {
         self.dashboard_view = true;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -7556,6 +7586,7 @@ impl MahamApp {
         self.inbox_task_open = false;
         self.prefs.board_view = false;
         self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -8463,6 +8494,8 @@ impl MahamApp {
             || self.home_view
             || self.prefs.board_view
             || self.prefs.calendar_view
+            || self.prefs.workload_view
+            || self.prefs.workload_view
             || self.column_manager.is_open()
             || egui::Popup::is_any_open(ui.ctx())
             || ui.ctx().egui_wants_keyboard_input()
@@ -8536,7 +8569,8 @@ impl MahamApp {
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
                 || self.prefs.board_view
-                || self.prefs.calendar_view)
+                || self.prefs.calendar_view
+                || self.prefs.workload_view)
         {
             self.comment_page = None;
         }
@@ -8544,7 +8578,8 @@ impl MahamApp {
             && (self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
                 || self.prefs.board_view
-                || self.prefs.calendar_view)
+                || self.prefs.calendar_view
+                || self.prefs.workload_view)
         {
             self.save_doc();
             self.docs_view = false;
@@ -8561,7 +8596,8 @@ impl MahamApp {
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
                 || self.prefs.board_view
-                || self.prefs.calendar_view)
+                || self.prefs.calendar_view
+                || self.prefs.workload_view)
         {
             self.goals_view = false;
         }
@@ -8577,7 +8613,8 @@ impl MahamApp {
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
                 || self.prefs.board_view
-                || self.prefs.calendar_view)
+                || self.prefs.calendar_view
+                || self.prefs.workload_view)
         {
             self.people_view = false;
         }
@@ -8593,7 +8630,8 @@ impl MahamApp {
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
                 || self.prefs.board_view
-                || self.prefs.calendar_view)
+                || self.prefs.calendar_view
+                || self.prefs.workload_view)
         {
             self.whiteboards_view = false;
         }
@@ -8609,7 +8647,8 @@ impl MahamApp {
                 || self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
                 || self.prefs.board_view
-                || self.prefs.calendar_view)
+                || self.prefs.calendar_view
+                || self.prefs.workload_view)
         {
             self.automations_view = false;
         }
@@ -8617,7 +8656,8 @@ impl MahamApp {
             && (self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
                 || self.prefs.board_view
-                || self.prefs.calendar_view)
+                || self.prefs.calendar_view
+                || self.prefs.workload_view)
         {
             self.dashboard_view = false;
             self.docs_view = false;
@@ -8626,7 +8666,8 @@ impl MahamApp {
             && (self.engine.list_filter().is_active()
                 || self.engine.filter() != Filter::All
                 || self.prefs.board_view
-                || self.prefs.calendar_view)
+                || self.prefs.calendar_view
+                || self.prefs.workload_view)
         {
             self.inbox_view = false;
             self.dashboard_view = false;
@@ -8651,6 +8692,7 @@ impl MahamApp {
             || self.automations_view
             || self.comment_page.is_some()
             || self.prefs.calendar_view
+            || self.prefs.workload_view
             || self.prefs.board_view
         {
             self.customize_view_open = false;
@@ -8723,6 +8765,11 @@ impl MahamApp {
 
                 if self.prefs.calendar_view {
                     self.show_calendar(ui, &tokens, &visible);
+                    self.show_bulk_bar(ui.ctx(), &tokens);
+                    return;
+                }
+                if self.prefs.workload_view {
+                    self.show_workload(ui, &tokens, &visible);
                     self.show_bulk_bar(ui.ctx(), &tokens);
                     return;
                 }
@@ -11727,7 +11774,9 @@ impl MahamApp {
     }
 
     fn active_view_id(&self) -> Option<String> {
-        let kind = if self.prefs.calendar_view {
+        let kind = if self.prefs.workload_view {
+            ViewKind::Workload
+        } else if self.prefs.calendar_view {
             ViewKind::Calendar
         } else if self.prefs.board_view {
             ViewKind::Board
@@ -11864,7 +11913,9 @@ impl MahamApp {
                 if let Some(id) = outcome.view {
                     self.prefs.active_view = id;
                     self.prefs.board_view = kind == ViewKind::Board;
-                    if kind == ViewKind::Board {
+                    self.prefs.calendar_view = kind == ViewKind::Calendar;
+                    self.prefs.workload_view = kind == ViewKind::Workload;
+                    if kind != ViewKind::List {
                         self.column_manager.close();
                     }
                 }
@@ -12482,6 +12533,10 @@ impl MahamApp {
         let views = &self.engine.config().views;
         let has_board = views.iter().any(|view| view.kind == ViewKind::Board);
         let has_list = views.iter().any(|view| view.kind == ViewKind::List);
+        let has_workload = views.iter().any(|view| view.kind == ViewKind::Workload);
+        if self.prefs.workload_view && !has_workload {
+            self.prefs.workload_view = false;
+        }
         if self.prefs.board_view && !has_board {
             self.prefs.board_view = false;
         } else if !self.prefs.board_view && !has_list && has_board {
@@ -12528,6 +12583,8 @@ impl MahamApp {
         ui.add_space(4.0);
         if self.prefs.calendar_view {
             self.show_calendar_toolbar(ui, tokens);
+        } else if self.prefs.workload_view {
+            self.show_workload_toolbar(ui, tokens);
         } else {
             let width = ui.available_width();
             ui.allocate_ui_with_layout(
@@ -12764,6 +12821,9 @@ impl MahamApp {
                             ViewKind::Calendar => {
                                 (Icon::CalendarDays, Some(Color32::from_rgb(255, 158, 73)))
                             }
+                            ViewKind::Workload => {
+                                (Icon::Users, Some(Color32::from_rgb(76, 209, 160)))
+                            }
                             ViewKind::List => (Icon::List, None),
                         };
                         let active = active_id.as_deref() == Some(view.id.as_str());
@@ -12773,6 +12833,7 @@ impl MahamApp {
                                 ViewKind::Board => {
                                     self.prefs.board_view = true;
                                     self.prefs.calendar_view = false;
+                                    self.prefs.workload_view = false;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
@@ -12783,6 +12844,7 @@ impl MahamApp {
                                 ViewKind::List => {
                                     self.prefs.board_view = false;
                                     self.prefs.calendar_view = false;
+                                    self.prefs.workload_view = false;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
@@ -12792,6 +12854,18 @@ impl MahamApp {
                                 ViewKind::Calendar => {
                                     self.prefs.board_view = false;
                                     self.prefs.calendar_view = true;
+                                    self.prefs.workload_view = false;
+                                    self.prefs.active_view = view.id.clone();
+                                    self.home_view = false;
+                                    self.inbox_view = false;
+                                    self.dashboard_view = false;
+                                    self.docs_view = false;
+                                    self.column_manager.close();
+                                }
+                                ViewKind::Workload => {
+                                    self.prefs.board_view = false;
+                                    self.prefs.calendar_view = false;
+                                    self.prefs.workload_view = true;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
@@ -12855,6 +12929,12 @@ impl MahamApp {
                             .clicked()
                         {
                             self.add_view(ViewKind::Calendar);
+                            ui.close();
+                        }
+                        if widgets::menu_item(ui, tokens, Icon::Users, "Workload", MENU_BLUE)
+                            .clicked()
+                        {
+                            self.add_view(ViewKind::Workload);
                             ui.close();
                         }
                         widgets::menu_separator(ui, tokens);
@@ -14020,6 +14100,218 @@ impl MahamApp {
                     let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
                 }
             });
+    }
+
+    fn show_workload_toolbar(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 37.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if toolbar_pill(ui, tokens, Icon::CalendarDays, "Today", false, false).clicked() {
+                    self.calendar_anchor = chrono::Local::now().date_naive();
+                }
+                if widgets::icon_button(ui, tokens, Icon::ChevronLeft, "Previous week", false)
+                    .clicked()
+                {
+                    self.calendar_anchor -= chrono::Duration::days(7);
+                }
+                if widgets::icon_button(ui, tokens, Icon::ChevronRight, "Next week", false)
+                    .clicked()
+                {
+                    self.calendar_anchor += chrono::Duration::days(7);
+                }
+                ui.label(
+                    RichText::new(calendar_week_label(self.calendar_anchor))
+                        .font(fonts::semibold(13.0))
+                        .color(tokens.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new("Tasks due per day")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                });
+            },
+        );
+    }
+
+    fn show_workload(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        let start = week_start(self.calendar_anchor);
+        let days: Vec<NaiveDate> = (0..7)
+            .map(|offset| start + chrono::Duration::days(offset))
+            .collect();
+        let today = chrono::Local::now().date_naive();
+        let mut rows: Vec<(String, Vec<usize>, u64)> = self
+            .engine
+            .assignees()
+            .into_iter()
+            .map(|name| (name, vec![0usize; 7], 0u64))
+            .collect();
+        rows.push(("Unassigned".to_owned(), vec![0usize; 7], 0u64));
+
+        for task in visible {
+            let Some(due) = task.due_date else {
+                continue;
+            };
+            let Some(offset) = days.iter().position(|date| *date == due) else {
+                continue;
+            };
+            let estimate = task.time_estimate.unwrap_or(0);
+            if task.assignees.is_empty() {
+                if let Some(row) = rows.last_mut() {
+                    row.1[offset] += 1;
+                    row.2 += estimate;
+                }
+                continue;
+            }
+            for assignee in &task.assignees {
+                if let Some(row) = rows
+                    .iter_mut()
+                    .find(|(name, _, _)| name.eq_ignore_ascii_case(assignee))
+                {
+                    row.1[offset] += 1;
+                    row.2 += estimate;
+                }
+            }
+        }
+
+        let width = ui.available_width().max(720.0);
+        let header_h = 34.0;
+        let row_h = 44.0;
+        let name_w = 210.0;
+        let total_w = 120.0;
+        let day_w = ((width - name_w - total_w) / 7.0).max(56.0);
+        let height = header_h + row_h * rows.len() as f32 + 4.0;
+        let (grid, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+        let painter = ui.painter().clone();
+
+        painter.rect_filled(
+            Rect::from_min_size(grid.min, egui::vec2(width, header_h)),
+            CornerRadius::ZERO,
+            tokens.panel_alt,
+        );
+        painter.text(
+            egui::pos2(grid.left() + 12.0, grid.top() + header_h * 0.5),
+            Align2::LEFT_CENTER,
+            "Assignee",
+            fonts::medium(11.0),
+            tokens.text_muted,
+        );
+        for (index, date) in days.iter().enumerate() {
+            let left = grid.left() + name_w + day_w * index as f32;
+            let center = egui::pos2(left + day_w * 0.5, grid.top() + header_h * 0.5);
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                format!("{} {}", weekday_name(date.weekday()), date.day()),
+                fonts::medium(10.5),
+                if *date == today {
+                    tokens.accent
+                } else {
+                    tokens.text_muted
+                },
+            );
+        }
+        painter.text(
+            egui::pos2(grid.right() - 12.0, grid.top() + header_h * 0.5),
+            Align2::RIGHT_CENTER,
+            "Total",
+            fonts::medium(11.0),
+            tokens.text_muted,
+        );
+
+        for (row_index, (name, counts, estimate)) in rows.iter().enumerate() {
+            let top = grid.top() + header_h + row_h * row_index as f32;
+            let row_rect =
+                Rect::from_min_size(egui::pos2(grid.left(), top), egui::vec2(width, row_h));
+            painter.hline(
+                row_rect.x_range(),
+                row_rect.bottom(),
+                Stroke::new(1.0, tokens.border),
+            );
+            let avatar_center = egui::pos2(row_rect.left() + 22.0, row_rect.center().y);
+            let unassigned = name == "Unassigned";
+            painter.circle_filled(
+                avatar_center,
+                11.0,
+                if unassigned {
+                    tokens.panel_alt
+                } else {
+                    tokens.accent
+                },
+            );
+            if unassigned {
+                widgets::paint_icon(
+                    &painter,
+                    Rect::from_center_size(avatar_center, egui::vec2(11.0, 11.0)),
+                    Icon::Users,
+                    tokens.text_faint,
+                    Color32::TRANSPARENT,
+                );
+            } else {
+                painter.text(
+                    avatar_center,
+                    Align2::CENTER_CENTER,
+                    person_initials(name),
+                    fonts::semibold(8.0),
+                    Color32::WHITE,
+                );
+            }
+            painter.text(
+                egui::pos2(row_rect.left() + 40.0, row_rect.center().y),
+                Align2::LEFT_CENTER,
+                name,
+                fonts::medium(12.0),
+                tokens.text,
+            );
+            for (day_index, count) in counts.iter().enumerate() {
+                let left = grid.left() + name_w + day_w * day_index as f32;
+                let cell = Rect::from_min_size(egui::pos2(left, top), egui::vec2(day_w, row_h));
+                if *count > 0 {
+                    painter.rect_filled(
+                        cell.shrink2(egui::vec2(5.0, 6.0)),
+                        CornerRadius::same(5),
+                        if *count >= 5 {
+                            tokens.danger_soft
+                        } else {
+                            tokens.accent_soft
+                        },
+                    );
+                    painter.text(
+                        cell.center(),
+                        Align2::CENTER_CENTER,
+                        count.to_string(),
+                        fonts::semibold(11.5),
+                        if *count >= 5 {
+                            tokens.danger
+                        } else {
+                            tokens.accent
+                        },
+                    );
+                }
+            }
+            let total = counts.iter().sum::<usize>();
+            let total_label = if *estimate > 0 {
+                format!(
+                    "{} task{} · {}",
+                    total,
+                    if total == 1 { "" } else { "s" },
+                    maham_engine::format_duration(*estimate)
+                )
+            } else {
+                format!("{} task{}", total, if total == 1 { "" } else { "s" })
+            };
+            painter.text(
+                egui::pos2(row_rect.right() - 12.0, row_rect.center().y),
+                Align2::RIGHT_CENTER,
+                total_label,
+                fonts::regular(10.5),
+                tokens.text_muted,
+            );
+        }
     }
 
     fn show_calendar(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {

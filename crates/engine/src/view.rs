@@ -36,6 +36,7 @@ pub enum ViewKind {
     List,
     Board,
     Calendar,
+    Workload,
 }
 
 impl ViewKind {
@@ -44,6 +45,7 @@ impl ViewKind {
             ViewKind::List => "List",
             ViewKind::Board => "Board",
             ViewKind::Calendar => "Calendar",
+            ViewKind::Workload => "Workload",
         }
     }
 }
@@ -1090,6 +1092,7 @@ pub fn next_view_id(views: &[ViewConfig], kind: ViewKind) -> String {
         ViewKind::List => "view-list",
         ViewKind::Board => "view-board",
         ViewKind::Calendar => "view-calendar",
+        ViewKind::Workload => "view-workload",
     };
     if !views.iter().any(|view| view.id == base) {
         return base.to_owned();
@@ -1250,6 +1253,15 @@ mod tests {
         assert!(config
             .column(COL_ASSIGNEE)
             .is_some_and(|column| column.visible));
+    }
+
+    #[test]
+    fn workload_view_has_a_stable_id() {
+        assert_eq!(ViewKind::Workload.label(), "Workload");
+        assert_eq!(
+            next_view_id(&[], ViewKind::Workload),
+            "view-workload".to_owned()
+        );
     }
 
     #[test]

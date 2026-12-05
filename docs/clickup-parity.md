@@ -294,6 +294,10 @@ still TODO.
   `target/ui-lab/view-state/list-restored.png`,
   `target/ui-lab/view-filter/list-filter-restored.png`, and
   `target/ui-lab/view-columns2/list-no-priority-restored.png`.
+- The **Workload** view is available from `+ View` and the View menu. It shows
+  each person plus Unassigned across the current week, counts tasks due per day
+  with tinted cells, shows weekly task totals and estimate rollups, and supports
+  Today/previous/next week. Reference: `target/ui-lab/workload2/workload-status.png`.
 - The **Board** view shows status columns with draggable cards and a sticky
   add-card row. Each column header opens a WIP menu with a custom maximum and
   1/2/3/5/10 presets; the header count switches to `count/limit` and the column
