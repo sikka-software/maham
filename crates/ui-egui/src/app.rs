@@ -357,6 +357,7 @@ struct GoalEditor {
     description: String,
     owner: Option<String>,
     folder: String,
+    parent: Option<String>,
     start_text: String,
     due_text: String,
     targets: Vec<GoalTargetDraft>,
@@ -401,6 +402,7 @@ impl GoalEditor {
             description: goal.description.clone(),
             owner: goal.owner.clone(),
             folder: goal.folder.clone().unwrap_or_default(),
+            parent: goal.parent.clone(),
             start_text: goal
                 .start_date
                 .map(|date| date.format("%Y-%m-%d").to_string())
@@ -4734,21 +4736,31 @@ impl MahamApp {
             .copied()
             .filter(|goal| goal.archived)
             .collect();
+        let active_ids: HashSet<&str> = active.iter().map(|goal| goal.id.as_str()).collect();
+        let roots: Vec<&maham_engine::Goal> = active
+            .iter()
+            .copied()
+            .filter(|goal| {
+                goal.parent
+                    .as_deref()
+                    .is_none_or(|parent| !active_ids.contains(parent))
+            })
+            .collect();
         let gap = 10.0;
         let column_width = ((ui.available_width() - gap) / 2.0).max(260.0);
-        let mut folders: Vec<String> = active
+        let mut folders: Vec<String> = roots
             .iter()
             .filter_map(|goal| goal.folder.clone())
             .collect();
         folders.sort_by_key(|folder| folder.to_lowercase());
         folders.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
         if folders.is_empty() {
-            if !active.is_empty() {
-                self.goal_grid(ui, tokens, &active, column_width, "all");
+            if !roots.is_empty() {
+                self.goal_grid(ui, tokens, &roots, column_width, "all");
             }
         } else {
             for folder in &folders {
-                let group: Vec<&maham_engine::Goal> = active
+                let group: Vec<&maham_engine::Goal> = roots
                     .iter()
                     .copied()
                     .filter(|goal| goal.folder.as_deref() == Some(folder.as_str()))
@@ -4766,7 +4778,7 @@ impl MahamApp {
                 self.goal_grid(ui, tokens, &group, column_width, folder);
                 ui.add_space(10.0);
             }
-            let unfiled: Vec<&maham_engine::Goal> = active
+            let unfiled: Vec<&maham_engine::Goal> = roots
                 .iter()
                 .copied()
                 .filter(|goal| goal.folder.is_none())
@@ -5025,6 +5037,13 @@ impl MahamApp {
     }
 
     fn goal_card(&mut self, ui: &mut Ui, tokens: &Tokens, goal: &maham_engine::Goal, width: f32) {
+        let children: Vec<maham_engine::Goal> = self
+            .engine
+            .goals()
+            .iter()
+            .filter(|child| child.parent.as_deref() == Some(goal.id.as_str()) && !child.archived)
+            .cloned()
+            .collect();
         Frame::NONE
             .fill(tokens.card)
             .stroke(Stroke::new(1.0, tokens.border))
@@ -5258,6 +5277,37 @@ impl MahamApp {
                             });
                         });
                     }
+                    if !children.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(format!("Sub-goals ({})", children.len()))
+                                .font(fonts::medium(10.5))
+                                .color(tokens.text_faint),
+                        );
+                        for child in &children {
+                            let child_progress = self.engine.goal_progress(child);
+                            ui.horizontal(|ui| {
+                                let response = ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&child.name)
+                                            .font(fonts::regular(11.0))
+                                            .color(tokens.text_muted),
+                                    )
+                                    .sense(Sense::click()),
+                                );
+                                if response.clicked() {
+                                    self.goal_editor = Some(GoalEditor::edit(child));
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(format!("{:.0}%", child_progress * 100.0))
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.text_faint),
+                                    );
+                                });
+                            });
+                        }
+                    }
                 });
             });
     }
@@ -5269,6 +5319,7 @@ impl MahamApp {
         let people = self.engine.assignees();
         let lists = self.engine.list_summaries();
         let tasks = self.engine.tasks().to_vec();
+        let goals = self.engine.goals().to_vec();
         let mut close = false;
         let mut save = false;
         let mut add_target = false;
@@ -5382,6 +5433,57 @@ impl MahamApp {
                             .id_salt("goal-folder"),
                     )
                     .accessible_name("Goal folder");
+                });
+            });
+            ui.add_space(SPACE_2);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Parent goal")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                let parent_label = editor
+                    .parent
+                    .as_ref()
+                    .and_then(|id| goals.iter().find(|goal| &goal.id == id))
+                    .map(|goal| goal.name.clone())
+                    .unwrap_or_else(|| "No parent".to_owned());
+                let parent_button =
+                    widgets::button(ui, tokens, &parent_label, ButtonStyle::Secondary, false);
+                egui::Popup::menu(&parent_button).show(|ui| {
+                    ui.set_min_width(200.0);
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item_selected(
+                        ui,
+                        tokens,
+                        Icon::Trophy,
+                        "No parent",
+                        tokens.text_muted,
+                        editor.parent.is_none(),
+                    )
+                    .clicked()
+                    {
+                        editor.parent = None;
+                        ui.close();
+                    }
+                    for goal in &goals {
+                        if Some(&goal.id) == editor.id.as_ref() {
+                            continue;
+                        }
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            Icon::Trophy,
+                            &goal.name,
+                            tokens.text,
+                            editor.parent.as_deref() == Some(goal.id.as_str()),
+                        )
+                        .clicked()
+                        {
+                            editor.parent = Some(goal.id.clone());
+                            ui.close();
+                        }
+                    }
                 });
             });
             ui.add_space(SPACE_2);
@@ -5729,6 +5831,7 @@ impl MahamApp {
                         description: Some(editor.description.trim().to_owned()),
                         owner: Some(editor.owner.clone()),
                         folder,
+                        parent: Some(editor.parent.clone()),
                         start_date,
                         due_date,
                         archived: None,
@@ -5752,6 +5855,7 @@ impl MahamApp {
                         description: Some(editor.description.trim().to_owned()),
                         owner: Some(editor.owner.clone()),
                         folder,
+                        parent: Some(editor.parent.clone()),
                         start_date,
                         due_date,
                         ..Default::default()

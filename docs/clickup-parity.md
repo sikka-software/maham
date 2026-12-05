@@ -410,6 +410,9 @@ still TODO.
   added or removed, and the dashboard Goals card summarises progress and folders.
   Search filters by name, description, folder, or owner; Archived toggles a
   separate archived section, and each card can archive or restore the goal.
+  Goals can name a parent goal, render active sub-goals with progress, and a
+  parent without its own targets rolls up child progress; targets act as key
+  results.
   Targets support number, currency, true/false, and task-completion kinds; a
   task-completion target tracks all tasks or one list and its progress updates
   live as tasks are completed. Each goal card opens an updates feed where
@@ -419,8 +422,9 @@ still TODO.
   `target/ui-lab/dashboard-goals3/goal-edit.png`,
   `target/ui-lab/dashboard-goals5/goals-folders.png`,
   `target/ui-lab/dashboard-goals6/goals-archived-one.png`,
-  `target/ui-lab/dashboard-goals8/goal-task-saved.png`, and
-  `target/ui-lab/goal-updates/goal-updates-posted.png`.
+  `target/ui-lab/dashboard-goals8/goal-task-saved.png`,
+  `target/ui-lab/goal-updates/goal-updates-posted.png`, and
+  `target/ui-lab/goal-subgoals/goal-subgoals.png`.
 - The nav rail Docs opens a working Docs hub backed by
   `tasks/.maham-docs/*.md`: searchable nested page tree, Markdown editor,
   Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. The editor adds

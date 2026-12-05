@@ -1208,7 +1208,10 @@ Implement every non-AI ClickUp card:
       task-completion kinds. Task targets track all tasks or a chosen list and
       resolve progress from live task completion.
 - [x] Goal owners, start/due dates, description, folders, and target editing.
-- [ ] Key results and sub-goals.
+- [x] **Partial:** targets act as key results. Goals support parent/sub-goal
+      nesting, cycle prevention, sub-goal progress rows, and parent rollup when
+      the parent has no targets. Key-result owners, weighting, and task-derived
+      key results remain.
 - [x] **Partial:** progress for task-completion targets derives from linked
       tasks/lists. Task-picker scoping, custom fields, and manual updates remain.
 - [x] **Partial:** goal updates feed with author, timestamp, text, progress

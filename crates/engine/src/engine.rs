@@ -313,16 +313,41 @@ impl Engine {
     }
 
     /// Average progress across a goal's targets, resolving task-derived
-    /// targets against live task completion.
+    /// targets against live task completion. A goal without targets rolls up
+    /// its active sub-goals instead.
     pub fn goal_progress(&self, goal: &Goal) -> f32 {
-        if goal.targets.is_empty() {
+        self.goal_progress_depth(goal, 0)
+    }
+
+    fn goal_progress_depth(&self, goal: &Goal, depth: usize) -> f32 {
+        if depth > 16 {
             return 0.0;
         }
-        goal.targets
+        if !goal.targets.is_empty() {
+            return goal
+                .targets
+                .iter()
+                .map(|target| self.goal_target_progress(target))
+                .sum::<f32>()
+                / goal.targets.len() as f32;
+        }
+        let children: Vec<&Goal> = self
+            .goals
             .iter()
-            .map(|target| self.goal_target_progress(target))
+            .filter(|candidate| {
+                candidate.parent.as_deref() == Some(goal.id.as_str())
+                    && !candidate.archived
+                    && candidate.id != goal.id
+            })
+            .collect();
+        if children.is_empty() {
+            return 0.0;
+        }
+        children
+            .iter()
+            .map(|child| self.goal_progress_depth(child, depth + 1))
             .sum::<f32>()
-            / goal.targets.len() as f32
+            / children.len() as f32
     }
 
     pub fn is_favorite_list(&self, list: &str) -> bool {
@@ -1395,6 +1420,37 @@ impl Engine {
                 .map(|folder| folder.trim().to_owned())
                 .filter(|folder| !folder.is_empty());
         }
+        if let Some(parent) = patch.parent {
+            let parent = parent
+                .map(|parent| parent.trim().to_owned())
+                .filter(|parent| !parent.is_empty());
+            if let Some(parent_id) = &parent {
+                if parent_id == id {
+                    return Err(EngineError::InvalidTask(
+                        "A goal cannot be its own parent".to_owned(),
+                    ));
+                }
+                let mut cursor = Some(parent_id.clone());
+                let mut depth = 0;
+                while let Some(current) = cursor {
+                    if current == id {
+                        return Err(EngineError::InvalidTask(
+                            "A goal cannot be nested inside its own sub-goal".to_owned(),
+                        ));
+                    }
+                    if depth > 64 {
+                        break;
+                    }
+                    cursor = self
+                        .goals
+                        .iter()
+                        .find(|goal| goal.id == current)
+                        .and_then(|goal| goal.parent.clone());
+                    depth += 1;
+                }
+            }
+            goal.parent = parent;
+        }
         if let Some(start) = patch.start_date {
             goal.start_date = start;
         }
@@ -1412,6 +1468,11 @@ impl Engine {
 
     fn delete_goal(&mut self, id: &str) -> Result<Outcome, EngineError> {
         self.goals.retain(|goal| goal.id != id);
+        for goal in &mut self.goals {
+            if goal.parent.as_deref() == Some(id) {
+                goal.parent = None;
+            }
+        }
         self.save_goals()?;
         Ok(Outcome::notice("Goal deleted"))
     }
@@ -6055,6 +6116,7 @@ mod tests {
                     description: Some("Quarterly revenue goal".to_owned()),
                     owner: Some(Some("You".to_owned())),
                     folder: Some(Some("Company".to_owned())),
+                    parent: None,
                     start_date: Some(NaiveDate::from_ymd_opt(2026, 10, 1)),
                     due_date: Some(NaiveDate::from_ymd_opt(2026, 12, 31)),
                     archived: None,
@@ -6099,6 +6161,65 @@ mod tests {
         assert_eq!(goal.updates.len(), 1);
         assert_eq!(goal.updates[0].id, update_id);
         assert_eq!(goal.updates[0].text, "Quarterly kickoff is complete");
+    }
+
+    #[test]
+    fn goal_sub_goals_roll_up_and_prevent_cycles() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let parent = engine
+            .execute(Command::CreateGoal {
+                name: "Company goals".to_owned(),
+            })
+            .unwrap()
+            .goal
+            .unwrap();
+        let child = engine
+            .execute(Command::CreateGoal {
+                name: "Launch the product".to_owned(),
+            })
+            .unwrap()
+            .goal
+            .unwrap();
+        engine
+            .execute(Command::UpdateGoal {
+                id: child.clone(),
+                patch: GoalPatch {
+                    parent: Some(Some(parent.clone())),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let mut target = GoalTarget::new("Launch", 100.0);
+        target.current = 50.0;
+        engine
+            .execute(Command::SetGoalTargets {
+                goal: child.clone(),
+                targets: vec![target],
+            })
+            .unwrap();
+
+        let parent_goal = engine.goal(&parent).unwrap();
+        assert!((engine.goal_progress(parent_goal) - 0.5).abs() < 0.01);
+        assert!(engine
+            .execute(Command::UpdateGoal {
+                id: parent.clone(),
+                patch: GoalPatch {
+                    parent: Some(Some(child.clone())),
+                    ..Default::default()
+                },
+            })
+            .is_err());
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            reopened.goal(&child).unwrap().parent.as_deref(),
+            Some(parent.as_str())
+        );
+        reopened
+            .execute(Command::DeleteGoal { id: parent })
+            .unwrap();
+        assert!(reopened.goal(&child).unwrap().parent.is_none());
     }
 
     #[test]

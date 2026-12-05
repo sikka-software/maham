@@ -1585,6 +1585,8 @@ pub struct Goal {
     #[serde(default)]
     pub folder: Option<String>,
     #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
     pub start_date: Option<NaiveDate>,
     #[serde(default)]
     pub due_date: Option<NaiveDate>,
@@ -1609,6 +1611,7 @@ impl Goal {
             description: String::new(),
             owner: None,
             folder: None,
+            parent: None,
             start_date: None,
             due_date: None,
             archived: false,
@@ -1634,6 +1637,7 @@ pub struct GoalPatch {
     pub description: Option<String>,
     pub owner: Option<Option<String>>,
     pub folder: Option<Option<String>>,
+    pub parent: Option<Option<String>>,
     pub start_date: Option<Option<NaiveDate>>,
     pub due_date: Option<Option<NaiveDate>>,
     pub archived: Option<bool>,
