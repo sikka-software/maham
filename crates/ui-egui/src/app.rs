@@ -253,6 +253,14 @@ struct RenameViewState {
     name: String,
 }
 
+type ReminderFiring = (
+    String,
+    String,
+    Option<NaiveDate>,
+    Vec<maham_engine::Reminder>,
+    String,
+);
+
 #[derive(Debug, Clone, Default)]
 struct DashboardFilters {
     status: Option<String>,
@@ -7718,29 +7726,23 @@ impl MahamApp {
             return;
         }
         let now = chrono::Local::now();
-        let mut firings: Vec<(
-            String,
-            String,
-            chrono::NaiveDate,
-            Vec<maham_engine::Reminder>,
-            String,
-        )> = Vec::new();
+        let mut firings: Vec<ReminderFiring> = Vec::new();
         for task in self.engine.tasks() {
             if task.is_done() || task.archived {
                 continue;
             }
-            let Some(due) = task.due_date else {
-                continue;
-            };
             for reminder in &task.reminders {
                 if reminder.fired {
                     continue;
                 }
-                if reminder.fire_at(due).is_some_and(|fire| fire <= now) {
+                if reminder
+                    .fire_at(task.due_date)
+                    .is_some_and(|fire| fire <= now)
+                {
                     firings.push((
                         task.key(),
                         task.title.clone(),
-                        due,
+                        task.due_date,
                         task.reminders.clone(),
                         reminder.id.clone(),
                     ));
@@ -7763,10 +7765,10 @@ impl MahamApp {
                 self.toast
                     .error(format!("Could not mark reminder as fired: {err}"));
             }
-            self.toast.info(format!(
-                "Reminder · {title} is due {}",
-                due.format("%b %-d")
-            ));
+            let due_label = due
+                .map(|due| format!(" is due {}", due.format("%b %-d")))
+                .unwrap_or_default();
+            self.toast.info(format!("Reminder · {title}{due_label}"));
         }
     }
 

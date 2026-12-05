@@ -415,6 +415,13 @@ pub fn serialize_task(task: &Task) -> String {
                 "    minutes_before: {}",
                 reminder.minutes_before.max(0)
             );
+            if let Some(at) = reminder.at {
+                let _ = writeln!(
+                    out,
+                    "    at: {}",
+                    yaml_string(&at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+                );
+            }
             if reminder.fired {
                 out.push_str("    fired: true\n");
             }

@@ -1793,6 +1793,7 @@ impl Engine {
         for reminder in &mut copy.reminders {
             reminder.fired = false;
         }
+        copy.reminders.retain(|reminder| reminder.at.is_none());
         copy.status = self
             .config
             .default_status_for_list(copy.list.as_deref())
@@ -6350,6 +6351,39 @@ mod tests {
     }
 
     #[test]
+    fn absolute_reminders_round_trip_without_a_due_date() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Standup".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let at = chrono::DateTime::parse_from_rfc3339("2026-12-20T14:30:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    reminders: Some(vec![Reminder::absolute(at)]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(engine.task(&key).unwrap().due_date.is_none());
+        assert!(engine.task(&key).unwrap().reminders[0]
+            .fire_at(None)
+            .is_some());
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.task(&key).unwrap().reminders[0].at, Some(at));
+    }
+
+    #[test]
     fn reminders_round_trip_and_reset_when_due_date_changes() {
         let (mut engine, dir) = engine_with_temp_workspace();
         let key = engine
@@ -6374,7 +6408,7 @@ mod tests {
         let task = engine.task(&key).unwrap();
         assert_eq!(task.reminders.len(), 1);
         assert!(!task.reminders[0].fired);
-        let fire = task.reminders[0].fire_at(due.unwrap()).unwrap();
+        let fire = task.reminders[0].fire_at(due).unwrap();
         assert_eq!(
             fire.date_naive(),
             NaiveDate::from_ymd_opt(2026, 12, 4).unwrap()

@@ -399,9 +399,11 @@ still TODO.
   existing repeat and reminder sections. Reference:
   `target/ui-lab/start-date2/start-date-row2.png`.
 - Task reminders live in the Dates popup: no reminder, at 09:00 local on the
-  due date, or 1 hour, 1 day, or 1 week before. While the app is open, due
-  reminders show a toast and persist a fired flag; changing the due date re-arms
-  them. Reference: `target/ui-lab/reminder/reminder-set.png`.
+  due date, 1 hour, 1 day, or 1 week before, or a custom absolute local
+  date-time. While the app is open, due reminders show a toast and persist a
+  fired flag; changing the due date re-arms relative reminders.
+  Reference: `target/ui-lab/reminder/reminder-set.png` and
+  `target/ui-lab/custom-reminder2/custom-reminder.png`.
 - Home/sidebar now has Replies and Assigned Comments pages backed by task comment
   threads. Each feed shows author, body, task/list context, timestamps, and the
   assigned person; clicking opens the task panel on its Comments tab. Reference:

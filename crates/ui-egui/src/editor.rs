@@ -33,6 +33,7 @@ pub struct EditorState {
     checklists: Vec<Checklist>,
     due_text: String,
     start_text: String,
+    reminder_text: String,
     tag_input: String,
     assignee_input: String,
     assignee_menu: bool,
@@ -147,6 +148,16 @@ impl EditorState {
         self.start_text = task
             .start_date
             .map(|date| date.format("%Y-%m-%d").to_string())
+            .unwrap_or_default();
+        self.reminder_text = task
+            .reminders
+            .iter()
+            .find_map(|reminder| reminder.at)
+            .map(|at| {
+                at.with_timezone(&Local)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string()
+            })
             .unwrap_or_default();
         self.tag_input.clear();
         self.assignee_input.clear();
@@ -2687,7 +2698,7 @@ impl EditorState {
         let current = self
             .base
             .as_ref()
-            .and_then(|task| task.reminders.first())
+            .and_then(|task| task.reminders.iter().find(|reminder| reminder.at.is_none()))
             .map(|reminder| reminder.minutes_before);
         let has_due = self
             .base
@@ -2746,12 +2757,51 @@ impl EditorState {
                 ui.close();
             }
         }
-        if !has_due {
+        if !has_due && current.is_some() {
             ui.label(
-                RichText::new("Add a due date for the reminder to fire.")
+                RichText::new("Add a due date for this relative reminder to fire.")
                     .font(fonts::regular(10.0))
                     .color(tokens.danger),
             );
+        }
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("Custom (YYYY-MM-DD HH:MM)")
+                .font(fonts::regular(10.0))
+                .color(tokens.text_faint),
+        );
+        let field = ui
+            .add(
+                TextEdit::singleline(&mut self.reminder_text)
+                    .font(fonts::regular(11.5))
+                    .hint_text("2026-12-09 14:30")
+                    .desired_width(180.0)
+                    .id_salt("editor-reminder-at"),
+            )
+            .accessible_name("Custom reminder");
+        if field.lost_focus() && !self.reminder_text.trim().is_empty() {
+            let raw = self.reminder_text.trim();
+            match NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M") {
+                Ok(naive) => {
+                    if let Some(local) = Local.from_local_datetime(&naive).single() {
+                        self.dispatch_meta_patch(
+                            engine,
+                            toast,
+                            TaskPatch {
+                                reminders: Some(vec![maham_engine::Reminder::absolute(
+                                    local.with_timezone(&Utc),
+                                )]),
+                                ..Default::default()
+                            },
+                        );
+                    } else {
+                        toast.error("That local reminder time is ambiguous");
+                    }
+                }
+                Err(_) => {
+                    toast.error("Use YYYY-MM-DD HH:MM for the reminder");
+                }
+            }
         }
     }
 

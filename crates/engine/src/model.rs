@@ -816,6 +816,9 @@ pub struct Reminder {
     /// Minutes before 09:00 local on the due date. Zero means at that time.
     #[serde(default)]
     pub minutes_before: i64,
+    /// An absolute reminder instant; when set it overrides the relative rule.
+    #[serde(default)]
+    pub at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub fired: bool,
 }
@@ -831,11 +834,21 @@ impl Reminder {
                 SEQUENCE.fetch_add(1, Ordering::Relaxed)
             ),
             minutes_before: minutes_before.max(0),
+            at: None,
             fired: false,
         }
     }
 
+    pub fn absolute(at: DateTime<Utc>) -> Self {
+        let mut reminder = Self::new(0);
+        reminder.at = Some(at);
+        reminder
+    }
+
     pub fn label(&self) -> String {
+        if let Some(at) = self.at {
+            return at.with_timezone(&Local).format("%b %-d, %H:%M").to_string();
+        }
         match self.minutes_before {
             0 => "At due time (9:00)".to_owned(),
             60 => "1 hour before".to_owned(),
@@ -852,7 +865,11 @@ impl Reminder {
         }
     }
 
-    pub fn fire_at(&self, due: NaiveDate) -> Option<DateTime<Local>> {
+    pub fn fire_at(&self, due: Option<NaiveDate>) -> Option<DateTime<Local>> {
+        if let Some(at) = self.at {
+            return Some(at.with_timezone(&Local));
+        }
+        let due = due?;
         let naive = due.and_hms_opt(9, 0, 0)?;
         let base = Local.from_local_datetime(&naive).single()?;
         base.checked_sub_signed(chrono::Duration::minutes(self.minutes_before.max(0)))
@@ -1353,7 +1370,9 @@ impl Task {
                 self.activity.push(ActivityEntry::new("due", message));
                 self.due_date = due;
                 for reminder in &mut self.reminders {
-                    reminder.fired = false;
+                    if reminder.at.is_none() {
+                        reminder.fired = false;
+                    }
                 }
             }
         }
