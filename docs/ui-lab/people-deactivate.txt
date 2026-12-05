@@ -1,0 +1,25 @@
+# Deactivate a person, then confirm assignee pickers skip them while the
+# existing profile and stored assignments stay visible.
+click "People"
+
+click "Add person"
+click "Person name"
+type "Layla Haddad"
+click "Save"
+
+click "Add person"
+click "Person name"
+type "Omar Farouk"
+click "Save"
+
+click "Layla Haddad"
+shot person-active
+
+click "Deactivate"
+shot people-inactive
+
+# Open a task and show the assignee picker: You and Omar remain, Layla does not.
+click "All Tasks"
+click "Welcome to Maham"
+click "Assign a person"
+shot assignee-picker

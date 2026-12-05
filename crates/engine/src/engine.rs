@@ -480,6 +480,8 @@ impl Engine {
         &self.config.people
     }
 
+    /// Resolves a stored assignee name to its registry profile. Deactivated
+    /// people still resolve so existing assignments keep their colours.
     pub fn person(&self, name: &str) -> Option<&Person> {
         self.config
             .people
@@ -494,6 +496,17 @@ impl Engine {
             .iter()
             .find(|person| person.id == "you" && !person.archived)
             .or_else(|| self.config.people.iter().find(|person| !person.archived))
+    }
+
+    /// The current person when they can still take new work. Deactivated
+    /// people keep authorship of old activity but are not offered as a new
+    /// assignee or watcher.
+    pub fn active_current_person(&self) -> Option<&Person> {
+        self.config
+            .people
+            .iter()
+            .find(|person| person.id == "you" && person.is_active())
+            .or_else(|| self.config.people.iter().find(|person| person.is_active()))
     }
 
     pub fn whiteboards(&self) -> &[Whiteboard] {
@@ -515,8 +528,41 @@ impl Engine {
             .find(|automation| automation.id == id)
     }
 
-    /// Unique assignee names in the workspace, case-insensitively sorted.
+    /// Assignee names offered for new selections: active registry people plus
+    /// ad-hoc names already stored on tasks. Deactivated people are skipped,
+    /// which also keeps them out of workload rows and assignee filters. Their
+    /// existing assignments still resolve through [`Engine::person`].
     pub fn assignees(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .config
+            .people
+            .iter()
+            .filter(|person| person.is_active())
+            .map(|person| person.name.clone())
+            .collect();
+        for task in &self.tasks {
+            for person in &task.assignees {
+                let deactivated = self.config.people.iter().any(|registered| {
+                    !registered.is_active() && registered.name.eq_ignore_ascii_case(person)
+                });
+                if deactivated
+                    || names
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(person))
+                {
+                    continue;
+                }
+                names.push(person.clone());
+            }
+        }
+        names.sort_by_key(|name| name.to_lowercase());
+        names
+    }
+
+    /// Every assignee name that can appear in the UI, including deactivated
+    /// people who still own tasks. Grouping uses this so existing work does not
+    /// disappear from a board when its assignee is deactivated.
+    pub fn all_assignees(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .config
             .people
@@ -984,6 +1030,7 @@ impl Engine {
                 title,
                 color,
             } => self.update_person(&id, name, email, title, color),
+            Command::SetPersonActive { id, active } => self.set_person_active(&id, active),
             Command::DeletePerson { id } => self.delete_person(&id),
             Command::CreateWhiteboard { name } => self.create_whiteboard(name),
             Command::UpdateWhiteboard { board } => self.update_whiteboard(board),
@@ -3737,6 +3784,7 @@ impl Engine {
             email: email.trim().to_owned(),
             title: title.trim().to_owned(),
             color,
+            active: true,
             archived: false,
         });
         self.replace_config(next)?;
@@ -3807,6 +3855,27 @@ impl Engine {
             store.write_task(task)?;
         }
         Ok(Outcome::notice("Person updated"))
+    }
+
+    fn set_person_active(&mut self, id: &str, active: bool) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let index = next
+            .people
+            .iter()
+            .position(|person| person.id == id)
+            .ok_or_else(|| EngineError::InvalidField(format!("Person '{id}' was not found")))?;
+        if next.people[index].active == active {
+            return Ok(Outcome::none());
+        }
+        next.people[index].active = active;
+        let name = next.people[index].name.clone();
+        self.replace_config(next)?;
+        Ok(Outcome::notice(if active {
+            format!("{name} reactivated")
+        } else {
+            format!("{name} deactivated")
+        }))
     }
 
     fn delete_person(&mut self, id: &str) -> Result<Outcome, EngineError> {
@@ -7439,6 +7508,97 @@ mod tests {
             .any(|candidate| candidate.id == person_id));
         assert_eq!(reopened.people()[0].name, "You");
         assert_eq!(reopened.task(&key).unwrap().comments[0].assigned_to, None);
+    }
+
+    #[test]
+    fn deactivating_a_person_keeps_task_names_and_persists() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddPerson {
+                name: "Layla".to_owned(),
+                email: "layla@example.com".to_owned(),
+                title: "Designer".to_owned(),
+                color: "#B36BFF".to_owned(),
+            })
+            .unwrap();
+        let id = engine
+            .people()
+            .iter()
+            .find(|person| person.name == "Layla")
+            .map(|person| person.id.clone())
+            .expect("person was added");
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Review the design".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    assignees: Some(vec!["Layla".to_owned()]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::SetPersonActive {
+                id: id.clone(),
+                active: false,
+            })
+            .unwrap();
+        let person = engine
+            .people()
+            .iter()
+            .find(|person| person.id == id)
+            .expect("person stays in the registry");
+        assert!(!person.active);
+        assert!(!engine.assignees().iter().any(|name| name == "Layla"));
+        assert!(engine.all_assignees().iter().any(|name| name == "Layla"));
+        assert_eq!(
+            engine.task(&key).unwrap().assignees,
+            vec!["Layla".to_owned()]
+        );
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let person = reopened
+            .people()
+            .iter()
+            .find(|person| person.id == id)
+            .expect("person survives reload");
+        assert!(!person.active);
+        assert_eq!(
+            reopened.task(&key).unwrap().assignees,
+            vec!["Layla".to_owned()]
+        );
+
+        reopened
+            .execute(Command::SetPersonActive {
+                id: id.clone(),
+                active: true,
+            })
+            .unwrap();
+        assert!(reopened
+            .people()
+            .iter()
+            .find(|person| person.id == id)
+            .is_some_and(|person| person.active));
+        assert!(reopened.assignees().iter().any(|name| name == "Layla"));
+
+        let mut reopened_again = Engine::new();
+        reopened_again
+            .open_workspace(dir.path().to_path_buf())
+            .unwrap();
+        assert!(reopened_again
+            .people()
+            .iter()
+            .find(|person| person.id == id)
+            .is_some_and(|person| person.active));
     }
 
     #[test]

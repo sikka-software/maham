@@ -1381,7 +1381,8 @@ impl MahamApp {
                 }
             }
             TaskAction::AssignToMe => {
-                let Some(person) = self.engine.current_person().map(|p| p.name.clone()) else {
+                let Some(person) = self.engine.active_current_person().map(|p| p.name.clone())
+                else {
                     self.toast.info("This workspace has no current person");
                     return;
                 };
@@ -1434,7 +1435,8 @@ impl MahamApp {
                 }
             }
             TaskAction::ToggleWatch => {
-                let Some(person) = self.engine.current_person().map(|p| p.name.clone()) else {
+                let Some(person) = self.engine.active_current_person().map(|p| p.name.clone())
+                else {
                     self.toast.info("This workspace has no current person");
                     return;
                 };
@@ -11208,7 +11210,9 @@ impl MahamApp {
                 }
             }
             "assignee" => {
-                let mut names = self.engine.assignees();
+                // Keep groups for deactivated people so their existing tasks
+                // stay visible when a board is grouped by assignee.
+                let mut names = self.engine.all_assignees();
                 names.sort_by_key(|name| name.to_lowercase());
                 for name in names {
                     let tasks = visible
@@ -15845,7 +15849,7 @@ impl MahamApp {
                 }
                 let me = self
                     .engine
-                    .current_person()
+                    .active_current_person()
                     .map(|person| person.name.clone());
                 let me_active = me.as_deref().is_some_and(|name| {
                     self.engine
@@ -17412,6 +17416,8 @@ impl MahamApp {
             .map(|offset| start + chrono::Duration::days(offset))
             .collect();
         let today = chrono::Local::now().date_naive();
+        // Deactivated people get no workload row. Their existing tasks stay
+        // visible in list, table, and board views under the stored name.
         let mut rows: Vec<(String, Vec<usize>, u64)> = self
             .engine
             .assignees()

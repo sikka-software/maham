@@ -686,7 +686,7 @@ fn task_action_items(engine: &Engine, query: &str) -> Vec<Item> {
         return Vec::new();
     };
     let done = task.is_done();
-    let watching = engine.current_person().is_some_and(|person| {
+    let watching = engine.active_current_person().is_some_and(|person| {
         task.watchers
             .iter()
             .any(|watcher| watcher.eq_ignore_ascii_case(&person.name))
@@ -1100,13 +1100,18 @@ impl NewTaskState {
                         }
                     }
 
-                    if !config.people.is_empty() {
+                    let active_people: Vec<_> = config
+                        .people
+                        .iter()
+                        .filter(|person| person.is_active())
+                        .collect();
+                    if !active_people.is_empty() {
                         ui.add_space(SPACE_3);
                         widgets::field_label(ui, tokens, "Assignees");
                         ui.add_space(SPACE_2);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            for person in &config.people {
+                            for person in active_people {
                                 let selected = self
                                     .assignees
                                     .iter()

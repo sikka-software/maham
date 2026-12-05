@@ -2459,7 +2459,10 @@ impl EditorState {
                     .collect();
                 egui::Popup::menu(&response).show(|ui| {
                     widgets::menu_ui(ui, tokens);
-                    if let Some(me) = engine.current_person().map(|person| person.name.clone()) {
+                    if let Some(me) = engine
+                        .active_current_person()
+                        .map(|person| person.name.clone())
+                    {
                         let assigned = self
                             .assignees
                             .iter()
@@ -2585,7 +2588,9 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        let me = engine.current_person().map(|person| person.name.clone());
+        let me = engine
+            .active_current_person()
+            .map(|person| person.name.clone());
         property_row(ui, tokens, Icon::Eye, "Watchers", |ui| {
             ui.add_space(8.0);
             ui.spacing_mut().item_spacing.x = 6.0;

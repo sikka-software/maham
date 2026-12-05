@@ -82,6 +82,7 @@ enum Action {
     CancelAdd,
     SaveProfile,
     CancelProfile,
+    SetActive { id: String, active: bool },
     StartDelete(String),
     ConfirmDelete,
     CancelDelete,
@@ -240,13 +241,19 @@ impl PeoplePage {
                                 let summary = person_task_summary(tasks, &person.name);
                                 let selected = self.selected.as_deref() == Some(person.id.as_str());
                                 let width = ui.available_width();
+                                let inactive = !person.is_active();
                                 let (rect, response) =
                                     ui.allocate_exact_size(egui::vec2(width, 58.0), Sense::click());
+                                let accessible_name = if inactive {
+                                    format!("{} · Inactive", person.name)
+                                } else {
+                                    person.name.clone()
+                                };
                                 response.widget_info(|| {
                                     egui::WidgetInfo::labeled(
                                         egui::Role::Button,
                                         true,
-                                        &person.name,
+                                        &accessible_name,
                                     )
                                 });
                                 let response =
@@ -276,7 +283,15 @@ impl PeoplePage {
                                 let color = crate::theme::parse_color(&person.color)
                                     .unwrap_or(tokens.accent);
                                 let avatar = egui::pos2(rect.left() + 28.0, rect.center().y);
-                                ui.painter().circle_filled(avatar, 16.0, color);
+                                ui.painter().circle_filled(
+                                    avatar,
+                                    16.0,
+                                    if inactive {
+                                        color.gamma_multiply(0.45)
+                                    } else {
+                                        color
+                                    },
+                                );
                                 ui.painter().text(
                                     avatar,
                                     Align2::CENTER_CENTER,
@@ -301,11 +316,41 @@ impl PeoplePage {
                                     Align2::LEFT_CENTER,
                                     &person.name,
                                     fonts::medium(13.0),
-                                    tokens.text,
+                                    if inactive {
+                                        tokens.text_muted
+                                    } else {
+                                        tokens.text
+                                    },
                                 );
+                                let mut detail_left = rect.left() + 54.0;
+                                if inactive {
+                                    let badge = egui::Rect::from_min_size(
+                                        egui::pos2(detail_left, rect.top() + 31.0),
+                                        egui::vec2(56.0, 16.0),
+                                    );
+                                    painter.rect_filled(
+                                        badge,
+                                        CornerRadius::same(4),
+                                        tokens.panel_alt,
+                                    );
+                                    painter.rect_stroke(
+                                        badge,
+                                        CornerRadius::same(4),
+                                        Stroke::new(1.0, tokens.border),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    painter.text(
+                                        badge.center(),
+                                        Align2::CENTER_CENTER,
+                                        "Inactive",
+                                        fonts::medium(9.0),
+                                        tokens.text_faint,
+                                    );
+                                    detail_left += 64.0;
+                                }
                                 if !detail.is_empty() {
                                     painter.text(
-                                        egui::pos2(rect.left() + 54.0, rect.top() + 39.0),
+                                        egui::pos2(detail_left, rect.top() + 39.0),
                                         Align2::LEFT_CENTER,
                                         detail,
                                         fonts::regular(11.0),
@@ -547,6 +592,16 @@ impl PeoplePage {
                 self.profile = None;
                 self.profile_error = None;
             }
+            Some(Action::SetActive { id, active }) => {
+                match engine.execute(Command::SetPersonActive { id, active }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            toast.success(notice);
+                        }
+                    }
+                    Err(err) => toast.error(format!("Could not update person: {err}")),
+                }
+            }
             Some(Action::StartDelete(id)) => self.delete = Some(id),
             Some(Action::ConfirmDelete) => {
                 if let Some(id) = self.delete.take() {
@@ -602,6 +657,7 @@ impl PeoplePage {
         let profile_error = self.profile_error.take();
         let summary = person_task_summary(tasks, &person.name);
         let color = crate::theme::parse_color(&person.color).unwrap_or(tokens.accent);
+        let inactive = !person.is_active();
 
         Frame::NONE
             .fill(tokens.card)
@@ -681,14 +737,32 @@ impl PeoplePage {
                     });
                 } else {
                     ui.horizontal(|ui| {
-                        person_avatar(ui, &person.name, color, 56.0);
+                        person_avatar(
+                            ui,
+                            &person.name,
+                            if inactive {
+                                color.gamma_multiply(0.55)
+                            } else {
+                                color
+                            },
+                            56.0,
+                        );
                         ui.add_space(SPACE_3);
                         ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new(&person.name)
-                                    .font(fonts::semibold(20.0))
-                                    .color(tokens.text),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&person.name)
+                                        .font(fonts::semibold(20.0))
+                                        .color(if inactive {
+                                            tokens.text_muted
+                                        } else {
+                                            tokens.text
+                                        }),
+                                );
+                                if inactive {
+                                    inactive_badge(ui, tokens);
+                                }
+                            });
                             ui.label(
                                 RichText::new(if person.title.is_empty() {
                                     "No title"
@@ -749,6 +823,20 @@ impl PeoplePage {
                         .clicked()
                         {
                             action = Some(Action::Edit(person.id.clone()));
+                        }
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            if inactive { "Reactivate" } else { "Deactivate" },
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::SetActive {
+                                id: person.id.clone(),
+                                active: inactive,
+                            });
                         }
                         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.add_enabled_ui(can_delete, |ui| {
@@ -908,6 +996,21 @@ fn color_swatches(ui: &mut Ui, tokens: &Tokens, selected: &mut String, prefix: &
         });
         ui.add_space(SPACE_1);
     }
+}
+
+fn inactive_badge(ui: &mut Ui, tokens: &Tokens) {
+    Frame::NONE
+        .fill(tokens.panel_alt)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(RADIUS_SM))
+        .inner_margin(Margin::symmetric(7, 1))
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new("Inactive")
+                    .font(fonts::medium(10.0))
+                    .color(tokens.text_faint),
+            );
+        });
 }
 
 fn person_avatar(ui: &mut Ui, name: &str, color: Color32, size: f32) {

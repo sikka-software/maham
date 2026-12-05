@@ -342,6 +342,12 @@ pub enum Command {
         title: String,
         color: String,
     },
+    /// Deactivates or reactivates a person without touching existing task
+    /// assignments or the person's profile.
+    SetPersonActive {
+        id: String,
+        active: bool,
+    },
     /// Removes a person and clears their assignments from every task.
     DeletePerson {
         id: String,

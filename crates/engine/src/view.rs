@@ -1390,6 +1390,21 @@ views:
     }
 
     #[test]
+    fn old_people_config_defaults_to_active() {
+        let yaml = r##"
+people:
+  - id: you
+    name: You
+  - id: layla
+    name: Layla Haddad
+    color: "#B36BFF"
+"##;
+        let config: WorkspaceConfig = serde_yaml_ng::from_str(yaml).expect("old config loads");
+        assert!(config.people.iter().all(|person| person.active));
+        assert!(config.people.iter().all(Person::is_active));
+    }
+
+    #[test]
     fn board_card_size_serializes_and_defaults_to_medium() {
         assert_eq!(ViewSettings::default().board_card_size, "medium");
         assert_eq!(
