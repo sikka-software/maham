@@ -1,6 +1,6 @@
 # ClickUp parity TODO
 
-Last updated: 2026-12-03
+Last updated: 2026-12-05
 
 This is the exhaustive gap list for making Maham behave like ClickUp in every
 non-AI respect. It is deliberately broader than `docs/clickup-parity.md`: that
