@@ -27,6 +27,9 @@ pub const GROUP_HEIGHT: f32 = 36.0;
 // selection box), then 24 px from the name cell to the status icon, then 28 px
 // to the title. Subtasks add 22 px of indentation per level.
 const CHECKBOX_WIDTH: f32 = 40.0;
+/// Row-number gutter used by the Table view only.
+pub const ROW_NUMBER_WIDTH: f32 = 36.0;
+const ROW_NUMBER_PAD: f32 = 10.0;
 const ADD_COLUMN_WIDTH: f32 = 36.0;
 const HEADER_PAD: f32 = 12.0;
 const HEADER_FONT: f32 = 12.0;
@@ -49,23 +52,28 @@ pub struct TableLayout {
     pub total_width: f32,
     pub slots: Vec<ColumnSlot>,
     pub add_column_x: f32,
+    /// The Table view reserves a gutter before the checkbox/Name column for
+    /// 1-based row numbers. List and Board pass `false` and stay identical.
+    pub row_numbers: bool,
 }
 
 impl TableLayout {
-    pub fn new(available_width: f32, config: &WorkspaceConfig) -> Self {
+    pub fn new(available_width: f32, config: &WorkspaceConfig, row_numbers: bool) -> Self {
         let visible: Vec<&maham_engine::ColumnConfig> = config.visible_columns().collect();
         let fixed: f32 = visible
             .iter()
             .filter(|column| column.id != COL_TITLE)
             .map(|column| column.width)
             .sum();
-        let available = (available_width - CHECKBOX_WIDTH - ADD_COLUMN_WIDTH).max(TITLE_MIN);
+        let gutter = if row_numbers { ROW_NUMBER_WIDTH } else { 0.0 };
+        let available =
+            (available_width - gutter - CHECKBOX_WIDTH - ADD_COLUMN_WIDTH).max(TITLE_MIN);
         let fill_width = (available - fixed).max(TITLE_MIN);
         let title_width = config
             .title_width
             .map_or(fill_width, |width| width.clamp(TITLE_MIN, TITLE_MAX));
 
-        let mut x = CHECKBOX_WIDTH;
+        let mut x = gutter + CHECKBOX_WIDTH;
         let mut slots = Vec::with_capacity(visible.len());
         for column in visible {
             let width = if column.id == COL_TITLE {
@@ -89,11 +97,21 @@ impl TableLayout {
             total_width: (x + ADD_COLUMN_WIDTH).max(available_width),
             add_column_x: x,
             slots,
+            row_numbers,
         }
     }
 
     pub fn title_slot(&self) -> Option<&ColumnSlot> {
         self.slots.iter().find(|slot| slot.id == COL_TITLE)
+    }
+
+    /// Width reserved to the left of the checkbox/Name column.
+    pub fn gutter_width(&self) -> f32 {
+        if self.row_numbers {
+            ROW_NUMBER_WIDTH
+        } else {
+            0.0
+        }
     }
 }
 
@@ -125,6 +143,22 @@ pub fn header(
         rect.top() + 4.0,
         Stroke::new(1.0, tokens.border),
     );
+
+    if layout.row_numbers {
+        let gutter_right = rect.left() + ROW_NUMBER_WIDTH;
+        painter.text(
+            pos2(gutter_right - ROW_NUMBER_PAD, rect.center().y),
+            Align2::RIGHT_CENTER,
+            "#",
+            fonts::medium(HEADER_FONT),
+            tokens.text_faint,
+        );
+        painter.vline(
+            gutter_right,
+            rect.y_range().shrink(4.0),
+            Stroke::new(1.0, tokens.border),
+        );
+    }
 
     for slot in &layout.slots {
         let cell = Rect::from_min_size(
@@ -750,12 +784,14 @@ pub fn row(
     selected: bool,
     bulk_selected: bool,
     tree: RowTree,
+    number: usize,
     row_height: f32,
 ) -> RowResponse {
     let width = layout.total_width.max(ui.available_width());
     let (rect, row_response) = ui.allocate_exact_size(vec2(width, row_height), Sense::click());
     let painter = ui.painter().clone();
     let hovered = ui.rect_contains_pointer(rect);
+    let gutter = layout.gutter_width();
     let mut result = RowResponse {
         response: Some(row_response.clone()),
         ..Default::default()
@@ -782,11 +818,33 @@ pub fn row(
         );
     }
 
+    if layout.row_numbers {
+        let gutter_right = rect.left() + ROW_NUMBER_WIDTH;
+        painter.text(
+            pos2(gutter_right - ROW_NUMBER_PAD, rect.center().y),
+            Align2::RIGHT_CENTER,
+            number.to_string(),
+            fonts::regular(11.5),
+            if selected {
+                tokens.text_muted
+            } else {
+                tokens.text_faint
+            },
+        );
+        painter.vline(
+            gutter_right,
+            rect.y_range().shrink(5.0),
+            Stroke::new(1.0, tokens.border),
+        );
+    }
+
     // Row selection checkbox. Completion lives on the status dot inside the
     // Name cell, matching ClickUp's split between bulk selection and status.
     // ClickUp puts the 14 px selection box 23 px into the 40 px system cell.
-    let check_rect =
-        Rect::from_center_size(pos2(rect.left() + 30.0, rect.center().y), vec2(14.0, 14.0));
+    let check_rect = Rect::from_center_size(
+        pos2(rect.left() + gutter + 30.0, rect.center().y),
+        vec2(14.0, 14.0),
+    );
     let check_response = ui.interact(
         check_rect,
         ui.scope_id().with(("task-select", task.key())),
@@ -2076,4 +2134,39 @@ fn label_width(painter: &egui::Painter, text: &str) -> f32 {
         )
         .size()
         .x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_number_gutter_only_affects_the_table_view() {
+        let config = WorkspaceConfig::default();
+        let list = TableLayout::new(1200.0, &config, false);
+        let table = TableLayout::new(1200.0, &config, true);
+
+        assert!(!list.row_numbers);
+        assert!(table.row_numbers);
+        assert_eq!(list.gutter_width(), 0.0);
+        assert_eq!(table.gutter_width(), ROW_NUMBER_WIDTH);
+
+        assert_eq!(list.slots[0].x, CHECKBOX_WIDTH);
+        assert_eq!(table.slots[0].x, CHECKBOX_WIDTH + ROW_NUMBER_WIDTH);
+
+        for (list_slot, table_slot) in list.slots.iter().zip(&table.slots) {
+            assert_eq!(list_slot.id, table_slot.id);
+            if list_slot.id != COL_TITLE {
+                assert_eq!(list_slot.width, table_slot.width);
+            }
+        }
+
+        // The Name column is the flexible one, so it absorbs the gutter and the
+        // table still fills the viewport without a horizontal scrollbar.
+        let list_title = list.title_slot().expect("list title slot");
+        let table_title = table.title_slot().expect("table title slot");
+        assert!((list_title.width - table_title.width - ROW_NUMBER_WIDTH).abs() < 0.01);
+        assert_eq!(list.total_width, 1200.0);
+        assert_eq!(table.total_width, 1200.0);
+    }
 }

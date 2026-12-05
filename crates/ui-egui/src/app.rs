@@ -10017,7 +10017,7 @@ impl MahamApp {
                 if self.prefs.board_view {
                     self.show_board(ui, &tokens, &visible);
                 } else {
-                    self.show_list_view(ui, &tokens, &visible, grouped);
+                    self.show_list_view(ui, &tokens, &visible, grouped, table_view);
                 }
                 self.show_bulk_bar(ui.ctx(), &tokens);
             });
@@ -11106,10 +11106,17 @@ impl MahamApp {
         true
     }
 
-    fn show_list_view(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task], grouped: bool) {
+    fn show_list_view(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        visible: &[Task],
+        grouped: bool,
+        row_numbers: bool,
+    ) {
         let config = self.engine.config().clone();
         let table_width = ui.available_width() + CENTRAL_PAD_LEFT + CENTRAL_PAD_RIGHT;
-        let layout = table::TableLayout::new(table_width, &config);
+        let layout = table::TableLayout::new(table_width, &config, row_numbers);
         let today = self.engine.today();
         let selected = self.engine.selected_key().map(str::to_owned);
         let people: Vec<(String, Color32)> = self
@@ -11320,7 +11327,7 @@ impl MahamApp {
                                     });
                                 }
                                 if !collapsed {
-                                    for node in nodes {
+                                    for (position, node) in nodes.into_iter().enumerate() {
                                         let task = node.task;
                                         let key = task.key();
                                         let bulk_selected = self.selected_tasks.contains(&key);
@@ -11339,6 +11346,7 @@ impl MahamApp {
                                                 children: node.children,
                                                 collapsed: node.collapsed,
                                             },
+                                            position + 1,
                                             self.row_height(),
                                         );
                                         self.apply_row_drop(&row, &group_order, &key);
@@ -11366,7 +11374,7 @@ impl MahamApp {
                                 &self.collapsed_subtasks,
                                 self.prefs.show_subtasks,
                             );
-                            for node in nodes {
+                            for (position, node) in nodes.into_iter().enumerate() {
                                 let task = node.task;
                                 let key = task.key();
                                 let bulk_selected = self.selected_tasks.contains(&key);
@@ -11384,6 +11392,7 @@ impl MahamApp {
                                         children: node.children,
                                         collapsed: node.collapsed,
                                     },
+                                    position + 1,
                                     self.row_height(),
                                 );
                                 self.apply_row_drop(&row, &order_keys, &key);

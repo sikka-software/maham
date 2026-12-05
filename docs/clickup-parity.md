@@ -348,8 +348,12 @@ still TODO.
   `target/ui-lab/board-inline/board-inline-created.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its
-  own tab, active underline, and window title. Row numbers, frozen columns,
-  range copy/paste, and fill-down remain. Reference:
+  own tab, active underline, and window title. A 36 px gutter before the
+  checkbox/Name column shows muted 1-based row numbers, counting visible subtask
+  rows; List and Board stay gutter-free. Frozen columns, range copy/paste, and
+  fill-down remain. Reference:
+  `target/ui-lab/row-numbers/row-numbers-list.png`,
+  `target/ui-lab/row-numbers/row-numbers-table.png`, and
   `target/ui-lab/table-view/table-view.png`.
 - List toolbar: `Group: <field>` purple pill with layers glyph, `Subtasks`,
   `Me Mode` quick assignee toggle with the current user, then Columns / Filter /

@@ -877,7 +877,8 @@ Implement every non-AI ClickUp field type:
       min, and max, with duration formatting for time fields. Percent and
       rating/date-specific calculations remain.
 - [ ] Copy-down/copy-paste cell values.
-- [ ] Row numbers and frozen columns in Table view.
+- [x] Row numbers in Table view.
+- [ ] Frozen columns in Table view.
 - [ ] **Partial:** inline edit for title, status, priority, assignee, due date,
       tags, list, time estimate, and custom fields. Every field type and view is
       not covered yet.
@@ -957,8 +958,8 @@ Implement every non-AI ClickUp field type:
 #### Table
 
 - [x] **Partial:** full-width table grid without group headers, saved as its own
-      Table view with active tab/title. Row numbers, frozen columns, and
-      column calculations remain.
+      Table view with active tab/title and a 36 px row-number gutter that
+      includes visible subtask rows. Frozen columns remain.
 - [ ] Copy/paste ranges, fill down, multi-cell edit, and keyboard navigation.
 - [ ] Inline field editors for every field type.
 - [ ] Sort, filter, group, hide columns, and export.
