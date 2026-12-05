@@ -204,6 +204,11 @@ pub struct MahamApp {
     /// Screen rect of the floating field menu, so clicking it does not count
     /// as clicking outside the Filters panel.
     filter_menu_rect: Option<Rect>,
+    /// Field whose compact value menu is open in the filter builder.
+    filter_value_open: Option<String>,
+    /// Screen rect of the open value menu, so clicking it does not count as
+    /// clicking outside the Filters panel.
+    filter_value_rect: Option<Rect>,
     filter_saved_open: bool,
     /// Saved filter being renamed inline in the filter panel.
     filter_saved_rename: Option<FilterRenameState>,
@@ -588,6 +593,8 @@ impl MahamApp {
             filter_focus: false,
             filter_add_open: false,
             filter_menu_rect: None,
+            filter_value_open: None,
+            filter_value_rect: None,
             filter_saved_open: false,
             filter_saved_rename: None,
             filter_panel_open: false,
@@ -11645,6 +11652,7 @@ impl MahamApp {
     fn show_filter_panel(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let mut change: Option<FilterChange> = None;
         self.filter_menu_rect = None;
+        self.filter_value_rect = None;
         ui.set_width(640.0);
         Frame::NONE
             .fill(tokens.card)
@@ -11698,6 +11706,7 @@ impl MahamApp {
                         );
                         if response.clicked() {
                             self.filter_saved_open = !self.filter_saved_open;
+                            self.filter_value_open = None;
                         }
                     });
                 });
@@ -11936,6 +11945,7 @@ impl MahamApp {
                     self.filter_add_open = !self.filter_add_open;
                     self.filter_focus = self.filter_add_open;
                     self.filter_search.clear();
+                    self.filter_value_open = None;
                 }
                 if self.filter_add_open {
                     let menu_origin = egui::pos2(field.left(), field.bottom() + 6.0);
@@ -12106,9 +12116,8 @@ impl MahamApp {
                         .and_then(|id| statuses.iter().find(|status| &status.id == id))
                         .map(|status| status.name.as_str())
                         .unwrap_or_else(|| filter.label());
-                    if let Some(action) = filter_row(
+                    if let Some(action) = self.filter_row(
                         ui,
-                        tokens,
                         Icon::Circle,
                         "Status",
                         current_label,
@@ -12142,9 +12151,8 @@ impl MahamApp {
                         Priority::Low => 4,
                         Priority::None => 5,
                     });
-                    if let Some(action) = filter_row(
+                    if let Some(action) = self.filter_row(
                         ui,
-                        tokens,
                         Icon::Flag,
                         "Priority",
                         priority.label(),
@@ -12173,9 +12181,8 @@ impl MahamApp {
                         DueFilter::ThisWeek => 3,
                         DueFilter::NoDate => 4,
                     });
-                    if let Some(action) = filter_row(
+                    if let Some(action) = self.filter_row(
                         ui,
-                        tokens,
                         Icon::Calendar,
                         "Due date",
                         due.label(),
@@ -12200,15 +12207,9 @@ impl MahamApp {
                     labels.extend(self.engine.assignees());
                     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
                     let selected = labels.iter().position(|name| name == &person);
-                    if let Some(action) = filter_row(
-                        ui,
-                        tokens,
-                        Icon::Users,
-                        "Assignee",
-                        &person,
-                        &label_refs,
-                        selected,
-                    ) {
+                    if let Some(action) =
+                        self.filter_row(ui, Icon::Users, "Assignee", &person, &label_refs, selected)
+                    {
                         change = Some(match action {
                             FilterRowAction::Select(0) => FilterChange::Assignee(None),
                             FilterRowAction::Select(index) => {
@@ -12225,7 +12226,7 @@ impl MahamApp {
                     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
                     let selected = labels.iter().position(|name| name == &tag);
                     if let Some(action) =
-                        filter_row(ui, tokens, Icon::Tag, "Tag", &tag, &label_refs, selected)
+                        self.filter_row(ui, Icon::Tag, "Tag", &tag, &label_refs, selected)
                     {
                         change = Some(match action {
                             FilterRowAction::Select(0) => FilterChange::Tag(None),
@@ -12257,15 +12258,9 @@ impl MahamApp {
                         .map_or(Icon::List, |task_type| {
                             widgets::task_type_icon(&task_type.icon)
                         });
-                    if let Some(action) = filter_row(
-                        ui,
-                        tokens,
-                        icon,
-                        "Task type",
-                        current_name,
-                        &label_refs,
-                        selected,
-                    ) {
+                    if let Some(action) =
+                        self.filter_row(ui, icon, "Task type", current_name, &label_refs, selected)
+                    {
                         change = Some(match action {
                             FilterRowAction::Select(0) => FilterChange::TaskType(None),
                             FilterRowAction::Select(index) => FilterChange::TaskType(
@@ -12295,8 +12290,216 @@ impl MahamApp {
             });
 
         if let Some(change) = change {
+            self.filter_value_open = None;
             self.apply_filter_change(change);
         }
+    }
+
+    /// One filter condition as a compact line: field icon and name, a value
+    /// button that opens the option menu, and a remove control.
+    ///
+    /// The menu is one stable [`egui::Area`] per field so it keeps its identity
+    /// while rows appear and disappear, and its screen rect is recorded so
+    /// clicks inside it never close the Filters panel.
+    fn filter_row(
+        &mut self,
+        ui: &mut Ui,
+        icon: Icon,
+        label: &str,
+        value: &str,
+        options: &[&str],
+        selected: Option<usize>,
+    ) -> Option<FilterRowAction> {
+        let tokens = self.tokens;
+        let mut action = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let (row, _) = ui.allocate_exact_size(egui::vec2(610.0, 34.0), Sense::hover());
+            widgets::paint_icon(
+                ui.painter(),
+                Rect::from_center_size(
+                    egui::pos2(row.left() + 8.0, row.center().y),
+                    egui::vec2(14.0, 14.0),
+                ),
+                icon,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            ui.painter().text(
+                egui::pos2(row.left() + 26.0, row.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                fonts::medium(12.0),
+                tokens.text_muted,
+            );
+
+            let value_rect = Rect::from_min_size(
+                egui::pos2(row.left() + 112.0, row.center().y - 12.0),
+                egui::vec2(240.0, 24.0),
+            );
+            let value_response = ui.interact(
+                value_rect,
+                ui.scope_id().with(("filter-value", label)),
+                Sense::click(),
+            );
+            value_response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::ComboBox,
+                    true,
+                    format!("{label} value: {value}"),
+                )
+            });
+            if value_response.clicked() {
+                self.filter_value_open = if self.filter_value_open.as_deref() == Some(label) {
+                    None
+                } else {
+                    Some(label.to_owned())
+                };
+            }
+            let open = self.filter_value_open.as_deref() == Some(label);
+            let fill = if open {
+                tokens.accent_soft
+            } else if value_response.hovered() {
+                tokens.panel_hover
+            } else {
+                tokens.panel_alt
+            };
+            ui.painter().rect(
+                value_rect,
+                CornerRadius::same(6),
+                fill,
+                Stroke::new(
+                    1.0,
+                    if open {
+                        tokens.accent
+                    } else {
+                        tokens.border_strong
+                    },
+                ),
+                StrokeKind::Inside,
+            );
+            let value_clip = Rect::from_min_max(
+                egui::pos2(value_rect.left() + 10.0, value_rect.top() + 2.0),
+                egui::pos2(value_rect.right() - 28.0, value_rect.bottom() - 2.0),
+            );
+            ui.painter().with_clip_rect(value_clip).text(
+                egui::pos2(value_rect.left() + 10.0, value_rect.center().y),
+                Align2::LEFT_CENTER,
+                value,
+                fonts::regular(12.0),
+                tokens.text,
+            );
+            widgets::paint_icon(
+                ui.painter(),
+                Rect::from_center_size(
+                    egui::pos2(value_rect.right() - 14.0, value_rect.center().y),
+                    egui::vec2(12.0, 12.0),
+                ),
+                Icon::ChevronDown,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+
+            if open {
+                let menu_width = 232.0;
+                let menu_height = (options.len() as f32 * 30.0 + 12.0).min(332.0);
+                let screen = ui.ctx().content_rect();
+                let mut origin = egui::pos2(value_rect.left(), value_rect.bottom() + 4.0);
+                if origin.y + menu_height > screen.bottom() - 8.0 {
+                    origin.y = (value_rect.top() - menu_height - 4.0).max(screen.top() + 8.0);
+                }
+                origin.x = origin
+                    .x
+                    .min(screen.right() - menu_width - 8.0)
+                    .max(screen.left() + 8.0);
+                let area = egui::Area::new(egui::Id::unique(("filter-value-menu", label)))
+                    .order(egui::Order::Tooltip)
+                    .fixed_pos(origin)
+                    .show(ui.ctx(), |ui| {
+                        Frame::NONE
+                            .fill(tokens.card)
+                            .stroke(Stroke::new(1.0, tokens.border))
+                            .corner_radius(CornerRadius::same(8))
+                            .inner_margin(Margin::same(6))
+                            .shadow(egui::epaint::Shadow {
+                                offset: [0, 10],
+                                blur: 30,
+                                spread: 0,
+                                color: tokens.shadow,
+                            })
+                            .show(ui, |ui| {
+                                widgets::menu_ui(ui, &tokens);
+                                egui::ScrollArea::vertical()
+                                    .max_height(320.0)
+                                    .show(ui, |ui| {
+                                        for (index, option) in options.iter().enumerate() {
+                                            if widgets::menu_item_selected(
+                                                ui,
+                                                &tokens,
+                                                icon,
+                                                option,
+                                                tokens.text_muted,
+                                                selected == Some(index),
+                                            )
+                                            .clicked()
+                                            {
+                                                action = Some(FilterRowAction::Select(index));
+                                                self.filter_value_open = None;
+                                            }
+                                        }
+                                    });
+                            });
+                    });
+                self.filter_value_rect = Some(area.response.rect);
+                if ui.input(|input| input.pointer.any_click()) {
+                    if let Some(pointer) = ui.ctx().pointer_latest_pos() {
+                        if !value_rect.contains(pointer) && !area.response.rect.contains(pointer) {
+                            self.filter_value_open = None;
+                            self.filter_value_rect = None;
+                        }
+                    }
+                }
+            }
+
+            let remove_rect = Rect::from_center_size(
+                egui::pos2(row.right() - 14.0, row.center().y),
+                egui::vec2(24.0, 24.0),
+            );
+            let remove = ui.interact(
+                remove_rect,
+                ui.scope_id().with(("filter-remove", label)),
+                Sense::click(),
+            );
+            remove.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    format!("Remove {label} filter"),
+                )
+            });
+            if remove.hovered() {
+                ui.painter()
+                    .rect_filled(remove_rect, CornerRadius::same(4), tokens.panel_hover);
+            }
+            widgets::paint_icon(
+                ui.painter(),
+                Rect::from_center_size(remove_rect.center(), egui::vec2(11.0, 11.0)),
+                Icon::Close,
+                if remove.hovered() {
+                    tokens.text
+                } else {
+                    tokens.text_faint
+                },
+                Color32::TRANSPARENT,
+            );
+            if remove.clicked() {
+                action = Some(FilterRowAction::Remove);
+                if self.filter_value_open.as_deref() == Some(label) {
+                    self.filter_value_open = None;
+                }
+            }
+        });
+        action
     }
 
     fn run_filter_command(&mut self, command: Command) {
@@ -15322,11 +15525,15 @@ impl MahamApp {
 
     fn show_filter_overlay(&mut self, ui: &mut Ui, tokens: &Tokens) {
         if !self.filter_panel_open {
+            self.filter_value_open = None;
+            self.filter_value_rect = None;
             return;
         }
         let Some(anchor) = self.filter_anchor else {
             self.filter_panel_open = false;
             self.filter_saved_rename = None;
+            self.filter_value_open = None;
+            self.filter_value_rect = None;
             return;
         };
         let screen = ui.ctx().content_rect();
@@ -15338,11 +15545,14 @@ impl MahamApp {
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| self.show_filter_panel(ui, tokens));
         let menu_rect = self.filter_menu_rect;
+        let value_rect = self.filter_value_rect;
         let clicked = ui.input(|input| input.pointer.any_click());
         let escape = ui.input(|input| input.key_pressed(Key::Escape));
         if escape {
             self.filter_panel_open = false;
             self.filter_saved_rename = None;
+            self.filter_value_open = None;
+            self.filter_value_rect = None;
             return;
         }
         if clicked {
@@ -15350,9 +15560,12 @@ impl MahamApp {
                 if !area.response.rect.contains(pointer)
                     && !anchor.contains(pointer)
                     && !menu_rect.is_some_and(|rect| rect.contains(pointer))
+                    && !value_rect.is_some_and(|rect| rect.contains(pointer))
                 {
                     self.filter_panel_open = false;
                     self.filter_saved_rename = None;
+                    self.filter_value_open = None;
+                    self.filter_value_rect = None;
                 }
             }
         }
@@ -18425,124 +18638,6 @@ fn filter_field_item(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str) -> b
         tokens.text,
     );
     response.clicked()
-}
-
-fn filter_row(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    icon: Icon,
-    label: &str,
-    _value: &str,
-    options: &[&str],
-    selected: Option<usize>,
-) -> Option<FilterRowAction> {
-    let mut action = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let (row, _) = ui.allocate_exact_size(egui::vec2(610.0, 34.0), Sense::hover());
-        widgets::paint_icon(
-            ui.painter(),
-            Rect::from_center_size(
-                egui::pos2(row.left() + 8.0, row.center().y),
-                egui::vec2(14.0, 14.0),
-            ),
-            icon,
-            tokens.text_muted,
-            Color32::TRANSPARENT,
-        );
-        ui.painter().text(
-            egui::pos2(row.left() + 26.0, row.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            fonts::medium(12.0),
-            tokens.text_muted,
-        );
-        let mut x = row.left() + 112.0;
-        for (index, option) in options.iter().enumerate() {
-            let color = if selected == Some(index) {
-                tokens.accent
-            } else {
-                tokens.text_muted
-            };
-            let galley =
-                ui.painter()
-                    .layout_no_wrap(option.to_string(), fonts::regular(11.5), color);
-            let chip = Rect::from_min_size(
-                egui::pos2(x, row.center().y - 11.0),
-                egui::vec2(galley.size().x + 16.0, 22.0),
-            );
-            let response = ui.interact(
-                chip,
-                ui.scope_id().with(("filter-chip", label, index)),
-                Sense::click(),
-            );
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::Role::Button,
-                    true,
-                    selected == Some(index),
-                    option,
-                )
-            });
-            ui.painter().rect_filled(
-                chip,
-                CornerRadius::same(5),
-                if selected == Some(index) {
-                    tokens.accent_soft
-                } else {
-                    tokens.panel_alt
-                },
-            );
-            ui.painter().galley(
-                egui::pos2(chip.left() + 8.0, chip.center().y - galley.size().y / 2.0),
-                galley,
-                color,
-            );
-            if response.clicked() {
-                action = Some(FilterRowAction::Select(index));
-            }
-            x += chip.width() + 6.0;
-        }
-        let remove = ui.interact(
-            Rect::from_center_size(
-                egui::pos2(row.right() - 14.0, row.center().y),
-                egui::vec2(24.0, 24.0),
-            ),
-            ui.scope_id().with(("filter-remove", label)),
-            Sense::click(),
-        );
-        remove.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {label} filter"))
-        });
-        if remove.hovered() {
-            ui.painter().rect_filled(
-                Rect::from_center_size(
-                    egui::pos2(row.right() - 14.0, row.center().y),
-                    egui::vec2(24.0, 24.0),
-                ),
-                CornerRadius::same(4),
-                tokens.panel_hover,
-            );
-        }
-        widgets::paint_icon(
-            ui.painter(),
-            Rect::from_center_size(
-                egui::pos2(row.right() - 14.0, row.center().y),
-                egui::vec2(11.0, 11.0),
-            ),
-            Icon::Close,
-            if remove.hovered() {
-                tokens.text
-            } else {
-                tokens.text_faint
-            },
-            Color32::TRANSPARENT,
-        );
-        if remove.clicked() {
-            action = Some(FilterRowAction::Remove);
-        }
-    });
-    action
 }
 
 struct TaskTreeRow<'a> {

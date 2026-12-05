@@ -617,19 +617,25 @@ still TODO.
 - The list toolbar has a **Filter** pill that opens a 640 px ClickUp-style panel
   with a `Filters` header, Saved filters, a `Select filter` dropdown, and
   condition rows. The dropdown opens a floating 220 px searchable field menu
-  with Status, Priority, Due date, Assignee, Tag, and Task type. Status
-  conditions de-duplicate custom statuses against the built-in To do /
-  In progress / Done labels, so the row stays one compact line. Status,
-  Priority, Due date, Assignee, Tag, Task type, and Closed conditions are
-  supported, with chips in the toolbar and a Clear all action. The task-type
-  filter is captured in the saved view's settings with the other conditions, so
-  switching tabs restores it and a view without one clears it. **Saved filters**
-  opens an inline 260 px panel that saves the current combination, lists saved
-  snapshots, applies one on click, renames inline with the pencil control, and
-  deletes with its trash control; snapshots persist in `tasks/.maham.yaml`.
-  Remaining: ClickUp's value dropdowns instead of inline option pills, AND/OR
-  groups, and personal vs workspace saved-filter scope. Reference captures:
+  with Status, Priority, Due date, Assignee, Tag, and Task type. Each condition
+  is one compact row: field icon and name, a value button showing the current
+  option, and a remove control. Clicking the value button opens a floating
+  option menu with a check on the current value; picking an option applies it
+  and closes the menu, and the menu is part of the panel's outside-click area
+  so the panel stays open. Status conditions de-duplicate custom statuses
+  against the built-in To do / In progress / Done labels, so the row stays one
+  compact line. Status, Priority, Due date, Assignee, Tag, Task type, and
+  Closed conditions are supported, with chips in the toolbar and a Clear all
+  action. The task-type filter is captured in the saved view's settings with
+  the other conditions, so switching tabs restores it and a view without one
+  clears it. **Saved filters** opens an inline 260 px panel that saves the
+  current combination, lists saved snapshots, applies one on click, renames
+  inline with the pencil control, and deletes with its trash control; snapshots
+  persist in `tasks/.maham.yaml`. Remaining: AND/OR groups and personal vs
+  workspace saved-filter scope. Reference captures:
   `target/ui-lab/filter-audit/filter-add-current.png`,
+  `target/ui-lab/filter-value-menu/filter-value-closed.png`,
+  `target/ui-lab/filter-value-menu/filter-value-open.png`,
   `target/ui-lab/saved-filter/saved-filter-list.png`, and
   `target/clickup/clickup-filter-menu.png`.
 - The rail **Search** item, `Ctrl/Cmd + J`, `Ctrl/Cmd + F`, `/`, the command

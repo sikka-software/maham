@@ -834,7 +834,7 @@ Implement every non-AI ClickUp field type:
 ### 6.2 Filters
 
 - [x] Quick filter chips above the view.
-- [ ] **Partial:** advanced filter builder with inline condition chips for Status,
+- [ ] **Partial:** advanced filter builder with compact value menus for Status,
       Priority, Due date, Assignee, Tag, and Task type, plus a floating 220 px
       searchable field menu. AND is supported; OR groups, nested conditions,
       field-specific operators, multi-value conditions, and relative dates
