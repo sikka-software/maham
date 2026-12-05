@@ -78,6 +78,8 @@ shot created
 | `drag "Label" DX DY` | Press the widget centre and drag by DX/DY before releasing |
 | `drag_nth "Label" N DX DY` | Drag the N-th match (0-based) |
 | `drag_at X Y DX DY` | Press a raw position and drag by DX/DY (for painted edges and handles) |
+| `press "Label"` | Press the primary button on a widget without releasing it |
+| `release_at X Y` | Release the primary button at a raw position (pair with `press`) |
 | `scroll "Label" DY` | Move the pointer over a widget and send a vertical mouse-wheel event |
 | `click_contains "Text"` | Click the first widget whose name contains the text |
 | `click_at X Y` | Click a raw position, for unlabelled custom painting |

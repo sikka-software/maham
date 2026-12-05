@@ -574,7 +574,8 @@ building more screens.
 - [x] **Partial:** private task flag, More-menu toggle, lock glyph, and
       frontmatter round-trip. Sharing/access enforcement remains.
 - [ ] Task locations: show the primary List and any additional Lists.
-- [ ] Manual rank/order for List, Board, and subtasks.
+- [x] **Partial:** manual rank/order for List rows and within a Board column
+      (midpoint `order` on drop). Subtask ordering remains.
 - [ ] Task template save/apply.
 
 ### 4.3 Task structure
@@ -906,13 +907,15 @@ Implement every non-AI ClickUp field type:
 - [x] **Partial:** status columns with counts, header add buttons, draggable
       cards, title with the workspace task-type glyph, list/tag chips, priority,
       due date, comment/attachment counts, assignee avatars, a sticky
-      per-column Add task row with inline title entry, and WIP limits with
-      presets and over-capacity styling. Covers, subtask/checklist progress,
-      custom fields, swimlanes, card density, and within-column reorder remain.
+      per-column Add task row with inline title entry, within-column drag
+      reordering with a 2 px insertion line, and WIP limits with presets and
+      over-capacity styling. Covers, subtask/checklist progress, custom fields,
+      swimlanes, and card density remain.
 - [x] **Partial:** column headers carry colour, count, WIP limit menu (custom
       and presets), and add button. Collapse remains.
 - [ ] Swimlanes/subgroups.
-- [ ] Drag cards between columns and lanes; drag within a column to reorder.
+- [x] **Partial:** drag cards between columns to change status, and drag within
+      a column to reorder with midpoint orders. Dragging between lanes remains.
 - [x] Add-card row with inline title entry.
 - [ ] Card size/density settings.
 - [ ] Empty column state and "add task" affordance.

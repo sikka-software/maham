@@ -13475,12 +13475,31 @@ impl MahamApp {
     }
 
     fn show_board(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        enum BoardDrop {
+            Status { key: String, status: String },
+            Reorder { key: String, order: f64 },
+        }
+
         let selected = self.engine.selected_key().map(str::to_owned);
         let height = ui.available_height();
         let column_width = 288.0_f32.min((ui.available_width() - 24.0).max(150.0));
-        let dragging_status = egui::DragAndDrop::payload::<widgets::BoardDrag>(ui.ctx())
-            .and_then(|drag| self.engine.task(&drag.key).map(|task| task.status.clone()));
-        let mut pending_drop: Option<(String, String)> = None;
+        let dragging_key =
+            egui::DragAndDrop::payload::<widgets::BoardDrag>(ui.ctx()).map(|drag| drag.key.clone());
+        let dragging_status = dragging_key
+            .as_deref()
+            .and_then(|key| self.engine.task(key).map(|task| task.status.clone()));
+        // An explicit sort owns the order, so within-column drops are disabled
+        // and the board says why instead of writing an order the sort ignores.
+        let sort_hint = self.engine.sort().map(|sort| {
+            let field = maham_engine::field_id_from_column(&sort.column)
+                .and_then(|id| self.engine.config().field(id));
+            format!(
+                "Sorted by {} · clear the sort to reorder cards",
+                table::column_title(&sort.column, field)
+            )
+        });
+        let sorted = sort_hint.is_some();
+        let mut pending_drop: Option<BoardDrop> = None;
         let statuses = self.scope_statuses();
         let wip_limits = self.prefs.wip_limits.clone();
 
@@ -13489,11 +13508,45 @@ impl MahamApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_min_height(height);
+                let mut column_height = height;
+                if let Some(hint) = &sort_hint {
+                    let mut clear_sort = false;
+                    let hint_row = ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let (icon_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
+                        widgets::paint_icon(
+                            ui.painter(),
+                            icon_rect,
+                            Icon::SortAsc,
+                            tokens.text_faint,
+                            Color32::TRANSPARENT,
+                        );
+                        ui.label(
+                            RichText::new(hint)
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_muted),
+                        );
+                        clear_sort =
+                            widgets::button(ui, tokens, "Clear sort", ButtonStyle::Ghost, false)
+                                .clicked();
+                    });
+                    if clear_sort {
+                        if let Err(err) = self.engine.execute(Command::SetSort {
+                            column: None,
+                            descending: false,
+                        }) {
+                            self.toast.error(format!("Could not clear the sort: {err}"));
+                        }
+                    }
+                    ui.add_space(SPACE_2);
+                    column_height = (height - hint_row.response.rect.height() - SPACE_2).max(160.0);
+                }
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = SPACE_3;
                     for status in statuses {
                         ui.allocate_ui_with_layout(
-                            egui::vec2(column_width, height),
+                            egui::vec2(column_width, column_height),
                             Layout::top_down(Align::Min),
                             |ui| {
                                 ui.set_width(column_width);
@@ -13508,13 +13561,18 @@ impl MahamApp {
                                 });
                                 let column_rect = Rect::from_min_size(
                                     ui.cursor().min,
-                                    egui::vec2(column_width, height),
+                                    egui::vec2(column_width, column_height),
                                 );
                                 let accepts_drop = dragging_status
                                     .as_deref()
                                     .is_some_and(|dragging| dragging != status.id);
                                 let drop_target = accepts_drop
                                     && ui.ctx().rect_contains_pointer(ui.layer_id(), column_rect);
+                                let source_column =
+                                    dragging_status.as_deref() == Some(status.id.as_str());
+                                let over_source = source_column
+                                    && ui.ctx().rect_contains_pointer(ui.layer_id(), column_rect);
+                                let reorder_target = over_source && !sorted;
 
                                 if drop_target
                                     && ui.ctx().input(|input| input.pointer.primary_released())
@@ -13524,7 +13582,10 @@ impl MahamApp {
                                             ui.ctx(),
                                         )
                                     {
-                                        pending_drop = Some((drag.key.clone(), status.id.clone()));
+                                        pending_drop = Some(BoardDrop::Status {
+                                            key: drag.key.clone(),
+                                            status: status.id.clone(),
+                                        });
                                     }
                                 }
 
@@ -13554,7 +13615,7 @@ impl MahamApp {
                                     .inner_margin(Margin::same(8))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
-                                        ui.set_min_height((height - 16.0).max(120.0));
+                                        ui.set_min_height((column_height - 16.0).max(120.0));
                                         let tasks: Vec<&Task> = visible
                                             .iter()
                                             .filter(|task| task.status == status.id)
@@ -13714,6 +13775,8 @@ impl MahamApp {
                                                 if tasks.is_empty() {
                                                     board_empty(ui, tokens, drop_target);
                                                 }
+                                                let mut cards: Vec<(&Task, Rect)> =
+                                                    Vec::with_capacity(tasks.len());
                                                 for task in tasks {
                                                     let type_def = self
                                                         .engine
@@ -13745,7 +13808,41 @@ impl MahamApp {
                                                         selected.as_deref()
                                                             == Some(task.key().as_str()),
                                                     );
+                                                    cards.push((task, response.response.rect));
                                                     self.handle_task_response(task, response);
+                                                }
+                                                if reorder_target {
+                                                    if let (Some(key), Some(pointer)) = (
+                                                        dragging_key.as_deref(),
+                                                        ui.ctx().pointer_interact_pos(),
+                                                    ) {
+                                                        let index = board_insertion_index(
+                                                            &cards, key, pointer.y,
+                                                        );
+                                                        paint_board_insertion_line(
+                                                            ui, tokens, &cards, key, index,
+                                                        );
+                                                        if ui.ctx().input(|input| {
+                                                            input.pointer.primary_released()
+                                                        }) {
+                                                            let order = board_insertion_order(
+                                                                &cards, key, index,
+                                                            )
+                                                            .unwrap_or_else(|| {
+                                                                board_append_order(&cards, key)
+                                                            });
+                                                            pending_drop =
+                                                                Some(BoardDrop::Reorder {
+                                                                    key: key.to_owned(),
+                                                                    order,
+                                                                });
+                                                            egui::DragAndDrop::take_payload::<
+                                                                widgets::BoardDrag,
+                                                            >(
+                                                                ui.ctx()
+                                                            );
+                                                        }
+                                                    }
                                                 }
                                                 ui.add_space(SPACE_2);
                                             });
@@ -13763,13 +13860,29 @@ impl MahamApp {
                 });
             });
 
-        if let Some((key, status)) = pending_drop {
-            let patch = TaskPatch {
-                status: Some(status),
-                ..Default::default()
+        if let Some(drop) = pending_drop {
+            let result = match drop {
+                BoardDrop::Status { key, status } => {
+                    let patch = TaskPatch {
+                        status: Some(status),
+                        ..Default::default()
+                    };
+                    self.engine
+                        .execute(Command::UpdateTask { key, patch })
+                        .map_err(|err| format!("Could not move task: {err}"))
+                }
+                BoardDrop::Reorder { key, order } => {
+                    let patch = TaskPatch {
+                        order: Some(order),
+                        ..Default::default()
+                    };
+                    self.engine
+                        .execute(Command::UpdateTask { key, patch })
+                        .map_err(|err| format!("Could not reorder task: {err}"))
+                }
             };
-            if let Err(err) = self.engine.execute(Command::UpdateTask { key, patch }) {
-                self.toast.error(format!("Could not move task: {err}"));
+            if let Err(message) = result {
+                self.toast.error(message);
             }
         }
     }
@@ -18285,6 +18398,98 @@ impl MahamApp {
     }
 }
 
+/// Where a dragged card would land among the other cards in its column.
+///
+/// The dragged card is skipped so the pointer never targets itself.
+fn board_insertion_index(cards: &[(&Task, Rect)], dragged: &str, pointer_y: f32) -> usize {
+    let mut index = 0;
+    for (task, rect) in cards {
+        if task.key() == dragged {
+            continue;
+        }
+        if pointer_y < rect.center().y {
+            return index;
+        }
+        index += 1;
+    }
+    index
+}
+
+/// Manual order that places a card at `index` in its column.
+///
+/// Neighbouring orders are midpoints, with the start and end extending the
+/// nearest order by one. Cards without a manual order keep their default sort,
+/// so the search skips them when it looks for bounds.
+fn board_insertion_order(cards: &[(&Task, Rect)], dragged: &str, index: usize) -> Option<f64> {
+    let orders: Vec<Option<f64>> = cards
+        .iter()
+        .filter(|(task, _)| task.key() != dragged)
+        .map(|(task, _)| task.order)
+        .collect();
+    let index = index.min(orders.len());
+    let before = orders[..index].iter().rev().find_map(|order| *order);
+    let after = orders[index..].iter().find_map(|order| *order);
+    match (before, after) {
+        (Some(before), Some(after)) => Some((before + after) / 2.0),
+        (Some(before), None) => Some(before + 1.0),
+        (None, Some(after)) => Some(after - 1.0),
+        (None, None) => None,
+    }
+}
+
+/// Falls back to the end of the column when no neighbour has an order yet.
+fn board_append_order(cards: &[(&Task, Rect)], dragged: &str) -> f64 {
+    cards
+        .iter()
+        .filter(|(task, _)| task.key() != dragged)
+        .filter_map(|(task, _)| task.order)
+        .fold(0.0_f64, f64::max)
+        + 1.0
+}
+
+/// Draws the 2 px accent line between the cards at the insertion point.
+fn paint_board_insertion_line(
+    ui: &Ui,
+    tokens: &Tokens,
+    cards: &[(&Task, Rect)],
+    dragged: &str,
+    index: usize,
+) {
+    let others: Vec<Rect> = cards
+        .iter()
+        .filter(|(task, _)| task.key() != dragged)
+        .map(|(_, rect)| *rect)
+        .collect();
+    let Some(first) = others.first() else {
+        return;
+    };
+    let Some(y) = board_insertion_line_y(&others, index) else {
+        return;
+    };
+    ui.painter().hline(
+        first.left()..=first.right(),
+        y,
+        Stroke::new(2.0, tokens.accent),
+    );
+}
+
+/// Y position of the insertion line, always anchored in a real gap.
+///
+/// The dragged card still occupies its slot in the layout, so aiming at the
+/// midpoint between two neighbouring cards could draw through it. Anchoring to
+/// the top of the next card keeps the line in the gap where the card will land.
+fn board_insertion_line_y(others: &[Rect], index: usize) -> Option<f32> {
+    let first = others.first()?;
+    let index = index.min(others.len());
+    if index == 0 {
+        Some(first.top() - SPACE_2 / 2.0)
+    } else if index == others.len() {
+        Some(others[index - 1].bottom() + SPACE_2 / 2.0)
+    } else {
+        Some(others[index].top() - SPACE_2 / 2.0)
+    }
+}
+
 impl eframe::App for MahamApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -21354,6 +21559,102 @@ mod tests {
         );
         task.tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
         task
+    }
+
+    fn board_task(id: &str, order: Option<f64>) -> Task {
+        let mut task = Task::new(
+            id,
+            id,
+            date(2026, 12, 1)
+                .and_hms_opt(12, 0, 0)
+                .expect("valid time")
+                .and_utc(),
+        );
+        task.order = order;
+        task
+    }
+
+    fn board_card_rect(top: f32) -> Rect {
+        Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(200.0, 50.0))
+    }
+
+    #[test]
+    fn board_insertion_index_reaches_before_first_and_after_last() {
+        let first = board_task("first", Some(1.0));
+        let dragged = board_task("dragged", Some(2.0));
+        let last = board_task("last", Some(3.0));
+        let cards = vec![
+            (&first, board_card_rect(0.0)),
+            (&dragged, board_card_rect(60.0)),
+            (&last, board_card_rect(120.0)),
+        ];
+
+        assert_eq!(board_insertion_index(&cards, "dragged", 5.0), 0);
+        assert_eq!(board_insertion_index(&cards, "dragged", 80.0), 1);
+        assert_eq!(board_insertion_index(&cards, "dragged", 200.0), 2);
+    }
+
+    #[test]
+    fn board_insertion_order_uses_midpoints_and_extends_the_ends() {
+        let first = board_task("first", Some(1.0));
+        let dragged = board_task("dragged", Some(2.0));
+        let last = board_task("last", Some(5.0));
+        let cards = vec![
+            (&first, board_card_rect(0.0)),
+            (&dragged, board_card_rect(60.0)),
+            (&last, board_card_rect(120.0)),
+        ];
+
+        assert_eq!(board_insertion_order(&cards, "dragged", 0), Some(0.0));
+        assert_eq!(board_insertion_order(&cards, "dragged", 1), Some(3.0));
+        assert_eq!(board_insertion_order(&cards, "dragged", 2), Some(6.0));
+    }
+
+    #[test]
+    fn board_insertion_order_skips_unordered_neighbours() {
+        let unordered = board_task("unordered", None);
+        let dragged = board_task("dragged", None);
+        let ordered = board_task("ordered", Some(8.0));
+        let cards = vec![
+            (&unordered, board_card_rect(0.0)),
+            (&dragged, board_card_rect(60.0)),
+            (&ordered, board_card_rect(120.0)),
+        ];
+
+        assert_eq!(board_insertion_order(&cards, "dragged", 1), Some(7.0));
+        assert_eq!(board_insertion_order(&cards, "dragged", 2), Some(9.0));
+    }
+
+    #[test]
+    fn board_append_order_clears_an_empty_column() {
+        let first = board_task("first", None);
+        let dragged = board_task("dragged", None);
+        let cards = vec![
+            (&first, board_card_rect(0.0)),
+            (&dragged, board_card_rect(60.0)),
+        ];
+
+        assert_eq!(board_insertion_order(&cards, "dragged", 0), None);
+        assert_eq!(board_append_order(&cards, "dragged"), 1.0);
+    }
+
+    #[test]
+    fn board_insertion_line_stays_in_the_gaps() {
+        let rects = vec![
+            board_card_rect(0.0),
+            board_card_rect(60.0),
+            board_card_rect(120.0),
+        ];
+
+        for index in 0..=rects.len() {
+            let y = board_insertion_line_y(&rects, index).expect("line y");
+            assert!(
+                rects
+                    .iter()
+                    .all(|rect| y <= rect.top() || y >= rect.bottom()),
+                "line at {y} crosses a card for index {index}"
+            );
+        }
     }
 
     #[test]

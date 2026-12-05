@@ -340,7 +340,12 @@ still TODO.
 - The **Board** view shows status columns with draggable cards and a sticky
   add-card row that opens an inline title field in place. Enter creates the card
   at the bottom of the column with that column's status and keeps the field open
-  for the next card; Escape cancels. Each column header opens a WIP menu with a
+  for the next card; Escape cancels. Dragging a card within its own column shows
+  a 2 px accent insertion line before the first card, between cards, or after
+  the last, and the drop writes a midpoint `order` so the position survives
+  reloads. While an explicit sort is active the line is disabled and the board
+  shows a "Sorted by …" hint instead of ignoring the manual order.
+  Each column header opens a WIP menu with a
   custom maximum and 1/2/3/5/10 presets; the header count switches to
   `count/limit`, turns amber one task before the limit, and the column turns red
   when over capacity. WIP limits persist per saved board view. Cards use the
@@ -349,8 +354,11 @@ still TODO.
   workspace task-type glyph in the type colour on the title row. Reference:
   `target/ui-lab/wip/board-wip-limit.png`,
   `target/ui-lab/board-relative-dates.png`,
-  `target/ui-lab/board-types/board-types.png`, and
-  `target/ui-lab/board-inline/board-inline-created.png`.
+  `target/ui-lab/board-types/board-types.png`,
+  `target/ui-lab/board-inline/board-inline-created.png`,
+  `target/ui-lab/board-reorder/board-reorder-insertion.png`,
+  `target/ui-lab/board-reorder/board-reorder-after.png`, and
+  `target/ui-lab/board-reorder/board-reorder-sorted-hint.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its
   own tab, active underline, and window title. A 36 px gutter before the
@@ -566,10 +574,14 @@ still TODO.
   `target/ui-lab/whiteboards10/wb-grid.png`, and
   `target/ui-lab/whiteboards13/wb-connector.png`.
 - The Board has status columns with counts, header add buttons, draggable cards,
-  card status/list/tag/priority/due data, comment and attachment counts,
-  assignee avatars, and a sticky per-column Add task row with inline title
-  entry. Reference: `target/ui-lab/board-enhanced.png` and
-  `target/ui-lab/board-inline/board-inline-created.png`.
+  cross-column status drops, within-column drag reordering with an accent
+  insertion line, card status/list/tag/priority/due data, comment and attachment
+  counts, assignee avatars, and a sticky per-column Add task row with inline
+  title entry. Reference: `target/ui-lab/board-enhanced.png`,
+  `target/ui-lab/board-inline/board-inline-created.png`,
+  `target/ui-lab/board-reorder/board-reorder-insertion.png`,
+  `target/ui-lab/board-reorder/board-reorder-after.png`, and
+  `target/ui-lab/board-reorder/board-reorder-sorted-hint.png`.
 - The sidebar/top-bar Inbox now opens a notification feed instead of unfiled
   tasks. It has All/Assigned/Comments/Updates tabs, unread dots and counts,
   relative timestamps, task/list context, Mark all read, and a persisted

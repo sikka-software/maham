@@ -318,6 +318,27 @@ fn run_script(
                 );
                 drag_from(harness, pos, delta)
             }
+            "press" => {
+                let label = one_arg(rest, "press")?;
+                press_node(harness, &label, 0)
+            }
+            "release_at" => {
+                let [x, y] = rest else {
+                    return Err("release_at expects X Y".to_owned());
+                };
+                let pos = egui::pos2(
+                    x.parse().map_err(|_| "release_at: bad x".to_owned())?,
+                    y.parse().map_err(|_| "release_at: bad y".to_owned())?,
+                );
+                harness.event(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                harness.run();
+                Ok(())
+            }
             "scroll" => {
                 let [label, dy] = rest else {
                     return Err("scroll expects LABEL DY".to_owned());
@@ -506,6 +527,48 @@ fn drag_node(
             .ok_or_else(|| format!("no widget labelled {label:?}"))?
     };
     drag_from(harness, center, delta)
+}
+
+/// Presses the primary button on a widget without releasing it, so a script can
+/// move the pointer, take a screenshot, and release separately.
+fn press_node(
+    harness: &mut Harness<'_, MahamApp>,
+    label: &str,
+    index: usize,
+) -> Result<(), String> {
+    {
+        let nodes: Vec<_> = harness.query_all_by_label(label).collect();
+        let total = nodes.len();
+        if total == 0 {
+            return Err(format!("no widget labelled {label:?}"));
+        }
+        if total > 1 {
+            println!("  {total} widgets labelled {label:?}, using #{index}");
+        }
+        if let Some(node) = nodes.get(index) {
+            node.scroll_to_me();
+        }
+    }
+    harness.run();
+
+    let center = {
+        let nodes: Vec<_> = harness.query_all_by_label(label).collect();
+        nodes
+            .into_iter()
+            .nth(index)
+            .map(|node| node.rect().center())
+            .ok_or_else(|| format!("no widget labelled {label:?}"))?
+    };
+    harness.event(egui::Event::PointerMoved(center));
+    harness.run();
+    harness.event(egui::Event::PointerButton {
+        pos: center,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+    Ok(())
 }
 
 /// Presses at `start` and drags by `delta` in eight steps, then releases.
