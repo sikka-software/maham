@@ -924,11 +924,9 @@ Implement every non-AI ClickUp field type:
 
 #### Timeline
 
-- [ ] Horizontal layout grouped by assignee, status, or any field.
-- [ ] Days/weeks/months and an hours scale with 15/30/60-minute slots.
-- [ ] Unscheduled task tray.
-- [ ] Drag/resize bars, dependencies, milestones, and today marker.
-- [ ] Public Timeline view and print.
+- [x] **Partial:** 14-day Timeline with status-coloured bars, task column, day
+      header, today line, and previous/next navigation. Grouping, zoom levels,
+      unscheduled tray, dependency arrows, drag/resize, and print remain.
 
 #### Table
 

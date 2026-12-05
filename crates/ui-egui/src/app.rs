@@ -131,6 +131,7 @@ enum ChromeAction {
     CalendarView,
     WorkloadView,
     GanttView,
+    TimelineView,
     ActivityView,
     ToggleGrouping,
     SyncGit,
@@ -1359,7 +1360,9 @@ impl MahamApp {
                         .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                 }
 
-                let kind = if self.prefs.activity_view {
+                let kind = if self.prefs.timeline_view {
+                    "Timeline"
+                } else if self.prefs.activity_view {
                     "Activity"
                 } else if self.prefs.gantt_view {
                     "Gantt"
@@ -1621,6 +1624,10 @@ impl MahamApp {
                             action = Some(ChromeAction::GanttView);
                             ui.close();
                         }
+                        if ui.button("Timeline").clicked() {
+                            action = Some(ChromeAction::TimelineView);
+                            ui.close();
+                        }
                         if ui.button("Activity").clicked() {
                             action = Some(ChromeAction::ActivityView);
                             ui.close();
@@ -1758,6 +1765,7 @@ impl MahamApp {
                 self.prefs.workload_view = false;
                 self.prefs.gantt_view = false;
                 self.prefs.activity_view = false;
+                self.prefs.timeline_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -1769,6 +1777,7 @@ impl MahamApp {
                 self.prefs.workload_view = false;
                 self.prefs.gantt_view = false;
                 self.prefs.activity_view = false;
+                self.prefs.timeline_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -1780,6 +1789,7 @@ impl MahamApp {
                 self.prefs.workload_view = false;
                 self.prefs.gantt_view = false;
                 self.prefs.activity_view = false;
+                self.prefs.timeline_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -1791,6 +1801,7 @@ impl MahamApp {
                 self.prefs.workload_view = true;
                 self.prefs.gantt_view = false;
                 self.prefs.activity_view = false;
+                self.prefs.timeline_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -1802,6 +1813,7 @@ impl MahamApp {
                 self.prefs.workload_view = false;
                 self.prefs.gantt_view = true;
                 self.prefs.activity_view = false;
+                self.prefs.timeline_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -1812,7 +1824,20 @@ impl MahamApp {
                 self.prefs.calendar_view = false;
                 self.prefs.workload_view = false;
                 self.prefs.gantt_view = false;
+                self.prefs.timeline_view = false;
                 self.prefs.activity_view = true;
+                self.home_view = false;
+                self.inbox_view = false;
+                self.dashboard_view = false;
+                self.docs_view = false;
+            }
+            Some(ChromeAction::TimelineView) => {
+                self.prefs.board_view = false;
+                self.prefs.calendar_view = false;
+                self.prefs.workload_view = false;
+                self.prefs.gantt_view = false;
+                self.prefs.timeline_view = true;
+                self.prefs.activity_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2097,6 +2122,7 @@ impl MahamApp {
         self.prefs.workload_view = false;
         self.prefs.gantt_view = false;
         self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -2662,6 +2688,7 @@ impl MahamApp {
                             self.prefs.workload_view = false;
                             self.prefs.gantt_view = false;
                             self.prefs.activity_view = false;
+                            self.prefs.timeline_view = false;
                             self.home_view = true;
                             self.inbox_view = false;
                             self.dashboard_view = false;
@@ -3068,6 +3095,7 @@ impl MahamApp {
                             self.prefs.workload_view = false;
                             self.prefs.gantt_view = false;
                             self.prefs.activity_view = false;
+                            self.prefs.timeline_view = false;
                             self.home_view = true;
                             self.inbox_view = false;
                             self.dashboard_view = false;
@@ -4261,6 +4289,7 @@ impl MahamApp {
         self.prefs.workload_view = false;
         self.prefs.gantt_view = false;
         self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -4467,6 +4496,7 @@ impl MahamApp {
         self.prefs.workload_view = false;
         self.prefs.gantt_view = false;
         self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
         let _ = self.engine.execute(Command::SetFilter {
             filter: Filter::All,
         });
@@ -4491,6 +4521,7 @@ impl MahamApp {
         self.prefs.workload_view = false;
         self.prefs.gantt_view = false;
         self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -4523,6 +4554,7 @@ impl MahamApp {
         self.prefs.workload_view = false;
         self.prefs.gantt_view = false;
         self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -4553,6 +4585,7 @@ impl MahamApp {
         self.prefs.workload_view = false;
         self.prefs.gantt_view = false;
         self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -4582,6 +4615,7 @@ impl MahamApp {
         self.prefs.workload_view = false;
         self.prefs.gantt_view = false;
         self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -5945,6 +5979,7 @@ impl MahamApp {
         self.prefs.workload_view = false;
         self.prefs.gantt_view = false;
         self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -6503,6 +6538,7 @@ impl MahamApp {
         self.prefs.workload_view = false;
         self.prefs.gantt_view = false;
         self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -7793,6 +7829,7 @@ impl MahamApp {
         self.prefs.workload_view = false;
         self.prefs.gantt_view = false;
         self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -8703,6 +8740,7 @@ impl MahamApp {
             || self.prefs.workload_view
             || self.prefs.gantt_view
             || self.prefs.activity_view
+            || self.prefs.timeline_view
             || self.column_manager.is_open()
             || egui::Popup::is_any_open(ui.ctx())
             || ui.ctx().egui_wants_keyboard_input()
@@ -8779,7 +8817,8 @@ impl MahamApp {
                 || self.prefs.calendar_view
                 || self.prefs.workload_view
                 || self.prefs.gantt_view
-                || self.prefs.activity_view)
+                || self.prefs.activity_view
+                || self.prefs.timeline_view)
         {
             self.comment_page = None;
         }
@@ -8790,7 +8829,8 @@ impl MahamApp {
                 || self.prefs.calendar_view
                 || self.prefs.workload_view
                 || self.prefs.gantt_view
-                || self.prefs.activity_view)
+                || self.prefs.activity_view
+                || self.prefs.timeline_view)
         {
             self.save_doc();
             self.docs_view = false;
@@ -8810,7 +8850,8 @@ impl MahamApp {
                 || self.prefs.calendar_view
                 || self.prefs.workload_view
                 || self.prefs.gantt_view
-                || self.prefs.activity_view)
+                || self.prefs.activity_view
+                || self.prefs.timeline_view)
         {
             self.goals_view = false;
         }
@@ -8829,7 +8870,8 @@ impl MahamApp {
                 || self.prefs.calendar_view
                 || self.prefs.workload_view
                 || self.prefs.gantt_view
-                || self.prefs.activity_view)
+                || self.prefs.activity_view
+                || self.prefs.timeline_view)
         {
             self.people_view = false;
         }
@@ -8848,7 +8890,8 @@ impl MahamApp {
                 || self.prefs.calendar_view
                 || self.prefs.workload_view
                 || self.prefs.gantt_view
-                || self.prefs.activity_view)
+                || self.prefs.activity_view
+                || self.prefs.timeline_view)
         {
             self.whiteboards_view = false;
         }
@@ -8867,7 +8910,8 @@ impl MahamApp {
                 || self.prefs.calendar_view
                 || self.prefs.workload_view
                 || self.prefs.gantt_view
-                || self.prefs.activity_view)
+                || self.prefs.activity_view
+                || self.prefs.timeline_view)
         {
             self.automations_view = false;
         }
@@ -8878,7 +8922,8 @@ impl MahamApp {
                 || self.prefs.calendar_view
                 || self.prefs.workload_view
                 || self.prefs.gantt_view
-                || self.prefs.activity_view)
+                || self.prefs.activity_view
+                || self.prefs.timeline_view)
         {
             self.dashboard_view = false;
             self.docs_view = false;
@@ -8890,7 +8935,8 @@ impl MahamApp {
                 || self.prefs.calendar_view
                 || self.prefs.workload_view
                 || self.prefs.gantt_view
-                || self.prefs.activity_view)
+                || self.prefs.activity_view
+                || self.prefs.timeline_view)
         {
             self.inbox_view = false;
             self.dashboard_view = false;
@@ -8918,6 +8964,7 @@ impl MahamApp {
             || self.prefs.workload_view
             || self.prefs.gantt_view
             || self.prefs.activity_view
+            || self.prefs.timeline_view
             || self.prefs.board_view
         {
             self.customize_view_open = false;
@@ -9000,6 +9047,11 @@ impl MahamApp {
                 }
                 if self.prefs.gantt_view {
                     self.show_gantt(ui, &tokens, &visible);
+                    self.show_bulk_bar(ui.ctx(), &tokens);
+                    return;
+                }
+                if self.prefs.timeline_view {
+                    self.show_timeline(ui, &tokens, &visible);
                     self.show_bulk_bar(ui.ctx(), &tokens);
                     return;
                 }
@@ -12009,7 +12061,9 @@ impl MahamApp {
     }
 
     fn active_view_id(&self) -> Option<String> {
-        let kind = if self.prefs.activity_view {
+        let kind = if self.prefs.timeline_view {
+            ViewKind::Timeline
+        } else if self.prefs.activity_view {
             ViewKind::Activity
         } else if self.prefs.gantt_view {
             ViewKind::Gantt
@@ -12156,6 +12210,7 @@ impl MahamApp {
                     self.prefs.workload_view = kind == ViewKind::Workload;
                     self.prefs.gantt_view = kind == ViewKind::Gantt;
                     self.prefs.activity_view = kind == ViewKind::Activity;
+                    self.prefs.timeline_view = kind == ViewKind::Timeline;
                     if kind != ViewKind::List {
                         self.column_manager.close();
                     }
@@ -12777,6 +12832,10 @@ impl MahamApp {
         let has_workload = views.iter().any(|view| view.kind == ViewKind::Workload);
         let has_gantt = views.iter().any(|view| view.kind == ViewKind::Gantt);
         let has_activity = views.iter().any(|view| view.kind == ViewKind::Activity);
+        let has_timeline = views.iter().any(|view| view.kind == ViewKind::Timeline);
+        if self.prefs.timeline_view && !has_timeline {
+            self.prefs.timeline_view = false;
+        }
         if self.prefs.activity_view && !has_activity {
             self.prefs.activity_view = false;
         }
@@ -12836,6 +12895,8 @@ impl MahamApp {
             self.show_workload_toolbar(ui, tokens);
         } else if self.prefs.gantt_view {
             self.show_gantt_toolbar(ui, tokens);
+        } else if self.prefs.timeline_view {
+            self.show_timeline_toolbar(ui, tokens);
         } else if self.prefs.activity_view {
             self.show_activity_toolbar(ui, tokens);
         } else {
@@ -13080,6 +13141,9 @@ impl MahamApp {
                             ViewKind::Gantt => {
                                 (Icon::Chart, Some(Color32::from_rgb(255, 133, 137)))
                             }
+                            ViewKind::Timeline => {
+                                (Icon::CalendarDays, Some(Color32::from_rgb(74, 158, 255)))
+                            }
                             ViewKind::Activity => {
                                 (Icon::Clock, Some(Color32::from_rgb(249, 217, 0)))
                             }
@@ -13095,6 +13159,7 @@ impl MahamApp {
                                     self.prefs.workload_view = false;
                                     self.prefs.gantt_view = false;
                                     self.prefs.activity_view = false;
+                                    self.prefs.timeline_view = false;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
@@ -13108,6 +13173,7 @@ impl MahamApp {
                                     self.prefs.workload_view = false;
                                     self.prefs.gantt_view = false;
                                     self.prefs.activity_view = false;
+                                    self.prefs.timeline_view = false;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
@@ -13120,6 +13186,7 @@ impl MahamApp {
                                     self.prefs.workload_view = false;
                                     self.prefs.gantt_view = false;
                                     self.prefs.activity_view = false;
+                                    self.prefs.timeline_view = false;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
@@ -13133,6 +13200,7 @@ impl MahamApp {
                                     self.prefs.workload_view = true;
                                     self.prefs.gantt_view = false;
                                     self.prefs.activity_view = false;
+                                    self.prefs.timeline_view = false;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
@@ -13146,6 +13214,7 @@ impl MahamApp {
                                     self.prefs.workload_view = false;
                                     self.prefs.gantt_view = true;
                                     self.prefs.activity_view = false;
+                                    self.prefs.timeline_view = false;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
@@ -13158,7 +13227,22 @@ impl MahamApp {
                                     self.prefs.calendar_view = false;
                                     self.prefs.workload_view = false;
                                     self.prefs.gantt_view = false;
+                                    self.prefs.timeline_view = false;
                                     self.prefs.activity_view = true;
+                                    self.prefs.active_view = view.id.clone();
+                                    self.home_view = false;
+                                    self.inbox_view = false;
+                                    self.dashboard_view = false;
+                                    self.docs_view = false;
+                                    self.column_manager.close();
+                                }
+                                ViewKind::Timeline => {
+                                    self.prefs.board_view = false;
+                                    self.prefs.calendar_view = false;
+                                    self.prefs.workload_view = false;
+                                    self.prefs.gantt_view = false;
+                                    self.prefs.timeline_view = true;
+                                    self.prefs.activity_view = false;
                                     self.prefs.active_view = view.id.clone();
                                     self.home_view = false;
                                     self.inbox_view = false;
@@ -13240,6 +13324,12 @@ impl MahamApp {
                             .clicked()
                         {
                             self.add_view(ViewKind::Activity);
+                            ui.close();
+                        }
+                        if widgets::menu_item(ui, tokens, Icon::CalendarDays, "Timeline", MENU_BLUE)
+                            .clicked()
+                        {
+                            self.add_view(ViewKind::Timeline);
                             ui.close();
                         }
                         widgets::menu_separator(ui, tokens);
@@ -14692,22 +14782,82 @@ impl MahamApp {
         );
     }
 
+    fn show_timeline_toolbar(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 37.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if toolbar_pill(ui, tokens, Icon::CalendarDays, "Today", false, false).clicked() {
+                    self.calendar_anchor = chrono::Local::now().date_naive();
+                }
+                if widgets::icon_button(ui, tokens, Icon::ChevronLeft, "Previous 14 days", false)
+                    .clicked()
+                {
+                    self.calendar_anchor -= chrono::Duration::days(14);
+                }
+                if widgets::icon_button(ui, tokens, Icon::ChevronRight, "Next 14 days", false)
+                    .clicked()
+                {
+                    self.calendar_anchor += chrono::Duration::days(14);
+                }
+                let start = week_start(self.calendar_anchor);
+                let end = start + chrono::Duration::days(13);
+                ui.label(
+                    RichText::new(format!(
+                        "{} – {}",
+                        start.format("%b %-d"),
+                        end.format("%b %-d, %Y")
+                    ))
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new("14-day timeline")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                });
+            },
+        );
+    }
+
     fn show_gantt(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
         egui::ScrollArea::vertical()
             .id_salt("gantt-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                self.paint_gantt(ui, tokens, visible);
+                use chrono::Datelike;
+                let anchor = self.calendar_month;
+                let first =
+                    NaiveDate::from_ymd_opt(anchor.year(), anchor.month(), 1).unwrap_or(anchor);
+                let next_month = shift_month(first, 1);
+                let days = (next_month - first).num_days();
+                self.paint_timeline_grid(ui, tokens, visible, first, days);
             });
     }
 
-    fn paint_gantt(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
-        use chrono::Datelike;
-        let anchor = self.calendar_month;
-        let first = NaiveDate::from_ymd_opt(anchor.year(), anchor.month(), 1).unwrap_or(anchor);
-        let next_month = shift_month(first, 1);
-        let last = next_month - chrono::Duration::days(1);
-        let days = (last - first).num_days() + 1;
+    fn show_timeline(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        egui::ScrollArea::vertical()
+            .id_salt("timeline-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let first = week_start(self.calendar_anchor);
+                self.paint_timeline_grid(ui, tokens, visible, first, 14);
+            });
+    }
+
+    fn paint_timeline_grid(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        visible: &[Task],
+        first: NaiveDate,
+        days: i64,
+    ) {
+        let last = first + chrono::Duration::days(days.max(1) - 1);
         let today = chrono::Local::now().date_naive();
         let mut rows: Vec<&Task> = visible
             .iter()

@@ -298,6 +298,10 @@ still TODO.
   `milestone: true` in frontmatter and render as warning-coloured diamonds in
   List rows, Calendar chips, Board cards, and Gantt rows. Reference:
   `target/ui-lab/milestone2/milestone-list.png`.
+- The **Timeline** view is available from `+ View` and the View menu. It reuses
+  the Gantt renderer over a 14-day window with status-coloured bars, a task
+  column, day headers, a today line, and previous/next 14-day navigation.
+  Reference: `target/ui-lab/timeline/timeline-view.png`.
 - The **Activity** view is available from `+ View` and the View menu. It shows a
   newest-first live feed of task changes for the current view, grouped by date,
   with author initials, change text, task title, time, hover rows, and

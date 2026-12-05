@@ -41,6 +41,9 @@ pub struct Preferences {
     /// Open the workspace in the gantt view.
     #[serde(default)]
     pub gantt_view: bool,
+    /// Open the workspace in the timeline view.
+    #[serde(default)]
+    pub timeline_view: bool,
     /// Open the workspace in the activity view.
     #[serde(default)]
     pub activity_view: bool,
@@ -97,6 +100,7 @@ impl Default for Preferences {
             calendar_view: false,
             workload_view: false,
             gantt_view: false,
+            timeline_view: false,
             activity_view: false,
             active_view: String::new(),
             group_completed: true,
@@ -688,6 +692,7 @@ mod tests {
             calendar_view: false,
             workload_view: true,
             gantt_view: false,
+            timeline_view: false,
             activity_view: false,
             active_view: "view-list".to_owned(),
             group_completed: false,
