@@ -490,10 +490,12 @@ still TODO.
   popover keeps its content inside one layer so selecting a repeat, reminder, or
   date never dismisses it. Outside the popover, due dates use relative labels:
   Today, Tomorrow, Yesterday, or the weekday for the near week, then
-  `Dec 8` / `Dec 8, 2027`; ranges read like `Today – Tomorrow`. Reference:
-  `target/ui-lab/date-calendar/date-main.png`,
+  `Dec 8` / `Dec 8, 2027`; ranges read like `Today – Tomorrow`. The
+  “Use absolute due dates” preference forces the absolute form everywhere.
+  Reference: `target/ui-lab/date-calendar/date-main.png`,
   `date-calendar.png`, and `date-applied.png`,
-  `target/ui-lab/relative-dates-panel-range.png`.
+  `target/ui-lab/relative-dates-panel-range.png`,
+  `target/ui-lab/absolute-dates/absolute-dates-list.png`.
 - Task reminders live in the Dates popup: no reminder, at 09:00 local on the
   due date, 1 hour, 1 day, or 1 week before, or a custom absolute local
   date-time. While the app is open, due reminders show a toast and persist a
