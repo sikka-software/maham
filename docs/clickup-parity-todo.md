@@ -955,10 +955,10 @@ Implement every non-AI ClickUp field type:
 
 #### Activity
 
-- [ ] Live feed of task changes across a location.
-- [ ] Group by date, person, task, or field; filter by event type.
-- [ ] Show field-level diffs, comments, automation runs, and imports.
-- [ ] Public Activity view and Dashboard activity card.
+- [x] **Partial:** Activity view with a newest-first task-change feed grouped by
+      date, author, change text, task context, time, and click-to-open. Grouping
+      by person/task/field, event-type filters, field-level diffs, and public
+      activity remain.
 
 #### Map
 

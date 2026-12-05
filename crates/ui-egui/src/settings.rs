@@ -41,6 +41,9 @@ pub struct Preferences {
     /// Open the workspace in the gantt view.
     #[serde(default)]
     pub gantt_view: bool,
+    /// Open the workspace in the activity view.
+    #[serde(default)]
+    pub activity_view: bool,
     /// Id of the saved view tab the user last selected.
     pub active_view: String,
     /// Show completed tasks under their own heading.
@@ -94,6 +97,7 @@ impl Default for Preferences {
             calendar_view: false,
             workload_view: false,
             gantt_view: false,
+            activity_view: false,
             active_view: String::new(),
             group_completed: true,
             group_by: "status".to_owned(),
@@ -684,6 +688,7 @@ mod tests {
             calendar_view: false,
             workload_view: true,
             gantt_view: false,
+            activity_view: false,
             active_view: "view-list".to_owned(),
             group_completed: false,
             group_by: "priority".to_owned(),

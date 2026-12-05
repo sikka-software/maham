@@ -38,6 +38,7 @@ pub enum ViewKind {
     Calendar,
     Workload,
     Gantt,
+    Activity,
 }
 
 impl ViewKind {
@@ -48,6 +49,7 @@ impl ViewKind {
             ViewKind::Calendar => "Calendar",
             ViewKind::Workload => "Workload",
             ViewKind::Gantt => "Gantt",
+            ViewKind::Activity => "Activity",
         }
     }
 }
@@ -1096,6 +1098,7 @@ pub fn next_view_id(views: &[ViewConfig], kind: ViewKind) -> String {
         ViewKind::Calendar => "view-calendar",
         ViewKind::Workload => "view-workload",
         ViewKind::Gantt => "view-gantt",
+        ViewKind::Activity => "view-activity",
     };
     if !views.iter().any(|view| view.id == base) {
         return base.to_owned();
@@ -1267,6 +1270,11 @@ mod tests {
         );
         assert_eq!(ViewKind::Gantt.label(), "Gantt");
         assert_eq!(next_view_id(&[], ViewKind::Gantt), "view-gantt".to_owned());
+        assert_eq!(ViewKind::Activity.label(), "Activity");
+        assert_eq!(
+            next_view_id(&[], ViewKind::Activity),
+            "view-activity".to_owned()
+        );
     }
 
     #[test]

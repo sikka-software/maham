@@ -294,6 +294,10 @@ still TODO.
   `target/ui-lab/view-state/list-restored.png`,
   `target/ui-lab/view-filter/list-filter-restored.png`, and
   `target/ui-lab/view-columns2/list-no-priority-restored.png`.
+- The **Activity** view is available from `+ View` and the View menu. It shows a
+  newest-first live feed of task changes for the current view, grouped by date,
+  with author initials, change text, task title, time, hover rows, and
+  click-to-open tasks. Reference: `target/ui-lab/activity/activity-view.png`.
 - The **Gantt** view is available from `+ View` and the View menu. It renders
   dated tasks as status-coloured bars across the current month using start and
   due dates, with a task column, day header, today line, month navigation, and
