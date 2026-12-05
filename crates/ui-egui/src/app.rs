@@ -24,7 +24,7 @@ use crate::editor::EditorState;
 use crate::fonts;
 use crate::palette::{
     ListEditAction, ListEditorState, NewTaskDraft, NewTaskOutcome, NewTaskState, PaletteAction,
-    PaletteState,
+    PaletteState, TaskAction,
 };
 use crate::people::{PeoplePage, PeoplePageAction};
 use crate::platform::{Platform, WebPlatform};
@@ -1239,7 +1239,7 @@ impl MahamApp {
         self.last_git_status = status;
     }
 
-    fn handle_palette_action(&mut self, action: PaletteAction) {
+    fn handle_palette_action(&mut self, ctx: &egui::Context, action: PaletteAction) {
         match action {
             PaletteAction::NewTask => {
                 if self.engine.has_workspace() {
@@ -1352,6 +1352,141 @@ impl MahamApp {
             }
             PaletteAction::SelectTask(key) => {
                 let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+            }
+            PaletteAction::Task(action) => self.handle_task_action(ctx, action),
+        }
+    }
+
+    /// Runs a palette command against the task currently selected in the engine.
+    /// The engine remains the only writer: these arms delegate to the same
+    /// commands the task panel and bulk bar use.
+    fn handle_task_action(&mut self, ctx: &egui::Context, action: TaskAction) {
+        let Some(key) = self.engine.selected_key().map(str::to_owned) else {
+            self.toast.info("Select a task first");
+            return;
+        };
+        self.editor.flush(&mut self.engine, &mut self.toast);
+        let Some(task) = self.engine.task(&key).cloned() else {
+            self.toast.info("Select a task first");
+            return;
+        };
+
+        match action {
+            TaskAction::ToggleStatus => {
+                let was_done = task.is_done();
+                match self.engine.execute(Command::ToggleStatus { key }) {
+                    Ok(_) if was_done => self.toast.success("Task reopened"),
+                    Ok(_) => self.toast.success("Task completed"),
+                    Err(err) => self.toast.error(format!("Could not update task: {err}")),
+                }
+            }
+            TaskAction::AssignToMe => {
+                let Some(person) = self.engine.current_person().map(|p| p.name.clone()) else {
+                    self.toast.info("This workspace has no current person");
+                    return;
+                };
+                if task
+                    .assignees
+                    .iter()
+                    .any(|assignee| assignee.eq_ignore_ascii_case(&person))
+                {
+                    self.toast.info(format!("Already assigned to {person}"));
+                    return;
+                }
+                let mut assignees = task.assignees;
+                assignees.push(person.clone());
+                match self.engine.execute(Command::UpdateTask {
+                    key,
+                    patch: TaskPatch {
+                        assignees: Some(assignees),
+                        ..Default::default()
+                    },
+                }) {
+                    Ok(_) => self.toast.success(format!("Assigned to {person}")),
+                    Err(err) => self.toast.error(format!("Could not assign task: {err}")),
+                }
+            }
+            TaskAction::DueToday | TaskAction::DueTomorrow => {
+                let today = chrono::Local::now().date_naive();
+                let due = if action == TaskAction::DueTomorrow {
+                    today + chrono::Duration::days(1)
+                } else {
+                    today
+                };
+                match self.engine.execute(Command::UpdateTask {
+                    key,
+                    patch: TaskPatch {
+                        due_date: Some(Some(due)),
+                        ..Default::default()
+                    },
+                }) {
+                    Ok(_) => self.toast.success(format!(
+                        "Due date set to {}",
+                        if action == TaskAction::DueTomorrow {
+                            "tomorrow"
+                        } else {
+                            "today"
+                        }
+                    )),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not set the due date: {err}")),
+                }
+            }
+            TaskAction::ToggleWatch => {
+                let Some(person) = self.engine.current_person().map(|p| p.name.clone()) else {
+                    self.toast.info("This workspace has no current person");
+                    return;
+                };
+                let mut watchers = task.watchers;
+                let watching = watchers
+                    .iter()
+                    .position(|watcher| watcher.eq_ignore_ascii_case(&person));
+                let now_watching = match watching {
+                    Some(index) => {
+                        watchers.remove(index);
+                        false
+                    }
+                    None => {
+                        watchers.push(person);
+                        true
+                    }
+                };
+                match self.engine.execute(Command::UpdateTask {
+                    key,
+                    patch: TaskPatch {
+                        watchers: Some(watchers),
+                        ..Default::default()
+                    },
+                }) {
+                    Ok(_) if now_watching => self.toast.success("Watching task"),
+                    Ok(_) => self.toast.success("Stopped watching task"),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not update watchers: {err}")),
+                }
+            }
+            TaskAction::Duplicate => match self.engine.execute(Command::DuplicateTask { key }) {
+                Ok(_) => self.toast.success("Task duplicated"),
+                Err(err) => self.toast.error(format!("Could not duplicate task: {err}")),
+            },
+            TaskAction::Archive => {
+                match self.engine.execute(Command::SetTaskArchived {
+                    key,
+                    archived: true,
+                }) {
+                    Ok(_) => self.toast.success("Task archived"),
+                    Err(err) => self.toast.error(format!("Could not archive task: {err}")),
+                }
+            }
+            TaskAction::CopyKey => {
+                ctx.copy_text(key);
+                self.toast.info("Task key copied");
+            }
+            TaskAction::Delete => {
+                // The inspector owns the delete confirmation; this only opens
+                // it, so a single Enter in the palette can never delete a task.
+                self.editor.request_delete();
             }
         }
     }
@@ -18755,7 +18890,7 @@ impl MahamApp {
             .palette
             .show(ctx, &self.tokens, &self.engine, can_pick_folder)
         {
-            self.handle_palette_action(action);
+            self.handle_palette_action(ctx, action);
         }
     }
 

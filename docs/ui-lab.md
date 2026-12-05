@@ -78,6 +78,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/palette-commands.txt --out target/ui-lab/palette
 ```
 
+[`palette-task-actions.txt`](ui-lab/palette-task-actions.txt) selects a demo task
+first, then captures the palette's Task group, a filtered task action, and the
+delete confirmation (the palette never deletes on its own):
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/palette-task-actions.txt --out target/ui-lab/task-actions
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

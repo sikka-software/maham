@@ -145,6 +145,106 @@ pub enum PaletteAction {
     Filter(Filter),
     List(ListFilter),
     SelectTask(String),
+    /// An action on the task currently selected in the engine.
+    Task(TaskAction),
+}
+
+/// Actions the palette offers for the selected task. They mirror the task
+/// panel and bulk bar commands, and the labels follow the task's current state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskAction {
+    ToggleStatus,
+    AssignToMe,
+    DueToday,
+    DueTomorrow,
+    ToggleWatch,
+    Duplicate,
+    Archive,
+    CopyKey,
+    Delete,
+}
+
+impl TaskAction {
+    const ALL: [Self; 9] = [
+        Self::ToggleStatus,
+        Self::AssignToMe,
+        Self::DueToday,
+        Self::DueTomorrow,
+        Self::ToggleWatch,
+        Self::Duplicate,
+        Self::Archive,
+        Self::CopyKey,
+        Self::Delete,
+    ];
+
+    fn label(self, done: bool, watching: bool) -> &'static str {
+        match self {
+            Self::ToggleStatus if done => "Reopen task",
+            Self::ToggleStatus => "Complete task",
+            Self::AssignToMe => "Assign to me",
+            Self::DueToday => "Set due today",
+            Self::DueTomorrow => "Set due tomorrow",
+            Self::ToggleWatch if watching => "Unwatch task",
+            Self::ToggleWatch => "Watch task",
+            Self::Duplicate => "Duplicate task",
+            Self::Archive => "Archive task",
+            Self::CopyKey => "Copy task key",
+            Self::Delete => "Delete task",
+        }
+    }
+
+    /// A right-aligned descriptor. Task actions have no dedicated shortcuts,
+    /// so these are labels rather than keys.
+    fn hint(self) -> &'static str {
+        match self {
+            Self::ToggleStatus => "Status",
+            Self::AssignToMe => "Assignee",
+            Self::DueToday | Self::DueTomorrow => "Due",
+            Self::ToggleWatch => "Watcher",
+            Self::Duplicate => "Copy",
+            Self::Archive => "Hide",
+            Self::CopyKey => "Clipboard",
+            Self::Delete => "Confirm",
+        }
+    }
+
+    fn icon(self, done: bool, watching: bool) -> Icon {
+        match self {
+            Self::ToggleStatus if done => Icon::Repeat,
+            Self::ToggleStatus => Icon::CheckCircle,
+            Self::AssignToMe => Icon::UserCheck,
+            Self::DueToday => Icon::Calendar,
+            Self::DueTomorrow => Icon::CalendarDays,
+            Self::ToggleWatch if watching => Icon::Eye,
+            Self::ToggleWatch => Icon::Bell,
+            Self::Duplicate => Icon::Layers,
+            Self::Archive => Icon::Archive,
+            Self::CopyKey => Icon::Tag,
+            Self::Delete => Icon::Trash,
+        }
+    }
+
+    fn keywords(self) -> &'static str {
+        match self {
+            Self::ToggleStatus => "complete reopen done close status task",
+            Self::AssignToMe => "assign me owner person task",
+            Self::DueToday => "due today date deadline task",
+            Self::DueTomorrow => "due tomorrow date deadline task",
+            Self::ToggleWatch => "watch unwatch watcher follow notifications task",
+            Self::Duplicate => "duplicate copy clone task",
+            Self::Archive => "archive hide task",
+            Self::CopyKey => "copy key link id clipboard task",
+            Self::Delete => "delete remove trash task",
+        }
+    }
+
+    fn matches(self, query: &str, done: bool, watching: bool) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        self.label(done, watching).to_lowercase().contains(query)
+            || self.keywords().to_lowercase().contains(query)
+    }
 }
 
 /// A command row in the palette. Commands are static; their action and enabled
@@ -579,16 +679,46 @@ fn command_item(command: PaletteCommand, engine: &Engine, can_pick_folder: bool)
     }
 }
 
+/// Rows for the selected task. They sit under their own "Task" heading so a
+/// user can act on the task they are looking at without leaving the palette.
+fn task_action_items(engine: &Engine, query: &str) -> Vec<Item> {
+    let Some(task) = engine.selected_task() else {
+        return Vec::new();
+    };
+    let done = task.is_done();
+    let watching = engine.current_person().is_some_and(|person| {
+        task.watchers
+            .iter()
+            .any(|watcher| watcher.eq_ignore_ascii_case(&person.name))
+    });
+
+    TaskAction::ALL
+        .iter()
+        .filter(|action| action.matches(query, done, watching))
+        .map(|action| Item {
+            section: "Task",
+            label: action.label(done, watching).to_owned(),
+            hint: action.hint().to_owned(),
+            action: PaletteAction::Task(*action),
+            enabled: true,
+            leading: Some(PaletteLeading::Icon(action.icon(done, watching))),
+        })
+        .collect()
+}
+
 fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tokens) -> Vec<Item> {
     let mut items = Vec::new();
+    let task_items = task_action_items(engine, query);
 
     if query.is_empty() {
+        items.extend(task_items);
         for command in PaletteCommand::CURATED {
             items.push(command_item(command, engine, can_pick_folder));
         }
         return items;
     }
 
+    items.extend(task_items);
     for command in PaletteCommand::ALL {
         if command.matches(query) {
             items.push(command_item(command, engine, can_pick_folder));
@@ -1848,7 +1978,10 @@ mod tests {
 
     #[test]
     fn empty_query_shows_only_the_curated_commands() {
-        let engine = Engine::sample();
+        let mut engine = Engine::sample();
+        engine
+            .execute(maham_engine::Command::SelectTask { key: None })
+            .unwrap();
         let items = build_items(&engine, "", false, &palette_tokens());
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
 
@@ -1860,6 +1993,98 @@ mod tests {
         assert!(items
             .iter()
             .all(|item| matches!(item.leading, Some(PaletteLeading::Icon(_)))));
+    }
+
+    #[test]
+    fn task_actions_require_a_selected_task() {
+        let mut engine = Engine::sample();
+        engine
+            .execute(maham_engine::Command::SelectTask { key: None })
+            .unwrap();
+
+        for query in ["", "task", "complete", "due", "delete"] {
+            let items = build_items(&engine, query, false, &palette_tokens());
+            assert!(
+                items.iter().all(|item| item.section != "Task"),
+                "query {query:?} exposed task actions without a selection"
+            );
+        }
+    }
+
+    #[test]
+    fn selected_task_shows_task_actions_first() {
+        let engine = Engine::sample();
+        assert!(engine.selected_key().is_some(), "sample selects a task");
+        let items = build_items(&engine, "", false, &palette_tokens());
+
+        assert_eq!(items.first().map(|item| item.section), Some("Task"));
+        let task_items: Vec<&Item> = items.iter().filter(|item| item.section == "Task").collect();
+        assert_eq!(task_items.len(), TaskAction::ALL.len());
+
+        let labels: Vec<&str> = task_items.iter().map(|item| item.label.as_str()).collect();
+        for label in [
+            "Assign to me",
+            "Set due today",
+            "Set due tomorrow",
+            "Duplicate task",
+            "Archive task",
+            "Copy task key",
+            "Delete task",
+        ] {
+            assert!(labels.contains(&label), "missing task action {label:?}");
+        }
+        assert!(
+            labels.contains(&"Complete task") || labels.contains(&"Reopen task"),
+            "missing the status action"
+        );
+        assert!(
+            task_items
+                .iter()
+                .all(|item| matches!(item.leading, Some(PaletteLeading::Icon(_)))),
+            "task actions need an icon"
+        );
+    }
+
+    #[test]
+    fn complete_and_reopen_labels_follow_the_task_status() {
+        let mut engine = Engine::sample();
+        let key = engine
+            .selected_key()
+            .expect("sample selects a task")
+            .to_owned();
+        if engine.task(&key).is_some_and(|task| task.is_done()) {
+            engine
+                .execute(maham_engine::Command::ToggleStatus { key: key.clone() })
+                .unwrap();
+        }
+
+        let open_items = build_items(&engine, "status", false, &palette_tokens());
+        assert!(open_items
+            .iter()
+            .any(|item| item.section == "Task" && item.label == "Complete task"));
+        assert!(open_items.iter().all(|item| item.label != "Reopen task"));
+
+        engine
+            .execute(maham_engine::Command::ToggleStatus { key })
+            .unwrap();
+        let done_items = build_items(&engine, "status", false, &palette_tokens());
+        assert!(done_items
+            .iter()
+            .any(|item| item.section == "Task" && item.label == "Reopen task"));
+        assert!(done_items.iter().all(|item| item.label != "Complete task"));
+    }
+
+    #[test]
+    fn task_actions_are_filtered_by_query() {
+        let engine = Engine::sample();
+        let items = build_items(&engine, "due", false, &palette_tokens());
+        let labels: Vec<&str> = items
+            .iter()
+            .filter(|item| item.section == "Task")
+            .map(|item| item.label.as_str())
+            .collect();
+
+        assert_eq!(labels, ["Set due today", "Set due tomorrow"]);
     }
 
     #[test]

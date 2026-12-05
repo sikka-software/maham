@@ -1,0 +1,17 @@
+# Command palette: task actions for the selected task. Home's Recents card
+# opens the inspector when a task is clicked, so the Task group is available.
+# Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/palette-task-actions.txt --out target/ui-lab/task-actions
+resize 1440x900
+click "Draft the Q4 roadmap"
+hotkey ctrl+k
+shot palette-task-actions
+type "due"
+shot palette-task-actions-filtered
+hotkey ctrl+a
+type "delete"
+shot palette-task-actions-delete
+key Enter
+shot palette-task-delete-confirm
