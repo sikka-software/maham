@@ -571,7 +571,8 @@ building more screens.
       `task_type:` frontmatter. Type-specific fields/statuses and custom type
       management remain.
 - [ ] Milestone flag and milestone rendering.
-- [ ] Private task toggle and sharing.
+- [x] **Partial:** private task flag, More-menu toggle, lock glyph, and
+      frontmatter round-trip. Sharing/access enforcement remains.
 - [ ] Task locations: show the primary List and any additional Lists.
 - [ ] Manual rank/order for List, Board, and subtasks.
 - [ ] Task template save/apply.

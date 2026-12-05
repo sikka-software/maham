@@ -740,7 +740,9 @@ still TODO.
   and popup menus,
   a Description editor with a Markdown toolbar (bold, italic, underline,
   strikethrough, inline code, H1/H2, bulleted/numbered list, quote), custom
-  fields, and the right-hand tool rail. There is no autosave/created/delete
+  fields, and the right-hand tool rail. Private tasks show a lock beside the
+  type pill and toggle through the `...` menu; the flag is stored as
+  `private: true` for future sharing. There is no autosave/created/delete
   footer; Delete lives in the `...` menu and only shows a bottom confirmation
   bar when invoked. Reference: `target/ui-lab/description-format/description-format.png`.
 - **Expand** opens a full-window task view with the rail and sidebar hidden and
