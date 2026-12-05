@@ -70,6 +70,7 @@ pub struct EditorState {
     time_estimate_invalid: bool,
     time_dialog: Option<TimeEntryDialog>,
     dates_page: DatesPage,
+    date_picker_month: Option<NaiveDate>,
     tab: EditorTab,
 }
 
@@ -79,6 +80,8 @@ pub struct EditorState {
 enum DatesPage {
     #[default]
     Main,
+    StartDate,
+    DueDate,
     Repeat,
     Remind,
 }
@@ -2636,6 +2639,8 @@ impl EditorState {
                     ui.set_width(300.0);
                     match self.dates_page {
                         DatesPage::Main => self.dates_main_page(ui, tokens, engine, toast),
+                        DatesPage::StartDate => self.date_page(ui, tokens, engine, toast, true),
+                        DatesPage::DueDate => self.date_page(ui, tokens, engine, toast, false),
                         DatesPage::Repeat => self.recurrence_page(ui, tokens, engine, toast),
                         DatesPage::Remind => self.reminder_page(ui, tokens, engine, toast),
                     }
@@ -2650,72 +2655,293 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        ui.label(
-            RichText::new("Start date")
-                .font(fonts::medium(12.0))
-                .color(tokens.text_muted),
-        );
-        ui.add_space(4.0);
-        let start_field = ui
-            .add(
-                TextEdit::singleline(&mut self.start_text)
-                    .font(fonts::regular(12.5))
-                    .hint_text("YYYY-MM-DD")
-                    .desired_width(180.0)
-                    .id_salt("editor-start"),
-            )
-            .accessible_name("Start date");
-        if start_field.lost_focus() {
-            self.apply_start_text(engine, toast);
-            if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                ui.close();
-            }
+        let start = self.base.as_ref().and_then(|task| task.start_date);
+        let due = self.base.as_ref().and_then(|task| task.due_date);
+        // The main page has no date text inputs; keep the manual field on the
+        // calendar page in sync with the task instead of stale draft text.
+        self.start_text = start.map(|date| date.to_string()).unwrap_or_default();
+        self.due_text = due.map(|date| date.to_string()).unwrap_or_default();
+        if date_value_field(
+            ui,
+            tokens,
+            "Start date",
+            start,
+            self.start_invalid,
+            Icon::CalendarDays,
+        ) {
+            self.date_picker_month = Some(start.unwrap_or_else(|| Local::now().date_naive()));
+            self.dates_page = DatesPage::StartDate;
         }
         ui.add_space(6.0);
-        ui.label(
-            RichText::new("Due date")
-                .font(fonts::medium(12.0))
-                .color(tokens.text_muted),
-        );
-        ui.add_space(4.0);
-        let due_field = ui
-            .add(
-                TextEdit::singleline(&mut self.due_text)
-                    .font(fonts::regular(12.5))
-                    .hint_text("YYYY-MM-DD")
-                    .desired_width(180.0)
-                    .id_salt("editor-due"),
-            )
-            .accessible_name("Due date");
-        if due_field.lost_focus() {
-            self.apply_due_text(engine, toast);
-            if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                ui.close();
-            }
+        if date_value_field(
+            ui,
+            tokens,
+            "Due date",
+            due,
+            self.due_invalid,
+            Icon::Calendar,
+        ) {
+            self.date_picker_month = Some(due.unwrap_or_else(|| Local::now().date_naive()));
+            self.dates_page = DatesPage::DueDate;
         }
-        ui.horizontal(|ui| {
-            if ui.button("Clear dates").clicked() {
-                self.start_text.clear();
-                self.due_text.clear();
-                self.due_invalid = false;
-                self.start_invalid = false;
-                self.dispatch_meta_patch(
-                    engine,
-                    toast,
-                    TaskPatch {
-                        due_date: Some(None),
-                        start_date: Some(None),
-                        ..Default::default()
-                    },
-                );
-                ui.close();
-            }
-        });
-        ui.add_space(4.0);
+        ui.add_space(2.0);
+        if clear_row(ui, tokens, "Clear dates", Icon::Close) {
+            self.start_text.clear();
+            self.due_text.clear();
+            self.due_invalid = false;
+            self.start_invalid = false;
+            self.dispatch_meta_patch(
+                engine,
+                toast,
+                TaskPatch {
+                    due_date: Some(None),
+                    start_date: Some(None),
+                    ..Default::default()
+                },
+            );
+            ui.close();
+        }
+        ui.add_space(2.0);
         widgets::menu_separator(ui, tokens);
         self.recurrence_row(ui, tokens);
         ui.add_space(2.0);
         self.reminder_row(ui, tokens);
+    }
+
+    /// A compact month grid for the selected date field. Selecting a day
+    /// applies it immediately and returns to the main Dates page.
+    fn date_page(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+        start: bool,
+    ) {
+        let current = if start {
+            self.base.as_ref().and_then(|task| task.start_date)
+        } else {
+            self.base.as_ref().and_then(|task| task.due_date)
+        };
+        let today = Local::now().date_naive();
+        let month = self
+            .date_picker_month
+            .unwrap_or_else(|| current.unwrap_or(today));
+        let first = NaiveDate::from_ymd_opt(month.year(), month.month(), 1).unwrap_or(month);
+        let title = if start { "Start date" } else { "Due date" };
+
+        if widgets::menu_item(ui, tokens, Icon::ArrowLeft, title, tokens.text_muted).clicked() {
+            self.dates_page = DatesPage::Main;
+        }
+        widgets::menu_separator(ui, tokens);
+
+        let (nav, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), Sense::hover());
+        let previous_rect =
+            Rect::from_center_size(pos2(nav.left() + 14.0, nav.center().y), vec2(24.0, 24.0));
+        let next_rect =
+            Rect::from_center_size(pos2(nav.right() - 14.0, nav.center().y), vec2(24.0, 24.0));
+        let previous = ui.interact(
+            previous_rect,
+            ui.scope_id().with("date-prev-month"),
+            Sense::click(),
+        );
+        let next = ui.interact(
+            next_rect,
+            ui.scope_id().with("date-next-month"),
+            Sense::click(),
+        );
+        previous
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Previous month"));
+        next.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Next month"));
+        for (rect, response, icon) in [
+            (previous_rect, &previous, Icon::ChevronLeft),
+            (next_rect, &next, Icon::ChevronRight),
+        ] {
+            if response.hovered() {
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(5), tokens.panel_hover);
+            }
+            widgets::paint_icon(
+                ui.painter(),
+                Rect::from_center_size(rect.center(), egui::vec2(14.0, 14.0)),
+                icon,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+        }
+        ui.painter().text(
+            nav.center(),
+            Align2::CENTER_CENTER,
+            first.format("%B %Y").to_string(),
+            fonts::semibold(13.0),
+            tokens.text,
+        );
+        if previous.clicked() {
+            self.date_picker_month = Some(shift_picker_month(first, -1));
+        }
+        if next.clicked() {
+            self.date_picker_month = Some(shift_picker_month(first, 1));
+        }
+        ui.add_space(2.0);
+
+        let leading = first.weekday().num_days_from_sunday() as usize;
+        let next_month = shift_picker_month(first, 1);
+        let days = (next_month - first).num_days() as usize;
+        let cells = (leading + days).div_ceil(7) * 7;
+        let mut chosen: Option<NaiveDate> = None;
+        ui.vertical_centered(|ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for day in ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 18.0), Sense::hover());
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        day,
+                        fonts::medium(10.0),
+                        tokens.text_faint,
+                    );
+                }
+            });
+            for row in 0..(cells / 7) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    for col in 0..7 {
+                        let index = row * 7 + col;
+                        let Some(day_number) = index
+                            .checked_sub(leading)
+                            .and_then(|value| (value < days).then_some(value + 1))
+                        else {
+                            ui.allocate_exact_size(egui::vec2(36.0, 28.0), Sense::hover());
+                            continue;
+                        };
+                        let date = first + chrono::Days::new((day_number - 1) as u64);
+                        let (rect, response) =
+                            ui.allocate_exact_size(egui::vec2(36.0, 28.0), Sense::click());
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::Button,
+                                true,
+                                current == Some(date),
+                                date.format("%B %-d, %Y").to_string(),
+                            )
+                        });
+                        if response.hovered() {
+                            ui.painter().rect_filled(
+                                rect.shrink2(egui::vec2(3.0, 2.0)),
+                                CornerRadius::same(6),
+                                tokens.panel_hover,
+                            );
+                        }
+                        if current == Some(date) {
+                            ui.painter().rect(
+                                rect.shrink2(egui::vec2(3.0, 2.0)),
+                                CornerRadius::same(6),
+                                tokens.accent_soft,
+                                Stroke::new(1.0, tokens.accent),
+                                StrokeKind::Inside,
+                            );
+                        } else if date == today {
+                            ui.painter().rect_stroke(
+                                rect.shrink2(egui::vec2(3.0, 2.0)),
+                                CornerRadius::same(6),
+                                Stroke::new(1.0, tokens.border_strong),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            day_number.to_string(),
+                            fonts::regular(12.0),
+                            if current == Some(date) {
+                                tokens.accent
+                            } else {
+                                tokens.text
+                            },
+                        );
+                        if response.clicked() {
+                            chosen = Some(date);
+                        }
+                    }
+                });
+            }
+        });
+
+        if let Some(date) = chosen {
+            if start {
+                self.start_text = date.to_string();
+                self.apply_start_text(engine, toast);
+            } else {
+                self.due_text = date.to_string();
+                self.apply_due_text(engine, toast);
+            }
+            self.dates_page = DatesPage::Main;
+        }
+
+        ui.add_space(2.0);
+        widgets::menu_separator(ui, tokens);
+        ui.horizontal(|ui| {
+            if widgets::button(ui, tokens, "Today", ButtonStyle::Secondary, false).clicked() {
+                if start {
+                    self.start_text = today.to_string();
+                    self.apply_start_text(engine, toast);
+                } else {
+                    self.due_text = today.to_string();
+                    self.apply_due_text(engine, toast);
+                }
+                self.dates_page = DatesPage::Main;
+            }
+            if widgets::button(ui, tokens, "Clear", ButtonStyle::Ghost, false).clicked() {
+                if start {
+                    self.start_text.clear();
+                    self.apply_start_text(engine, toast);
+                } else {
+                    self.due_text.clear();
+                    self.apply_due_text(engine, toast);
+                }
+                self.dates_page = DatesPage::Main;
+            }
+        });
+        ui.label(
+            RichText::new("Or type YYYY-MM-DD")
+                .font(fonts::regular(10.0))
+                .color(tokens.text_faint),
+        );
+        let text = if start {
+            &mut self.start_text
+        } else {
+            &mut self.due_text
+        };
+        let field = ui
+            .add(
+                TextEdit::singleline(text)
+                    .font(fonts::regular(12.0))
+                    .hint_text("")
+                    .desired_width(180.0)
+                    .id_salt(if start {
+                        "editor-start-manual"
+                    } else {
+                        "editor-due-manual"
+                    }),
+            )
+            .accessible_name(title);
+        if field.lost_focus() {
+            if start {
+                self.apply_start_text(engine, toast);
+            } else {
+                self.apply_due_text(engine, toast);
+            }
+            let invalid = if start {
+                self.start_invalid
+            } else {
+                self.due_invalid
+            };
+            if !invalid {
+                self.dates_page = DatesPage::Main;
+            }
+        }
     }
 
     fn reminder_row(&mut self, ui: &mut Ui, tokens: &Tokens) {
@@ -4880,6 +5106,125 @@ fn gif_button(ui: &mut Ui, tokens: &Tokens, center: egui::Pos2) -> egui::Respons
 
 /// A ClickUp-style inline property value: icon and text with a hover pill,
 /// no persistent border or box.
+/// A clickable date field: label, formatted value, and a calendar glyph.
+/// Clicking it opens the month grid page of the Dates popover.
+fn date_value_field(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    label: &str,
+    value: Option<NaiveDate>,
+    invalid: bool,
+    icon: Icon,
+) -> bool {
+    ui.label(
+        RichText::new(label)
+            .font(fonts::medium(12.0))
+            .color(tokens.text_muted),
+    );
+    ui.add_space(4.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            true,
+            format!(
+                "{label}: {}",
+                value.map_or_else(
+                    || "Empty".to_owned(),
+                    |date| date.format("%b %-d, %Y").to_string()
+                )
+            ),
+        )
+    });
+    let hovered = response.hovered();
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(RADIUS_SM + 3),
+        if hovered {
+            tokens.panel_hover
+        } else {
+            tokens.panel_alt
+        },
+        Stroke::new(
+            1.0,
+            if invalid {
+                tokens.danger
+            } else {
+                tokens.border_strong
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0)),
+        icon,
+        tokens.text_muted,
+        Color32::TRANSPARENT,
+    );
+    let text = value
+        .map(|date| date.format("%b %-d, %Y").to_string())
+        .unwrap_or_else(|| "Empty".to_owned());
+    ui.painter().text(
+        pos2(rect.left() + 30.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        fonts::regular(12.5),
+        if value.is_some() {
+            tokens.text
+        } else {
+            tokens.text_faint
+        },
+    );
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), vec2(12.0, 12.0)),
+        Icon::ChevronDown,
+        tokens.text_faint,
+        Color32::TRANSPARENT,
+    );
+    response.clicked()
+}
+
+/// A quiet full-width row used for "Clear dates" in the Dates popover.
+fn clear_row(ui: &mut Ui, tokens: &Tokens, label: &str, icon: Icon) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(RADIUS_SM + 2), tokens.panel_hover);
+    }
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 12.0, rect.center().y), vec2(13.0, 13.0)),
+        icon,
+        tokens.text_muted,
+        Color32::TRANSPARENT,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 26.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        fonts::regular(12.0),
+        tokens.text_muted,
+    );
+    response.clicked()
+}
+
+fn shift_picker_month(first: NaiveDate, delta: i32) -> NaiveDate {
+    let mut year = first.year();
+    let mut month = first.month() as i32 + delta;
+    while month < 1 {
+        month += 12;
+        year -= 1;
+    }
+    while month > 12 {
+        month -= 12;
+        year += 1;
+    }
+    NaiveDate::from_ymd_opt(year, month as u32, 1).unwrap_or(first)
+}
+
 fn inline_value(
     ui: &mut Ui,
     tokens: &Tokens,

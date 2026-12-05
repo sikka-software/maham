@@ -820,9 +820,9 @@ Implement every non-AI ClickUp field type:
 
 - [x] Quick filter chips above the view.
 - [ ] **Partial:** advanced filter builder with inline condition chips for Status,
-      Priority, Due date, Assignee, and Tag. AND is supported; OR groups, nested
-      conditions, field-specific operators, multi-value conditions, and relative
-      dates remain.
+      Priority, Due date, Assignee, and Tag, plus a floating 220 px searchable
+      field menu. AND is supported; OR groups, nested conditions, field-specific
+      operators, multi-value conditions, and relative dates remain.
 - [ ] **Partial:** filter by status, assignee, priority, dates, and tags works.
       Custom fields, task type, creator, watcher, comments, attachments, time,
       location, and relationships remain.
@@ -1339,10 +1339,10 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** date-only start and due dates in task frontmatter and the
       Dates popup, with start–due ranges. Times, durations, all-day handling,
       and duration-based shifts remain.
-- [x] **Partial:** the Dates popover is compact (300 px) with paged Repeat and
-      Remind drill-ins. The fields still show ISO text instead of ClickUp's
-      formatted value and month-calendar picker; Today/Clear shortcuts and time
-      entry remain.
+- [x] **Partial:** the Dates popover is compact (300 px) with formatted Start
+      and Due fields, a month-grid picker (previous/next, today, selected day,
+      Today/Clear, manual ISO fallback), and paged Repeat and Remind drill-ins.
+      Time entry, date ranges, and timezone handling remain.
 - [ ] Natural-language date input ("next Friday", "in 3 days", "end of month").
 - [ ] Duration-based scheduling that shifts start/due automatically.
 - [ ] Skip non-working days and holidays.

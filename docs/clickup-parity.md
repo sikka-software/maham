@@ -414,14 +414,16 @@ still TODO.
   `target/ui-lab/task-templates/template-menu.png` and
   `target/ui-lab/templates-settings2/settings-templates-scrolled.png`.
 - Task dates: the Dates popup is a compact 300 px popover anchored to the Dates
-  value. It edits start and due dates, shows a `Start – Due` range with
-  recurrence state, clears both, and has Repeat and Remind rows that drill in
-  to their own 300 px pages (with a back row) instead of opening a second popup
-  layer. The popover is 291 px tall on the main page, opens 4 px below the
-  Dates row, and keeps its content inside one layer so selecting a repeat or
-  reminder never dismisses it. Reference:
-  `target/ui-lab/date-popup-check/date-popup-compact.png`,
-  `date-repeat-menu.png`, and `date-remind-menu.png`.
+  value. It shows Start and Due as full-width formatted fields (`Empty` when
+  unset), clears both, and has Repeat and Remind rows that drill in to their own
+  300 px pages (with a back row). Clicking Start or Due opens a month grid with
+  previous/next month, Sunday-first weekdays, a today outline, an accent
+  selected day, Today/Clear actions, and a manual `YYYY-MM-DD` fallback.
+  Selecting a day applies it immediately and returns to the main page. The
+  popover keeps its content inside one layer so selecting a repeat, reminder, or
+  date never dismisses it. Reference:
+  `target/ui-lab/date-calendar/date-main.png`,
+  `date-calendar.png`, and `date-applied.png`.
 - Task reminders live in the Dates popup: no reminder, at 09:00 local on the
   due date, 1 hour, 1 day, or 1 week before, or a custom absolute local
   date-time. While the app is open, due reminders show a toast and persist a
@@ -574,11 +576,16 @@ still TODO.
   `calendar-week.png`, `calendar-day.png`, and
   `target/ui-lab/calendar-recurring3/calendar-recurring2.png`.
 - The list toolbar has a **Filter** pill that opens a 640 px ClickUp-style panel
-  with a `Filters` header, Saved filters, a `Select filter` search field, inline
-  field picker, and condition rows. Status, Priority, Due date, Assignee, Tag,
-  and Closed conditions are supported, with chips in the toolbar and a Clear
-  all action. Reference captures: `target/ui-lab/filter-panel.png`,
-  `filter-assignee2.png`, and `filter-fields2.png`.
+  with a `Filters` header, Saved filters, a `Select filter` dropdown, and
+  condition rows. The dropdown opens a floating 220 px searchable field menu
+  with Status, Priority, Due date, Assignee, and Tag. Status conditions
+  de-duplicate custom statuses against the built-in To do / In progress / Done
+  labels, so the row stays one compact line. Status, Priority, Due date,
+  Assignee, Tag, and Closed conditions are supported, with chips in the toolbar
+  and a Clear all action. Remaining: ClickUp's value dropdowns instead of inline
+  option pills, AND/OR groups, and saved filter presets. Reference captures:
+  `target/ui-lab/filter-audit/filter-add-current.png` and
+  `target/clickup/clickup-filter-menu.png`.
 - The rail **Search** item, `Ctrl/Cmd + J`, `Ctrl/Cmd + F`, `/`, the command
   palette, or Enter in the top search field opens a global search overlay.
   It ranks tasks, Docs, Whiteboards, Lists, Spaces, and Goals, filters by type,

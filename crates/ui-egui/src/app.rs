@@ -187,6 +187,9 @@ pub struct MahamApp {
     filter_search: String,
     filter_focus: bool,
     filter_add_open: bool,
+    /// Screen rect of the floating field menu, so clicking it does not count
+    /// as clicking outside the Filters panel.
+    filter_menu_rect: Option<Rect>,
     filter_panel_open: bool,
     filter_anchor: Option<Rect>,
     status_menu_target: Option<String>,
@@ -548,6 +551,7 @@ impl MahamApp {
             filter_search: String::new(),
             filter_focus: false,
             filter_add_open: false,
+            filter_menu_rect: None,
             filter_panel_open: false,
             filter_anchor: None,
             status_menu_target: None,
@@ -11175,6 +11179,7 @@ impl MahamApp {
 
     fn show_filter_panel(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let mut change: Option<FilterChange> = None;
+        self.filter_menu_rect = None;
         ui.set_width(640.0);
         Frame::NONE
             .fill(tokens.card)
@@ -11216,137 +11221,162 @@ impl MahamApp {
                 });
                 ui.add_space(12.0);
 
-                // Select filter search field and field picker.
-                let (field, _) = ui.allocate_exact_size(egui::vec2(610.0, 32.0), Sense::hover());
+                // ClickUp's "Select filter" is a dropdown; its search field
+                // lives inside the floating field menu.
+                let (field, field_response) =
+                    ui.allocate_exact_size(egui::vec2(610.0, 32.0), Sense::click());
+                field_response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Select filter")
+                });
+                let hovered = field_response.hovered();
                 ui.painter().rect(
                     field,
                     CornerRadius::same(7),
-                    tokens.panel_alt,
+                    if hovered {
+                        tokens.panel_hover
+                    } else {
+                        tokens.panel_alt
+                    },
                     Stroke::new(1.0, tokens.border_strong),
                     StrokeKind::Inside,
                 );
-                let plus_rect = Rect::from_center_size(
-                    egui::pos2(field.right() - 16.0, field.center().y),
-                    egui::vec2(24.0, 24.0),
+                ui.painter().text(
+                    egui::pos2(field.left() + 12.0, field.center().y),
+                    Align2::LEFT_CENTER,
+                    "Select filter",
+                    fonts::regular(13.0),
+                    tokens.text_faint,
                 );
-                let plus = ui.interact(
-                    plus_rect,
-                    ui.scope_id().with("filter-add-field"),
-                    Sense::click(),
-                );
-                plus.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Add filter")
-                });
                 widgets::paint_icon(
                     ui.painter(),
-                    plus_rect.shrink(6.0),
-                    Icon::Plus,
-                    if plus.hovered() {
-                        tokens.text
-                    } else {
-                        tokens.text_muted
-                    },
+                    Rect::from_center_size(
+                        egui::pos2(field.right() - 16.0, field.center().y),
+                        egui::vec2(12.0, 12.0),
+                    ),
+                    Icon::ChevronDown,
+                    tokens.text_muted,
                     Color32::TRANSPARENT,
                 );
-                let edit = Rect::from_min_max(
-                    egui::pos2(field.left() + 10.0, field.top() + 6.0),
-                    egui::pos2(field.right() - 34.0, field.bottom() - 6.0),
-                );
-                let response = ui
-                    .put(
-                        edit,
-                        egui::TextEdit::singleline(&mut self.filter_search)
-                            .font(fonts::regular(13.0))
-                            .text_color(tokens.text)
-                            .hint_text("Select filter")
-                            .frame(Frame::NONE)
-                            .margin(Margin::ZERO)
-                            .id_salt("filter-search"),
-                    )
-                    .accessible_name("Select filter");
-                if self.filter_focus {
-                    response.request_focus();
-                    self.filter_focus = false;
-                }
-                if plus.clicked() {
+                if field_response.clicked() {
                     self.filter_add_open = !self.filter_add_open;
-                    self.filter_focus = true;
+                    self.filter_focus = self.filter_add_open;
+                    self.filter_search.clear();
                 }
                 if self.filter_add_open {
-                    ui.add_space(4.0);
-                    Frame::NONE
-                        .fill(tokens.panel_alt)
-                        .stroke(Stroke::new(1.0, tokens.border_strong))
-                        .corner_radius(CornerRadius::same(7))
-                        .inner_margin(Margin::same(4))
-                        .show(ui, |ui| {
-                            ui.set_width(602.0);
-                            let query = self.filter_search.trim().to_lowercase();
-                            let status_free = !matches!(
-                                self.engine.filter(),
-                                Filter::Todo | Filter::InProgress | Filter::Done
-                            );
-                            let fields: [(bool, Icon, &str, FilterChange); 3] = [
-                                (
-                                    status_free,
-                                    Icon::Circle,
-                                    "Status",
-                                    FilterChange::Status(Filter::Todo),
-                                ),
-                                (
-                                    self.engine.priority_filter().is_none(),
-                                    Icon::Flag,
-                                    "Priority",
-                                    FilterChange::Priority(Some(Priority::Normal)),
-                                ),
-                                (
-                                    self.engine.due_filter().is_none(),
-                                    Icon::Calendar,
-                                    "Due date",
-                                    FilterChange::Due(Some(DueFilter::Today)),
-                                ),
-                            ];
-                            let mut fields = fields.to_vec();
-                            if let Some(person) = self.engine.assignees().first() {
-                                fields.push((
-                                    self.engine.assignee_filter().is_none(),
-                                    Icon::Users,
-                                    "Assignee",
-                                    FilterChange::Assignee(Some(person.clone())),
-                                ));
-                            }
-                            if let Some(tag) = self.engine.tags().first() {
-                                fields.push((
-                                    self.engine.tag_filter().is_none(),
-                                    Icon::Tag,
-                                    "Tag",
-                                    FilterChange::Tag(Some(tag.clone())),
-                                ));
-                            }
-                            let mut any = false;
-                            for (available, icon, label, next) in fields {
-                                if !available
-                                    || (!query.is_empty() && !label.to_lowercase().contains(&query))
-                                {
-                                    continue;
-                                }
-                                any = true;
-                                if filter_field_item(ui, tokens, icon, label) {
-                                    change = Some(next);
-                                    self.filter_add_open = false;
-                                }
-                            }
-                            if !any {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(8.0);
-                                    ui.label(
-                                        RichText::new("No filters available")
-                                            .font(fonts::regular(11.0))
-                                            .color(tokens.text_faint),
+                    let menu_origin = egui::pos2(field.left(), field.bottom() + 6.0);
+                    let menu_width = 220.0;
+                    let mut menu_bottom = menu_origin.y;
+                    egui::Area::new(egui::Id::unique("filter-field-menu"))
+                        .order(egui::Order::Tooltip)
+                        .fixed_pos(menu_origin)
+                        .show(ui.ctx(), |ui| {
+                            let frame = Frame::NONE
+                                .fill(tokens.card)
+                                .stroke(Stroke::new(1.0, tokens.border))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::same(6))
+                                .shadow(egui::epaint::Shadow {
+                                    offset: [0, 10],
+                                    blur: 30,
+                                    spread: 0,
+                                    color: tokens.shadow,
+                                })
+                                .show(ui, |ui| {
+                                    ui.set_width(menu_width - 12.0);
+                                    let search = widgets::search_input(
+                                        ui,
+                                        tokens,
+                                        &mut self.filter_search,
+                                        widgets::SearchInput {
+                                            width: menu_width - 12.0,
+                                            height: 30.0,
+                                            text_size: 13.0,
+                                            icon_size: 14.0,
+                                            placeholder: "Search...",
+                                            hint: None,
+                                            hint_tooltip: None,
+                                            id_salt: "filter-menu-search",
+                                            focus_ring: true,
+                                            background: None,
+                                        },
                                     );
+                                    if self.filter_focus {
+                                        search.text.request_focus();
+                                        self.filter_focus = false;
+                                    }
+                                    ui.add_space(4.0);
+                                    let query = self.filter_search.trim().to_lowercase();
+                                    let status_free = !matches!(
+                                        self.engine.filter(),
+                                        Filter::Todo | Filter::InProgress | Filter::Done
+                                    );
+                                    let mut fields: Vec<(bool, Icon, &str, FilterChange)> = vec![
+                                        (
+                                            status_free,
+                                            Icon::Circle,
+                                            "Status",
+                                            FilterChange::Status(Filter::Todo),
+                                        ),
+                                        (
+                                            self.engine.priority_filter().is_none(),
+                                            Icon::Flag,
+                                            "Priority",
+                                            FilterChange::Priority(Some(Priority::Normal)),
+                                        ),
+                                        (
+                                            self.engine.due_filter().is_none(),
+                                            Icon::Calendar,
+                                            "Due date",
+                                            FilterChange::Due(Some(DueFilter::Today)),
+                                        ),
+                                    ];
+                                    if let Some(person) = self.engine.assignees().first() {
+                                        fields.push((
+                                            self.engine.assignee_filter().is_none(),
+                                            Icon::Users,
+                                            "Assignee",
+                                            FilterChange::Assignee(Some(person.clone())),
+                                        ));
+                                    }
+                                    if let Some(tag) = self.engine.tags().first() {
+                                        fields.push((
+                                            self.engine.tag_filter().is_none(),
+                                            Icon::Tag,
+                                            "Tag",
+                                            FilterChange::Tag(Some(tag.clone())),
+                                        ));
+                                    }
+                                    let mut any = false;
+                                    for (available, icon, label, next) in fields {
+                                        if !available
+                                            || (!query.is_empty()
+                                                && !label.to_lowercase().contains(&query))
+                                        {
+                                            continue;
+                                        }
+                                        any = true;
+                                        if filter_field_item(ui, tokens, icon, label) {
+                                            change = Some(next);
+                                            self.filter_add_open = false;
+                                        }
+                                    }
+                                    if !any {
+                                        ui.horizontal(|ui| {
+                                            ui.add_space(8.0);
+                                            ui.label(
+                                                RichText::new("No filters available")
+                                                    .font(fonts::regular(11.0))
+                                                    .color(tokens.text_faint),
+                                            );
+                                        });
+                                    }
                                 });
-                            }
+                            menu_bottom = frame.response.rect.bottom();
                         });
+                    self.filter_menu_rect = Some(Rect::from_min_max(
+                        menu_origin,
+                        egui::pos2(menu_origin.x + menu_width, menu_bottom + 2.0),
+                    ));
                 }
                 ui.add_space(10.0);
 
@@ -11362,12 +11392,21 @@ impl MahamApp {
                     any = true;
                     let base_labels = ["Any", "To do", "In progress", "Done", "Today"];
                     let mut labels: Vec<&str> = base_labels.to_vec();
-                    labels.extend(statuses.iter().map(|status| status.name.as_str()));
-                    let selected = if let Some(id) = &specific_status {
-                        statuses
+                    let mut status_ids: Vec<Option<String>> = vec![None; base_labels.len()];
+                    for status in &statuses {
+                        if base_labels
                             .iter()
-                            .position(|status| &status.id == id)
-                            .map(|index| index + base_labels.len())
+                            .any(|label| label.eq_ignore_ascii_case(&status.name))
+                        {
+                            continue;
+                        }
+                        labels.push(status.name.as_str());
+                        status_ids.push(Some(status.id.clone()));
+                    }
+                    let selected = if let Some(id) = &specific_status {
+                        status_ids
+                            .iter()
+                            .position(|candidate| candidate.as_deref() == Some(id.as_str()))
                     } else {
                         match filter {
                             Filter::Todo => Some(1),
@@ -11392,18 +11431,18 @@ impl MahamApp {
                         selected,
                     ) {
                         change = Some(match action {
-                            FilterRowAction::Select(index) if index >= base_labels.len() => {
-                                FilterChange::StatusId(Some(
-                                    statuses[index - base_labels.len()].id.clone(),
-                                ))
+                            FilterRowAction::Select(index) => {
+                                match status_ids.get(index).cloned().flatten() {
+                                    Some(id) => FilterChange::StatusId(Some(id)),
+                                    None => FilterChange::Status(match index {
+                                        1 => Filter::Todo,
+                                        2 => Filter::InProgress,
+                                        3 => Filter::Done,
+                                        4 => Filter::Today,
+                                        _ => Filter::All,
+                                    }),
+                                }
                             }
-                            FilterRowAction::Select(index) => FilterChange::Status(match index {
-                                1 => Filter::Todo,
-                                2 => Filter::InProgress,
-                                3 => Filter::Done,
-                                4 => Filter::Today,
-                                _ => Filter::All,
-                            }),
                             FilterRowAction::Remove => FilterChange::StatusId(None),
                         });
                     }
@@ -14390,6 +14429,7 @@ impl MahamApp {
             .fixed_pos(pos)
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| self.show_filter_panel(ui, tokens));
+        let menu_rect = self.filter_menu_rect;
         let clicked = ui.input(|input| input.pointer.any_click());
         let escape = ui.input(|input| input.key_pressed(Key::Escape));
         if escape {
@@ -14398,7 +14438,10 @@ impl MahamApp {
         }
         if clicked {
             if let Some(pointer) = ui.ctx().pointer_latest_pos() {
-                if !area.response.rect.contains(pointer) && !anchor.contains(pointer) {
+                if !area.response.rect.contains(pointer)
+                    && !anchor.contains(pointer)
+                    && !menu_rect.is_some_and(|rect| rect.contains(pointer))
+                {
                     self.filter_panel_open = false;
                 }
             }
@@ -17291,7 +17334,8 @@ fn home_provider_row(ui: &mut Ui, tokens: &Tokens, provider: &str) -> bool {
 }
 
 fn filter_field_item(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str) -> bool {
-    let (row, response) = ui.allocate_exact_size(egui::vec2(560.0, 30.0), Sense::click());
+    let (row, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Add filter: {label}"))
     });
