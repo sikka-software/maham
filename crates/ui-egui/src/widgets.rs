@@ -312,6 +312,7 @@ pub enum Icon {
     Eye,
     Archive,
     ArchiveRestore,
+    Lock,
 }
 
 pub fn icon_button(
@@ -450,6 +451,12 @@ pub struct SearchInput<'a> {
     pub hint: Option<&'a str>,
     pub hint_tooltip: Option<&'a str>,
     pub id_salt: &'a str,
+    /// Draw an accent outline while the field has keyboard focus. Turn this
+    /// off when the field lives inside a larger outlined container.
+    pub focus_ring: bool,
+    /// Fill behind the field. `None` uses the shared input colour; pass
+    /// [`Color32::TRANSPARENT`] for fields drawn inside their own outline.
+    pub background: Option<Color32>,
 }
 
 pub struct SearchInputResponse {
@@ -468,11 +475,11 @@ pub fn search_input(
 ) -> SearchInputResponse {
     let (outer, field_response) =
         ui.allocate_exact_size(vec2(opts.width, opts.height), Sense::click());
-    let fill = if tokens.dark {
+    let fill = opts.background.unwrap_or(if tokens.dark {
         tokens.input
     } else {
         tokens.card
-    };
+    });
     let radius = CornerRadius::same(RADIUS_MD);
     ui.painter()
         .rect(outer, radius, fill, Stroke::NONE, StrokeKind::Inside);
@@ -604,7 +611,7 @@ pub fn search_input(
     if field_response.clicked() && !text_response.has_focus() {
         text_response.request_focus();
     }
-    if text_response.has_focus() {
+    if text_response.has_focus() && opts.focus_ring {
         child.painter().rect_stroke(
             outer,
             radius,
@@ -837,6 +844,79 @@ pub fn switch(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> Re
             tokens.on_accent
         } else {
             tokens.text_faint
+        },
+    );
+
+    if hovered {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// ClickUp-style checkbox: a 16 px rounded square with an accent fill and
+/// check mark when selected, followed by a 12 px label. The whole row is the
+/// hit target so the label is as easy to click as the box.
+pub fn checkbox(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> Response {
+    let box_size = 16.0;
+    let gap = 8.0;
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), fonts::regular(12.0), tokens.text_muted);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(box_size + gap + galley.size().x, 24.0), Sense::click());
+    let checked = *value;
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, checked, label));
+    let hovered = ui.rect_contains_pointer(rect);
+    if response.clicked() {
+        *value = !*value;
+    }
+
+    let box_rect = Rect::from_center_size(
+        pos2(rect.left() + box_size / 2.0, rect.center().y),
+        vec2(box_size, box_size),
+    );
+    let fill = if *value {
+        if hovered {
+            tokens.accent_hover
+        } else {
+            tokens.accent
+        }
+    } else {
+        Color32::TRANSPARENT
+    };
+    let stroke = if *value {
+        Stroke::new(1.0, fill)
+    } else if hovered {
+        Stroke::new(1.0, tokens.text_muted)
+    } else {
+        Stroke::new(1.0, tokens.border_strong)
+    };
+    ui.painter().rect(
+        box_rect,
+        CornerRadius::same(RADIUS_SM),
+        fill,
+        stroke,
+        StrokeKind::Inside,
+    );
+    if *value {
+        let check = Stroke::new(1.7, tokens.on_accent);
+        let start = pos2(box_rect.left() + 4.0, box_rect.center().y + 0.5);
+        let elbow = pos2(box_rect.left() + 6.8, box_rect.bottom() - 4.5);
+        let end = pos2(box_rect.right() - 3.8, box_rect.top() + 4.2);
+        ui.painter().line_segment([start, elbow], check);
+        ui.painter().line_segment([elbow, end], check);
+    }
+    ui.painter().galley(
+        pos2(
+            box_rect.right() + gap,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        if hovered || *value {
+            tokens.text
+        } else {
+            tokens.text_muted
         },
     );
 
@@ -1498,6 +1578,7 @@ impl Icon {
             Icon::Eye => L::Eye,
             Icon::Archive => L::Archive,
             Icon::ArchiveRestore => L::ArchiveRestore,
+            Icon::Lock => L::Lock,
         }
     }
 }

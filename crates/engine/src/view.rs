@@ -64,6 +64,11 @@ pub struct ViewConfig {
     pub name: String,
     #[serde(default)]
     pub kind: ViewKind,
+    /// Private views stay in the local workspace file but are hidden from
+    /// shared copies of it. Maham is single-user today; the flag keeps the
+    /// model ready for shared workspaces.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub private: bool,
     #[serde(default)]
     pub settings: ViewSettings,
 }
@@ -74,9 +79,14 @@ impl ViewConfig {
             id: id.into(),
             name: name.into(),
             kind,
+            private: false,
             settings: ViewSettings::default(),
         }
     }
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Per-view presentation state. Each tab keeps its own grouping, filters,

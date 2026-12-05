@@ -921,7 +921,11 @@ impl Engine {
             }
             Command::SetColumns { columns } => self.set_columns(columns),
             Command::SetTitleWidth { width } => self.set_title_width(width),
-            Command::AddView { kind } => self.add_view(kind),
+            Command::AddView {
+                kind,
+                pinned,
+                private,
+            } => self.add_view(kind, pinned, private),
             Command::RenameView { id, name } => self.rename_view(&id, name),
             Command::DeleteView { id } => self.delete_view(&id),
             Command::SaveViewSettings { id, settings } => self.save_view_settings(&id, settings),
@@ -3194,12 +3198,23 @@ impl Engine {
         Ok(Outcome::none())
     }
 
-    fn add_view(&mut self, kind: ViewKind) -> Result<Outcome, EngineError> {
+    fn add_view(
+        &mut self,
+        kind: ViewKind,
+        pinned: bool,
+        private: bool,
+    ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let id = next_view_id(&self.config.views, kind);
         let name = next_view_name(&self.config.views, kind);
+        let mut view = ViewConfig::new(&id, name, kind);
+        view.private = private;
         let mut next = self.config.clone();
-        next.views.push(ViewConfig::new(&id, name, kind));
+        if pinned {
+            next.views.insert(0, view);
+        } else {
+            next.views.push(view);
+        }
         self.replace_config(next)?;
         Ok(Outcome {
             view: Some(id),
@@ -4941,6 +4956,8 @@ mod tests {
         let id = engine
             .execute(Command::AddView {
                 kind: ViewKind::Board,
+                pinned: false,
+                private: false,
             })
             .unwrap()
             .view
@@ -4972,6 +4989,35 @@ mod tests {
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         assert!(!reopened.config().views.iter().any(|view| view.id == id));
         assert_eq!(reopened.config().views.len(), 3);
+    }
+
+    #[test]
+    fn pinned_private_views_are_stored_first_and_persist() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let before = engine.config().views.len();
+        let id = engine
+            .execute(Command::AddView {
+                kind: ViewKind::Board,
+                pinned: true,
+                private: true,
+            })
+            .unwrap()
+            .view
+            .unwrap();
+        assert_eq!(engine.config().views.len(), before + 1);
+        assert_eq!(engine.config().views[0].id, id);
+        assert!(engine.config().views[0].private);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.config().views[0].id, id);
+        let view = reopened
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .expect("the pinned view survives a reload");
+        assert!(view.private);
     }
 
     #[test]

@@ -69,7 +69,18 @@ pub struct EditorState {
     time_estimate_text: String,
     time_estimate_invalid: bool,
     time_dialog: Option<TimeEntryDialog>,
+    dates_page: DatesPage,
     tab: EditorTab,
+}
+
+/// Which sheet the Dates popover is showing. Repeat and Remind drill in
+/// without opening a nested popup layer, which would dismiss the parent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum DatesPage {
+    #[default]
+    Main,
+    Repeat,
+    Remind,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2613,113 +2624,181 @@ impl EditorState {
                     tokens.text_faint
                 },
             );
+            if response.clicked() {
+                self.dates_page = DatesPage::Main;
+            }
             egui::Popup::menu(&response)
+                .anchor(egui::PopupAnchor::ParentRect(response.rect))
+                .align(egui::RectAlign::BOTTOM_END)
+                .gap(4.0)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
-                    ui.set_min_width(210.0);
-                    ui.label(
-                        RichText::new("Start date")
-                            .font(fonts::medium(12.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.add_space(4.0);
-                    let start_field = ui
-                        .add(
-                            TextEdit::singleline(&mut self.start_text)
-                                .font(fonts::regular(12.5))
-                                .hint_text("YYYY-MM-DD")
-                                .desired_width(180.0)
-                                .id_salt("editor-start"),
-                        )
-                        .accessible_name("Start date");
-                    if start_field.lost_focus() {
-                        self.apply_start_text(engine, toast);
-                        if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                            ui.close();
-                        }
+                    ui.set_width(300.0);
+                    match self.dates_page {
+                        DatesPage::Main => self.dates_main_page(ui, tokens, engine, toast),
+                        DatesPage::Repeat => self.recurrence_page(ui, tokens, engine, toast),
+                        DatesPage::Remind => self.reminder_page(ui, tokens, engine, toast),
                     }
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new("Due date")
-                            .font(fonts::medium(12.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.add_space(4.0);
-                    let due_field = ui
-                        .add(
-                            TextEdit::singleline(&mut self.due_text)
-                                .font(fonts::regular(12.5))
-                                .hint_text("YYYY-MM-DD")
-                                .desired_width(180.0)
-                                .id_salt("editor-due"),
-                        )
-                        .accessible_name("Due date");
-                    if due_field.lost_focus() {
-                        self.apply_due_text(engine, toast);
-                        if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                            ui.close();
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button("Clear dates").clicked() {
-                            self.start_text.clear();
-                            self.due_text.clear();
-                            self.due_invalid = false;
-                            self.start_invalid = false;
-                            self.dispatch_meta_patch(
-                                engine,
-                                toast,
-                                TaskPatch {
-                                    due_date: Some(None),
-                                    start_date: Some(None),
-                                    ..Default::default()
-                                },
-                            );
-                            ui.close();
-                        }
-                    });
-                    ui.add_space(4.0);
-                    widgets::menu_separator(ui, tokens);
-                    self.recurrence_section(ui, tokens, engine, toast);
-                    ui.add_space(4.0);
-                    widgets::menu_separator(ui, tokens);
-                    self.reminder_section(ui, tokens, engine, toast);
                 });
         });
     }
 
-    fn reminder_section(
+    fn dates_main_page(
         &mut self,
         ui: &mut Ui,
         tokens: &Tokens,
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        let current = self
+        ui.label(
+            RichText::new("Start date")
+                .font(fonts::medium(12.0))
+                .color(tokens.text_muted),
+        );
+        ui.add_space(4.0);
+        let start_field = ui
+            .add(
+                TextEdit::singleline(&mut self.start_text)
+                    .font(fonts::regular(12.5))
+                    .hint_text("YYYY-MM-DD")
+                    .desired_width(180.0)
+                    .id_salt("editor-start"),
+            )
+            .accessible_name("Start date");
+        if start_field.lost_focus() {
+            self.apply_start_text(engine, toast);
+            if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                ui.close();
+            }
+        }
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("Due date")
+                .font(fonts::medium(12.0))
+                .color(tokens.text_muted),
+        );
+        ui.add_space(4.0);
+        let due_field = ui
+            .add(
+                TextEdit::singleline(&mut self.due_text)
+                    .font(fonts::regular(12.5))
+                    .hint_text("YYYY-MM-DD")
+                    .desired_width(180.0)
+                    .id_salt("editor-due"),
+            )
+            .accessible_name("Due date");
+        if due_field.lost_focus() {
+            self.apply_due_text(engine, toast);
+            if ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                ui.close();
+            }
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Clear dates").clicked() {
+                self.start_text.clear();
+                self.due_text.clear();
+                self.due_invalid = false;
+                self.start_invalid = false;
+                self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        due_date: Some(None),
+                        start_date: Some(None),
+                        ..Default::default()
+                    },
+                );
+                ui.close();
+            }
+        });
+        ui.add_space(4.0);
+        widgets::menu_separator(ui, tokens);
+        self.recurrence_row(ui, tokens);
+        ui.add_space(2.0);
+        self.reminder_row(ui, tokens);
+    }
+
+    fn reminder_row(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let relative = self
             .base
             .as_ref()
             .and_then(|task| task.reminders.iter().find(|reminder| reminder.at.is_none()))
             .map(|reminder| reminder.minutes_before);
+        let absolute = self
+            .base
+            .as_ref()
+            .and_then(|task| task.reminders.iter().find_map(|reminder| reminder.at));
+        let label = if let Some(at) = absolute {
+            maham_engine::Reminder::absolute(at).label()
+        } else if let Some(minutes) = relative {
+            maham_engine::Reminder::new(minutes).label()
+        } else {
+            "No reminder".to_owned()
+        };
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Remind")
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (chevron, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
+                widgets::paint_icon(
+                    ui.painter(),
+                    chevron,
+                    Icon::ChevronRight,
+                    tokens.text_faint,
+                    Color32::TRANSPARENT,
+                );
+                let trigger = widgets::button(ui, tokens, &label, ButtonStyle::Ghost, false);
+                if trigger.clicked() {
+                    self.dates_page = DatesPage::Remind;
+                }
+            });
+        });
+    }
+
+    /// Reminder options replace the Dates content instead of opening a nested
+    /// popup: a second popup layer would dismiss the parent on the same click.
+    fn reminder_page(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        widgets::menu_ui(ui, tokens);
+        ui.set_width(300.0);
+        if widgets::menu_item(ui, tokens, Icon::ArrowLeft, "Remind", tokens.text_muted).clicked() {
+            self.dates_page = DatesPage::Main;
+        }
+        widgets::menu_separator(ui, tokens);
+
+        let relative = self
+            .base
+            .as_ref()
+            .and_then(|task| task.reminders.iter().find(|reminder| reminder.at.is_none()))
+            .map(|reminder| reminder.minutes_before);
+        let absolute = self
+            .base
+            .as_ref()
+            .and_then(|task| task.reminders.iter().find_map(|reminder| reminder.at));
         let has_due = self
             .base
             .as_ref()
             .is_some_and(|task| task.due_date.is_some());
-        ui.label(
-            RichText::new("Remind me")
-                .font(fonts::medium(12.0))
-                .color(tokens.text_muted),
-        );
-        ui.add_space(2.0);
+
         if widgets::menu_item_selected(
             ui,
             tokens,
             Icon::Bell,
             "No reminder",
             tokens.text_muted,
-            current.is_none(),
+            relative.is_none() && absolute.is_none(),
         )
         .clicked()
         {
+            self.reminder_text.clear();
             self.dispatch_meta_patch(
                 engine,
                 toast,
@@ -2728,9 +2807,9 @@ impl EditorState {
                     ..Default::default()
                 },
             );
-            ui.close();
+            self.dates_page = DatesPage::Main;
         }
-        for (minutes, label) in [
+        for (minutes, option) in [
             (0, "At due time (9:00)"),
             (60, "1 hour before"),
             (1_440, "1 day before"),
@@ -2740,12 +2819,13 @@ impl EditorState {
                 ui,
                 tokens,
                 Icon::Bell,
-                label,
+                option,
                 tokens.text,
-                current == Some(minutes),
+                relative == Some(minutes),
             )
             .clicked()
             {
+                self.reminder_text.clear();
                 self.dispatch_meta_patch(
                     engine,
                     toast,
@@ -2754,10 +2834,10 @@ impl EditorState {
                         ..Default::default()
                     },
                 );
-                ui.close();
+                self.dates_page = DatesPage::Main;
             }
         }
-        if !has_due && current.is_some() {
+        if !has_due && relative.is_some() {
             ui.label(
                 RichText::new("Add a due date for this relative reminder to fire.")
                     .font(fonts::regular(10.0))
@@ -2765,6 +2845,7 @@ impl EditorState {
             );
         }
         ui.add_space(4.0);
+        widgets::menu_separator(ui, tokens);
         ui.label(
             RichText::new("Custom (YYYY-MM-DD HH:MM)")
                 .font(fonts::regular(10.0))
@@ -2794,6 +2875,7 @@ impl EditorState {
                                 ..Default::default()
                             },
                         );
+                        self.dates_page = DatesPage::Main;
                     } else {
                         toast.error("That local reminder time is ambiguous");
                     }
@@ -2805,20 +2887,50 @@ impl EditorState {
         }
     }
 
-    fn recurrence_section(
+    fn recurrence_row(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let recurrence = self.base.as_ref().and_then(|task| task.recurrence.clone());
+        let label = recurrence
+            .as_ref()
+            .map(Recurrence::label)
+            .unwrap_or_else(|| "Does not repeat".to_owned());
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Repeat")
+                    .font(fonts::regular(12.0))
+                    .color(tokens.text_muted),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (chevron, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
+                widgets::paint_icon(
+                    ui.painter(),
+                    chevron,
+                    Icon::ChevronRight,
+                    tokens.text_faint,
+                    Color32::TRANSPARENT,
+                );
+                let trigger = widgets::button(ui, tokens, &label, ButtonStyle::Ghost, false);
+                if trigger.clicked() {
+                    self.dates_page = DatesPage::Repeat;
+                }
+            });
+        });
+    }
+
+    fn recurrence_page(
         &mut self,
         ui: &mut Ui,
         tokens: &Tokens,
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
+        widgets::menu_ui(ui, tokens);
+        ui.set_width(300.0);
+        if widgets::menu_item(ui, tokens, Icon::ArrowLeft, "Repeat", tokens.text_muted).clicked() {
+            self.dates_page = DatesPage::Main;
+        }
+        widgets::menu_separator(ui, tokens);
+
         let recurrence = self.base.as_ref().and_then(|task| task.recurrence.clone());
-        ui.label(
-            RichText::new("Repeat")
-                .font(fonts::medium(12.0))
-                .color(tokens.text_muted),
-        );
-        ui.add_space(2.0);
         if widgets::menu_item_selected(
             ui,
             tokens,
@@ -2837,7 +2949,7 @@ impl EditorState {
                     ..Default::default()
                 },
             );
-            ui.close();
+            self.dates_page = DatesPage::Main;
         }
         for frequency in [
             RecurrenceFrequency::Daily,
@@ -2866,11 +2978,11 @@ impl EditorState {
                         ..Default::default()
                     },
                 );
-                ui.close();
             }
         }
         if let Some(rule) = &recurrence {
             ui.add_space(4.0);
+            widgets::menu_separator(ui, tokens);
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Every")

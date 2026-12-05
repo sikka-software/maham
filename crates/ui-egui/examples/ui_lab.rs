@@ -211,6 +211,12 @@ fn run() -> Result<(), String> {
         .build_eframe(move |cc| MahamApp::new(cc, engine, Box::new(platform)));
 
     harness.run();
+    // User content may contain emoji or rare scripts. Production draws tofu
+    // for missing glyphs instead of panicking, so the lab should too.
+    harness
+        .ctx
+        .set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    harness.run();
 
     if args.dump {
         print_tree(&harness);

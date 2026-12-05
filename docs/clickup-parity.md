@@ -284,16 +284,31 @@ still TODO.
   its lists.
 - List header: breadcrumb with list icon and star, `...` actions, add task.
 - View tabs: saved views from `views` in `tasks/.maham.yaml`. The default set is
-  Board, Calendar, and List; `+ View` adds another List or Board view. Right
-  click a tab for Rename and Delete (the last view cannot be deleted), with the
-  settings for grouping, filters, sort, columns, row height, subtasks, and
-  closed-task visibility stored on each view. The strip uses a white active
-  underline at y = 192 and a full-width rule across the central pane below the
-  tabs. Tab icons are 18 px and the first icon starts on the content edge.
-  Channel was removed at the user's request. Reference:
-  `target/ui-lab/view-state/list-restored.png`,
-  `target/ui-lab/view-filter/list-filter-restored.png`, and
-  `target/ui-lab/view-columns2/list-no-priority-restored.png`.
+  Board, Calendar, and List. Right click a tab for Rename and Delete (the last
+  view cannot be deleted), with the settings for grouping, filters, sort,
+  columns, row height, subtasks, and closed-task visibility stored on each view.
+  The strip uses a white active underline at y = 192 and a full-width rule
+  across the central pane below the tabs. Tab icons are 18 px and the first
+  icon starts on the content edge. The breadcrumb, tabs, and view-specific
+  toolbar stay visible on Calendar, Workload, Gantt, Timeline, and Activity,
+  matching ClickUp's chrome. Private views show a small lock on their tab.
+  Channel was removed at the user's request.
+  Reference: `target/ui-lab/view-state/list-restored.png`,
+  `target/ui-lab/view-filter/list-filter-restored.png`,
+  `target/ui-lab/view-columns2/list-no-priority-restored.png`, and
+  `target/ui-lab/picker-create/calendar-tabs.png`.
+- `+ View` opens ClickUp's full picker sheet in the central pane instead of a
+  small menu: a 668 x 40 px capsule search field with a 34 px Private/Pin bar,
+  and a 690 px three-column grid of view tiles (List, Gantt, Calendar / Board,
+  Dashboard, Table / Timeline, Activity, Workload / Mind Map, Team, Map /
+  Gallery) plus Files (Doc, Whiteboard, Sheet / Form, Embed, Collection).
+  Unsupported kinds stay visible but disabled. The sheet starts 52 px below the
+  tab rule; the section label sits 38 px below the bar; tiles are 30 px rows on
+  a 32 px pitch with 230 px columns. Private and pinned views persist in the
+  workspace config, and search filters both sections. Reference:
+  `target/ui-lab/view-picker/view-picker.png`,
+  `target/ui-lab/picker-search/picker-search.png`, and
+  `target/clickup/clickup-new-view.png`.
 - Milestone tasks toggle from the task panel More menu. They persist as
   `milestone: true` in frontmatter and render as warning-coloured diamonds in
   List rows, Calendar chips, Board cards, and Gantt rows. Reference:
@@ -398,10 +413,15 @@ still TODO.
   Settings lists templates with delete. Reference:
   `target/ui-lab/task-templates/template-menu.png` and
   `target/ui-lab/templates-settings2/settings-templates-scrolled.png`.
-- Task dates: the Dates popup edits start and due dates, shows a
-  `Start – Due` range with recurrence state, clears both, and keeps the
-  existing repeat and reminder sections. Reference:
-  `target/ui-lab/start-date2/start-date-row2.png`.
+- Task dates: the Dates popup is a compact 300 px popover anchored to the Dates
+  value. It edits start and due dates, shows a `Start – Due` range with
+  recurrence state, clears both, and has Repeat and Remind rows that drill in
+  to their own 300 px pages (with a back row) instead of opening a second popup
+  layer. The popover is 291 px tall on the main page, opens 4 px below the
+  Dates row, and keeps its content inside one layer so selecting a repeat or
+  reminder never dismisses it. Reference:
+  `target/ui-lab/date-popup-check/date-popup-compact.png`,
+  `date-repeat-menu.png`, and `date-remind-menu.png`.
 - Task reminders live in the Dates popup: no reminder, at 09:00 local on the
   due date, 1 hour, 1 day, or 1 week before, or a custom absolute local
   date-time. While the app is open, due reminders show a toast and persist a

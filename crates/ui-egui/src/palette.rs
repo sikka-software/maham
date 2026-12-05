@@ -210,6 +210,8 @@ impl PaletteState {
                     hint: None,
                     hint_tooltip: None,
                     id_salt: "palette-search",
+                    focus_ring: true,
+                    background: None,
                 },
             );
             if self.focus {

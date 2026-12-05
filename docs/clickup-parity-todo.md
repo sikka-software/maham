@@ -793,8 +793,13 @@ Implement every non-AI ClickUp field type:
 - [ ] View CRUD: create from the full view menu, duplicate, rename, delete,
       reorder, group, pin, favourite, set default, set required, protect, make
       private, share, export, and save as template.
-- [ ] View bar parity: tabs, overflow, scroll, drag reorder, right-click menu,
-      active underline, add-view button, and view icons.
+- [ ] **Partial:** View bar parity. Tabs, right-click Rename/Delete, active
+      underline, add-view button, and view icons are shipped. Overflow, scroll,
+      drag reorder, and tab context actions beyond Rename/Delete remain.
+- [x] **Partial:** `+ View` is a full picker sheet with capsule search,
+      Private/Pin controls, task and file tiles, disabled unsupported kinds,
+      filtering, and pinned insertion. The Personalized, Dashboards, and
+      Templates sections from ClickUp's picker remain.
 - [ ] Save semantics: changes saved for everyone vs only me; revert to saved;
       unsaved indicator; protected views.
 - [ ] Linked views that appear in multiple locations without duplicating data.
@@ -1334,6 +1339,10 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** date-only start and due dates in task frontmatter and the
       Dates popup, with start–due ranges. Times, durations, all-day handling,
       and duration-based shifts remain.
+- [x] **Partial:** the Dates popover is compact (300 px) with paged Repeat and
+      Remind drill-ins. The fields still show ISO text instead of ClickUp's
+      formatted value and month-calendar picker; Today/Clear shortcuts and time
+      entry remain.
 - [ ] Natural-language date input ("next Friday", "in 3 days", "end of month").
 - [ ] Duration-based scheduling that shifts start/due automatically.
 - [ ] Skip non-working days and holidays.

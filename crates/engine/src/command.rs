@@ -254,9 +254,13 @@ pub enum Command {
     SetTitleWidth {
         width: Option<f32>,
     },
-    /// Adds a saved view of `kind` with a generated name and id.
+    /// Adds a saved view of `kind` with a generated name and id. Pinned
+    /// views are inserted at the front of the tab strip; private views are
+    /// flagged in the workspace config.
     AddView {
         kind: ViewKind,
+        pinned: bool,
+        private: bool,
     },
     /// Renames a saved view.
     RenameView {

@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, NaiveDate, Timelike};
 
 use egui::{
-    Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, Frame, Key, Layout, Margin,
-    Modifiers, Panel, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, CursorIcon, Frame, Key, Layout,
+    Margin, Modifiers, Panel, Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit,
+    Ui, UiBuilder, WidgetInfo,
 };
 use maham_engine::{
     list_folder, list_name, list_space, ColumnConfig, Command, DueFilter, Engine, FieldValue,
@@ -142,6 +143,12 @@ enum ChromeAction {
     DebugInspector,
 }
 
+enum ViewPickerAction {
+    Add(ViewKind),
+    Docs,
+    Whiteboards,
+}
+
 pub struct MahamApp {
     engine: Engine,
     platform: Box<dyn Platform>,
@@ -197,6 +204,14 @@ pub struct MahamApp {
     home_task_open: bool,
     home_cards_open: bool,
     dashboard_cards_open: bool,
+    view_picker_open: bool,
+    /// View that was active when the picker opened. Switching tabs closes it.
+    view_picker_from: String,
+    view_picker_scope: ListFilter,
+    view_picker_focus: bool,
+    view_picker_search: String,
+    view_picker_private: bool,
+    view_picker_pin: bool,
     dashboard_filters: DashboardFilters,
     dashboard_drill: Option<DashboardDrill>,
     goal_editor: Option<GoalEditor>,
@@ -550,6 +565,13 @@ impl MahamApp {
             home_task_open: false,
             home_cards_open: false,
             dashboard_cards_open: false,
+            view_picker_open: false,
+            view_picker_from: String::new(),
+            view_picker_scope: ListFilter::Any,
+            view_picker_focus: false,
+            view_picker_search: String::new(),
+            view_picker_private: false,
+            view_picker_pin: false,
             dashboard_filters: DashboardFilters::default(),
             dashboard_drill: None,
             goal_editor: None,
@@ -2226,6 +2248,8 @@ impl MahamApp {
                     hint: Some("Esc"),
                     hint_tooltip: Some("Close search"),
                     id_salt: "global-search-input",
+                    focus_ring: true,
+                    background: None,
                 },
             );
             if self.global_focus {
@@ -2599,6 +2623,8 @@ impl MahamApp {
                     "Search (Ctrl J)"
                 }),
                 id_salt: "top-search",
+                focus_ring: true,
+                background: None,
             },
         );
 
@@ -7552,6 +7578,249 @@ impl MahamApp {
         }
     }
 
+    fn show_view_picker(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        if !self.view_picker_open {
+            return;
+        }
+        if ui.ctx().input(|input| input.key_pressed(Key::Escape)) {
+            self.close_view_picker();
+            return;
+        }
+        const BLOCK_WIDTH: f32 = 690.0;
+        const SEARCH_HEIGHT: f32 = 40.0;
+        const OPTIONS_HEIGHT: f32 = 34.0;
+        let mut action: Option<ViewPickerAction> = None;
+        let block_pad = ((ui.available_width() - BLOCK_WIDTH) / 2.0).max(0.0);
+        let focus_search = self.view_picker_focus;
+        self.view_picker_focus = false;
+
+        egui::ScrollArea::vertical()
+            .id_salt("view-picker-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(52.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(block_pad);
+                    ui.vertical(|ui| {
+                        ui.set_width(BLOCK_WIDTH);
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+
+                        // ClickUp's picker header is a transparent capsule search
+                        // field sitting on a slightly raised Private/Pin bar.
+                        const HEADER_WIDTH: f32 = 668.0;
+                        let (header_rect, _) = ui.allocate_exact_size(
+                            egui::vec2(BLOCK_WIDTH, SEARCH_HEIGHT + OPTIONS_HEIGHT),
+                            Sense::hover(),
+                        );
+                        let search_rect = Rect::from_min_size(
+                            header_rect.min,
+                            egui::vec2(HEADER_WIDTH, SEARCH_HEIGHT),
+                        );
+                        let bar_rect = Rect::from_min_size(
+                            egui::pos2(header_rect.left(), header_rect.top() + SEARCH_HEIGHT),
+                            egui::vec2(HEADER_WIDTH, OPTIONS_HEIGHT),
+                        );
+                        ui.painter().rect_filled(
+                            bar_rect,
+                            CornerRadius::same(RADIUS_LG),
+                            tokens.panel_alt,
+                        );
+
+                        let mut search_ui = ui.new_child(
+                            UiBuilder::new()
+                                .max_rect(search_rect)
+                                .layout(Layout::top_down(Align::Min)),
+                        );
+                        let search = widgets::search_input(
+                            &mut search_ui,
+                            tokens,
+                            &mut self.view_picker_search,
+                            widgets::SearchInput {
+                                width: HEADER_WIDTH,
+                                height: SEARCH_HEIGHT,
+                                text_size: 13.0,
+                                icon_size: 15.0,
+                                placeholder: "Search or describe your view",
+                                hint: None,
+                                hint_tooltip: None,
+                                id_salt: "view-picker-search",
+                                focus_ring: false,
+                                background: Some(Color32::TRANSPARENT),
+                            },
+                        );
+                        if focus_search {
+                            search.text.request_focus();
+                        }
+
+                        let options_rect = Rect::from_min_size(
+                            egui::pos2(bar_rect.left() + 14.0, bar_rect.top()),
+                            egui::vec2(HEADER_WIDTH - 28.0, OPTIONS_HEIGHT),
+                        );
+                        let mut templates_clicked = false;
+                        ui.scope_builder(
+                            UiBuilder::new()
+                                .max_rect(options_rect)
+                                .layout(Layout::left_to_right(Align::Center)),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 16.0;
+                                widgets::checkbox(
+                                    ui,
+                                    tokens,
+                                    "Private view",
+                                    &mut self.view_picker_private,
+                                );
+                                widgets::checkbox(
+                                    ui,
+                                    tokens,
+                                    "Pin view",
+                                    &mut self.view_picker_pin,
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::button_icon(
+                                        ui,
+                                        tokens,
+                                        Icon::Doc,
+                                        "Templates",
+                                        ButtonStyle::Ghost,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        templates_clicked = true;
+                                    }
+                                });
+                            },
+                        );
+                        if templates_clicked {
+                            self.toast.info("View templates aren't part of Maham yet");
+                        }
+                        // The reference draws a strong hairline capsule around
+                        // the search row; paint it after the field so its fill
+                        // cannot erase the outline.
+                        let search_border = if tokens.dark {
+                            Color32::from_rgb(105, 105, 105)
+                        } else {
+                            tokens.border_strong
+                        };
+                        ui.painter().rect_stroke(
+                            search_rect,
+                            CornerRadius::same(20),
+                            Stroke::new(1.0, search_border),
+                            StrokeKind::Inside,
+                        );
+
+                        let query = self.view_picker_search.trim().to_lowercase();
+                        let matches =
+                            |label: &str| query.is_empty() || label.to_lowercase().contains(&query);
+                        // Row order mirrors ClickUp's picker so the eye lands on
+                        // the same tiles at the same positions.
+                        let task_items: [(&str, Icon, Color32, bool, Option<ViewKind>); 13] = [
+                            ("List", Icon::List, MENU_BLUE, true, Some(ViewKind::List)),
+                            (
+                                "Gantt",
+                                Icon::Chart,
+                                MENU_PURPLE,
+                                true,
+                                Some(ViewKind::Gantt),
+                            ),
+                            (
+                                "Calendar",
+                                Icon::Calendar,
+                                MENU_ORANGE,
+                                true,
+                                Some(ViewKind::Calendar),
+                            ),
+                            (
+                                "Board",
+                                Icon::Board,
+                                MENU_PURPLE,
+                                true,
+                                Some(ViewKind::Board),
+                            ),
+                            ("Dashboard", Icon::Chart, MENU_BLUE, false, None),
+                            ("Table", Icon::Grid, MENU_BLUE, false, None),
+                            (
+                                "Timeline",
+                                Icon::CalendarDays,
+                                MENU_BLUE,
+                                true,
+                                Some(ViewKind::Timeline),
+                            ),
+                            (
+                                "Activity",
+                                Icon::Clock,
+                                MENU_ORANGE,
+                                true,
+                                Some(ViewKind::Activity),
+                            ),
+                            (
+                                "Workload",
+                                Icon::Users,
+                                MENU_BLUE,
+                                true,
+                                Some(ViewKind::Workload),
+                            ),
+                            ("Mind Map", Icon::Layers, MENU_PURPLE, false, None),
+                            ("Team", Icon::Users, MENU_PURPLE, false, None),
+                            ("Map", Icon::Planet, MENU_ORANGE, false, None),
+                            ("Gallery", Icon::Grid, MENU_PURPLE, false, None),
+                        ];
+                        let file_items: [(&str, Icon, Color32, bool, Option<ViewKind>); 6] = [
+                            ("Doc", Icon::Doc, MENU_BLUE, true, None),
+                            ("Whiteboard", Icon::Square, MENU_ORANGE, true, None),
+                            ("Sheet", Icon::Grid, MENU_BLUE, false, None),
+                            ("Form", Icon::Doc, MENU_PURPLE, false, None),
+                            ("Embed", Icon::Connector, MENU_BLUE, false, None),
+                            ("Collection", Icon::Layers, MENU_ORANGE, false, None),
+                        ];
+                        let task_items: Vec<_> = task_items
+                            .into_iter()
+                            .filter(|(label, ..)| matches(label))
+                            .collect();
+                        let file_items: Vec<_> = file_items
+                            .into_iter()
+                            .filter(|(label, ..)| matches(label))
+                            .collect();
+
+                        ui.add_space(38.0);
+                        if !task_items.is_empty() {
+                            view_picker_section_header(ui, tokens, "Views for tasks");
+                            ui.add_space(6.0);
+                            view_picker_grid(ui, tokens, &task_items, &mut action);
+                        }
+                        if !file_items.is_empty() {
+                            ui.add_space(28.0);
+                            view_picker_section_header(ui, tokens, "Files");
+                            ui.add_space(6.0);
+                            view_picker_grid(ui, tokens, &file_items, &mut action);
+                        }
+                        if task_items.is_empty() && file_items.is_empty() {
+                            view_picker_section_header(ui, tokens, "No views match your search");
+                        }
+                        ui.add_space(48.0);
+                    });
+                });
+            });
+
+        if let Some(action) = action {
+            let pinned = self.view_picker_pin;
+            let private = self.view_picker_private;
+            self.close_view_picker();
+            match action {
+                ViewPickerAction::Add(kind) => self.add_view(kind, pinned, private),
+                ViewPickerAction::Docs => self.open_docs(),
+                ViewPickerAction::Whiteboards => self.open_whiteboards(),
+            }
+        }
+    }
+
+    fn close_view_picker(&mut self) {
+        self.view_picker_open = false;
+        self.view_picker_search.clear();
+        self.view_picker_private = false;
+        self.view_picker_pin = false;
+    }
+
     fn dashboard_status_card(
         &self,
         ui: &mut Ui,
@@ -8862,6 +9131,21 @@ impl MahamApp {
     }
 
     fn show_central(&mut self, ui: &mut Ui) {
+        if self.view_picker_open
+            && (self.prefs.active_view != self.view_picker_from
+                || self.engine.list_filter() != &self.view_picker_scope
+                || self.home_view
+                || self.inbox_view
+                || self.dashboard_view
+                || self.docs_view
+                || self.goals_view
+                || self.people_view
+                || self.whiteboards_view
+                || self.automations_view
+                || self.comment_page.is_some())
+        {
+            self.close_view_picker();
+        }
         if !self.docs_view && self.doc_dirty {
             self.save_doc();
         }
@@ -9097,6 +9381,11 @@ impl MahamApp {
                 self.handle_list_keyboard(ui, &visible);
                 let tabs_bottom = self.central_header(ui, &tokens, visible.len());
                 self.last_tabs_bottom = tabs_bottom;
+
+                if self.view_picker_open {
+                    self.show_view_picker(ui, &tokens);
+                    return;
+                }
 
                 if self.customize_view_open {
                     self.show_customize_view(ui, &tokens, tabs_bottom);
@@ -10228,7 +10517,8 @@ impl MahamApp {
 
     fn show_list_view(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task], grouped: bool) {
         let config = self.engine.config().clone();
-        let layout = table::TableLayout::new(ui.available_width(), &config);
+        let table_width = ui.available_width() + CENTRAL_PAD_LEFT + CENTRAL_PAD_RIGHT;
+        let layout = table::TableLayout::new(table_width, &config);
         let today = self.engine.today();
         let selected = self.engine.selected_key().map(str::to_owned);
         let people: Vec<(String, Color32)> = self
@@ -10241,137 +10531,186 @@ impl MahamApp {
             })
             .collect();
         let mut header_response = None;
+        let pane = ui.available_rect_before_wrap();
+        let full = Rect::from_min_max(
+            egui::pos2(pane.left() - CENTRAL_PAD_LEFT, pane.top()),
+            egui::pos2(pane.right() + CENTRAL_PAD_RIGHT, pane.bottom()),
+        );
 
-        egui::ScrollArea::both()
-            .id_salt("task-table-scroll")
-            .auto_shrink([false, false])
-            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                header_response = Some(table::header(ui, tokens, &layout, &config));
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(full)
+                .layout(Layout::top_down(Align::Min)),
+            |ui| {
+                egui::ScrollArea::both()
+                    .id_salt("task-table-scroll")
+                    .auto_shrink([false, false])
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                    )
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        header_response = Some(table::header(ui, tokens, &layout, &config));
 
-                let group_width = layout.total_width.max(ui.available_width());
-                if grouped {
-                    let groups = self.build_list_groups(visible, tokens, today);
-                    let all_labels: Vec<String> =
-                        groups.iter().map(|group| group.label.clone()).collect();
-                    let group_count = groups.len();
-                    for (index, group) in groups.into_iter().enumerate() {
-                        let label = group.label.clone();
-                        let group_tasks = group.tasks.clone();
-                        let group_order: Vec<String> =
-                            group_tasks.iter().map(|task| task.key()).collect();
-                        let group_keys: HashSet<String> =
-                            group_tasks.iter().map(|task| task.key()).collect();
-                        let group_roots: Vec<&Task> = group_tasks
-                            .iter()
-                            .copied()
-                            .filter(|task| {
-                                task.parent
-                                    .as_deref()
-                                    .is_none_or(|parent| !group_keys.contains(parent))
-                            })
-                            .collect();
-                        let nodes = task_tree_rows_for(
-                            &group_tasks,
-                            &group_roots,
-                            &self.collapsed_subtasks,
-                            self.prefs.show_subtasks,
-                        );
-                        let collapsed = self.collapsed_groups.contains(&label);
-                        let all_selected = !nodes.is_empty()
-                            && nodes
-                                .iter()
-                                .all(|node| self.selected_tasks.contains(&node.task.key()));
-                        let header = table::group_header(
-                            ui,
-                            tokens,
-                            &people,
-                            group_width,
-                            table::GroupHeader {
-                                label: &label,
-                                count: nodes.len(),
-                                color: group.color,
-                                filled: group.filled,
-                                icon: group.icon,
-                                avatar: group.avatar.as_deref(),
-                                status: group.status,
-                                collapsed,
-                                all_selected,
-                            },
-                        );
-                        if let Some(more) = header.more {
-                            let menu_label = label.clone();
-                            let labels = all_labels.clone();
-                            egui::Popup::menu(&more).show(|ui| {
-                                widgets::menu_ui(ui, tokens);
-                                let collapse_label = if collapsed {
-                                    "Expand group"
-                                } else {
-                                    "Collapse group"
-                                };
-                                if widgets::menu_item(
+                        let group_width = layout.total_width.max(ui.available_width());
+                        if grouped {
+                            let groups = self.build_list_groups(visible, tokens, today);
+                            let all_labels: Vec<String> =
+                                groups.iter().map(|group| group.label.clone()).collect();
+                            let group_count = groups.len();
+                            for (index, group) in groups.into_iter().enumerate() {
+                                let label = group.label.clone();
+                                let group_tasks = group.tasks.clone();
+                                let group_order: Vec<String> =
+                                    group_tasks.iter().map(|task| task.key()).collect();
+                                let group_keys: HashSet<String> =
+                                    group_tasks.iter().map(|task| task.key()).collect();
+                                let group_roots: Vec<&Task> = group_tasks
+                                    .iter()
+                                    .copied()
+                                    .filter(|task| {
+                                        task.parent
+                                            .as_deref()
+                                            .is_none_or(|parent| !group_keys.contains(parent))
+                                    })
+                                    .collect();
+                                let nodes = task_tree_rows_for(
+                                    &group_tasks,
+                                    &group_roots,
+                                    &self.collapsed_subtasks,
+                                    self.prefs.show_subtasks,
+                                );
+                                let collapsed = self.collapsed_groups.contains(&label);
+                                let all_selected = !nodes.is_empty()
+                                    && nodes
+                                        .iter()
+                                        .all(|node| self.selected_tasks.contains(&node.task.key()));
+                                let header = table::group_header(
                                     ui,
                                     tokens,
-                                    if collapsed {
-                                        Icon::ChevronDown
-                                    } else {
-                                        Icon::ChevronRight
+                                    &people,
+                                    group_width,
+                                    table::GroupHeader {
+                                        label: &label,
+                                        count: nodes.len(),
+                                        color: group.color,
+                                        filled: group.filled,
+                                        icon: group.icon,
+                                        avatar: group.avatar.as_deref(),
+                                        status: group.status,
+                                        collapsed,
+                                        all_selected,
                                     },
-                                    collapse_label,
-                                    tokens.text_muted,
-                                )
-                                .clicked()
-                                {
-                                    if collapsed {
-                                        self.collapsed_groups.remove(&menu_label);
-                                    } else {
-                                        self.collapsed_groups.insert(menu_label.clone());
-                                    }
-                                    ui.close();
+                                );
+                                if let Some(more) = header.more {
+                                    let menu_label = label.clone();
+                                    let labels = all_labels.clone();
+                                    egui::Popup::menu(&more).show(|ui| {
+                                        widgets::menu_ui(ui, tokens);
+                                        let collapse_label = if collapsed {
+                                            "Expand group"
+                                        } else {
+                                            "Collapse group"
+                                        };
+                                        if widgets::menu_item(
+                                            ui,
+                                            tokens,
+                                            if collapsed {
+                                                Icon::ChevronDown
+                                            } else {
+                                                Icon::ChevronRight
+                                            },
+                                            collapse_label,
+                                            tokens.text_muted,
+                                        )
+                                        .clicked()
+                                        {
+                                            if collapsed {
+                                                self.collapsed_groups.remove(&menu_label);
+                                            } else {
+                                                self.collapsed_groups.insert(menu_label.clone());
+                                            }
+                                            ui.close();
+                                        }
+                                        if widgets::menu_item(
+                                            ui,
+                                            tokens,
+                                            Icon::ChevronRight,
+                                            "Collapse all groups",
+                                            tokens.text_muted,
+                                        )
+                                        .clicked()
+                                        {
+                                            for label in &labels {
+                                                self.collapsed_groups.insert(label.clone());
+                                            }
+                                            ui.close();
+                                        }
+                                        if widgets::menu_item(
+                                            ui,
+                                            tokens,
+                                            Icon::ChevronDown,
+                                            "Expand all groups",
+                                            tokens.text_muted,
+                                        )
+                                        .clicked()
+                                        {
+                                            for label in &labels {
+                                                self.collapsed_groups.remove(label);
+                                            }
+                                            ui.close();
+                                        }
+                                        widgets::menu_separator(ui, tokens);
+                                        if widgets::menu_item(
+                                            ui,
+                                            tokens,
+                                            Icon::CheckCircle,
+                                            if all_selected {
+                                                "Deselect all"
+                                            } else {
+                                                "Select all"
+                                            },
+                                            tokens.text_muted,
+                                        )
+                                        .clicked()
+                                        {
+                                            for node in &nodes {
+                                                let key = node.task.key();
+                                                if all_selected {
+                                                    self.selected_tasks.remove(&key);
+                                                } else {
+                                                    self.selected_tasks.insert(key);
+                                                }
+                                            }
+                                            ui.close();
+                                        }
+                                        if widgets::menu_item(
+                                            ui,
+                                            tokens,
+                                            Icon::Plus,
+                                            "Add task",
+                                            tokens.text_muted,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.collapsed_groups.remove(&label);
+                                            self.group_add = Some(GroupAddState {
+                                                group: label.clone(),
+                                                draft: String::new(),
+                                                focus: true,
+                                            });
+                                            ui.close();
+                                        }
+                                    });
                                 }
-                                if widgets::menu_item(
-                                    ui,
-                                    tokens,
-                                    Icon::ChevronRight,
-                                    "Collapse all groups",
-                                    tokens.text_muted,
-                                )
-                                .clicked()
-                                {
-                                    for label in &labels {
+                                if header.toggle {
+                                    if collapsed {
+                                        self.collapsed_groups.remove(&label);
+                                    } else {
                                         self.collapsed_groups.insert(label.clone());
                                     }
-                                    ui.close();
                                 }
-                                if widgets::menu_item(
-                                    ui,
-                                    tokens,
-                                    Icon::ChevronDown,
-                                    "Expand all groups",
-                                    tokens.text_muted,
-                                )
-                                .clicked()
-                                {
-                                    for label in &labels {
-                                        self.collapsed_groups.remove(label);
-                                    }
-                                    ui.close();
-                                }
-                                widgets::menu_separator(ui, tokens);
-                                if widgets::menu_item(
-                                    ui,
-                                    tokens,
-                                    Icon::CheckCircle,
-                                    if all_selected {
-                                        "Deselect all"
-                                    } else {
-                                        "Select all"
-                                    },
-                                    tokens.text_muted,
-                                )
-                                .clicked()
-                                {
+                                if header.select_all {
                                     for node in &nodes {
                                         let key = node.task.key();
                                         if all_selected {
@@ -10380,53 +10719,62 @@ impl MahamApp {
                                             self.selected_tasks.insert(key);
                                         }
                                     }
-                                    ui.close();
                                 }
-                                if widgets::menu_item(
-                                    ui,
-                                    tokens,
-                                    Icon::Plus,
-                                    "Add task",
-                                    tokens.text_muted,
-                                )
-                                .clicked()
-                                {
+                                if header.add {
                                     self.collapsed_groups.remove(&label);
                                     self.group_add = Some(GroupAddState {
                                         group: label.clone(),
                                         draft: String::new(),
                                         focus: true,
                                     });
-                                    ui.close();
                                 }
-                            });
-                        }
-                        if header.toggle {
-                            if collapsed {
-                                self.collapsed_groups.remove(&label);
-                            } else {
-                                self.collapsed_groups.insert(label.clone());
-                            }
-                        }
-                        if header.select_all {
-                            for node in &nodes {
-                                let key = node.task.key();
-                                if all_selected {
-                                    self.selected_tasks.remove(&key);
-                                } else {
-                                    self.selected_tasks.insert(key);
+                                if !collapsed {
+                                    for node in nodes {
+                                        let task = node.task;
+                                        let key = task.key();
+                                        let bulk_selected = self.selected_tasks.contains(&key);
+                                        let row = table::row(
+                                            ui,
+                                            tokens,
+                                            &layout,
+                                            task,
+                                            &people,
+                                            today,
+                                            selected.as_deref() == Some(key.as_str())
+                                                || bulk_selected,
+                                            bulk_selected,
+                                            table::RowTree {
+                                                depth: node.depth,
+                                                children: node.children,
+                                                collapsed: node.collapsed,
+                                            },
+                                            self.row_height(),
+                                        );
+                                        self.apply_row_drop(&row, &group_order, &key);
+                                        self.handle_table_row(ui, task, row);
+                                    }
+                                    self.show_group_add_row(
+                                        ui,
+                                        tokens,
+                                        &layout,
+                                        &label,
+                                        &group.value,
+                                        self.row_height(),
+                                    );
+                                }
+                                if index + 1 < group_count {
+                                    ui.add_space(48.0);
                                 }
                             }
-                        }
-                        if header.add {
-                            self.collapsed_groups.remove(&label);
-                            self.group_add = Some(GroupAddState {
-                                group: label.clone(),
-                                draft: String::new(),
-                                focus: true,
-                            });
-                        }
-                        if !collapsed {
+                        } else {
+                            let tasks: Vec<&Task> = visible.iter().collect();
+                            let order_keys: Vec<String> =
+                                tasks.iter().map(|task| task.key()).collect();
+                            let nodes = task_tree_rows(
+                                &tasks,
+                                &self.collapsed_subtasks,
+                                self.prefs.show_subtasks,
+                            );
                             for node in nodes {
                                 let task = node.task;
                                 let key = task.key();
@@ -10447,55 +10795,16 @@ impl MahamApp {
                                     },
                                     self.row_height(),
                                 );
-                                self.apply_row_drop(&row, &group_order, &key);
+                                self.apply_row_drop(&row, &order_keys, &key);
                                 self.handle_table_row(ui, task, row);
                             }
-                            self.show_group_add_row(
-                                ui,
-                                tokens,
-                                &layout,
-                                &label,
-                                &group.value,
-                                self.row_height(),
-                            );
                         }
-                        if index + 1 < group_count {
-                            ui.add_space(48.0);
-                        }
-                    }
-                } else {
-                    let tasks: Vec<&Task> = visible.iter().collect();
-                    let order_keys: Vec<String> = tasks.iter().map(|task| task.key()).collect();
-                    let nodes =
-                        task_tree_rows(&tasks, &self.collapsed_subtasks, self.prefs.show_subtasks);
-                    for node in nodes {
-                        let task = node.task;
-                        let key = task.key();
-                        let bulk_selected = self.selected_tasks.contains(&key);
-                        let row = table::row(
-                            ui,
-                            tokens,
-                            &layout,
-                            task,
-                            &people,
-                            today,
-                            selected.as_deref() == Some(key.as_str()) || bulk_selected,
-                            bulk_selected,
-                            table::RowTree {
-                                depth: node.depth,
-                                children: node.children,
-                                collapsed: node.collapsed,
-                            },
-                            self.row_height(),
-                        );
-                        self.apply_row_drop(&row, &order_keys, &key);
-                        self.handle_table_row(ui, task, row);
-                    }
-                }
 
-                self.quick_add_row(ui, tokens, &layout, visible, !grouped);
-                ui.add_space(SPACE_5);
-            });
+                        self.quick_add_row(ui, tokens, &layout, visible, !grouped);
+                        ui.add_space(SPACE_5);
+                    });
+            },
+        );
 
         if let Some(response) = header_response {
             self.handle_table_header(response);
@@ -12267,8 +12576,12 @@ impl MahamApp {
         }
     }
 
-    fn add_view(&mut self, kind: ViewKind) {
-        match self.engine.execute(Command::AddView { kind }) {
+    fn add_view(&mut self, kind: ViewKind, pinned: bool, private: bool) {
+        match self.engine.execute(Command::AddView {
+            kind,
+            pinned,
+            private,
+        }) {
             Ok(outcome) => {
                 if let Some(id) = outcome.view {
                     self.prefs.active_view = id;
@@ -12920,7 +13233,6 @@ impl MahamApp {
     }
 
     fn central_header(&mut self, ui: &mut Ui, tokens: &Tokens, _visible: usize) -> f32 {
-        let mut tabs_bottom = 0.0f32;
         self.sync_view_mode();
         ui.spacing_mut().item_spacing.y = 0.0;
         let list_label = match self.engine.list_filter() {
@@ -12956,6 +13268,421 @@ impl MahamApp {
         };
 
         ui.add_space(4.0);
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 37.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                let (workspace_icon, _) =
+                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(workspace_icon, CornerRadius::same(4), tokens.accent);
+                ui.painter().text(
+                    workspace_icon.center(),
+                    Align2::CENTER_CENTER,
+                    self.workspace_label()
+                        .chars()
+                        .find(|ch| ch.is_alphanumeric())
+                        .unwrap_or('M')
+                        .to_uppercase()
+                        .to_string(),
+                    fonts::semibold(9.0),
+                    tokens.on_accent,
+                );
+                ui.add_space(5.0);
+                ui.label(
+                    RichText::new(self.workspace_label())
+                        .font(fonts::regular(13.0))
+                        .color(tokens.text_muted),
+                );
+                ui.label(
+                    RichText::new("/")
+                        .font(fonts::regular(13.0))
+                        .color(tokens.text_faint),
+                );
+                if let Some(space) = &scene_space {
+                    ui.label(
+                        RichText::new(space)
+                            .font(fonts::regular(13.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.label(
+                        RichText::new("/")
+                            .font(fonts::regular(13.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+                if let Some(folder) = &scene_folder {
+                    ui.label(
+                        RichText::new(folder)
+                            .font(fonts::regular(13.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.label(
+                        RichText::new("/")
+                            .font(fonts::regular(13.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+
+                let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+                widgets::paint_icon(
+                    ui.painter(),
+                    icon_rect,
+                    list_icon,
+                    list_color,
+                    Color32::TRANSPARENT,
+                );
+                ui.add_space(5.0);
+                ui.label(
+                    RichText::new(&list_label)
+                        .font(fonts::semibold(15.0))
+                        .color(tokens.text),
+                );
+                let (star_rect, star) =
+                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
+                ui.painter().text(
+                    star_rect.center(),
+                    Align2::CENTER_CENTER,
+                    if favorite { "★" } else { "☆" },
+                    fonts::regular(15.0),
+                    if star.hovered() || favorite {
+                        tokens.warning
+                    } else {
+                        tokens.text_faint
+                    },
+                );
+                let favorite_label = if favorite {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                };
+                star.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, favorite_label)
+                });
+                if star.on_hover_text(favorite_label).clicked() {
+                    if let Some(key) = favorite_key.clone() {
+                        if let Err(err) = self
+                            .engine
+                            .execute(Command::ToggleFavoriteList { list: key })
+                        {
+                            self.toast
+                                .error(format!("Could not update favorites: {err}"));
+                        }
+                    } else {
+                        self.toast.info("Open a List to add it to Favorites");
+                    }
+                }
+                let (chevron, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+                widgets::paint_icon(
+                    ui.painter(),
+                    chevron,
+                    Icon::ChevronDown,
+                    tokens.text_faint,
+                    Color32::TRANSPARENT,
+                );
+
+                let remaining = ui.available_width();
+                if remaining > 64.0 {
+                    ui.add_space(remaining - 64.0);
+                }
+                let (more_rect, more_response) =
+                    ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
+                if more_response.hovered() {
+                    ui.painter()
+                        .rect_filled(more_rect, CornerRadius::same(5), tokens.panel_alt);
+                }
+                for offset in [-4.5_f32, 0.0, 4.5] {
+                    ui.painter().circle_filled(
+                        egui::pos2(more_rect.center().x + offset, more_rect.center().y),
+                        1.3,
+                        tokens.text_muted,
+                    );
+                }
+                egui::Popup::menu(&more_response).show(|ui| {
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Sliders,
+                        "Customize columns",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        self.column_manager.toggle();
+                        ui.close();
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Close,
+                        "Clear filters",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        let _ = self.engine.execute(Command::SetFilter {
+                            filter: Filter::All,
+                        });
+                        let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+                        let _ = self.engine.execute(Command::SetListFilter {
+                            list: ListFilter::Any,
+                        });
+                        let _ = self.engine.execute(Command::SetQuery {
+                            query: String::new(),
+                        });
+                        self.search_draft.clear();
+                        ui.close();
+                    }
+                    widgets::menu_separator(ui, tokens);
+                    let mut columns: Vec<(String, String)> = Vec::new();
+                    for column in self.engine.config().visible_columns() {
+                        let field = maham_engine::field_id_from_column(&column.id)
+                            .and_then(|id| self.engine.config().field(id));
+                        columns.push((column.id.clone(), table::column_title(&column.id, field)));
+                    }
+                    for (id, label) in columns {
+                        let active = self.engine.sort().is_some_and(|sort| sort.column == id);
+                        let icon = if active {
+                            Icon::SortDesc
+                        } else {
+                            Icon::SortAsc
+                        };
+                        if widgets::menu_item_selected(
+                            ui,
+                            tokens,
+                            icon,
+                            &format!("Sort by {label}"),
+                            if active {
+                                tokens.accent
+                            } else {
+                                tokens.text_muted
+                            },
+                            active,
+                        )
+                        .clicked()
+                        {
+                            let descending = self
+                                .engine
+                                .sort()
+                                .is_some_and(|sort| sort.column == id && !sort.descending);
+                            let _ = self.engine.execute(Command::SetSort {
+                                column: Some(id),
+                                descending,
+                            });
+                            ui.close();
+                        }
+                    }
+                });
+                if widgets::icon_button(ui, tokens, Icon::Plus, "Add task", false).clicked() {
+                    self.open_new_task();
+                }
+            },
+        );
+
+        ui.add_space(1.0);
+        let width = ui.available_width();
+        let tabs = ui.allocate_ui_with_layout(
+            egui::vec2(width, 33.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                let views = self.engine.config().views.clone();
+                let active_id = self.active_view_id();
+                let mut rename_request: Option<(String, String)> = None;
+                let mut delete_request: Option<String> = None;
+                for view in &views {
+                    let (icon, color) = match view.kind {
+                        ViewKind::Board => (Icon::Board, Some(Color32::from_rgb(74, 158, 255))),
+                        ViewKind::Calendar => {
+                            (Icon::CalendarDays, Some(Color32::from_rgb(255, 158, 73)))
+                        }
+                        ViewKind::Workload => (Icon::Users, Some(Color32::from_rgb(76, 209, 160))),
+                        ViewKind::Gantt => (Icon::Chart, Some(Color32::from_rgb(255, 133, 137))),
+                        ViewKind::Timeline => {
+                            (Icon::CalendarDays, Some(Color32::from_rgb(74, 158, 255)))
+                        }
+                        ViewKind::Activity => (Icon::Clock, Some(Color32::from_rgb(249, 217, 0))),
+                        ViewKind::List => (Icon::List, None),
+                    };
+                    let active = active_id.as_deref() == Some(view.id.as_str());
+                    let response =
+                        view_tab(ui, tokens, icon, color, &view.name, active, view.private);
+                    if response.clicked() {
+                        if self.view_picker_open {
+                            self.close_view_picker();
+                        }
+                        match view.kind {
+                            ViewKind::Board => {
+                                self.prefs.board_view = true;
+                                self.prefs.calendar_view = false;
+                                self.prefs.workload_view = false;
+                                self.prefs.gantt_view = false;
+                                self.prefs.activity_view = false;
+                                self.prefs.timeline_view = false;
+                                self.prefs.active_view = view.id.clone();
+                                self.home_view = false;
+                                self.inbox_view = false;
+                                self.dashboard_view = false;
+                                self.docs_view = false;
+                                self.column_manager.close();
+                            }
+                            ViewKind::List => {
+                                self.prefs.board_view = false;
+                                self.prefs.calendar_view = false;
+                                self.prefs.workload_view = false;
+                                self.prefs.gantt_view = false;
+                                self.prefs.activity_view = false;
+                                self.prefs.timeline_view = false;
+                                self.prefs.active_view = view.id.clone();
+                                self.home_view = false;
+                                self.inbox_view = false;
+                                self.dashboard_view = false;
+                                self.docs_view = false;
+                            }
+                            ViewKind::Calendar => {
+                                self.prefs.board_view = false;
+                                self.prefs.calendar_view = true;
+                                self.prefs.workload_view = false;
+                                self.prefs.gantt_view = false;
+                                self.prefs.activity_view = false;
+                                self.prefs.timeline_view = false;
+                                self.prefs.active_view = view.id.clone();
+                                self.home_view = false;
+                                self.inbox_view = false;
+                                self.dashboard_view = false;
+                                self.docs_view = false;
+                                self.column_manager.close();
+                            }
+                            ViewKind::Workload => {
+                                self.prefs.board_view = false;
+                                self.prefs.calendar_view = false;
+                                self.prefs.workload_view = true;
+                                self.prefs.gantt_view = false;
+                                self.prefs.activity_view = false;
+                                self.prefs.timeline_view = false;
+                                self.prefs.active_view = view.id.clone();
+                                self.home_view = false;
+                                self.inbox_view = false;
+                                self.dashboard_view = false;
+                                self.docs_view = false;
+                                self.column_manager.close();
+                            }
+                            ViewKind::Gantt => {
+                                self.prefs.board_view = false;
+                                self.prefs.calendar_view = false;
+                                self.prefs.workload_view = false;
+                                self.prefs.gantt_view = true;
+                                self.prefs.activity_view = false;
+                                self.prefs.timeline_view = false;
+                                self.prefs.active_view = view.id.clone();
+                                self.home_view = false;
+                                self.inbox_view = false;
+                                self.dashboard_view = false;
+                                self.docs_view = false;
+                                self.column_manager.close();
+                            }
+                            ViewKind::Activity => {
+                                self.prefs.board_view = false;
+                                self.prefs.calendar_view = false;
+                                self.prefs.workload_view = false;
+                                self.prefs.gantt_view = false;
+                                self.prefs.timeline_view = false;
+                                self.prefs.activity_view = true;
+                                self.prefs.active_view = view.id.clone();
+                                self.home_view = false;
+                                self.inbox_view = false;
+                                self.dashboard_view = false;
+                                self.docs_view = false;
+                                self.column_manager.close();
+                            }
+                            ViewKind::Timeline => {
+                                self.prefs.board_view = false;
+                                self.prefs.calendar_view = false;
+                                self.prefs.workload_view = false;
+                                self.prefs.gantt_view = false;
+                                self.prefs.timeline_view = true;
+                                self.prefs.activity_view = false;
+                                self.prefs.active_view = view.id.clone();
+                                self.home_view = false;
+                                self.inbox_view = false;
+                                self.dashboard_view = false;
+                                self.docs_view = false;
+                                self.column_manager.close();
+                            }
+                        }
+                    }
+                    let can_delete = views.len() > 1;
+                    egui::Popup::context_menu(&response).show(|ui| {
+                        widgets::menu_ui(ui, tokens);
+                        if widgets::menu_item(ui, tokens, Icon::Pencil, "Rename", tokens.text_muted)
+                            .clicked()
+                        {
+                            rename_request = Some((view.id.clone(), view.name.clone()));
+                            ui.close();
+                        }
+                        let mut delete_clicked = false;
+                        ui.add_enabled_ui(can_delete, |ui| {
+                            delete_clicked = widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::Trash,
+                                "Delete",
+                                if can_delete {
+                                    tokens.danger
+                                } else {
+                                    tokens.text_faint
+                                },
+                            )
+                            .clicked();
+                        });
+                        if delete_clicked {
+                            delete_request = Some(view.id.clone());
+                            ui.close();
+                        }
+                    });
+                }
+                tab_divider(ui, tokens);
+                let add_view = add_view_tab(ui, tokens);
+                if add_view.clicked() {
+                    if self.view_picker_open {
+                        self.close_view_picker();
+                    } else {
+                        self.view_picker_open = true;
+                        self.view_picker_focus = true;
+                        self.view_picker_from = self.prefs.active_view.clone();
+                        self.view_picker_scope = self.engine.list_filter().clone();
+                    }
+                }
+                if let Some((id, name)) = rename_request {
+                    self.rename_view = Some(RenameViewState { id, name });
+                    self.rename_view_focus = true;
+                }
+                if let Some(id) = delete_request {
+                    match self.engine.execute(Command::DeleteView { id: id.clone() }) {
+                        Ok(_) => {
+                            if self.prefs.active_view == id {
+                                self.prefs.active_view.clear();
+                            }
+                        }
+                        Err(err) => self.toast.error(format!("Could not delete view: {err}")),
+                    }
+                }
+            },
+        );
+        let pane = ui.max_rect();
+        let tabs_bottom = tabs.response.rect.bottom();
+        ui.painter().hline(
+            (pane.left() - CENTRAL_PAD_LEFT)..=(pane.right() + CENTRAL_PAD_RIGHT),
+            tabs.response.rect.bottom(),
+            Stroke::new(1.0, tokens.border),
+        );
+        // ClickUp's view picker is a page: the tab strip stays, while the
+        // toolbar and table give way to the picker sheet below it.
+        if self.view_picker_open {
+            return tabs_bottom;
+        }
+        ui.add_space(8.0);
         if self.prefs.calendar_view {
             self.show_calendar_toolbar(ui, tokens);
         } else if self.prefs.workload_view {
@@ -12967,476 +13694,6 @@ impl MahamApp {
         } else if self.prefs.activity_view {
             self.show_activity_toolbar(ui, tokens);
         } else {
-            let width = ui.available_width();
-            ui.allocate_ui_with_layout(
-                egui::vec2(width, 37.0),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    let (workspace_icon, _) =
-                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
-                    ui.painter()
-                        .rect_filled(workspace_icon, CornerRadius::same(4), tokens.accent);
-                    ui.painter().text(
-                        workspace_icon.center(),
-                        Align2::CENTER_CENTER,
-                        self.workspace_label()
-                            .chars()
-                            .find(|ch| ch.is_alphanumeric())
-                            .unwrap_or('M')
-                            .to_uppercase()
-                            .to_string(),
-                        fonts::semibold(9.0),
-                        tokens.on_accent,
-                    );
-                    ui.add_space(5.0);
-                    ui.label(
-                        RichText::new(self.workspace_label())
-                            .font(fonts::regular(13.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.label(
-                        RichText::new("/")
-                            .font(fonts::regular(13.0))
-                            .color(tokens.text_faint),
-                    );
-                    if let Some(space) = &scene_space {
-                        ui.label(
-                            RichText::new(space)
-                                .font(fonts::regular(13.0))
-                                .color(tokens.text_muted),
-                        );
-                        ui.label(
-                            RichText::new("/")
-                                .font(fonts::regular(13.0))
-                                .color(tokens.text_faint),
-                        );
-                    }
-                    if let Some(folder) = &scene_folder {
-                        ui.label(
-                            RichText::new(folder)
-                                .font(fonts::regular(13.0))
-                                .color(tokens.text_muted),
-                        );
-                        ui.label(
-                            RichText::new("/")
-                                .font(fonts::regular(13.0))
-                                .color(tokens.text_faint),
-                        );
-                    }
-
-                    let (icon_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
-                    widgets::paint_icon(
-                        ui.painter(),
-                        icon_rect,
-                        list_icon,
-                        list_color,
-                        Color32::TRANSPARENT,
-                    );
-                    ui.add_space(5.0);
-                    ui.label(
-                        RichText::new(&list_label)
-                            .font(fonts::semibold(15.0))
-                            .color(tokens.text),
-                    );
-                    let (star_rect, star) =
-                        ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::click());
-                    ui.painter().text(
-                        star_rect.center(),
-                        Align2::CENTER_CENTER,
-                        if favorite { "★" } else { "☆" },
-                        fonts::regular(15.0),
-                        if star.hovered() || favorite {
-                            tokens.warning
-                        } else {
-                            tokens.text_faint
-                        },
-                    );
-                    let favorite_label = if favorite {
-                        "Remove from Favorites"
-                    } else {
-                        "Add to Favorites"
-                    };
-                    star.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, true, favorite_label)
-                    });
-                    if star.on_hover_text(favorite_label).clicked() {
-                        if let Some(key) = favorite_key.clone() {
-                            if let Err(err) = self
-                                .engine
-                                .execute(Command::ToggleFavoriteList { list: key })
-                            {
-                                self.toast
-                                    .error(format!("Could not update favorites: {err}"));
-                            }
-                        } else {
-                            self.toast.info("Open a List to add it to Favorites");
-                        }
-                    }
-                    let (chevron, _) =
-                        ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
-                    widgets::paint_icon(
-                        ui.painter(),
-                        chevron,
-                        Icon::ChevronDown,
-                        tokens.text_faint,
-                        Color32::TRANSPARENT,
-                    );
-
-                    let remaining = ui.available_width();
-                    if remaining > 64.0 {
-                        ui.add_space(remaining - 64.0);
-                    }
-                    let (more_rect, more_response) =
-                        ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
-                    if more_response.hovered() {
-                        ui.painter().rect_filled(
-                            more_rect,
-                            CornerRadius::same(5),
-                            tokens.panel_alt,
-                        );
-                    }
-                    for offset in [-4.5_f32, 0.0, 4.5] {
-                        ui.painter().circle_filled(
-                            egui::pos2(more_rect.center().x + offset, more_rect.center().y),
-                            1.3,
-                            tokens.text_muted,
-                        );
-                    }
-                    egui::Popup::menu(&more_response).show(|ui| {
-                        widgets::menu_ui(ui, tokens);
-                        if widgets::menu_item(
-                            ui,
-                            tokens,
-                            Icon::Sliders,
-                            "Customize columns",
-                            tokens.text_muted,
-                        )
-                        .clicked()
-                        {
-                            self.column_manager.toggle();
-                            ui.close();
-                        }
-                        if widgets::menu_item(
-                            ui,
-                            tokens,
-                            Icon::Close,
-                            "Clear filters",
-                            tokens.text_muted,
-                        )
-                        .clicked()
-                        {
-                            let _ = self.engine.execute(Command::SetFilter {
-                                filter: Filter::All,
-                            });
-                            let _ = self.engine.execute(Command::SetTagFilter { tag: None });
-                            let _ = self.engine.execute(Command::SetListFilter {
-                                list: ListFilter::Any,
-                            });
-                            let _ = self.engine.execute(Command::SetQuery {
-                                query: String::new(),
-                            });
-                            self.search_draft.clear();
-                            ui.close();
-                        }
-                        widgets::menu_separator(ui, tokens);
-                        let mut columns: Vec<(String, String)> = Vec::new();
-                        for column in self.engine.config().visible_columns() {
-                            let field = maham_engine::field_id_from_column(&column.id)
-                                .and_then(|id| self.engine.config().field(id));
-                            columns
-                                .push((column.id.clone(), table::column_title(&column.id, field)));
-                        }
-                        for (id, label) in columns {
-                            let active = self.engine.sort().is_some_and(|sort| sort.column == id);
-                            let icon = if active {
-                                Icon::SortDesc
-                            } else {
-                                Icon::SortAsc
-                            };
-                            if widgets::menu_item_selected(
-                                ui,
-                                tokens,
-                                icon,
-                                &format!("Sort by {label}"),
-                                if active {
-                                    tokens.accent
-                                } else {
-                                    tokens.text_muted
-                                },
-                                active,
-                            )
-                            .clicked()
-                            {
-                                let descending = self
-                                    .engine
-                                    .sort()
-                                    .is_some_and(|sort| sort.column == id && !sort.descending);
-                                let _ = self.engine.execute(Command::SetSort {
-                                    column: Some(id),
-                                    descending,
-                                });
-                                ui.close();
-                            }
-                        }
-                    });
-                    if widgets::icon_button(ui, tokens, Icon::Plus, "Add task", false).clicked() {
-                        self.open_new_task();
-                    }
-                },
-            );
-
-            ui.add_space(1.0);
-            let width = ui.available_width();
-            let tabs = ui.allocate_ui_with_layout(
-                egui::vec2(width, 33.0),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    let views = self.engine.config().views.clone();
-                    let active_id = self.active_view_id();
-                    let mut rename_request: Option<(String, String)> = None;
-                    let mut delete_request: Option<String> = None;
-                    for view in &views {
-                        let (icon, color) = match view.kind {
-                            ViewKind::Board => (Icon::Board, Some(Color32::from_rgb(74, 158, 255))),
-                            ViewKind::Calendar => {
-                                (Icon::CalendarDays, Some(Color32::from_rgb(255, 158, 73)))
-                            }
-                            ViewKind::Workload => {
-                                (Icon::Users, Some(Color32::from_rgb(76, 209, 160)))
-                            }
-                            ViewKind::Gantt => {
-                                (Icon::Chart, Some(Color32::from_rgb(255, 133, 137)))
-                            }
-                            ViewKind::Timeline => {
-                                (Icon::CalendarDays, Some(Color32::from_rgb(74, 158, 255)))
-                            }
-                            ViewKind::Activity => {
-                                (Icon::Clock, Some(Color32::from_rgb(249, 217, 0)))
-                            }
-                            ViewKind::List => (Icon::List, None),
-                        };
-                        let active = active_id.as_deref() == Some(view.id.as_str());
-                        let response = view_tab(ui, tokens, icon, color, &view.name, active);
-                        if response.clicked() {
-                            match view.kind {
-                                ViewKind::Board => {
-                                    self.prefs.board_view = true;
-                                    self.prefs.calendar_view = false;
-                                    self.prefs.workload_view = false;
-                                    self.prefs.gantt_view = false;
-                                    self.prefs.activity_view = false;
-                                    self.prefs.timeline_view = false;
-                                    self.prefs.active_view = view.id.clone();
-                                    self.home_view = false;
-                                    self.inbox_view = false;
-                                    self.dashboard_view = false;
-                                    self.docs_view = false;
-                                    self.column_manager.close();
-                                }
-                                ViewKind::List => {
-                                    self.prefs.board_view = false;
-                                    self.prefs.calendar_view = false;
-                                    self.prefs.workload_view = false;
-                                    self.prefs.gantt_view = false;
-                                    self.prefs.activity_view = false;
-                                    self.prefs.timeline_view = false;
-                                    self.prefs.active_view = view.id.clone();
-                                    self.home_view = false;
-                                    self.inbox_view = false;
-                                    self.dashboard_view = false;
-                                    self.docs_view = false;
-                                }
-                                ViewKind::Calendar => {
-                                    self.prefs.board_view = false;
-                                    self.prefs.calendar_view = true;
-                                    self.prefs.workload_view = false;
-                                    self.prefs.gantt_view = false;
-                                    self.prefs.activity_view = false;
-                                    self.prefs.timeline_view = false;
-                                    self.prefs.active_view = view.id.clone();
-                                    self.home_view = false;
-                                    self.inbox_view = false;
-                                    self.dashboard_view = false;
-                                    self.docs_view = false;
-                                    self.column_manager.close();
-                                }
-                                ViewKind::Workload => {
-                                    self.prefs.board_view = false;
-                                    self.prefs.calendar_view = false;
-                                    self.prefs.workload_view = true;
-                                    self.prefs.gantt_view = false;
-                                    self.prefs.activity_view = false;
-                                    self.prefs.timeline_view = false;
-                                    self.prefs.active_view = view.id.clone();
-                                    self.home_view = false;
-                                    self.inbox_view = false;
-                                    self.dashboard_view = false;
-                                    self.docs_view = false;
-                                    self.column_manager.close();
-                                }
-                                ViewKind::Gantt => {
-                                    self.prefs.board_view = false;
-                                    self.prefs.calendar_view = false;
-                                    self.prefs.workload_view = false;
-                                    self.prefs.gantt_view = true;
-                                    self.prefs.activity_view = false;
-                                    self.prefs.timeline_view = false;
-                                    self.prefs.active_view = view.id.clone();
-                                    self.home_view = false;
-                                    self.inbox_view = false;
-                                    self.dashboard_view = false;
-                                    self.docs_view = false;
-                                    self.column_manager.close();
-                                }
-                                ViewKind::Activity => {
-                                    self.prefs.board_view = false;
-                                    self.prefs.calendar_view = false;
-                                    self.prefs.workload_view = false;
-                                    self.prefs.gantt_view = false;
-                                    self.prefs.timeline_view = false;
-                                    self.prefs.activity_view = true;
-                                    self.prefs.active_view = view.id.clone();
-                                    self.home_view = false;
-                                    self.inbox_view = false;
-                                    self.dashboard_view = false;
-                                    self.docs_view = false;
-                                    self.column_manager.close();
-                                }
-                                ViewKind::Timeline => {
-                                    self.prefs.board_view = false;
-                                    self.prefs.calendar_view = false;
-                                    self.prefs.workload_view = false;
-                                    self.prefs.gantt_view = false;
-                                    self.prefs.timeline_view = true;
-                                    self.prefs.activity_view = false;
-                                    self.prefs.active_view = view.id.clone();
-                                    self.home_view = false;
-                                    self.inbox_view = false;
-                                    self.dashboard_view = false;
-                                    self.docs_view = false;
-                                    self.column_manager.close();
-                                }
-                            }
-                        }
-                        let can_delete = views.len() > 1;
-                        egui::Popup::context_menu(&response).show(|ui| {
-                            widgets::menu_ui(ui, tokens);
-                            if widgets::menu_item(
-                                ui,
-                                tokens,
-                                Icon::Pencil,
-                                "Rename",
-                                tokens.text_muted,
-                            )
-                            .clicked()
-                            {
-                                rename_request = Some((view.id.clone(), view.name.clone()));
-                                ui.close();
-                            }
-                            let mut delete_clicked = false;
-                            ui.add_enabled_ui(can_delete, |ui| {
-                                delete_clicked = widgets::menu_item(
-                                    ui,
-                                    tokens,
-                                    Icon::Trash,
-                                    "Delete",
-                                    if can_delete {
-                                        tokens.danger
-                                    } else {
-                                        tokens.text_faint
-                                    },
-                                )
-                                .clicked();
-                            });
-                            if delete_clicked {
-                                delete_request = Some(view.id.clone());
-                                ui.close();
-                            }
-                        });
-                    }
-                    tab_divider(ui, tokens);
-                    let add_view = add_view_tab(ui, tokens);
-                    egui::Popup::menu(&add_view).show(|ui| {
-                        widgets::menu_ui(ui, tokens);
-                        if widgets::menu_item(ui, tokens, Icon::List, "List", MENU_BLUE).clicked() {
-                            self.add_view(ViewKind::List);
-                            ui.close();
-                        }
-                        if widgets::menu_item(ui, tokens, Icon::Board, "Board", MENU_PURPLE)
-                            .clicked()
-                        {
-                            self.add_view(ViewKind::Board);
-                            ui.close();
-                        }
-                        if widgets::menu_item(ui, tokens, Icon::Calendar, "Calendar", MENU_ORANGE)
-                            .clicked()
-                        {
-                            self.add_view(ViewKind::Calendar);
-                            ui.close();
-                        }
-                        if widgets::menu_item(ui, tokens, Icon::Users, "Workload", MENU_BLUE)
-                            .clicked()
-                        {
-                            self.add_view(ViewKind::Workload);
-                            ui.close();
-                        }
-                        if widgets::menu_item(ui, tokens, Icon::Chart, "Gantt", MENU_PURPLE)
-                            .clicked()
-                        {
-                            self.add_view(ViewKind::Gantt);
-                            ui.close();
-                        }
-                        if widgets::menu_item(ui, tokens, Icon::Clock, "Activity", MENU_ORANGE)
-                            .clicked()
-                        {
-                            self.add_view(ViewKind::Activity);
-                            ui.close();
-                        }
-                        if widgets::menu_item(ui, tokens, Icon::CalendarDays, "Timeline", MENU_BLUE)
-                            .clicked()
-                        {
-                            self.add_view(ViewKind::Timeline);
-                            ui.close();
-                        }
-                        widgets::menu_separator(ui, tokens);
-                        if widgets::menu_item(
-                            ui,
-                            tokens,
-                            Icon::Sliders,
-                            "Customize columns",
-                            tokens.text_muted,
-                        )
-                        .clicked()
-                        {
-                            self.column_manager.toggle();
-                            ui.close();
-                        }
-                    });
-                    if let Some((id, name)) = rename_request {
-                        self.rename_view = Some(RenameViewState { id, name });
-                        self.rename_view_focus = true;
-                    }
-                    if let Some(id) = delete_request {
-                        match self.engine.execute(Command::DeleteView { id: id.clone() }) {
-                            Ok(_) => {
-                                if self.prefs.active_view == id {
-                                    self.prefs.active_view.clear();
-                                }
-                            }
-                            Err(err) => self.toast.error(format!("Could not delete view: {err}")),
-                        }
-                    }
-                },
-            );
-            let pane = ui.max_rect();
-            tabs_bottom = tabs.response.rect.bottom();
-            ui.painter().hline(
-                (pane.left() - CENTRAL_PAD_LEFT)..=(pane.right() + CENTRAL_PAD_RIGHT),
-                tabs.response.rect.bottom(),
-                Stroke::new(1.0, tokens.border),
-            );
-            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let group_name = self.group_label();
@@ -16174,6 +16431,100 @@ impl eframe::App for MahamApp {
     }
 }
 
+fn view_picker_grid(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    items: &[(&str, Icon, Color32, bool, Option<ViewKind>)],
+    action: &mut Option<ViewPickerAction>,
+) {
+    for row in items.chunks(3) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (label, icon, color, enabled, kind) in row {
+                let response = view_picker_item(ui, tokens, *icon, *color, label, *enabled);
+                if *enabled && response.clicked() {
+                    *action = match *label {
+                        "Doc" => Some(ViewPickerAction::Docs),
+                        "Whiteboard" => Some(ViewPickerAction::Whiteboards),
+                        _ => kind.map(ViewPickerAction::Add),
+                    };
+                }
+            }
+        });
+        ui.add_space(2.0);
+    }
+}
+
+fn view_picker_section_header(ui: &mut Ui, tokens: &Tokens, label: &str) {
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new(label)
+                .font(fonts::medium(11.0))
+                .color(tokens.text_faint),
+        );
+    });
+}
+
+/// One tile in the view picker: a tinted glyph and a 13 px label with a
+/// full-row hover highlight. Unsupported view kinds stay visible but faint,
+/// the way ClickUp greys out views the plan does not include.
+fn view_picker_item(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    tint: Color32,
+    label: &str,
+    enabled: bool,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(230.0, 30.0), sense);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+    let hovered = enabled && ui.rect_contains_pointer(rect);
+    if hovered {
+        ui.painter().rect_filled(
+            rect.shrink2(egui::vec2(4.0, 1.0)),
+            CornerRadius::same(RADIUS_MD),
+            tokens.panel_hover,
+        );
+    }
+    let icon_tint = if enabled {
+        tint
+    } else {
+        tint.gamma_multiply(0.35)
+    };
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(rect.left() + 20.0, rect.center().y),
+            egui::vec2(16.0, 16.0),
+        ),
+        icon,
+        icon_tint,
+        Color32::TRANSPARENT,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 36.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        fonts::regular(13.0),
+        if enabled {
+            tokens.text
+        } else {
+            tokens.text_faint
+        },
+    );
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response.on_hover_text("Not available yet")
+    }
+}
+
 fn csv_field(value: &str) -> String {
     if value.contains(',') || value.contains('"') || value.contains('\n') {
         format!("\"{}\"", value.replace('"', "\"\""))
@@ -18783,11 +19134,12 @@ fn view_tab(
     icon_color: Option<Color32>,
     label: &str,
     active: bool,
+    private: bool,
 ) -> egui::Response {
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), fonts::medium(12.5), tokens.text);
-    let width = galley.size().x + 28.0;
+    let width = galley.size().x + 28.0 + if private { 16.0 } else { 0.0 };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     let hovered = ui.rect_contains_pointer(rect);
@@ -18832,6 +19184,18 @@ fn view_tab(
             ),
             CornerRadius::same(1),
             tokens.text,
+        );
+    }
+    if private {
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                egui::pos2(rect.right() - 12.0, content_y),
+                egui::vec2(11.0, 11.0),
+            ),
+            Icon::Lock,
+            tokens.text_faint,
+            Color32::TRANSPARENT,
         );
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
