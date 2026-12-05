@@ -623,7 +623,11 @@ still TODO.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column
   with initial avatars, an inline cell editor, and a task-panel property with
   add/remove chips. The People page manages the local registry that supplies
-  names and avatar colours; teams remain TODO.
+  names and avatar colours, and now includes a person profile: avatar/name/
+  title/email/colour, inline edit, assigned/open/completed counts, five recent
+  tasks with click-to-open, View tasks, and delete. Teams remain TODO.
+  Reference: `target/ui-lab/people-profile/people-profile.png`,
+  `people-profile-edit.png`, and `people-profile-empty.png`.
 - Watchers are real: `watchers` in frontmatter, a built-in Watchers table column,
   a task-panel property with avatar chips and a one-click **Watch**, and
   automatic watching when a task is assigned or a comment is posted. Removing a

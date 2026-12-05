@@ -1433,12 +1433,15 @@ Implement every non-AI ClickUp card:
 
 ### 17.1 People and teams
 
-- [ ] Local people registry: name, email, avatar, role, teams, title,
-      department, manager, timezone, working hours, status, colour.
-- [ ] Invite/add people locally; remove/deactivate; merge duplicates.
+- [x] **Partial:** local people registry with name, email, avatar, title, and
+      colour. Role, teams, department, manager, timezone, working hours, status,
+      and duplicate merging remain.
+- [x] **Partial:** invite/add people locally and remove them, with a protected
+      last person. Deactivation and duplicate merging remain.
 - [ ] Teams/user groups; mention a team; assign a team; team permissions.
-- [ ] Profiles: contact details, local time, role, teams, current work,
-      priorities, activity.
+- [x] **Partial:** person profiles with contact details, assigned/open/completed
+      counts, five recent tasks, and View tasks. Local time, role, teams,
+      current priorities, and activity remain.
 - [ ] User status with emoji and expiry (available, away, focus, custom).
 - [ ] Org chart and People overview with filters/sorting/columns.
 - [ ] Teams Hub: browse people and teams, see what each team is working on,
