@@ -76,6 +76,8 @@ pub struct SavedFilter {
     pub assignee_filter: Option<String>,
     #[serde(default)]
     pub tag_filter: Option<String>,
+    #[serde(default)]
+    pub task_type_filter: Option<String>,
 }
 
 impl SavedFilter {
@@ -86,6 +88,7 @@ impl SavedFilter {
             || self.due_filter.is_some()
             || self.assignee_filter.is_some()
             || self.tag_filter.is_some()
+            || self.task_type_filter.is_some()
     }
 }
 

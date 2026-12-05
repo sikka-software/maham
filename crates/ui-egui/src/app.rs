@@ -456,6 +456,7 @@ enum FilterChange {
     Due(Option<DueFilter>),
     Assignee(Option<String>),
     Tag(Option<String>),
+    TaskType(Option<String>),
     ClearAll,
 }
 
@@ -11533,6 +11534,16 @@ impl MahamApp {
                                             FilterChange::Due(Some(DueFilter::Today)),
                                         ),
                                     ];
+                                    if let Some(default_type) =
+                                        self.engine.config().task_types.first()
+                                    {
+                                        fields.push((
+                                            self.engine.task_type_filter().is_none(),
+                                            widgets::task_type_icon(&default_type.icon),
+                                            "Task type",
+                                            FilterChange::TaskType(Some(default_type.id.clone())),
+                                        ));
+                                    }
                                     if let Some(person) = self.engine.assignees().first() {
                                         fields.push((
                                             self.engine.assignee_filter().is_none(),
@@ -11754,6 +11765,48 @@ impl MahamApp {
                         });
                     }
                 }
+                if let Some(current) = self.engine.task_type_filter().map(str::to_owned) {
+                    any = true;
+                    let types = self.engine.config().task_types.clone();
+                    let mut labels = vec!["Any type".to_owned()];
+                    labels.extend(types.iter().map(|task_type| task_type.name.clone()));
+                    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+                    let selected = types
+                        .iter()
+                        .position(|task_type| task_type.id == current)
+                        .map(|index| index + 1);
+                    let current_name = types
+                        .iter()
+                        .find(|task_type| task_type.id == current)
+                        .map(|task_type| task_type.name.as_str())
+                        .unwrap_or(current.as_str());
+                    let icon = types
+                        .iter()
+                        .find(|task_type| task_type.id == current)
+                        .map_or(Icon::List, |task_type| {
+                            widgets::task_type_icon(&task_type.icon)
+                        });
+                    if let Some(action) = filter_row(
+                        ui,
+                        tokens,
+                        icon,
+                        "Task type",
+                        current_name,
+                        &label_refs,
+                        selected,
+                    ) {
+                        change = Some(match action {
+                            FilterRowAction::Select(0) => FilterChange::TaskType(None),
+                            FilterRowAction::Select(index) => FilterChange::TaskType(
+                                index
+                                    .checked_sub(1)
+                                    .and_then(|index| types.get(index))
+                                    .map(|task_type| task_type.id.clone()),
+                            ),
+                            FilterRowAction::Remove => FilterChange::TaskType(None),
+                        });
+                    }
+                }
 
                 if !any {
                     ui.label(
@@ -11798,6 +11851,9 @@ impl MahamApp {
                 self.run_filter_command(Command::SetAssigneeFilter { assignee })
             }
             FilterChange::Tag(tag) => self.run_filter_command(Command::SetTagFilter { tag }),
+            FilterChange::TaskType(task_type) => {
+                self.run_filter_command(Command::SetTaskTypeFilter { task_type })
+            }
             FilterChange::ClearAll => {
                 self.run_filter_command(Command::SetFilter {
                     filter: Filter::All,
@@ -11807,6 +11863,7 @@ impl MahamApp {
                 self.run_filter_command(Command::SetAssigneeFilter { assignee: None });
                 self.run_filter_command(Command::SetTagFilter { tag: None });
                 self.run_filter_command(Command::SetDueFilter { due: None });
+                self.run_filter_command(Command::SetTaskTypeFilter { task_type: None });
             }
         }
     }
@@ -13683,6 +13740,9 @@ impl MahamApp {
                             filter: Filter::All,
                         });
                         let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+                        let _ = self
+                            .engine
+                            .execute(Command::SetTaskTypeFilter { task_type: None });
                         let _ = self.engine.execute(Command::SetListFilter {
                             list: ListFilter::Any,
                         });
@@ -14037,6 +14097,19 @@ impl MahamApp {
                         let _ = self.engine.execute(Command::SetDueFilter { due: None });
                     }
                 }
+                if let Some(task_type) = self.engine.task_type_filter().map(str::to_owned) {
+                    let name = self
+                        .engine
+                        .config()
+                        .task_type(&task_type)
+                        .map(|def| def.name.clone())
+                        .unwrap_or_else(|| task_type.clone());
+                    if filter_token(ui, tokens, &format!("Type: {name}")).clicked() {
+                        let _ = self
+                            .engine
+                            .execute(Command::SetTaskTypeFilter { task_type: None });
+                    }
+                }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
@@ -14141,7 +14214,8 @@ impl MahamApp {
                         || self.engine.priority_filter().is_some()
                         || self.engine.due_filter().is_some()
                         || self.engine.assignee_filter().is_some()
-                        || self.engine.tag_filter().is_some();
+                        || self.engine.tag_filter().is_some()
+                        || self.engine.task_type_filter().is_some();
                     let filter_button =
                         toolbar_pill(ui, tokens, Icon::Sliders, "Filter", filter_active, false);
                     if filter_button.clicked() {
@@ -14579,7 +14653,8 @@ impl MahamApp {
                             || self.engine.priority_filter().is_some()
                             || self.engine.due_filter().is_some()
                             || self.engine.assignee_filter().is_some()
-                            || self.engine.tag_filter().is_some();
+                            || self.engine.tag_filter().is_some()
+                            || self.engine.task_type_filter().is_some();
                         if customize_link_row(
                             ui,
                             tokens,
@@ -14774,7 +14849,8 @@ impl MahamApp {
                         || self.engine.priority_filter().is_some()
                         || self.engine.due_filter().is_some()
                         || self.engine.assignee_filter().is_some()
-                        || self.engine.tag_filter().is_some();
+                        || self.engine.tag_filter().is_some()
+                        || self.engine.task_type_filter().is_some();
                     let filter_button =
                         toolbar_pill(ui, tokens, Icon::Sliders, "Filter", filter_active, false);
                     if filter_button.clicked() {
@@ -16156,7 +16232,8 @@ impl MahamApp {
         let clearable = self.engine.filter() != Filter::All
             || self.engine.status_filter().is_some()
             || !self.engine.query().trim().is_empty()
-            || self.engine.tag_filter().is_some();
+            || self.engine.tag_filter().is_some()
+            || self.engine.task_type_filter().is_some();
         let no_match = has_tasks && clearable;
         ui.add_space((ui.available_height() * 0.16).clamp(20.0, 120.0));
         ui.vertical_centered(|ui| {
@@ -16205,6 +16282,9 @@ impl MahamApp {
                         filter: Filter::All,
                     });
                     let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+                    let _ = self
+                        .engine
+                        .execute(Command::SetTaskTypeFilter { task_type: None });
                     let _ = self
                         .engine
                         .execute(Command::SetPriorityFilter { priority: None });

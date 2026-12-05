@@ -17,13 +17,17 @@ use crate::command::{Command, Outcome};
 use crate::error::EngineError;
 use crate::filter::{compare_tasks, Counts, Filter, ListFilter};
 use crate::git::{GitRepoInfo, GitService, GitStatus};
-use crate::markdown::{parse_doc, serialize_doc, serialize_task};
+use crate::markdown::serialize_task;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::markdown::{parse_doc, serialize_doc};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::model::Attachment;
 use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
-    slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment,
-    Automation, AutomationAction, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch,
-    GoalTarget, GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch,
-    TaskTemplate, Whiteboard,
+    slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Automation,
+    AutomationAction, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch, GoalTarget,
+    GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate,
+    Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -75,6 +79,7 @@ pub struct Engine {
     status_filter: Option<String>,
     list_filter: ListFilter,
     tag_filter: Option<String>,
+    task_type_filter: Option<String>,
     assignee_filter: Option<String>,
     priority_filter: Option<crate::model::Priority>,
     due_filter: Option<crate::filter::DueFilter>,
@@ -111,6 +116,7 @@ impl Engine {
             status_filter: None,
             list_filter: ListFilter::Any,
             tag_filter: None,
+            task_type_filter: None,
             assignee_filter: None,
             priority_filter: None,
             due_filter: None,
@@ -154,6 +160,7 @@ impl Engine {
             status_filter: None,
             list_filter: ListFilter::Any,
             tag_filter: None,
+            task_type_filter: None,
             assignee_filter: None,
             priority_filter: None,
             due_filter: None,
@@ -222,6 +229,7 @@ impl Engine {
             status_filter: None,
             list_filter: ListFilter::Any,
             tag_filter: None,
+            task_type_filter: None,
             assignee_filter: None,
             priority_filter: None,
             due_filter: None,
@@ -431,6 +439,10 @@ impl Engine {
         self.tag_filter.as_deref()
     }
 
+    pub fn task_type_filter(&self) -> Option<&str> {
+        self.task_type_filter.as_deref()
+    }
+
     pub fn assignee_filter(&self) -> Option<&str> {
         self.assignee_filter.as_deref()
     }
@@ -611,6 +623,10 @@ impl Engine {
                     .any(|candidate| candidate.eq_ignore_ascii_case(tag)),
                 None => true,
             })
+            .filter(|task| match self.task_type_filter.as_deref() {
+                Some(task_type) => task.task_type.eq_ignore_ascii_case(task_type),
+                None => true,
+            })
             .filter(|task| task.matches_query(&self.query))
             .filter(|task| !task.archived)
             .filter(|task| include_subtasks || task.parent.is_none())
@@ -771,6 +787,7 @@ impl Engine {
             self.status_filter = None;
             self.list_filter = ListFilter::Any;
             self.tag_filter = None;
+            self.task_type_filter = None;
             self.query.clear();
             self.git.reset(git_info);
             self.watch_rx = watch_rx;
@@ -913,6 +930,10 @@ impl Engine {
             }
             Command::SetDueFilter { due } => {
                 self.due_filter = due;
+                Ok(Outcome::none())
+            }
+            Command::SetTaskTypeFilter { task_type } => {
+                self.task_type_filter = task_type;
                 Ok(Outcome::none())
             }
             Command::SetShowClosed { show } => {
@@ -1112,6 +1133,7 @@ impl Engine {
         self.filter = Filter::All;
         self.status_filter = None;
         self.tag_filter = None;
+        self.task_type_filter = None;
         self.query.clear();
         if let Some(list) = &list {
             self.list_filter = ListFilter::List(list.clone());
@@ -1241,6 +1263,7 @@ impl Engine {
         self.filter = Filter::All;
         self.status_filter = None;
         self.tag_filter = None;
+        self.task_type_filter = None;
         self.query.clear();
         if let Some(list) = &list {
             self.list_filter = ListFilter::List(list.clone());
@@ -3239,6 +3262,7 @@ impl Engine {
             due_filter: self.due_filter,
             assignee_filter: self.assignee_filter.clone(),
             tag_filter: self.tag_filter.clone(),
+            task_type_filter: self.task_type_filter.clone(),
         });
         self.replace_config(next)?;
         Ok(Outcome::none())
@@ -3260,6 +3284,7 @@ impl Engine {
         self.due_filter = saved.due_filter;
         self.assignee_filter = saved.assignee_filter;
         self.tag_filter = saved.tag_filter;
+        self.task_type_filter = saved.task_type_filter;
         Ok(Outcome::none())
     }
 
@@ -5977,6 +6002,70 @@ mod tests {
             })
             .unwrap();
         assert!(reopened.config().saved_filters.is_empty());
+    }
+
+    #[test]
+    fn filters_by_task_type_and_saves_the_type() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let bug = engine
+            .execute(Command::CreateTask {
+                title: "Fix crash".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let feature = engine
+            .execute(Command::CreateTask {
+                title: "Add search".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        for (key, task_type) in [(&bug, "bug"), (&feature, "feature")] {
+            engine
+                .execute(Command::UpdateTask {
+                    key: key.clone(),
+                    patch: TaskPatch {
+                        task_type: Some(task_type.to_owned()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+
+        engine
+            .execute(Command::SetTaskTypeFilter {
+                task_type: Some("bug".to_owned()),
+            })
+            .unwrap();
+        assert_eq!(engine.task_type_filter(), Some("bug"));
+        let visible = engine.visible_tasks();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].key(), bug);
+        assert_eq!(visible[0].task_type, "bug");
+
+        engine
+            .execute(Command::SaveFilter {
+                name: "Bugs".to_owned(),
+            })
+            .unwrap();
+        let saved = engine.config().saved_filters.clone();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].task_type_filter.as_deref(), Some("bug"));
+
+        engine
+            .execute(Command::SetTaskTypeFilter { task_type: None })
+            .unwrap();
+        assert_eq!(engine.visible_tasks().len(), 2);
+        engine
+            .execute(Command::ApplySavedFilter {
+                id: saved[0].id.clone(),
+            })
+            .unwrap();
+        assert_eq!(engine.task_type_filter(), Some("bug"));
+        assert_eq!(engine.visible_tasks().len(), 1);
     }
 
     #[test]

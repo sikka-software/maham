@@ -242,6 +242,10 @@ pub enum Command {
     SetDueFilter {
         due: Option<crate::filter::DueFilter>,
     },
+    /// Restricts the active view to tasks of one workspace task type.
+    SetTaskTypeFilter {
+        task_type: Option<String>,
+    },
     /// Shows or hides completed tasks in the active view.
     SetShowClosed {
         show: bool,
