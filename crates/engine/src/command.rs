@@ -258,6 +258,11 @@ pub enum Command {
     ApplySavedFilter {
         id: String,
     },
+    /// Renames a saved filter. Names are unique case-insensitively.
+    RenameSavedFilter {
+        id: String,
+        name: String,
+    },
     /// Removes a saved filter from the workspace config.
     DeleteSavedFilter {
         id: String,

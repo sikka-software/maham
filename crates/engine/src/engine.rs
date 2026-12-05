@@ -942,6 +942,7 @@ impl Engine {
             }
             Command::SaveFilter { name } => self.save_filter(name),
             Command::ApplySavedFilter { id } => self.apply_saved_filter(&id),
+            Command::RenameSavedFilter { id, name } => self.rename_saved_filter(&id, name),
             Command::DeleteSavedFilter { id } => self.delete_saved_filter(&id),
             Command::SetColumns { columns } => self.set_columns(columns),
             Command::SetTitleWidth { width } => self.set_title_width(width),
@@ -3285,6 +3286,37 @@ impl Engine {
         self.assignee_filter = saved.assignee_filter;
         self.tag_filter = saved.tag_filter;
         self.task_type_filter = saved.task_type_filter;
+        Ok(Outcome::none())
+    }
+
+    fn rename_saved_filter(&mut self, id: &str, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return Err(EngineError::InvalidView(
+                "A saved filter needs a name".to_owned(),
+            ));
+        }
+        if self
+            .config
+            .saved_filters
+            .iter()
+            .any(|saved| saved.id != id && saved.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(EngineError::InvalidView(format!(
+                "A saved filter named '{name}' already exists"
+            )));
+        }
+        let mut next = self.config.clone();
+        let saved = next
+            .saved_filters
+            .iter_mut()
+            .find(|saved| saved.id == id)
+            .ok_or_else(|| {
+                EngineError::InvalidView("That saved filter no longer exists".to_owned())
+            })?;
+        saved.name = name;
+        self.replace_config(next)?;
         Ok(Outcome::none())
     }
 
@@ -6002,6 +6034,80 @@ mod tests {
             })
             .unwrap();
         assert!(reopened.config().saved_filters.is_empty());
+    }
+
+    #[test]
+    fn saved_filters_can_be_renamed_with_validation() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        for name in ["Mine", "Theirs"] {
+            engine
+                .execute(Command::SaveFilter {
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        let saved = engine.config().saved_filters.clone();
+        assert_eq!(saved.len(), 2);
+        let target = saved[0].id.clone();
+
+        engine
+            .execute(Command::RenameSavedFilter {
+                id: target.clone(),
+                name: "  Renamed  ".to_owned(),
+            })
+            .unwrap();
+        let names: Vec<&str> = engine
+            .config()
+            .saved_filters
+            .iter()
+            .map(|saved| saved.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["Renamed", "Theirs"]);
+        assert!(!engine
+            .config()
+            .saved_filters
+            .iter()
+            .any(|saved| saved.name == "Mine"));
+
+        let empty = engine
+            .execute(Command::RenameSavedFilter {
+                id: target.clone(),
+                name: "   ".to_owned(),
+            })
+            .unwrap_err();
+        assert_eq!(empty.to_string(), "A saved filter needs a name");
+
+        let duplicate = engine
+            .execute(Command::RenameSavedFilter {
+                id: target.clone(),
+                name: "  THEIRS  ".to_owned(),
+            })
+            .unwrap_err();
+        assert_eq!(
+            duplicate.to_string(),
+            "A saved filter named 'THEIRS' already exists"
+        );
+        assert_eq!(
+            engine
+                .config()
+                .saved_filters
+                .iter()
+                .find(|saved| saved.id == target)
+                .map(|saved| saved.name.as_str()),
+            Some("Renamed")
+        );
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            reopened
+                .config()
+                .saved_filters
+                .iter()
+                .find(|saved| saved.id == target)
+                .map(|saved| saved.name.as_str()),
+            Some("Renamed")
+        );
     }
 
     #[test]

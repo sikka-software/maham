@@ -193,6 +193,8 @@ pub struct MahamApp {
     /// as clicking outside the Filters panel.
     filter_menu_rect: Option<Rect>,
     filter_saved_open: bool,
+    /// Saved filter being renamed inline in the filter panel.
+    filter_saved_rename: Option<FilterRenameState>,
     filter_panel_open: bool,
     filter_anchor: Option<Rect>,
     status_menu_target: Option<String>,
@@ -273,6 +275,13 @@ pub struct MahamApp {
 struct RenameViewState {
     id: String,
     name: String,
+}
+
+#[derive(Debug, Default)]
+struct FilterRenameState {
+    id: String,
+    name: String,
+    focus: bool,
 }
 
 type ReminderFiring = (
@@ -558,6 +567,7 @@ impl MahamApp {
             filter_add_open: false,
             filter_menu_rect: None,
             filter_saved_open: false,
+            filter_saved_rename: None,
             filter_panel_open: false,
             filter_anchor: None,
             status_menu_target: None,
@@ -11377,6 +11387,103 @@ impl MahamApp {
                                 widgets::menu_separator(ui, tokens);
                             }
                             for saved_filter in saved {
+                                let editing = self
+                                    .filter_saved_rename
+                                    .as_ref()
+                                    .is_some_and(|state| state.id == saved_filter.id);
+                                if editing {
+                                    let mut save = false;
+                                    let field_width = ui.available_width();
+                                    if let Some(state) = self.filter_saved_rename.as_mut() {
+                                        let field = Frame::NONE
+                                            .fill(tokens.card)
+                                            .stroke(Stroke::new(1.0, tokens.accent))
+                                            .corner_radius(CornerRadius::same(6))
+                                            .inner_margin(Margin::symmetric(8, 4))
+                                            .show(ui, |ui| {
+                                                ui.set_width((field_width - 16.0).max(80.0));
+                                                ui.add(
+                                                    TextEdit::singleline(&mut state.name)
+                                                        .font(fonts::regular(13.0))
+                                                        .text_color(tokens.text)
+                                                        .hint_text("Filter name")
+                                                        .frame(Frame::NONE)
+                                                        .margin(Margin::ZERO)
+                                                        .desired_width(f32::INFINITY),
+                                                )
+                                                .accessible_name("Filter name")
+                                            });
+                                        if state.focus {
+                                            field.inner.request_focus();
+                                            state.focus = false;
+                                        }
+                                        if field.inner.lost_focus()
+                                            && !state.name.trim().is_empty()
+                                            && ui.input(|input| input.key_pressed(Key::Enter))
+                                        {
+                                            save = true;
+                                        }
+                                    }
+                                    let mut cancel = ui.ctx().input_mut(|input| {
+                                        input.consume_key(Modifiers::NONE, Key::Escape)
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                let can_save =
+                                                    self.filter_saved_rename.as_ref().is_some_and(
+                                                        |state| !state.name.trim().is_empty(),
+                                                    );
+                                                ui.add_enabled_ui(can_save, |ui| {
+                                                    if widgets::button(
+                                                        ui,
+                                                        tokens,
+                                                        "Save",
+                                                        ButtonStyle::Primary,
+                                                        false,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        save = true;
+                                                    }
+                                                });
+                                                if widgets::button(
+                                                    ui,
+                                                    tokens,
+                                                    "Cancel",
+                                                    ButtonStyle::Ghost,
+                                                    false,
+                                                )
+                                                .clicked()
+                                                {
+                                                    cancel = true;
+                                                }
+                                            },
+                                        );
+                                    });
+                                    if save {
+                                        let rename =
+                                            self.filter_saved_rename.as_ref().map(|state| {
+                                                (state.id.clone(), state.name.trim().to_owned())
+                                            });
+                                        if let Some((id, name)) = rename {
+                                            match self
+                                                .engine
+                                                .execute(Command::RenameSavedFilter { id, name })
+                                            {
+                                                Ok(_) => self.toast.success("Filter renamed"),
+                                                Err(err) => self.toast.error(format!(
+                                                    "Could not rename filter: {err}"
+                                                )),
+                                            }
+                                        }
+                                        self.filter_saved_rename = None;
+                                    } else if cancel {
+                                        self.filter_saved_rename = None;
+                                    }
+                                    continue;
+                                }
                                 ui.horizontal(|ui| {
                                     if widgets::menu_item(
                                         ui,
@@ -11417,6 +11524,21 @@ impl MahamApp {
                                                     "Could not delete filter: {err}"
                                                 ));
                                             }
+                                        }
+                                        if widgets::icon_button(
+                                            ui,
+                                            tokens,
+                                            Icon::Pencil,
+                                            "Rename saved filter",
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.filter_saved_rename = Some(FilterRenameState {
+                                                id: saved_filter.id.clone(),
+                                                name: saved_filter.name.clone(),
+                                                focus: true,
+                                            });
                                         }
                                     });
                                 });
