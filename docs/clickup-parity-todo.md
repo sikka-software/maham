@@ -559,7 +559,10 @@ building more screens.
       panel. Per-assignee estimates and subtask estimate rollups are pending.
 - [ ] Sprint points: per task and per assignee; rollup subtask points.
 - [ ] Custom task ID: visible, copyable, searchable, and stable.
-- [ ] Task type selector with icon and type-specific fields/statuses.
+- [x] **Partial:** task type selector in the status picker and a type icon/name
+      pill in the task panel header, backed by default workspace types (Task,
+      Bug, Feature, Idea) and `task_type:` frontmatter. Type-specific
+      fields/statuses and custom type management remain.
 - [ ] Milestone flag and milestone rendering.
 - [ ] Private task toggle and sharing.
 - [ ] Task locations: show the primary List and any additional Lists.
@@ -766,7 +769,9 @@ Implement every non-AI ClickUp field type:
 
 - [x] ClickUp's five priorities: Urgent, High, Normal, Low, and No priority,
       with ordering, colours, filters, grouping, CLI values, and legacy aliases.
-- [ ] Task types and the task-type picker.
+- [x] **Partial:** task types and the task-type picker use the workspace
+      `task_types` catalogue (Task, Bug, Feature, Idea) with coloured icons and
+      frontmatter persistence. Custom type management remains.
 - [ ] Tags: colours, management, bulk edit, tag groups, permissions.
 
 - [ ] Five priority levels plus unset, with ClickUp colours/icons and sorting.
@@ -776,7 +781,8 @@ Implement every non-AI ClickUp field type:
 - [ ] Tag chips in every view, filter, and task panel.
 - [ ] Task type manager with icon, names, description, status set, fields, and
       default type.
-- [ ] Task type selector in create flows and the task panel.
+- [x] **Partial:** task type selector in the status picker and task panel.
+      Create flows and type-specific filters/views remain.
 - [ ] Type-specific views/filters and type icons in List/Board/Calendar.
 - [ ] Milestones: task flag, icon, Gantt diamond, timeline marker, filters.
 - [ ] Sprint points: per task and per assignee, rollups, workload/velocity.

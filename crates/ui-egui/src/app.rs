@@ -10833,6 +10833,8 @@ impl MahamApp {
             return;
         };
         let current = task.status;
+        let current_type = task.task_type.clone();
+        let task_types = self.engine.config().task_types.clone();
         let anchor = ui.interact(
             rect,
             ui.scope_id().with(("status-menu-anchor", &key)),
@@ -10840,6 +10842,7 @@ impl MahamApp {
         );
         let mut open = true;
         let mut chosen: Option<String> = None;
+        let mut chosen_type: Option<String> = None;
         let mut manage = false;
         let mut close = ui.input(|input| input.key_pressed(Key::Escape));
         let query = self.status_menu_search.trim().to_lowercase();
@@ -10872,7 +10875,9 @@ impl MahamApp {
             .collect();
 
         let task_type = self.status_menu_tab == StatusMenuTab::TaskType;
-        let list_height = if task_type || sections.is_empty() {
+        let list_height = if task_type {
+            task_types.len().max(1) as f32 * 28.0 + 8.0
+        } else if sections.is_empty() {
             28.0
         } else {
             sections.len() as f32 * 56.0 + (sections.len() - 1) as f32 * 17.0
@@ -11089,20 +11094,78 @@ impl MahamApp {
                                 }
                             }
                         } else {
-                            ui.painter().text(
-                                egui::pos2(origin.x + 16.0, origin.y + 84.0 + 14.0),
-                                Align2::LEFT_CENTER,
-                                "Task type",
-                                fonts::medium(12.0),
-                                tokens.text_faint,
-                            );
-                            ui.painter().text(
-                                egui::pos2(origin.x + 16.0, origin.y + 112.0 + 14.0),
-                                Align2::LEFT_CENTER,
-                                "Task types aren't configured",
-                                fonts::regular(12.0),
-                                tokens.text_faint,
-                            );
+                            if task_types.is_empty() {
+                                ui.painter().text(
+                                    egui::pos2(origin.x + 16.0, origin.y + 84.0 + 14.0),
+                                    Align2::LEFT_CENTER,
+                                    "Task types aren't configured",
+                                    fonts::regular(12.0),
+                                    tokens.text_faint,
+                                );
+                            }
+                            for (index, task_type) in task_types.iter().enumerate() {
+                                let row = Rect::from_min_size(
+                                    origin + egui::vec2(8.0, 84.0 + index as f32 * 28.0),
+                                    egui::vec2(199.0, 28.0),
+                                );
+                                let response = ui.interact(
+                                    row,
+                                    ui.scope_id().with(("task-type-option", &task_type.id)),
+                                    Sense::click(),
+                                );
+                                let selected = task_type.id == current_type;
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::Role::Button,
+                                        true,
+                                        selected,
+                                        &task_type.name,
+                                    )
+                                });
+                                if selected || response.hovered() {
+                                    ui.painter().rect_filled(
+                                        row,
+                                        CornerRadius::same(7),
+                                        if tokens.dark {
+                                            Color32::from_white_alpha(18)
+                                        } else {
+                                            Color32::from_black_alpha(12)
+                                        },
+                                    );
+                                }
+                                widgets::paint_icon(
+                                    ui.painter(),
+                                    Rect::from_center_size(
+                                        egui::pos2(row.left() + 16.0, row.center().y),
+                                        egui::vec2(14.0, 14.0),
+                                    ),
+                                    widgets::task_type_icon(&task_type.icon),
+                                    theme::parse_color(&task_type.color).unwrap_or(tokens.accent),
+                                    tokens.panel_alt,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(row.left() + 32.0, row.center().y),
+                                    Align2::LEFT_CENTER,
+                                    &task_type.name,
+                                    fonts::medium(12.0),
+                                    tokens.text,
+                                );
+                                if selected {
+                                    widgets::paint_icon(
+                                        ui.painter(),
+                                        Rect::from_center_size(
+                                            egui::pos2(row.right() - 20.0, row.center().y),
+                                            egui::vec2(14.0, 14.0),
+                                        ),
+                                        Icon::Check,
+                                        tokens.text,
+                                        Color32::TRANSPARENT,
+                                    );
+                                }
+                                if response.clicked() {
+                                    chosen_type = Some(task_type.id.clone());
+                                }
+                            }
                         }
 
                         let footer_top = origin.y + 84.0 + list_height + 4.0;
@@ -11167,6 +11230,19 @@ impl MahamApp {
                 },
             }) {
                 self.toast.error(format!("Could not change status: {err}"));
+            }
+            close = true;
+        }
+        if let Some(task_type) = chosen_type {
+            if let Err(err) = self.engine.execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    task_type: Some(task_type),
+                    ..Default::default()
+                },
+            }) {
+                self.toast
+                    .error(format!("Could not change task type: {err}"));
             }
             close = true;
         }

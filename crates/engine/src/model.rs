@@ -100,6 +100,26 @@ pub fn default_status_id() -> String {
     "todo".to_owned()
 }
 
+pub fn default_task_type() -> String {
+    "task".to_owned()
+}
+
+/// A workspace task type such as Task, Bug, or Feature. Types are metadata
+/// only: the Markdown file stores the stable id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskTypeDef {
+    pub id: String,
+    pub name: String,
+    #[serde(default = "default_task_type_color")]
+    pub color: String,
+    #[serde(default)]
+    pub icon: String,
+}
+
+fn default_task_type_color() -> String {
+    "#7B68EE".to_owned()
+}
+
 impl StatusDef {
     pub fn new(id: impl Into<String>, name: impl Into<String>, kind: Status, color: &str) -> Self {
         Self {
@@ -972,6 +992,9 @@ pub struct Task {
     /// Resolved hex colour; not written to disk.
     #[serde(skip)]
     pub status_color: String,
+    /// Workspace task-type id, e.g. `task`, `bug`, or `feature`.
+    #[serde(default = "default_task_type")]
+    pub task_type: String,
     pub priority: Priority,
     pub tags: Vec<String>,
     /// Local assignee names. A person registry can resolve these to avatars
@@ -1147,6 +1170,7 @@ impl Task {
             status_kind: Status::Todo,
             status_name: Status::Todo.label().to_owned(),
             status_color: Status::Todo.default_color().to_owned(),
+            task_type: default_task_type(),
             priority: Priority::None,
             tags: Vec::new(),
             assignees: Vec::new(),
@@ -1296,6 +1320,15 @@ impl Task {
                 self.activity
                     .push(ActivityEntry::new("status", "changed the status"));
                 self.status = status.clone();
+            }
+        }
+        if let Some(task_type) = &patch.task_type {
+            if *task_type != self.task_type {
+                self.activity.push(ActivityEntry::new(
+                    "task_type",
+                    format!("changed the task type to {task_type}"),
+                ));
+                self.task_type = task_type.clone();
             }
         }
         if let Some(priority) = patch.priority {
@@ -1684,6 +1717,7 @@ pub struct GoalPatch {
 pub struct TaskPatch {
     pub title: Option<String>,
     pub status: Option<String>,
+    pub task_type: Option<String>,
     pub priority: Option<Priority>,
     pub tags: Option<Vec<String>>,
     pub assignees: Option<Vec<String>>,
@@ -1704,6 +1738,7 @@ impl TaskPatch {
     pub fn is_empty(&self) -> bool {
         self.title.is_none()
             && self.status.is_none()
+            && self.task_type.is_none()
             && self.priority.is_none()
             && self.tags.is_none()
             && self.assignees.is_none()

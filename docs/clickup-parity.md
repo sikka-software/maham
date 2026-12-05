@@ -553,7 +553,11 @@ still TODO.
   headings, 28 px option rows with 16 px status icons, and a selected-row
   check). The picker now reads the task's Space status catalogue, so custom
   names, colours, order, kinds, and defaults flow through list groups, board
-  columns, dashboard bars, bulk actions, and the task panel.
+  columns, dashboard bars, bulk actions, and the task panel. The Task Type tab
+  lists the workspace types (Task, Bug, Feature, Idea) with coloured icons and
+  writes the chosen type to frontmatter; the panel header pill shows the type
+  name and icon. Reference: `target/ui-lab/task-type/task-type-menu.png` and
+  `task-type-pill.png`.
 - **Statuses** opens from the status picker footer or the command palette. The
   manager edits names, colours, kinds, order, and the default status for the
   workspace or any Space, deletes a status by reassigning its tasks to the

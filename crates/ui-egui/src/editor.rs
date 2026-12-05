@@ -468,7 +468,7 @@ impl EditorState {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(18.0);
-                self.show_task_meta(ui, tokens, task);
+                self.show_task_meta(ui, tokens, task, engine);
                 ui.add_space(12.0);
                 self.show_title(ui, tokens);
 
@@ -1985,11 +1985,23 @@ impl EditorState {
         }
     }
 
-    fn show_task_meta(&mut self, ui: &mut Ui, tokens: &Tokens, task: &Task) {
+    fn show_task_meta(&mut self, ui: &mut Ui, tokens: &Tokens, task: &Task, engine: &Engine) {
+        let task_type = engine.config().task_type(&task.task_type);
+        let type_name = task_type
+            .map(|task_type| task_type.name.clone())
+            .unwrap_or_else(|| "Task".to_owned());
+        let type_color = task_type
+            .and_then(|task_type| crate::theme::parse_color(&task_type.color))
+            .unwrap_or(tokens.text_muted);
+        let type_icon = widgets::task_type_icon(
+            task_type
+                .map(|task_type| task_type.icon.as_str())
+                .unwrap_or("list"),
+        );
         ui.horizontal(|ui| {
-            let label =
-                ui.painter()
-                    .layout_no_wrap("Task".to_owned(), fonts::medium(12.0), tokens.text);
+            let label = ui
+                .painter()
+                .layout_no_wrap(type_name, fonts::medium(12.0), tokens.text);
             let label_width = label.size().x;
             // Group the chevron with the label instead of pushing it to the
             // far edge of the pill, leaving a 7 px gap and 9 px right padding.
@@ -2002,18 +2014,21 @@ impl EditorState {
                 Stroke::new(1.0, tokens.border),
                 StrokeKind::Inside,
             );
-            let dot = pos2(pill.left() + 12.0, pill.center().y);
-            ui.painter()
-                .circle_stroke(dot, 4.0, Stroke::new(1.2, tokens.text_muted));
-            ui.painter().circle_filled(dot, 1.5, tokens.text_muted);
+            widgets::paint_icon(
+                ui.painter(),
+                Rect::from_center_size(pos2(pill.left() + 13.0, pill.center().y), vec2(13.0, 13.0)),
+                type_icon,
+                type_color,
+                tokens.bg,
+            );
             ui.painter().galley(
-                pos2(pill.left() + 22.0, pill.center().y - label.size().y / 2.0),
+                pos2(pill.left() + 23.0, pill.center().y - label.size().y / 2.0),
                 label,
                 tokens.text,
             );
             let chevron = Rect::from_center_size(
                 pos2(
-                    pill.left() + 22.0 + label_width + 7.0 + 5.5,
+                    pill.left() + 23.0 + label_width + 7.0 + 5.5,
                     pill.center().y,
                 ),
                 vec2(11.0, 11.0),

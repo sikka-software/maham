@@ -1572,6 +1572,9 @@ fn parse_estimate(text: &str) -> Option<Option<u64>> {
     }
 }
 
+/// One-shot cell editor result. The patch is deliberately inline: it lives for
+/// a single frame and avoids an allocation on every edit.
+#[allow(clippy::large_enum_variant)]
 pub enum CellEditorAction {
     Close,
     UpdateTask {

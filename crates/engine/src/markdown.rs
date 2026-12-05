@@ -31,6 +31,8 @@ struct Frontmatter {
     title: Option<String>,
     #[serde(default = "default_status_id")]
     status: String,
+    #[serde(default = "crate::model::default_task_type")]
+    task_type: String,
     #[serde(default)]
     priority: Priority,
     #[serde(default)]
@@ -299,6 +301,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         status_kind,
         status_name,
         status_color,
+        task_type: frontmatter.task_type,
         priority: frontmatter.priority,
         tags: normalize_tags(frontmatter.tags),
         assignees: normalize_assignees(frontmatter.assignees),
@@ -346,6 +349,9 @@ pub fn serialize_task(task: &Task) -> String {
     }
     let _ = writeln!(out, "title: {}", yaml_string(task.title.trim()));
     let _ = writeln!(out, "status: {}", yaml_string(&task.status));
+    if task.task_type != crate::model::default_task_type() {
+        let _ = writeln!(out, "task_type: {}", yaml_string(&task.task_type));
+    }
     let _ = writeln!(out, "priority: {}", yaml_string(task.priority.as_str()));
     if task.archived {
         out.push_str("archived: true\n");

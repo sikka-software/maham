@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     list_space, slugify, Automation, AutomationAction, AutomationTrigger, FieldValue, Person,
-    Priority, Status, StatusDef, TaskTemplate, Whiteboard, WhiteboardNodeKind,
+    Priority, Status, StatusDef, TaskTemplate, TaskTypeDef, Whiteboard, WhiteboardNodeKind,
 };
 
 pub const COL_TITLE: &str = "title";
@@ -338,6 +338,8 @@ pub struct WorkspaceConfig {
     pub version: u32,
     #[serde(default = "default_statuses")]
     pub statuses: Vec<StatusDef>,
+    #[serde(default = "default_task_types")]
+    pub task_types: Vec<TaskTypeDef>,
     /// Space-specific status catalogues. A space without an entry inherits the
     /// workspace catalogue; a Space rename moves its entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -367,6 +369,7 @@ impl Default for WorkspaceConfig {
         Self {
             version: 1,
             statuses: default_statuses(),
+            task_types: default_task_types(),
             space_statuses: BTreeMap::new(),
             people: default_people(),
             whiteboards: Vec::new(),
@@ -400,6 +403,12 @@ pub fn default_category_field() -> FieldDef {
 }
 
 impl WorkspaceConfig {
+    pub fn task_type(&self, id: &str) -> Option<&TaskTypeDef> {
+        self.task_types
+            .iter()
+            .find(|task_type| task_type.id.eq_ignore_ascii_case(id))
+    }
+
     /// Repairs a hand-edited config: removes duplicates, adds new built-in
     /// columns, and drops references to deleted fields.
     pub fn normalize(&mut self) {
@@ -407,6 +416,9 @@ impl WorkspaceConfig {
 
         if self.statuses.is_empty() {
             self.statuses = default_statuses();
+        }
+        if self.task_types.is_empty() {
+            self.task_types = default_task_types();
         }
         normalize_status_list(&mut self.statuses);
         if self.statuses.is_empty() {
@@ -1148,6 +1160,35 @@ pub fn next_view_name(views: &[ViewConfig], kind: ViewKind) -> String {
 
 fn default_people() -> Vec<Person> {
     vec![Person::new("you", "You")]
+}
+
+pub fn default_task_types() -> Vec<TaskTypeDef> {
+    vec![
+        TaskTypeDef {
+            id: "task".to_owned(),
+            name: "Task".to_owned(),
+            color: "#7B68EE".to_owned(),
+            icon: "list".to_owned(),
+        },
+        TaskTypeDef {
+            id: "bug".to_owned(),
+            name: "Bug".to_owned(),
+            color: "#E93D82".to_owned(),
+            icon: "bug".to_owned(),
+        },
+        TaskTypeDef {
+            id: "feature".to_owned(),
+            name: "Feature".to_owned(),
+            color: "#4A9EFF".to_owned(),
+            icon: "sparkles".to_owned(),
+        },
+        TaskTypeDef {
+            id: "idea".to_owned(),
+            name: "Idea".to_owned(),
+            color: "#F9D900".to_owned(),
+            icon: "lightbulb".to_owned(),
+        },
+    ]
 }
 
 fn default_statuses() -> Vec<StatusDef> {

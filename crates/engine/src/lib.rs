@@ -32,7 +32,7 @@ pub use model::{
     AutomationAction, AutomationTrigger, Checklist, ChecklistItem, Comment, Doc, DocPatch,
     FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person, Priority,
     Reaction, Recurrence, RecurrenceFrequency, Reminder, Status, StatusDef, Task, TaskId, TaskKey,
-    TaskPatch, TaskTemplate, TimeEntry, Whiteboard, WhiteboardEdge, WhiteboardNode,
+    TaskPatch, TaskTemplate, TaskTypeDef, TimeEntry, Whiteboard, WhiteboardEdge, WhiteboardNode,
     WhiteboardNodeKind,
 };
 pub use search::{search_workspace, SearchFilters, SearchHit, SearchKind, SearchResults};

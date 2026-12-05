@@ -2180,6 +2180,18 @@ impl Engine {
         let was_done = task.is_done();
         task.apply_patch(&patch);
         validate_title(&task.title)?;
+        if patch.task_type.is_some()
+            && !self
+                .config
+                .task_types
+                .iter()
+                .any(|task_type| task_type.id.eq_ignore_ascii_case(&task.task_type))
+        {
+            return Err(EngineError::InvalidTask(format!(
+                "Unknown task type \"{}\"",
+                task.task_type
+            )));
+        }
         if patch.assignees.is_some() {
             for person in task.assignees.clone() {
                 if !task
@@ -6824,6 +6836,49 @@ mod tests {
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         assert_eq!(reopened.task(&key).unwrap().watchers, watchers);
+    }
+
+    #[test]
+    fn task_types_persist_and_validate() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Crashing on launch".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().task_type, "task");
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    task_type: Some("bug".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().task_type, "bug");
+        let raw =
+            std::fs::read_to_string(dir.path().join("tasks").join(format!("{key}.md"))).unwrap();
+        assert!(raw.contains("task_type: \"bug\""));
+        assert!(raw.contains("changed the task type to bug"));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.task(&key).unwrap().task_type, "bug");
+
+        let error = engine
+            .execute(Command::UpdateTask {
+                key,
+                patch: TaskPatch {
+                    task_type: Some("not-a-type".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("Unknown task type"));
     }
 
     #[test]

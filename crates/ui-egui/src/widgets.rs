@@ -313,6 +313,8 @@ pub enum Icon {
     Archive,
     ArchiveRestore,
     Lock,
+    Bug,
+    Lightbulb,
 }
 
 pub fn icon_button(
@@ -1374,6 +1376,15 @@ pub fn diamond(painter: &Painter, center: egui::Pos2, radius: f32, fill: Color32
     ));
 }
 
+pub fn task_type_icon(icon: &str) -> Icon {
+    match icon {
+        "bug" => Icon::Bug,
+        "sparkles" => Icon::Sparkles,
+        "lightbulb" => Icon::Lightbulb,
+        _ => Icon::List,
+    }
+}
+
 pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, _bg: Color32) {
     let size = rect.width().min(rect.height());
     painter.text(
@@ -1579,6 +1590,8 @@ impl Icon {
             Icon::Archive => L::Archive,
             Icon::ArchiveRestore => L::ArchiveRestore,
             Icon::Lock => L::Lock,
+            Icon::Bug => L::Bug,
+            Icon::Lightbulb => L::Lightbulb,
         }
     }
 }
