@@ -761,7 +761,7 @@ Implement every non-AI ClickUp field type:
 - [ ] Status templates.
 - [ ] Status groups drive reports, dependencies, "done" behaviour, and
       automation.
-- [ ] Board WIP limits per status column with near/at/over indicators.
+- [x] Board WIP limits per status column with near/at/over indicators.
 - [ ] Status progress pie on tasks.
 - [ ] Quick status cycling from the checkbox/row.
 - [ ] Bulk status changes with mapping between status sets.

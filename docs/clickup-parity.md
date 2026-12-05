@@ -334,8 +334,9 @@ still TODO.
   Today/previous/next week. Reference: `target/ui-lab/workload2/workload-status.png`.
 - The **Board** view shows status columns with draggable cards and a sticky
   add-card row. Each column header opens a WIP menu with a custom maximum and
-  1/2/3/5/10 presets; the header count switches to `count/limit` and the column
-  turns red when over capacity. WIP limits persist per saved board view.
+  1/2/3/5/10 presets; the header count switches to `count/limit`, turns amber
+  one task before the limit, and the column turns red when over capacity. WIP
+  limits persist per saved board view.
   Reference: `target/ui-lab/wip/board-wip-limit.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its

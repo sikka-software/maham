@@ -12431,6 +12431,9 @@ impl MahamApp {
                                     .filter(|task| task.status == status.id)
                                     .count();
                                 let over_limit = limit.is_some_and(|value| column_count > value);
+                                let near_limit = limit.is_some_and(|value| {
+                                    value > 0 && column_count <= value && column_count + 1 >= value
+                                });
                                 let column_rect = Rect::from_min_size(
                                     ui.cursor().min,
                                     egui::vec2(column_width, height),
@@ -12458,6 +12461,8 @@ impl MahamApp {
                                         tokens.accent_soft
                                     } else if over_limit {
                                         tokens.danger_soft
+                                    } else if near_limit {
+                                        tokens.warning_soft
                                     } else {
                                         tokens.panel
                                     })
@@ -12467,6 +12472,8 @@ impl MahamApp {
                                             tokens.accent
                                         } else if over_limit {
                                             tokens.danger
+                                        } else if near_limit {
+                                            tokens.warning
                                         } else {
                                             tokens.border
                                         },
@@ -12511,6 +12518,8 @@ impl MahamApp {
                                                             .font(fonts::medium(11.0))
                                                             .color(if over_limit {
                                                                 tokens.danger
+                                                            } else if near_limit {
+                                                                tokens.warning
                                                             } else {
                                                                 tokens.text_faint
                                                             }),
