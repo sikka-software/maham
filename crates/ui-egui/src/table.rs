@@ -1519,37 +1519,21 @@ fn draw_due(
     task: &Task,
     today: chrono::NaiveDate,
 ) {
-    let overdue = task
-        .due_date
-        .is_some_and(|due| due < today && !task.is_done());
-    let label = if overdue {
-        task.due_date
-            .map(|due| due.format("%b %-d").to_string())
-            .unwrap_or_default()
-    } else {
-        match task.due_label(today) {
-            Some(label) => label,
-            None => {
-                widgets::paint_icon(
-                    painter,
-                    Rect::from_center_size(
-                        pos2(inner.left() + 7.0, inner.center().y),
-                        vec2(14.0, 14.0),
-                    ),
-                    Icon::Calendar,
-                    tokens.text_faint,
-                    Color32::TRANSPARENT,
-                );
-                return;
-            }
-        }
+    let Some(due) = task.due_date else {
+        widgets::paint_icon(
+            painter,
+            Rect::from_center_size(pos2(inner.left() + 7.0, inner.center().y), vec2(14.0, 14.0)),
+            Icon::Calendar,
+            tokens.text_faint,
+            Color32::TRANSPARENT,
+        );
+        return;
     };
+    let overdue = due < today && !task.is_done();
+    let label = widgets::relative_date_label(due, today);
     let color = if overdue {
         tokens.danger
-    } else if task
-        .due_date
-        .is_some_and(|due| due == today || due == today + chrono::Days::new(1))
-    {
+    } else if due == today || due == today + chrono::Days::new(1) {
         tokens.warning
     } else {
         tokens.text_muted

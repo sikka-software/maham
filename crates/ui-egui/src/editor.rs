@@ -2630,14 +2630,17 @@ impl EditorState {
             let due = self.base.as_ref().and_then(|task| task.due_date);
             let start = self.base.as_ref().and_then(|task| task.start_date);
             let recurrence = self.base.as_ref().and_then(|task| task.recurrence.clone());
+            let today = Local::now().date_naive();
             let base = match (start, due) {
-                (Some(start), Some(due)) => {
-                    format!("{} – {}", start.format("%b %-d"), due.format("%b %-d, %Y"))
-                }
+                (Some(start), Some(due)) => format!(
+                    "{} – {}",
+                    widgets::relative_date_label(start, today),
+                    widgets::relative_date_label(due, today)
+                ),
                 (Some(start), None) => {
-                    format!("Starts {}", start.format("%b %-d, %Y"))
+                    format!("Starts {}", widgets::relative_date_label(start, today))
                 }
-                (None, Some(due)) => due.format("%b %-d, %Y").to_string(),
+                (None, Some(due)) => widgets::relative_date_label(due, today),
                 (None, None) => "Start → Due".to_owned(),
             };
             let label = match recurrence.as_ref() {

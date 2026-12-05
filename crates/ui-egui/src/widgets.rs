@@ -4,7 +4,7 @@
 //! never touch engine state. Sizes deliberately follow the token scale in
 //! [`crate::theme`] so panels line up across the app.
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use egui::{
     epaint::{Shadow, Shape},
     pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Painter,
@@ -1291,6 +1291,22 @@ pub fn tag_pill(ui: &mut Ui, tokens: &Tokens, tag: &str) {
     );
 }
 
+/// ClickUp-style date label for dates near `today`.
+///
+/// The current week is named ("Today", "Tomorrow", "Yesterday", "Mon") and
+/// dates further away keep the compact absolute form. The year appears only
+/// when it differs from `today`, so a label never loses information.
+pub fn relative_date_label(date: NaiveDate, today: NaiveDate) -> String {
+    match (date - today).num_days() {
+        0 => "Today".to_owned(),
+        1 => "Tomorrow".to_owned(),
+        -1 => "Yesterday".to_owned(),
+        -6..=-2 | 2..=6 => date.format("%a").to_string(),
+        _ if date.year() == today.year() => date.format("%b %-d").to_string(),
+        _ => date.format("%b %-d, %Y").to_string(),
+    }
+}
+
 /// A compact tag filter chip for the sidebar.
 pub fn due_chip(ui: &mut Ui, label: &str, color: Color32) {
     let galley =
@@ -1933,6 +1949,46 @@ pub fn palette_row(
 
 #[cfg(test)]
 mod tests {
+    use chrono::NaiveDate;
+
+    use super::relative_date_label;
+
+    fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).expect("valid test date")
+    }
+
+    #[test]
+    fn relative_date_label_names_the_near_week() {
+        // Saturday, 5 December 2026.
+        let today = date(2026, 12, 5);
+
+        assert_eq!(relative_date_label(today, today), "Today");
+        assert_eq!(relative_date_label(date(2026, 12, 6), today), "Tomorrow");
+        assert_eq!(relative_date_label(date(2026, 12, 4), today), "Yesterday");
+        assert_eq!(relative_date_label(date(2026, 12, 7), today), "Mon");
+        assert_eq!(relative_date_label(date(2026, 12, 11), today), "Fri");
+        assert_eq!(relative_date_label(date(2026, 12, 3), today), "Thu");
+        assert_eq!(relative_date_label(date(2026, 11, 29), today), "Sun");
+    }
+
+    #[test]
+    fn relative_date_label_falls_back_to_absolute_dates() {
+        // Saturday, 5 December 2026.
+        let today = date(2026, 12, 5);
+
+        assert_eq!(relative_date_label(date(2026, 12, 12), today), "Dec 12");
+        assert_eq!(relative_date_label(date(2026, 11, 28), today), "Nov 28");
+        assert_eq!(relative_date_label(date(2026, 1, 20), today), "Jan 20");
+        assert_eq!(
+            relative_date_label(date(2027, 1, 15), today),
+            "Jan 15, 2027"
+        );
+        assert_eq!(
+            relative_date_label(date(2025, 12, 20), today),
+            "Dec 20, 2025"
+        );
+    }
+
     #[test]
     fn brand_symbol_matches_the_svg_asset() {
         let svg = include_str!("../../../assets/brand/maham-symbol.svg");
