@@ -786,7 +786,8 @@ Implement every non-AI ClickUp field type:
       default type.
 - [x] **Partial:** task type selector in the status picker and task panel.
       Create flows and type-specific filters/views remain.
-- [ ] Type-specific views/filters and type icons in List/Board/Calendar.
+- [x] **Partial:** task-type filter in the filter builder. Type-specific views
+      and type icons in List/Board/Calendar remain.
 - [ ] Milestones: task flag, icon, Gantt diamond, timeline marker, filters.
 - [ ] Sprint points: per task and per assignee, rollups, workload/velocity.
 - [ ] ClickApps toggles for every optional capability.
@@ -829,9 +830,10 @@ Implement every non-AI ClickUp field type:
 
 - [x] Quick filter chips above the view.
 - [ ] **Partial:** advanced filter builder with inline condition chips for Status,
-      Priority, Due date, Assignee, and Tag, plus a floating 220 px searchable
-      field menu. AND is supported; OR groups, nested conditions, field-specific
-      operators, multi-value conditions, and relative dates remain.
+      Priority, Due date, Assignee, Tag, and Task type, plus a floating 220 px
+      searchable field menu. AND is supported; OR groups, nested conditions,
+      field-specific operators, multi-value conditions, and relative dates
+      remain.
 - [ ] **Partial:** filter by status, assignee, priority, dates, and tags works.
       Custom fields, task type, creator, watcher, comments, attachments, time,
       location, and relationships remain.

@@ -598,11 +598,11 @@ still TODO.
 - The list toolbar has a **Filter** pill that opens a 640 px ClickUp-style panel
   with a `Filters` header, Saved filters, a `Select filter` dropdown, and
   condition rows. The dropdown opens a floating 220 px searchable field menu
-  with Status, Priority, Due date, Assignee, and Tag. Status conditions
-  de-duplicate custom statuses against the built-in To do / In progress / Done
-  labels, so the row stays one compact line. Status, Priority, Due date,
-  Assignee, Tag, and Closed conditions are supported, with chips in the toolbar
-  and a Clear all action. **Saved filters** opens an inline 260 px panel that
+  with Status, Priority, Due date, Assignee, Tag, and Task type. Status
+  conditions de-duplicate custom statuses against the built-in To do /
+  In progress / Done labels, so the row stays one compact line. Status,
+  Priority, Due date, Assignee, Tag, Task type, and Closed conditions are
+  supported, with chips in the toolbar and a Clear all action. **Saved filters** opens an inline 260 px panel that
   saves the current combination, lists saved snapshots, applies one on click,
   and deletes with its trash control; snapshots persist in
   `tasks/.maham.yaml`. Remaining: ClickUp's value dropdowns instead of inline
