@@ -1193,7 +1193,8 @@ Implement every non-AI ClickUp card:
 
 - [ ] Assigned and unassigned task counts.
 - [ ] Tasks by assignee (bar/pie/battery).
-- [ ] Completed report by period.
+- [x] **Partial:** Completed this week stat card with a weekly window and a
+      filtered-task comparison. Custom periods remain.
 - [ ] Custom charts and calculations.
 - [ ] Bar, line, pie, battery, and calculation cards.
 - [ ] Portfolio card across Lists/Folders.
@@ -1205,9 +1206,10 @@ Implement every non-AI ClickUp card:
 - [ ] Priority breakdown and priority over time.
 - [ ] Status breakdown, status over time, and time in status.
 - [ ] Tasks in progress/closed/completed.
-- [ ] Workload by status.
+- [x] Workload by status.
 - [ ] Table card with ready-made task lists.
-- [ ] Tag usage and tag usage over time.
+- [x] **Partial:** Tag counts with sorted bars and drill-down. Tag usage over
+      time remains.
 - [ ] Who's behind card.
 - [ ] Worked-on card.
 - [ ] Workspace points card.

@@ -503,8 +503,9 @@ still TODO.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
   workload, recent activity, and a Goals card. **Manage cards** adds, removes,
-  and reorders Summary, Status, Priority, Goals, Workload, and Activity cards,
-  persisted in preferences; the page scrolls when enough cards are enabled.
+  and reorders Summary, Status, Priority, Tag usage, Weekly completion,
+  Workload-by-status, Goals, Workload, and Activity cards, persisted in
+  preferences; the page scrolls when enough cards are enabled.
   Filter narrows every card by status, priority, assignee, or list, shows
   removable filter tokens with a Clear action, and reports "N of M tasks match".
   Summary stats and status/priority/workload bars open a task drill-down modal
@@ -517,8 +518,9 @@ still TODO.
   Reference: `target/ui-lab/dashboard-goals2/dashboard-goals-visible.png`,
   `target/ui-lab/dashboard-goals/dashboard-default.png`,
   `target/ui-lab/dashboard-filter/dashboard-filtered.png`,
-  `target/ui-lab/dashboard-drill/dashboard-drill-open.png`, and
-  `target/ui-lab/dashboard-templates/dashboard-templates.png`.
+  `target/ui-lab/dashboard-drill/dashboard-drill-open.png`,
+  `target/ui-lab/dashboard-templates/dashboard-templates.png`, and
+  `target/ui-lab/dashboard-new-cards/dashboard-new-cards.png`.
 - The nav rail **Automations** opens a local manager backed by `automations:`
   in `tasks/.maham.yaml`. Each rule has one trigger and one action, an enable
   switch, edit/delete, and activity attribution. Triggers: task created, status
