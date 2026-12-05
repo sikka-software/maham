@@ -26,7 +26,7 @@ use crate::palette::{
     ListEditAction, ListEditorState, NewTaskDraft, NewTaskOutcome, NewTaskState, PaletteAction,
     PaletteState,
 };
-use crate::people::PeoplePage;
+use crate::people::{PeoplePage, PeoplePageAction};
 use crate::platform::{Platform, WebPlatform};
 use crate::settings::{Preferences, SettingsAction, SettingsPage};
 use crate::statuses::StatusManager;
@@ -4803,6 +4803,33 @@ impl MahamApp {
                     self.editor.open_comments();
                 }
             });
+    }
+
+    /// Opens All Tasks filtered to one person, optionally selecting one of
+    /// their tasks. The person page owns no task-domain rules, so navigation
+    /// and filter changes run through the same commands as the toolbar.
+    fn open_person_tasks(&mut self, person: &str, task: Option<String>) {
+        self.enter_list(ListFilter::Any);
+        let _ = self
+            .engine
+            .execute(Command::SetStatusFilter { status: None });
+        let _ = self
+            .engine
+            .execute(Command::SetPriorityFilter { priority: None });
+        let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+        let _ = self.engine.execute(Command::SetDueFilter { due: None });
+        let _ = self
+            .engine
+            .execute(Command::SetTaskTypeFilter { task_type: None });
+        let _ = self.engine.execute(Command::SetQuery {
+            query: String::new(),
+        });
+        let _ = self.engine.execute(Command::SetAssigneeFilter {
+            assignee: Some(person.to_owned()),
+        });
+        if let Some(key) = task {
+            let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+        }
     }
 
     /// Switches from any full-page surface to a task list.
@@ -10228,8 +10255,22 @@ impl MahamApp {
                 }
                 if self.people_view {
                     let tasks = self.engine.tasks().to_vec();
-                    self.people_page
-                        .show(ui, &tokens, &mut self.engine, &tasks, &mut self.toast);
+                    let action = self.people_page.show(
+                        ui,
+                        &tokens,
+                        &mut self.engine,
+                        &tasks,
+                        &mut self.toast,
+                    );
+                    match action {
+                        Some(PeoplePageAction::ViewTasks { person }) => {
+                            self.open_person_tasks(&person, None);
+                        }
+                        Some(PeoplePageAction::OpenTask { person, key }) => {
+                            self.open_person_tasks(&person, Some(key));
+                        }
+                        None => {}
+                    }
                     return;
                 }
                 let include_subtasks = self.prefs.show_subtasks && !self.prefs.board_view;
