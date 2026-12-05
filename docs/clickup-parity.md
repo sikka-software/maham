@@ -450,8 +450,9 @@ still TODO.
   Summary stats and status/priority/workload bars open a task drill-down modal
   listing the matching tasks, and choosing one opens it in the list view.
   Templates applies Overview, Delivery, Team workload, or Goals card presets,
-  and the header shows a live indicator because cards recompute from the task
-  store every frame.
+  Export CSV copies the currently filtered tasks with key, title, status,
+  priority, assignee, due date, and list, and the header shows a live indicator
+  because cards recompute from the task store every frame.
   Reference: `target/ui-lab/dashboard-goals2/dashboard-goals-visible.png`,
   `target/ui-lab/dashboard-goals/dashboard-default.png`,
   `target/ui-lab/dashboard-filter/dashboard-filtered.png`,

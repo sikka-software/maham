@@ -6578,6 +6578,38 @@ impl MahamApp {
                         }
                     }
                 });
+                if widgets::button(ui, tokens, "Export CSV", ButtonStyle::Ghost, false).clicked() {
+                    let mut csv =
+                        String::from("Key,Title,Status,Priority,Assignee,Due date,List\n");
+                    for task in &tasks {
+                        let assignee = task.assignees.join("; ");
+                        let due = task
+                            .due_date
+                            .map(|date| date.format("%Y-%m-%d").to_string())
+                            .unwrap_or_default();
+                        let list = task
+                            .list
+                            .as_deref()
+                            .map(maham_engine::list_name)
+                            .unwrap_or("Inbox");
+                        csv.push_str(&format!(
+                            "{},{},{},{},{},{},{}\n",
+                            csv_field(task.key().as_str()),
+                            csv_field(&task.title),
+                            csv_field(&task.status_name),
+                            csv_field(task.priority.label()),
+                            csv_field(&assignee),
+                            csv_field(&due),
+                            csv_field(list),
+                        ));
+                    }
+                    ui.ctx().copy_text(csv);
+                    self.toast.success(format!(
+                        "Copied {} task{} as CSV",
+                        tasks.len(),
+                        if tasks.len() == 1 { "" } else { "s" }
+                    ));
+                }
                 ui.label(
                     RichText::new("● Live")
                         .font(fonts::medium(10.5))
@@ -15920,6 +15952,14 @@ impl eframe::App for MahamApp {
                 .show(&ctx, |ui| ctx.inspection_ui(ui));
         }
         self.schedule_repaint(&ctx);
+    }
+}
+
+fn csv_field(value: &str) -> String {
+    if value.contains(',') || value.contains('"') || value.contains('\n') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
     }
 }
 

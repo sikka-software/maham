@@ -1148,7 +1148,9 @@ Implement every non-AI ClickUp field type:
       with removable tokens and Clear. Per-card filters, date ranges, tags, and
       saved filter sets remain.
 - [ ] Dashboard permissions and public links.
-- [ ] Save/export as PDF, PNG, JPEG, SVG; export card data as CSV.
+- [x] **Partial:** Export CSV copies the filtered dashboard task set to the
+      clipboard with key, title, status, priority, assignee, due date, and list.
+      Saving to a file and PDF/PNG/JPEG/SVG exports remain.
 - [ ] Scheduled dashboard reports (local email/SMTP).
 - [x] **Partial:** summary stats and status/priority/workload bars open a
       task drill-down modal listing the matching tasks, and choosing one opens
