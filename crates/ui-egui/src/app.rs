@@ -184,6 +184,8 @@ pub struct MahamApp {
     quick_subtask_target: Option<String>,
     quick_subtask_rect: Option<Rect>,
     quick_subtask_draft: String,
+    /// Live horizontal drag of a Gantt/Timeline bar: task key and pixels moved.
+    gantt_drag: Option<(String, f32)>,
     filter_search: String,
     filter_focus: bool,
     filter_add_open: bool,
@@ -548,6 +550,7 @@ impl MahamApp {
             quick_subtask_target: None,
             quick_subtask_rect: None,
             quick_subtask_draft: String::new(),
+            gantt_drag: None,
             filter_search: String::new(),
             filter_focus: false,
             filter_add_open: false,
@@ -15294,6 +15297,8 @@ impl MahamApp {
         );
 
         let mut chosen: Option<String> = None;
+        let mut reschedule: Option<(String, TaskPatch)> = None;
+        let mut bar_rects: HashMap<String, Rect> = HashMap::new();
         for (row_index, task) in rows.iter().enumerate() {
             let top = grid.top() + header_h + row_h * row_index as f32;
             let row_rect =
@@ -15341,13 +15346,40 @@ impl MahamApp {
                 let visible_end = end.min(last);
                 let offset = (visible_start - first).num_days() as f32;
                 let span = (visible_end - visible_start).num_days() as f32 + 1.0;
-                let bar = Rect::from_min_size(
-                    egui::pos2(
-                        grid.left() + name_w + day_w * offset + 2.0,
-                        row_rect.top() + 9.0,
-                    ),
+                let bar_top = row_rect.top() + 9.0;
+                let mut bar = Rect::from_min_size(
+                    egui::pos2(grid.left() + name_w + day_w * offset + 2.0, bar_top),
                     egui::vec2((day_w * span - 4.0).max(4.0), row_h - 18.0),
                 );
+                let bar_response = ui.interact(
+                    bar,
+                    ui.scope_id().with(("gantt-bar", task.key())),
+                    Sense::click_and_drag(),
+                );
+                bar_response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Button,
+                        true,
+                        format!("{} bar", task.title),
+                    )
+                });
+                if bar_response.dragged() {
+                    let delta = bar_response.drag_delta().x;
+                    match &mut self.gantt_drag {
+                        Some((key, moved)) if key == &task.key() => *moved += delta,
+                        _ => self.gantt_drag = Some((task.key(), delta)),
+                    }
+                }
+                let live_days = self
+                    .gantt_drag
+                    .as_ref()
+                    .filter(|(key, _)| key == &task.key())
+                    .map(|(_, moved)| (moved / day_w).round() as i64)
+                    .unwrap_or(0);
+                if live_days != 0 {
+                    bar = bar.translate(egui::vec2(day_w * live_days as f32, 0.0));
+                }
+                bar_rects.insert(task.key(), bar);
                 if task.milestone {
                     widgets::diamond(&painter, bar.center(), 5.5, tokens.warning);
                     let mut label_clip = painter.clone();
@@ -15383,9 +15415,61 @@ impl MahamApp {
                         tokens.text_faint,
                     );
                 }
+                if bar_response.drag_stopped() {
+                    if let Some((key, moved)) = self.gantt_drag.take() {
+                        let days = (moved / day_w).round() as i64;
+                        if days != 0 {
+                            let shift = |date: NaiveDate| date + chrono::Duration::days(days);
+                            reschedule = Some((
+                                key,
+                                TaskPatch {
+                                    start_date: task.start_date.map(|date| Some(shift(date))),
+                                    due_date: task.due_date.map(|date| Some(shift(date))),
+                                    ..Default::default()
+                                },
+                            ));
+                        }
+                    }
+                }
+                let cursor = if bar_response.dragged() {
+                    egui::CursorIcon::Grabbing
+                } else {
+                    egui::CursorIcon::Grab
+                };
+                let bar_response = bar_response.on_hover_cursor(cursor);
+                if bar_response.clicked() {
+                    chosen = Some(task.key());
+                }
             }
             if response.clicked() {
                 chosen = Some(task.key());
+            }
+        }
+        if let Some((key, patch)) = reschedule {
+            if let Err(err) = self.engine.execute(Command::UpdateTask { key, patch }) {
+                self.toast.error(format!("Could not move the task: {err}"));
+            }
+        }
+        for task in &rows {
+            for blocker in &task.waiting_on {
+                let (Some(from), Some(to)) = (bar_rects.get(blocker), bar_rects.get(&task.key()))
+                else {
+                    continue;
+                };
+                let from = from.right_center();
+                let to = to.left_center();
+                let mid_x = (from.x + to.x) * 0.5;
+                let stroke = Stroke::new(1.0, tokens.text_faint.gamma_multiply(0.8));
+                for (a, b) in [
+                    (from, egui::pos2(mid_x, from.y)),
+                    (egui::pos2(mid_x, from.y), egui::pos2(mid_x, to.y)),
+                    (egui::pos2(mid_x, to.y), to),
+                ] {
+                    painter.line_segment([a, b], stroke);
+                }
+                let direction = if to.x >= from.x { 1.0 } else { -1.0 };
+                painter.line_segment([to, to + egui::vec2(-4.0 * direction, -3.0)], stroke);
+                painter.line_segment([to, to + egui::vec2(-4.0 * direction, 3.0)], stroke);
             }
         }
         if today >= first && today <= last {

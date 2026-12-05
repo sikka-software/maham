@@ -909,7 +909,9 @@ Implement every non-AI ClickUp field type:
 - [ ] Show tasks by start date and/or due date; all-day and timed rows.
 - [x] **Partial:** multi-day task bars and recurring future occurrences in
       Calendar. Future occurrences in Timeline, Gantt, and Workload remain.
-- [ ] Drag to reschedule, resize to change duration, create by dragging a range.
+- [x] **Partial:** drag-to-reschedule task chips in month and week views.
+      Resize to change duration, create by dragging a range, and day-view time
+      slots remain.
 - [ ] Multiple calendars/colours, show/hide, calendar sidebar, mini calendar.
 - [ ] External Google/Outlook/ICS sync (import and export).
 - [ ] Weekends, working hours, holidays, timezone, and start-of-week settings.
@@ -924,8 +926,9 @@ Implement every non-AI ClickUp field type:
 
 - [x] **Partial:** Gantt bars positioned by start and due dates across a month,
       with a task column, day header, status colours, today line, month
-      navigation, and click-to-open rows. Dragging, resizing, dependency arrows,
-      milestones, baselines, zoom levels, and export remain.
+      navigation, click-to-open rows, horizontal drag-to-shift start/due, and
+      waiting-on dependency arrows. Resizing, baselines, zoom levels, and export
+      remain.
 
 #### Timeline
 

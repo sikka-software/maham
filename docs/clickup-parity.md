@@ -324,7 +324,10 @@ still TODO.
 - The **Gantt** view is available from `+ View` and the View menu. It renders
   dated tasks as status-coloured bars across the current month using start and
   due dates, with a task column, day header, today line, month navigation, and
-  click-to-open rows. Reference: `target/ui-lab/gantt/gantt-view.png`.
+  click-to-open rows. Bars drag horizontally to shift start and due dates
+  together (live preview while dragging, one undoable task update on release),
+  and waiting-on dependencies draw elbow arrows between bars. Reference:
+  `target/ui-lab/gantt-drag/gantt-after-drag.png` and `gantt-arrows.png`.
 - The **Workload** view is available from `+ View` and the View menu. It shows
   each person plus Unassigned across the current week, counts tasks due per day
   with tinted cells, shows weekly task totals and estimate rollups, and supports

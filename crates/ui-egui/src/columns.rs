@@ -305,8 +305,8 @@ impl ColumnManagerState {
                                             columns[index].visible = false;
                                             changed = true;
                                         }
-                                        if let Some(field) = field {
-                                            row.response.context_menu(|ui| {
+                                        row.response.context_menu(|ui| {
+                                            if let Some(field) = field {
                                                 if widgets::menu_item(
                                                     ui,
                                                     tokens,
@@ -332,8 +332,41 @@ impl ColumnManagerState {
                                                     self.delete_confirm = Some(field.id.clone());
                                                     ui.close();
                                                 }
-                                            });
-                                        }
+                                                if !is_title {
+                                                    widgets::menu_separator(ui, tokens);
+                                                }
+                                            }
+                                            if !is_title {
+                                                if index > 1
+                                                    && widgets::menu_item(
+                                                        ui,
+                                                        tokens,
+                                                        Icon::ChevronUp,
+                                                        "Move up",
+                                                        tokens.text_muted,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    columns.swap(index, index - 1);
+                                                    changed = true;
+                                                    ui.close();
+                                                }
+                                                if index + 1 < columns.len()
+                                                    && widgets::menu_item(
+                                                        ui,
+                                                        tokens,
+                                                        Icon::ChevronDown,
+                                                        "Move down",
+                                                        tokens.text_muted,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    columns.swap(index, index + 1);
+                                                    changed = true;
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
                                     }
 
                                     let hidden: Vec<usize> = (0..columns.len())
