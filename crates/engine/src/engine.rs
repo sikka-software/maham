@@ -5183,6 +5183,7 @@ mod tests {
             due_filter: Some("today".to_owned()),
             assignee_filter: Some("You".to_owned()),
             tag_filter: Some("work".to_owned()),
+            task_type_filter: Some("bug".to_owned()),
             sort: Some(SortSpec::new(COL_DUE_DATE, true)),
             columns: engine.config().columns.clone(),
             wip_limits: BTreeMap::from([("todo".to_owned(), 3)]),

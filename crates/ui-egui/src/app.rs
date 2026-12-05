@@ -13145,6 +13145,7 @@ impl MahamApp {
             due_filter: self.engine.due_filter().map(due_filter_key),
             assignee_filter: self.engine.assignee_filter().map(str::to_owned),
             tag_filter: self.engine.tag_filter().map(str::to_owned),
+            task_type_filter: self.engine.task_type_filter().map(str::to_owned),
             sort: self.engine.sort().cloned(),
             columns: self.engine.config().columns.clone(),
             wip_limits: self.prefs.wip_limits.clone(),
@@ -13175,6 +13176,9 @@ impl MahamApp {
         });
         let _ = self.engine.execute(Command::SetTagFilter {
             tag: settings.tag_filter.clone(),
+        });
+        let _ = self.engine.execute(Command::SetTaskTypeFilter {
+            task_type: settings.task_type_filter.clone(),
         });
         let _ = self.engine.execute(Command::SetShowClosed {
             show: settings.show_closed,

@@ -144,6 +144,8 @@ pub struct ViewSettings {
     pub due_filter: Option<String>,
     pub assignee_filter: Option<String>,
     pub tag_filter: Option<String>,
+    #[serde(default)]
+    pub task_type_filter: Option<String>,
     pub sort: Option<SortSpec>,
     /// Empty means the view has not captured its own column snapshot yet.
     pub columns: Vec<ColumnConfig>,
@@ -167,6 +169,7 @@ impl Default for ViewSettings {
             due_filter: None,
             assignee_filter: None,
             tag_filter: None,
+            task_type_filter: None,
             sort: None,
             columns: Vec::new(),
             wip_limits: BTreeMap::new(),
@@ -550,6 +553,7 @@ impl WorkspaceConfig {
                 &mut settings.status_filter,
                 &mut settings.assignee_filter,
                 &mut settings.tag_filter,
+                &mut settings.task_type_filter,
             ] {
                 if let Some(text) = value {
                     let text = text.trim().to_owned();
@@ -1332,6 +1336,36 @@ mod tests {
             .is_some_and(|column| !column.visible));
         assert_eq!(config.views.len(), 3);
         assert_eq!(next_view_name(&config.views, ViewKind::List), "List 2");
+    }
+
+    #[test]
+    fn view_settings_task_type_filter_round_trips() {
+        let settings = ViewSettings {
+            task_type_filter: Some("bug".to_owned()),
+            ..Default::default()
+        };
+        let yaml = serde_yaml_ng::to_string(&settings).expect("view settings serialize");
+        assert!(yaml.contains("task_type_filter: bug"));
+        let parsed: ViewSettings = serde_yaml_ng::from_str(&yaml).expect("view settings load");
+        assert_eq!(parsed, settings);
+    }
+
+    #[test]
+    fn old_view_config_without_task_type_filter_loads() {
+        let yaml = r#"
+views:
+  - id: view-list
+    name: List
+    kind: list
+    settings:
+      group_by: priority
+      status_filter: todo
+"#;
+        let config: WorkspaceConfig = serde_yaml_ng::from_str(yaml).expect("old config loads");
+        let settings = &config.views[0].settings;
+        assert_eq!(settings.group_by, "priority");
+        assert_eq!(settings.status_filter.as_deref(), Some("todo"));
+        assert_eq!(settings.task_type_filter, None);
     }
 
     #[test]
