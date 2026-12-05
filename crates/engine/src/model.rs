@@ -1310,7 +1310,12 @@ impl Task {
                 next.push(reminder);
             }
             next.sort_by_key(|reminder| reminder.minutes_before);
-            if next != self.reminders {
+            let schedule_changed = next.len() != self.reminders.len()
+                || next
+                    .iter()
+                    .zip(&self.reminders)
+                    .any(|(new, old)| new.id != old.id || new.minutes_before != old.minutes_before);
+            if schedule_changed {
                 self.activity.push(ActivityEntry::new(
                     "reminder",
                     if next.is_empty() {
@@ -1319,8 +1324,8 @@ impl Task {
                         "set a reminder".to_owned()
                     },
                 ));
-                self.reminders = next;
             }
+            self.reminders = next;
         }
         if let Some(body) = &patch.body {
             self.body = body.clone();
