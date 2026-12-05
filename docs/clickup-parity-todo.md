@@ -946,15 +946,16 @@ Implement every non-AI ClickUp field type:
 
 - [x] **Partial:** Gantt bars positioned by start and due dates across a month,
       with a task column, day header, status colours, today line, month
-      navigation, click-to-open rows, horizontal drag-to-shift start/due, and
-      waiting-on dependency arrows. Resizing, baselines, zoom levels, and export
-      remain.
+      navigation, click-to-open rows, horizontal drag-to-shift start/due,
+      edge-drag resizing, and waiting-on dependency arrows. Baselines, zoom
+      levels, and export remain.
 
 #### Timeline
 
 - [x] **Partial:** 14-day Timeline with status-coloured bars, task column, day
-      header, today line, and previous/next navigation. Grouping, zoom levels,
-      unscheduled tray, dependency arrows, drag/resize, and print remain.
+      header, today line, previous/next navigation, shift drag, edge resizing,
+      and dependency arrows. Grouping, zoom levels, unscheduled tray, and print
+      remain.
 
 #### Table
 
