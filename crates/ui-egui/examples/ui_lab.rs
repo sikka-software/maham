@@ -304,6 +304,20 @@ fn run_script(
                 );
                 drag_node(harness, label, index, delta)
             }
+            "drag_at" => {
+                let [x, y, dx, dy] = rest else {
+                    return Err("drag_at expects X Y DX DY".to_owned());
+                };
+                let pos = egui::pos2(
+                    x.parse().map_err(|_| "drag_at: bad x".to_owned())?,
+                    y.parse().map_err(|_| "drag_at: bad y".to_owned())?,
+                );
+                let delta = egui::vec2(
+                    dx.parse().map_err(|_| "drag_at: bad dx".to_owned())?,
+                    dy.parse().map_err(|_| "drag_at: bad dy".to_owned())?,
+                );
+                drag_from(harness, pos, delta)
+            }
             "scroll" => {
                 let [label, dy] = rest else {
                     return Err("scroll expects LABEL DY".to_owned());
@@ -491,22 +505,31 @@ fn drag_node(
             .map(|node| node.rect().center())
             .ok_or_else(|| format!("no widget labelled {label:?}"))?
     };
-    harness.event(egui::Event::PointerMoved(center));
+    drag_from(harness, center, delta)
+}
+
+/// Presses at `start` and drags by `delta` in eight steps, then releases.
+fn drag_from(
+    harness: &mut Harness<'_, MahamApp>,
+    start: egui::Pos2,
+    delta: egui::Vec2,
+) -> Result<(), String> {
+    harness.event(egui::Event::PointerMoved(start));
     harness.run();
     harness.event(egui::Event::PointerButton {
-        pos: center,
+        pos: start,
         button: egui::PointerButton::Primary,
         pressed: true,
         modifiers: egui::Modifiers::NONE,
     });
     harness.run();
     for step in 1..=8 {
-        let pos = center + delta * (step as f32 / 8.0);
+        let pos = start + delta * (step as f32 / 8.0);
         harness.event(egui::Event::PointerMoved(pos));
         harness.run();
     }
     harness.event(egui::Event::PointerButton {
-        pos: center + delta,
+        pos: start + delta,
         button: egui::PointerButton::Primary,
         pressed: false,
         modifiers: egui::Modifiers::NONE,

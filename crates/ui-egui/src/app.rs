@@ -43,6 +43,9 @@ use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 const CENTRAL_PAD_LEFT: f32 = 16.0;
 const CENTRAL_PAD_RIGHT: f32 = 8.0;
 
+/// How close to a Gantt/Timeline bar edge the pointer must be to resize it.
+const GANTT_EDGE_ZONE: f32 = 4.0;
+
 /// Length of the agenda window, in days.
 const AGENDA_DAYS: i64 = 30;
 
@@ -136,6 +139,21 @@ impl CalendarMode {
     }
 }
 
+/// Which edge of a Gantt/Timeline bar is being resized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GanttEdge {
+    Start,
+    End,
+}
+
+/// Live resize of one Gantt/Timeline bar edge.
+struct GanttResizeDrag {
+    key: String,
+    edge: GanttEdge,
+    /// Horizontal pixels moved, accumulated from per-frame drag deltas.
+    moved: f32,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CommentPage {
     Assigned,
@@ -224,6 +242,8 @@ pub struct MahamApp {
     quick_subtask_draft: String,
     /// Live horizontal drag of a Gantt/Timeline bar: task key and pixels moved.
     gantt_drag: Option<(String, f32)>,
+    /// Live resize of a Gantt/Timeline bar edge.
+    gantt_resize: Option<GanttResizeDrag>,
     filter_search: String,
     filter_focus: bool,
     filter_add_open: bool,
@@ -615,6 +635,7 @@ impl MahamApp {
             quick_subtask_rect: None,
             quick_subtask_draft: String::new(),
             gantt_drag: None,
+            gantt_resize: None,
             filter_search: String::new(),
             filter_focus: false,
             filter_add_open: false,
@@ -17042,12 +17063,12 @@ impl MahamApp {
                 let offset = (visible_start - first).num_days() as f32;
                 let span = (visible_end - visible_start).num_days() as f32 + 1.0;
                 let bar_top = row_rect.top() + 9.0;
-                let mut bar = Rect::from_min_size(
+                let base_bar = Rect::from_min_size(
                     egui::pos2(grid.left() + name_w + day_w * offset + 2.0, bar_top),
                     egui::vec2((day_w * span - 4.0).max(4.0), row_h - 18.0),
                 );
                 let bar_response = ui.interact(
-                    bar,
+                    base_bar,
                     ui.scope_id().with(("gantt-bar", task.key())),
                     Sense::click_and_drag(),
                 );
@@ -17058,60 +17079,171 @@ impl MahamApp {
                         format!("{} bar", task.title),
                     )
                 });
-                if bar_response.dragged() {
-                    let delta = bar_response.drag_delta().x;
-                    match &mut self.gantt_drag {
-                        Some((key, moved)) if key == &task.key() => *moved += delta,
-                        _ => self.gantt_drag = Some((task.key(), delta)),
+                let key = task.key();
+                // A drag that starts within a few pixels of an edge resizes that
+                // edge; anywhere else moves the whole bar. Milestones only move.
+                if bar_response.drag_started() {
+                    self.gantt_drag = None;
+                    self.gantt_resize = None;
+                    if !task.milestone {
+                        // Check where the press began, not where the pointer is
+                        // once it has moved far enough for egui to call it a drag.
+                        let pointer = ui
+                            .ctx()
+                            .input(|input| input.pointer.press_origin())
+                            .or_else(|| bar_response.interact_pointer_pos())
+                            .unwrap_or(base_bar.center());
+                        if let Some(edge) = gantt_edge_at(
+                            base_bar,
+                            pointer.x,
+                            GANTT_EDGE_ZONE,
+                            start >= first,
+                            end <= last,
+                        ) {
+                            self.gantt_resize = Some(GanttResizeDrag {
+                                key: key.clone(),
+                                edge,
+                                moved: 0.0,
+                            });
+                        }
                     }
                 }
-                let live_days = self
-                    .gantt_drag
+                if bar_response.dragged() {
+                    let delta = bar_response.drag_delta().x;
+                    if let Some(resize) = self
+                        .gantt_resize
+                        .as_mut()
+                        .filter(|resize| resize.key == key)
+                    {
+                        resize.moved += delta;
+                    } else {
+                        match &mut self.gantt_drag {
+                            Some((drag_key, moved)) if drag_key == &key => *moved += delta,
+                            _ => self.gantt_drag = Some((key.clone(), delta)),
+                        }
+                    }
+                }
+                let active_resize = self
+                    .gantt_resize
                     .as_ref()
-                    .filter(|(key, _)| key == &task.key())
-                    .map(|(_, moved)| (moved / day_w).round() as i64)
-                    .unwrap_or(0);
-                if live_days != 0 {
-                    bar = bar.translate(egui::vec2(day_w * live_days as f32, 0.0));
-                }
-                bar_rects.insert(task.key(), bar);
-                if task.milestone {
-                    widgets::diamond(&painter, bar.center(), 5.5, tokens.warning);
-                    let mut label_clip = painter.clone();
-                    label_clip.set_clip_rect(Rect::from_min_max(
-                        egui::pos2(bar.right() + 6.0, row_rect.top()),
-                        egui::pos2(grid.right() - 8.0, row_rect.bottom()),
-                    ));
-                    label_clip.text(
-                        egui::pos2(bar.right() + 6.0, bar.center().y),
-                        Align2::LEFT_CENTER,
-                        &task.title,
-                        fonts::regular(10.0),
-                        tokens.text_muted,
-                    );
+                    .filter(|resize| resize.key == key)
+                    .map(|resize| (resize.edge, resize.moved));
+                let shift_days = if active_resize.is_some() {
+                    0
                 } else {
-                    painter.rect_filled(bar, CornerRadius::same(4), tokens.task_status_color(task));
-                    let mut bar_clip = painter.clone();
-                    bar_clip.set_clip_rect(bar.shrink2(egui::vec2(5.0, 0.0)));
-                    bar_clip.text(
-                        egui::pos2(bar.left() + 6.0, bar.center().y),
-                        Align2::LEFT_CENTER,
-                        &task.title,
-                        fonts::medium(9.5),
-                        Color32::WHITE,
+                    self.gantt_drag
+                        .as_ref()
+                        .filter(|(drag_key, _)| drag_key == &key)
+                        .map(|(_, moved)| (moved / day_w).round() as i64)
+                        .unwrap_or(0)
+                };
+                let (preview_start, preview_end) = if let Some((edge, moved)) = active_resize {
+                    gantt_resize_preview(task, edge, (moved / day_w).round() as i64, start, end)
+                } else {
+                    let shift = chrono::Duration::days(shift_days);
+                    (start + shift, end + shift)
+                };
+                let mut hovered_edge = None;
+                if preview_end >= first && preview_start <= last {
+                    let draw_start = preview_start.max(first);
+                    let draw_end = preview_end.min(last);
+                    let offset = (draw_start - first).num_days() as f32;
+                    let span = (draw_end - draw_start).num_days() as f32 + 1.0;
+                    let bar = Rect::from_min_size(
+                        egui::pos2(grid.left() + name_w + day_w * offset + 2.0, bar_top),
+                        egui::vec2((day_w * span - 4.0).max(4.0), row_h - 18.0),
                     );
-                }
-                if let Some(start) = task.start_date {
-                    painter.text(
-                        egui::pos2(bar.left(), bar.top() - 1.0),
-                        Align2::LEFT_BOTTOM,
-                        start.format("%b %-d").to_string(),
-                        fonts::regular(8.0),
-                        tokens.text_faint,
-                    );
+                    bar_rects.insert(key.clone(), bar);
+                    if task.milestone {
+                        widgets::diamond(&painter, bar.center(), 5.5, tokens.warning);
+                        let mut label_clip = painter.clone();
+                        label_clip.set_clip_rect(Rect::from_min_max(
+                            egui::pos2(bar.right() + 6.0, row_rect.top()),
+                            egui::pos2(grid.right() - 8.0, row_rect.bottom()),
+                        ));
+                        label_clip.text(
+                            egui::pos2(bar.right() + 6.0, bar.center().y),
+                            Align2::LEFT_CENTER,
+                            &task.title,
+                            fonts::regular(10.0),
+                            tokens.text_muted,
+                        );
+                    } else {
+                        painter.rect_filled(
+                            bar,
+                            CornerRadius::same(4),
+                            tokens.task_status_color(task),
+                        );
+                        let mut bar_clip = painter.clone();
+                        bar_clip.set_clip_rect(bar.shrink2(egui::vec2(5.0, 0.0)));
+                        bar_clip.text(
+                            egui::pos2(bar.left() + 6.0, bar.center().y),
+                            Align2::LEFT_CENTER,
+                            &task.title,
+                            fonts::medium(9.5),
+                            Color32::WHITE,
+                        );
+                    }
+                    if !task.milestone && bar_response.hovered() && !bar_response.dragged() {
+                        hovered_edge =
+                            ui.ctx()
+                                .input(|input| input.pointer.hover_pos())
+                                .and_then(|pos| {
+                                    gantt_edge_at(
+                                        bar,
+                                        pos.x,
+                                        GANTT_EDGE_ZONE,
+                                        start >= first,
+                                        end <= last,
+                                    )
+                                });
+                    }
+                    if let Some(edge) = active_resize
+                        .map(|(edge, _)| edge)
+                        .filter(|_| bar_response.dragged())
+                        .or(hovered_edge)
+                        .filter(|_| !task.milestone)
+                    {
+                        let strip = match edge {
+                            GanttEdge::Start => Rect::from_min_max(
+                                egui::pos2(bar.left() + 1.0, bar.top() + 2.0),
+                                egui::pos2(bar.left() + 3.0, bar.bottom() - 2.0),
+                            ),
+                            GanttEdge::End => Rect::from_min_max(
+                                egui::pos2(bar.right() - 3.0, bar.top() + 2.0),
+                                egui::pos2(bar.right() - 1.0, bar.bottom() - 2.0),
+                            ),
+                        };
+                        painter.rect_filled(
+                            strip,
+                            CornerRadius::same(1),
+                            Color32::from_white_alpha(110),
+                        );
+                    }
+                    if task.start_date.is_some() || preview_start < preview_end {
+                        painter.text(
+                            egui::pos2(bar.left(), bar.top() - 1.0),
+                            Align2::LEFT_BOTTOM,
+                            preview_start.format("%b %-d").to_string(),
+                            fonts::regular(8.0),
+                            tokens.text_faint,
+                        );
+                    }
                 }
                 if bar_response.drag_stopped() {
-                    if let Some((key, moved)) = self.gantt_drag.take() {
+                    if self
+                        .gantt_resize
+                        .as_ref()
+                        .is_some_and(|resize| resize.key == key)
+                    {
+                        if let Some(resize) = self.gantt_resize.take() {
+                            let days = (resize.moved / day_w).round() as i64;
+                            let patch = gantt_resize_patch(task, resize.edge, days, start, end);
+                            if !patch.is_empty() {
+                                reschedule = Some((key.clone(), patch));
+                            }
+                        }
+                    } else if let Some((key, moved)) = self.gantt_drag.take() {
                         let days = (moved / day_w).round() as i64;
                         if days != 0 {
                             let shift = |date: NaiveDate| date + chrono::Duration::days(days);
@@ -17126,14 +17258,18 @@ impl MahamApp {
                         }
                     }
                 }
-                let cursor = if bar_response.dragged() {
+                let cursor = if active_resize.is_some() || hovered_edge.is_some() {
+                    egui::CursorIcon::ResizeHorizontal
+                } else if bar_response.dragged() {
                     egui::CursorIcon::Grabbing
                 } else {
                     egui::CursorIcon::Grab
                 };
-                let bar_response = bar_response.on_hover_cursor(cursor);
+                if bar_response.hovered() || bar_response.dragged() {
+                    ui.ctx().set_cursor_icon(cursor);
+                }
                 if bar_response.clicked() {
-                    chosen = Some(task.key());
+                    chosen = Some(key);
                 }
             }
             if response.clicked() {
@@ -18380,6 +18516,114 @@ fn html_escape(value: &str) -> String {
 
 fn week_start(date: NaiveDate) -> NaiveDate {
     date - chrono::Duration::days(date.weekday().num_days_from_sunday() as i64)
+}
+
+/// Which bar edge the pointer is over, if it is within `zone` of one and that
+/// edge is not clipped by the visible date range.
+fn gantt_edge_at(
+    bar: Rect,
+    pointer_x: f32,
+    zone: f32,
+    left_available: bool,
+    right_available: bool,
+) -> Option<GanttEdge> {
+    let left = (pointer_x - bar.left()).abs();
+    let right = (pointer_x - bar.right()).abs();
+    if left > zone && right > zone {
+        return None;
+    }
+    if left <= right {
+        left_available.then_some(GanttEdge::Start)
+    } else {
+        right_available.then_some(GanttEdge::End)
+    }
+}
+
+/// Dates to draw while an edge is dragged. The preview matches the patch saved
+/// on release, including one-day bars for tasks with only one date.
+fn gantt_resize_preview(
+    task: &Task,
+    edge: GanttEdge,
+    moved_days: i64,
+    start: NaiveDate,
+    end: NaiveDate,
+) -> (NaiveDate, NaiveDate) {
+    let shift = chrono::Duration::days(moved_days);
+    match edge {
+        GanttEdge::Start => {
+            if task.start_date.is_some() {
+                if task.due_date.is_some() {
+                    ((start + shift).min(end), end)
+                } else {
+                    (start + shift, start + shift)
+                }
+            } else if moved_days < 0 {
+                (end + shift, end)
+            } else {
+                (start, end)
+            }
+        }
+        GanttEdge::End => {
+            if task.due_date.is_some() {
+                if task.start_date.is_some() {
+                    (start, (end + shift).max(start))
+                } else {
+                    (end + shift, end + shift)
+                }
+            } else if moved_days > 0 {
+                (start, start + shift)
+            } else {
+                (start, end)
+            }
+        }
+    }
+}
+
+/// The single task patch for an edge drag. A left drag only touches the start
+/// date and a right drag only touches the due date.
+fn gantt_resize_patch(
+    task: &Task,
+    edge: GanttEdge,
+    moved_days: i64,
+    start: NaiveDate,
+    end: NaiveDate,
+) -> TaskPatch {
+    let mut patch = TaskPatch::default();
+    if moved_days == 0 {
+        return patch;
+    }
+    let shift = chrono::Duration::days(moved_days);
+    match edge {
+        GanttEdge::Start => {
+            if task.start_date.is_some() {
+                let new_start = if task.due_date.is_some() {
+                    (start + shift).min(end)
+                } else {
+                    start + shift
+                };
+                if Some(new_start) != task.start_date {
+                    patch.start_date = Some(Some(new_start));
+                }
+            } else if moved_days < 0 {
+                patch.start_date = Some(Some(end + shift));
+            }
+        }
+        GanttEdge::End => {
+            if task.due_date.is_some() {
+                let new_end = if task.start_date.is_some() {
+                    (end + shift).max(start)
+                } else {
+                    end + shift
+                };
+                if Some(new_end) != task.due_date {
+                    patch.due_date = Some(Some(new_end));
+                }
+            } else if moved_days > 0 {
+                patch.due_date = Some(Some(start + shift));
+            }
+        }
+    }
+    patch
 }
 
 /// The last status change recorded on a task, used as its close date.
@@ -21213,5 +21457,190 @@ mod tests {
         assert!(!bookmark_url_is_valid("https://"));
         assert!(!bookmark_url_is_valid("example.com"));
         assert!(!bookmark_url_is_valid("ftp://example.com"));
+    }
+
+    #[test]
+    fn gantt_edge_at_picks_the_nearest_edge() {
+        let bar = Rect::from_min_max(egui::pos2(10.0, 0.0), egui::pos2(110.0, 20.0));
+        assert_eq!(
+            gantt_edge_at(bar, 11.0, GANTT_EDGE_ZONE, true, true),
+            Some(GanttEdge::Start)
+        );
+        assert_eq!(
+            gantt_edge_at(bar, 109.0, GANTT_EDGE_ZONE, true, true),
+            Some(GanttEdge::End)
+        );
+        assert_eq!(gantt_edge_at(bar, 60.0, GANTT_EDGE_ZONE, true, true), None);
+        assert_eq!(
+            gantt_edge_at(bar, 107.0, GANTT_EDGE_ZONE, true, true),
+            Some(GanttEdge::End)
+        );
+        // A clipped edge is drawn at the viewport boundary but cannot resize.
+        assert_eq!(gantt_edge_at(bar, 11.0, GANTT_EDGE_ZONE, false, true), None);
+        assert_eq!(
+            gantt_edge_at(bar, 109.0, GANTT_EDGE_ZONE, true, false),
+            None
+        );
+    }
+
+    #[test]
+    fn gantt_resize_preview_keeps_a_one_day_span() {
+        let mut task = task(&[], date(2026, 12, 1));
+        task.start_date = Some(date(2026, 12, 2));
+        task.due_date = Some(date(2026, 12, 7));
+
+        assert_eq!(
+            gantt_resize_preview(
+                &task,
+                GanttEdge::Start,
+                10,
+                date(2026, 12, 2),
+                date(2026, 12, 7)
+            ),
+            (date(2026, 12, 7), date(2026, 12, 7))
+        );
+        assert_eq!(
+            gantt_resize_preview(
+                &task,
+                GanttEdge::End,
+                -10,
+                date(2026, 12, 2),
+                date(2026, 12, 7)
+            ),
+            (date(2026, 12, 2), date(2026, 12, 2))
+        );
+    }
+
+    #[test]
+    fn gantt_resize_patch_changes_only_the_dragged_edge() {
+        let mut task = task(&[], date(2026, 12, 1));
+        task.start_date = Some(date(2026, 12, 2));
+        task.due_date = Some(date(2026, 12, 7));
+
+        let left = gantt_resize_patch(
+            &task,
+            GanttEdge::Start,
+            2,
+            date(2026, 12, 2),
+            date(2026, 12, 7),
+        );
+        assert_eq!(left.start_date, Some(Some(date(2026, 12, 4))));
+        assert_eq!(left.due_date, None);
+
+        let right = gantt_resize_patch(
+            &task,
+            GanttEdge::End,
+            -2,
+            date(2026, 12, 2),
+            date(2026, 12, 7),
+        );
+        assert_eq!(right.start_date, None);
+        assert_eq!(right.due_date, Some(Some(date(2026, 12, 5))));
+
+        let clamped_start = gantt_resize_patch(
+            &task,
+            GanttEdge::Start,
+            10,
+            date(2026, 12, 2),
+            date(2026, 12, 7),
+        );
+        assert_eq!(clamped_start.start_date, Some(Some(date(2026, 12, 7))));
+        let clamped_end = gantt_resize_patch(
+            &task,
+            GanttEdge::End,
+            -10,
+            date(2026, 12, 2),
+            date(2026, 12, 7),
+        );
+        assert_eq!(clamped_end.due_date, Some(Some(date(2026, 12, 2))));
+    }
+
+    #[test]
+    fn gantt_resize_creates_missing_dates() {
+        let mut due_only = task(&[], date(2026, 12, 1));
+        due_only.due_date = Some(date(2026, 12, 7));
+        assert_eq!(
+            gantt_resize_preview(
+                &due_only,
+                GanttEdge::Start,
+                -2,
+                date(2026, 12, 7),
+                date(2026, 12, 7)
+            ),
+            (date(2026, 12, 5), date(2026, 12, 7))
+        );
+        let patch = gantt_resize_patch(
+            &due_only,
+            GanttEdge::Start,
+            -2,
+            date(2026, 12, 7),
+            date(2026, 12, 7),
+        );
+        assert_eq!(patch.start_date, Some(Some(date(2026, 12, 5))));
+        assert_eq!(patch.due_date, None);
+
+        let mut start_only = task(&[], date(2026, 12, 1));
+        start_only.start_date = Some(date(2026, 12, 2));
+        assert_eq!(
+            gantt_resize_preview(
+                &start_only,
+                GanttEdge::End,
+                3,
+                date(2026, 12, 2),
+                date(2026, 12, 2)
+            ),
+            (date(2026, 12, 2), date(2026, 12, 5))
+        );
+        let patch = gantt_resize_patch(
+            &start_only,
+            GanttEdge::End,
+            3,
+            date(2026, 12, 2),
+            date(2026, 12, 2),
+        );
+        assert_eq!(patch.start_date, None);
+        assert_eq!(patch.due_date, Some(Some(date(2026, 12, 5))));
+
+        // A single-date bar moves when its only date is dragged: the missing
+        // end stays derived from the date that exists.
+        assert_eq!(
+            gantt_resize_preview(
+                &due_only,
+                GanttEdge::End,
+                -2,
+                date(2026, 12, 7),
+                date(2026, 12, 7)
+            ),
+            (date(2026, 12, 5), date(2026, 12, 5))
+        );
+        let moved = gantt_resize_patch(
+            &due_only,
+            GanttEdge::End,
+            -2,
+            date(2026, 12, 7),
+            date(2026, 12, 7),
+        );
+        assert_eq!(moved.start_date, None);
+        assert_eq!(moved.due_date, Some(Some(date(2026, 12, 5))));
+
+        assert_eq!(
+            gantt_resize_preview(
+                &start_only,
+                GanttEdge::Start,
+                2,
+                date(2026, 12, 2),
+                date(2026, 12, 2)
+            ),
+            (date(2026, 12, 4), date(2026, 12, 4))
+        );
+        let moved = gantt_resize_patch(
+            &start_only,
+            GanttEdge::Start,
+            2,
+            date(2026, 12, 2),
+            date(2026, 12, 2),
+        );
+        assert_eq!(moved.start_date, Some(Some(date(2026, 12, 4))));
+        assert_eq!(moved.due_date, None);
     }
 }

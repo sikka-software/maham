@@ -325,9 +325,14 @@ still TODO.
   dated tasks as status-coloured bars across the current month using start and
   due dates, with a task column, day header, today line, month navigation, and
   click-to-open rows. Bars drag horizontally to shift start and due dates
-  together (live preview while dragging, one undoable task update on release),
-  and waiting-on dependencies draw elbow arrows between bars. Reference:
-  `target/ui-lab/gantt-drag/gantt-after-drag.png` and `gantt-arrows.png`.
+  together (live preview while dragging, one undoable task update on release).
+  Dragging within 4 px of a non-milestone bar edge resizes that edge instead:
+  the left edge changes only the start, the right edge only the due, with a
+  one-day minimum span, a resize cursor, and a subtle edge highlight. A missing
+  start or due date is created when the drag adds a span, while milestones stay
+  fixed-width. Waiting-on dependencies draw elbow arrows between bars.
+  Reference: `target/ui-lab/gantt-drag/gantt-after-drag.png`,
+  `gantt-arrows.png`, and `target/ui-lab/gantt-resize/gantt-resize-after.png`.
 - The **Workload** view is available from `+ View` and the View menu. It shows
   each person plus Unassigned across the current week, counts tasks due per day
   with tinted cells, shows weekly task totals and estimate rollups, and supports
