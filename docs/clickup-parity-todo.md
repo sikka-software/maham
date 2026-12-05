@@ -1442,8 +1442,9 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** local people registry with name, email, avatar, title, and
       colour. Role, teams, department, manager, timezone, working hours, status,
       and duplicate merging remain.
-- [x] **Partial:** invite/add people locally and remove them, with a protected
-      last person. Deactivation and duplicate merging remain.
+- [x] **Partial:** invite/add people locally, remove them with a protected last
+      person, and deactivate/reactivate with inactive people excluded from new
+      assignments and workload. Duplicate merging remains.
 - [ ] Teams/user groups; mention a team; assign a team; team permissions.
 - [x] **Partial:** person profiles with contact details, assigned/open/completed
       counts, five recent tasks, and View tasks. Local time, role, teams,

@@ -625,7 +625,10 @@ still TODO.
   add/remove chips. The People page manages the local registry that supplies
   names and avatar colours, and now includes a person profile: avatar/name/
   title/email/colour, inline edit, assigned/open/completed counts, five recent
-  tasks with click-to-open, View tasks, and delete. Teams remain TODO.
+  tasks with click-to-open, View tasks, and delete. Inactive people are muted
+  with a badge, excluded from new assignee/watcher choices and workload rows,
+  while existing assignments still resolve; Deactivate/Reactivate is in the
+  profile. Teams remain TODO.
   Reference: `target/ui-lab/people-profile/people-profile.png`,
   `people-profile-edit.png`, and `people-profile-empty.png`.
 - Watchers are real: `watchers` in frontmatter, a built-in Watchers table column,
