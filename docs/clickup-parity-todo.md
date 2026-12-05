@@ -893,13 +893,15 @@ Implement every non-AI ClickUp field type:
 
 #### Calendar
 
-- [ ] **Partial:** month, week, and day calendar views with navigation, today
-      marker, status-coloured chips, overflow counts, weekend toggle, task
-      opening, and drag-to-reschedule. Agenda/year views, timed tasks, external
-      sync, and task creation from a day remain.
-- [ ] Day, week, month, year, and agenda views.
+- [x] **Partial:** month, week, and day calendar views with navigation, today
+      marker, status-coloured chips, overflow counts, task opening,
+      drag-to-reschedule, and projected future occurrences for recurring tasks.
+      Agenda/year views, timed tasks, external sync, and task creation from a
+      day remain.
+- [x] Day, week, and month views. Year and agenda views remain.
 - [ ] Show tasks by start date and/or due date; all-day and timed rows.
-- [ ] Multi-day task bars and recurring future occurrences.
+- [x] **Partial:** multi-day task bars and recurring future occurrences in
+      Calendar. Future occurrences in Timeline, Gantt, and Workload remain.
 - [ ] Drag to reschedule, resize to change duration, create by dragging a range.
 - [ ] Multiple calendars/colours, show/hide, calendar sidebar, mini calendar.
 - [ ] External Google/Outlook/ICS sync (import and export).
@@ -1298,7 +1300,8 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** recurring task UI and engine; completing an occurrence
       creates the next task. Scheduler integration, previews, and series editing
       remain.
-- [ ] Future occurrence previews in Calendar, Timeline, Gantt, and Workload.
+- [x] **Partial:** future occurrence previews in Calendar. Timeline, Gantt, and
+      Workload previews remain.
 - [ ] Recurring task overview page.
 - [ ] Edit/delete this/future/all occurrences.
 - [ ] Recurring reminder delegation and completion.

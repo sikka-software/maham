@@ -513,9 +513,11 @@ still TODO.
 - Calendar is now a working month/week/day view: Today/Month/Week/Day controls,
   previous/next period, range label, Filter/Closed/Customize, weekday headers,
   today marker, status-coloured task chips, overflow counts, task opening, and
-  drag-to-reschedule in month and week views. Reference:
-  `target/clickup/clickup-calendar.png`, `target/ui-lab/calendar2.png`,
-  `calendar-week.png`, and `calendar-day.png`.
+  drag-to-reschedule in month and week views. Unfinished recurring tasks project
+  future occurrences for the visible month, week, or day with a repeat glyph.
+  Reference: `target/clickup/clickup-calendar.png`, `target/ui-lab/calendar2.png`,
+  `calendar-week.png`, `calendar-day.png`, and
+  `target/ui-lab/calendar-recurring3/calendar-recurring2.png`.
 - The list toolbar has a **Filter** pill that opens a 640 px ClickUp-style panel
   with a `Filters` header, Saved filters, a `Select filter` search field, inline
   field picker, and condition rows. Status, Priority, Due date, Assignee, Tag,

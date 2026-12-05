@@ -13791,7 +13791,12 @@ impl MahamApp {
             let max_chips = (((cell.bottom() - chip_y - 8.0) / 24.0).floor().max(0.0)) as usize;
             let mut shown = 0usize;
             let mut overflow = 0usize;
-            for task in visible.iter().filter(|task| task.due_date == Some(date)) {
+            let day_tasks: Vec<&Task> = visible
+                .iter()
+                .filter(|task| calendar_task_on(task, date))
+                .collect();
+            for task in day_tasks {
+                let projected = task.due_date != Some(date);
                 if shown >= max_chips {
                     overflow += 1;
                     continue;
@@ -13802,7 +13807,7 @@ impl MahamApp {
                 );
                 let response = ui.interact(
                     chip,
-                    ui.scope_id().with(("calendar-week-task", task.key())),
+                    ui.scope_id().with(("calendar-week-task", task.key(), date)),
                     Sense::click_and_drag(),
                 );
                 response.widget_info(|| {
@@ -13823,14 +13828,36 @@ impl MahamApp {
                     tokens.task_status_color(task),
                 );
                 let mut clip = painter.clone();
-                clip.set_clip_rect(chip.shrink2(egui::vec2(16.0, 0.0)));
+                clip.set_clip_rect(Rect::from_min_max(
+                    egui::pos2(chip.left() + 15.0, chip.top()),
+                    egui::pos2(
+                        chip.right() - if projected { 22.0 } else { 6.0 },
+                        chip.bottom(),
+                    ),
+                ));
                 clip.text(
                     egui::pos2(chip.left() + 15.0, chip.center().y),
                     Align2::LEFT_CENTER,
                     &task.title,
                     fonts::regular(11.0),
-                    tokens.text,
+                    if projected {
+                        tokens.text_muted
+                    } else {
+                        tokens.text
+                    },
                 );
+                if projected {
+                    widgets::paint_icon(
+                        &painter,
+                        Rect::from_center_size(
+                            egui::pos2(chip.right() - 9.0, chip.center().y),
+                            egui::vec2(9.0, 9.0),
+                        ),
+                        Icon::Repeat,
+                        tokens.text_faint,
+                        Color32::TRANSPARENT,
+                    );
+                }
                 let task_key = task.key();
                 if response.clicked() {
                     chosen = Some(task_key.clone());
@@ -13872,7 +13899,7 @@ impl MahamApp {
         let date = self.calendar_anchor;
         let tasks: Vec<&Task> = visible
             .iter()
-            .filter(|task| task.due_date == Some(date))
+            .filter(|task| calendar_task_on(task, date))
             .collect();
         ui.add_space(12.0);
         ui.horizontal(|ui| {
@@ -13923,6 +13950,7 @@ impl MahamApp {
                 }
                 let mut chosen: Option<String> = None;
                 for task in tasks {
+                    let projected = task.due_date != Some(date);
                     let (rect, response) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width(), 40.0),
                         Sense::click(),
@@ -13947,8 +13975,24 @@ impl MahamApp {
                         Align2::LEFT_CENTER,
                         &task.title,
                         fonts::regular(13.0),
-                        tokens.text,
+                        if projected {
+                            tokens.text_muted
+                        } else {
+                            tokens.text
+                        },
                     );
+                    if projected {
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                egui::pos2(rect.right() - 196.0, rect.center().y),
+                                egui::vec2(11.0, 11.0),
+                            ),
+                            Icon::Repeat,
+                            tokens.text_faint,
+                            Color32::TRANSPARENT,
+                        );
+                    }
                     ui.painter().text(
                         egui::pos2(rect.right() - 12.0, rect.center().y),
                         Align2::RIGHT_CENTER,
@@ -14099,10 +14143,12 @@ impl MahamApp {
             let max_chips = (((cell.bottom() - chip_y - 6.0) / 20.0).floor().max(0.0)) as usize;
             let mut shown = 0usize;
             let mut overflow = 0usize;
-            for task in visible {
-                if task.due_date != Some(date) {
-                    continue;
-                }
+            let day_tasks: Vec<&Task> = visible
+                .iter()
+                .filter(|task| calendar_task_on(task, date))
+                .collect();
+            for task in day_tasks {
+                let projected = task.due_date != Some(date);
                 if shown >= max_chips {
                     overflow += 1;
                     continue;
@@ -14113,7 +14159,7 @@ impl MahamApp {
                 );
                 let response = ui.interact(
                     chip,
-                    ui.scope_id().with(("calendar-task", task.key())),
+                    ui.scope_id().with(("calendar-task", task.key(), date)),
                     Sense::click_and_drag(),
                 );
                 response.widget_info(|| {
@@ -14134,14 +14180,36 @@ impl MahamApp {
                     tokens.task_status_color(task),
                 );
                 let mut clip = painter.clone();
-                clip.set_clip_rect(chip.shrink2(egui::vec2(14.0, 0.0)));
+                clip.set_clip_rect(Rect::from_min_max(
+                    egui::pos2(chip.left() + 14.0, chip.top()),
+                    egui::pos2(
+                        chip.right() - if projected { 20.0 } else { 6.0 },
+                        chip.bottom(),
+                    ),
+                ));
                 clip.text(
                     egui::pos2(chip.left() + 14.0, chip.center().y),
                     Align2::LEFT_CENTER,
                     &task.title,
                     fonts::regular(10.5),
-                    tokens.text,
+                    if projected {
+                        tokens.text_muted
+                    } else {
+                        tokens.text
+                    },
                 );
+                if projected {
+                    widgets::paint_icon(
+                        &painter,
+                        Rect::from_center_size(
+                            egui::pos2(chip.right() - 8.0, chip.center().y),
+                            egui::vec2(8.0, 8.0),
+                        ),
+                        Icon::Repeat,
+                        tokens.text_faint,
+                        Color32::TRANSPARENT,
+                    );
+                }
                 if response.clicked() {
                     chosen = Some(task.key());
                 }
@@ -14868,6 +14936,39 @@ impl eframe::App for MahamApp {
 
 fn week_start(date: NaiveDate) -> NaiveDate {
     date - chrono::Duration::days(date.weekday().num_days_from_sunday() as i64)
+}
+
+/// Whether a task has a real or projected occurrence on `date`. Unfinished
+/// recurring tasks project future due dates so Calendar can preview them before
+/// the next occurrence is written.
+fn calendar_task_on(task: &Task, date: NaiveDate) -> bool {
+    if task.due_date == Some(date) {
+        return true;
+    }
+    let Some(rule) = &task.recurrence else {
+        return false;
+    };
+    let Some(due) = task.due_date else {
+        return false;
+    };
+    if task.is_done() || date <= due {
+        return false;
+    }
+    let mut next = due;
+    for _ in 0..1_000 {
+        let advanced = rule.next_due(next);
+        if advanced <= next {
+            return false;
+        }
+        next = advanced;
+        if next == date {
+            return true;
+        }
+        if next > date {
+            return false;
+        }
+    }
+    false
 }
 
 fn weekday_name(weekday: chrono::Weekday) -> &'static str {
