@@ -75,6 +75,21 @@ const DASHBOARD_CARD_DEFS: [(&str, &str, &str); 6] = [
     ("goals", "Goals", "Progress across active goals"),
 ];
 
+const DASHBOARD_TEMPLATES: [(&str, &[&str]); 4] = [
+    (
+        "Overview",
+        &[
+            "stats", "status", "priority", "goals", "workload", "activity",
+        ],
+    ),
+    ("Delivery", &["stats", "status", "priority", "activity"]),
+    (
+        "Team workload",
+        &["stats", "workload", "priority", "activity"],
+    ),
+    ("Goals", &["goals", "stats", "activity"]),
+];
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CalendarMode {
     Month,
@@ -6057,6 +6072,31 @@ impl MahamApp {
                 {
                     self.dashboard_cards_open = true;
                 }
+                let templates = widgets::button(ui, tokens, "Templates", ButtonStyle::Ghost, false);
+                egui::Popup::menu(&templates).show(|ui| {
+                    ui.set_min_width(200.0);
+                    widgets::menu_ui(ui, tokens);
+                    ui.label(
+                        RichText::new("Dashboard templates")
+                            .font(fonts::medium(10.5))
+                            .color(tokens.text_faint),
+                    );
+                    ui.add_space(2.0);
+                    for (name, cards) in DASHBOARD_TEMPLATES {
+                        if widgets::menu_item(ui, tokens, Icon::Chart, name, tokens.text).clicked()
+                        {
+                            self.prefs.dashboard_cards =
+                                cards.iter().map(|card| (*card).to_owned()).collect();
+                            ui.close();
+                        }
+                    }
+                });
+                ui.label(
+                    RichText::new("● Live")
+                        .font(fonts::medium(10.5))
+                        .color(tokens.success),
+                )
+                .on_hover_text("Cards update automatically when tasks change");
             });
         });
         ui.add_space(8.0);

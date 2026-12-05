@@ -398,10 +398,14 @@ still TODO.
   removable filter tokens with a Clear action, and reports "N of M tasks match".
   Summary stats and status/priority/workload bars open a task drill-down modal
   listing the matching tasks, and choosing one opens it in the list view.
+  Templates applies Overview, Delivery, Team workload, or Goals card presets,
+  and the header shows a live indicator because cards recompute from the task
+  store every frame.
   Reference: `target/ui-lab/dashboard-goals2/dashboard-goals-visible.png`,
   `target/ui-lab/dashboard-goals/dashboard-default.png`,
-  `target/ui-lab/dashboard-filter/dashboard-filtered.png`, and
-  `target/ui-lab/dashboard-drill/dashboard-drill-open.png`.
+  `target/ui-lab/dashboard-filter/dashboard-filtered.png`,
+  `target/ui-lab/dashboard-drill/dashboard-drill-open.png`, and
+  `target/ui-lab/dashboard-templates/dashboard-templates.png`.
 - The nav rail **Automations** opens a local manager backed by `automations:`
   in `tasks/.maham.yaml`. Each rule has one trigger and one action, an enable
   switch, edit/delete, and activity attribution. Triggers: task created, status

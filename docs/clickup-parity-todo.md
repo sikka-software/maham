@@ -1148,8 +1148,10 @@ Implement every non-AI ClickUp field type:
       task drill-down modal listing the matching tasks, and choosing one opens
       it in the list view. Opening a fully filtered Table and chart-segment
       drill-down remain.
-- [ ] Auto-refresh and last-updated indicator.
-- [ ] Dashboard templates.
+- [x] **Partial:** live recompute with a header Live indicator. Manual refresh
+      and a last-updated timestamp remain.
+- [x] **Partial:** dashboard templates supply Overview, Delivery, Team
+      workload, and Goals card presets. User-defined templates remain.
 
 ### 10.2 Cards
 
@@ -1336,7 +1338,8 @@ Implement every non-AI ClickUp card:
 - [ ] Doc templates and page templates.
 - [ ] View templates.
 - [ ] Whiteboard templates.
-- [ ] Dashboard templates.
+- [x] **Partial:** built-in dashboard card presets. User-defined dashboard
+      templates and save-as-template remain.
 - [ ] Form templates.
 - [ ] Goal templates.
 - [ ] Save any supported entity as a template; update the template later.
