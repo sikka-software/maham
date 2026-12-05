@@ -103,6 +103,12 @@ impl PeoplePage {
         Self::default()
     }
 
+    /// Opens the Add person modal, for example from the command palette.
+    pub fn open_add(&mut self) {
+        self.editor = Some(PersonEditor::new());
+        self.error = None;
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,

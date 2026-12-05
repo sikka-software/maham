@@ -11,7 +11,7 @@ use maham_engine::{
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
-use crate::widgets::{self, ButtonStyle, Icon};
+use crate::widgets::{self, ButtonStyle, Icon, PaletteLeading};
 
 fn display_list(key: &str) -> String {
     match (list_space(key), list_folder(key)) {
@@ -121,6 +121,17 @@ fn status_field(
 pub enum PaletteAction {
     NewTask,
     NewList,
+    NewDoc,
+    NewWhiteboard,
+    NewDashboard,
+    NewGoal,
+    NewPerson,
+    NewAutomation,
+    Home,
+    Inbox,
+    Docs,
+    Dashboards,
+    Goals,
     OpenWorkspace,
     SyncGit,
     ToggleTheme,
@@ -134,6 +145,217 @@ pub enum PaletteAction {
     Filter(Filter),
     List(ListFilter),
     SelectTask(String),
+}
+
+/// A command row in the palette. Commands are static; their action and enabled
+/// state are resolved against the engine when the palette is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PaletteCommand {
+    NewTask,
+    NewList,
+    NewDoc,
+    NewWhiteboard,
+    NewDashboard,
+    NewGoal,
+    NewPerson,
+    NewAutomation,
+    Home,
+    Inbox,
+    Docs,
+    Whiteboards,
+    Dashboards,
+    Goals,
+    People,
+    Automations,
+    Settings,
+    Search,
+    ToggleTheme,
+    SyncGit,
+    OpenWorkspace,
+    Refresh,
+    ManageStatuses,
+}
+
+impl PaletteCommand {
+    const ALL: [Self; 23] = [
+        Self::NewTask,
+        Self::NewList,
+        Self::NewDoc,
+        Self::NewWhiteboard,
+        Self::NewDashboard,
+        Self::NewGoal,
+        Self::NewPerson,
+        Self::NewAutomation,
+        Self::Home,
+        Self::Inbox,
+        Self::Docs,
+        Self::Whiteboards,
+        Self::Dashboards,
+        Self::Goals,
+        Self::People,
+        Self::Automations,
+        Self::Settings,
+        Self::Search,
+        Self::ToggleTheme,
+        Self::SyncGit,
+        Self::OpenWorkspace,
+        Self::Refresh,
+        Self::ManageStatuses,
+    ];
+
+    /// The short set shown before the user types. Keeping it to four rows makes
+    /// the empty palette a launchpad instead of a dump of every command.
+    const CURATED: [Self; 4] = [Self::NewTask, Self::Search, Self::NewDoc, Self::Settings];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::NewTask => "New task",
+            Self::NewList => "New list",
+            Self::NewDoc => "New doc",
+            Self::NewWhiteboard => "New whiteboard",
+            Self::NewDashboard => "New dashboard",
+            Self::NewGoal => "New goal",
+            Self::NewPerson => "New person",
+            Self::NewAutomation => "New automation",
+            Self::Home => "Open My Tasks",
+            Self::Inbox => "Open Inbox",
+            Self::Docs => "Open Docs",
+            Self::Whiteboards => "Open Whiteboards",
+            Self::Dashboards => "Open Dashboards",
+            Self::Goals => "Open Goals",
+            Self::People => "Open People",
+            Self::Automations => "Open Automations",
+            Self::Settings => "Open Settings",
+            Self::Search => "Search workspace",
+            Self::ToggleTheme => "Toggle theme",
+            Self::SyncGit => "Sync Git",
+            Self::OpenWorkspace => "Open workspace folder",
+            Self::Refresh => "Refresh from disk",
+            Self::ManageStatuses => "Manage statuses",
+        }
+    }
+
+    /// A right-aligned hint. Only real shortcuts are named as shortcuts.
+    fn hint(self) -> &'static str {
+        match self {
+            Self::NewTask => "Ctrl/Cmd N",
+            Self::NewList => "Folder",
+            Self::NewDoc => "Doc",
+            Self::NewWhiteboard => "Canvas",
+            Self::NewDashboard => "Cards",
+            Self::NewGoal => "Goal",
+            Self::NewPerson => "Person",
+            Self::NewAutomation => "Rule",
+            Self::Home => "My Tasks",
+            Self::Inbox => "Inbox",
+            Self::Docs => "Doc",
+            Self::Whiteboards => "Canvas",
+            Self::Dashboards => "Chart",
+            Self::Goals => "Goal",
+            Self::People => "Directory",
+            Self::Automations => "Rules",
+            Self::Settings => "Ctrl/Cmd ,",
+            Self::Search => "Ctrl/Cmd J",
+            Self::ToggleTheme => "Theme",
+            Self::SyncGit => "Git",
+            Self::OpenWorkspace => "Ctrl/Cmd O",
+            Self::Refresh => "Reload",
+            Self::ManageStatuses => "Statuses",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::NewTask => Icon::Plus,
+            Self::NewList => Icon::List,
+            Self::NewDoc | Self::Docs => Icon::Doc,
+            Self::NewWhiteboard | Self::Whiteboards => Icon::Sticky,
+            Self::NewDashboard | Self::Dashboards => Icon::Chart,
+            Self::NewGoal | Self::Goals => Icon::Trophy,
+            Self::NewPerson => Icon::UserPlus,
+            Self::People => Icon::Users,
+            Self::NewAutomation | Self::Automations => Icon::Sparkles,
+            Self::Home => Icon::Home,
+            Self::Inbox => Icon::Inbox,
+            Self::Settings => Icon::Settings,
+            Self::Search => Icon::Search,
+            Self::ToggleTheme => Icon::Lightbulb,
+            Self::SyncGit | Self::Refresh => Icon::Repeat,
+            Self::OpenWorkspace => Icon::Folder,
+            Self::ManageStatuses => Icon::Sliders,
+        }
+    }
+
+    fn action(self) -> PaletteAction {
+        match self {
+            Self::NewTask => PaletteAction::NewTask,
+            Self::NewList => PaletteAction::NewList,
+            Self::NewDoc => PaletteAction::NewDoc,
+            Self::NewWhiteboard => PaletteAction::NewWhiteboard,
+            Self::NewDashboard => PaletteAction::NewDashboard,
+            Self::NewGoal => PaletteAction::NewGoal,
+            Self::NewPerson => PaletteAction::NewPerson,
+            Self::NewAutomation => PaletteAction::NewAutomation,
+            Self::Home => PaletteAction::Home,
+            Self::Inbox => PaletteAction::Inbox,
+            Self::Docs => PaletteAction::Docs,
+            Self::Whiteboards => PaletteAction::Whiteboards,
+            Self::Dashboards => PaletteAction::Dashboards,
+            Self::Goals => PaletteAction::Goals,
+            Self::People => PaletteAction::People,
+            Self::Automations => PaletteAction::Automations,
+            Self::Settings => PaletteAction::OpenSettings,
+            Self::Search => PaletteAction::Search,
+            Self::ToggleTheme => PaletteAction::ToggleTheme,
+            Self::SyncGit => PaletteAction::SyncGit,
+            Self::OpenWorkspace => PaletteAction::OpenWorkspace,
+            Self::Refresh => PaletteAction::Refresh,
+            Self::ManageStatuses => PaletteAction::ManageStatuses,
+        }
+    }
+
+    fn enabled(self, engine: &Engine, can_pick_folder: bool) -> bool {
+        match self {
+            Self::SyncGit => engine.can_sync_git() && !engine.git_status().is_syncing(),
+            Self::OpenWorkspace => can_pick_folder,
+            Self::Settings | Self::ToggleTheme => true,
+            _ => engine.has_workspace(),
+        }
+    }
+
+    fn matches(self, query: &str) -> bool {
+        if query.is_empty() {
+            return true;
+        }
+        self.label().to_lowercase().contains(query)
+            || self.keywords().to_lowercase().contains(query)
+    }
+
+    /// Extra search words, so typing "home" or "go to docs" still finds the
+    /// matching navigation command.
+    fn keywords(self) -> &'static str {
+        match self {
+            Self::Home => "home my tasks go to home go to my tasks",
+            Self::Inbox => "inbox go to inbox",
+            Self::Docs => "docs document go to docs",
+            Self::Whiteboards => "whiteboards canvas go to whiteboards",
+            Self::Dashboards => "dashboards chart go to dashboards",
+            Self::Goals => "goals goal go to goals",
+            Self::People => "people directory teammates go to people",
+            Self::Automations => "automations rules go to automations",
+            Self::Settings => "settings preferences go to settings",
+            Self::Search => "search find everything",
+            Self::NewTask => "create add task",
+            Self::NewList => "create add list",
+            Self::NewDoc => "create add document",
+            Self::NewWhiteboard => "create add canvas",
+            Self::NewDashboard => "create add chart",
+            Self::NewGoal => "create add goal",
+            Self::NewPerson => "create add teammate",
+            Self::NewAutomation => "create add rule",
+            _ => "",
+        }
+    }
 }
 
 #[derive(Default)]
@@ -280,7 +502,7 @@ impl PaletteState {
                                 &item.hint,
                                 self.selected == index,
                                 item.enabled,
-                                item.dot,
+                                item.leading,
                             );
                             if row.hovered() && item.enabled {
                                 self.selected = index;
@@ -343,89 +565,37 @@ struct Item {
     hint: String,
     action: PaletteAction,
     enabled: bool,
-    dot: Option<egui::Color32>,
+    leading: Option<PaletteLeading>,
+}
+
+fn command_item(command: PaletteCommand, engine: &Engine, can_pick_folder: bool) -> Item {
+    Item {
+        section: "Commands",
+        label: command.label().to_owned(),
+        hint: command.hint().to_owned(),
+        action: command.action(),
+        enabled: command.enabled(engine, can_pick_folder),
+        leading: Some(PaletteLeading::Icon(command.icon())),
+    }
 }
 
 fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tokens) -> Vec<Item> {
     let mut items = Vec::new();
-    let matches = |haystack: &str| query.is_empty() || haystack.to_lowercase().contains(query);
 
-    let commands = [
-        (
-            "New task",
-            "Ctrl/Cmd N",
-            PaletteAction::NewTask,
-            engine.has_workspace(),
-        ),
-        (
-            "New list",
-            "Folder",
-            PaletteAction::NewList,
-            engine.has_workspace(),
-        ),
-        (
-            "Sync Git",
-            "Git",
-            PaletteAction::SyncGit,
-            engine.can_sync_git() && !engine.git_status().is_syncing(),
-        ),
-        (
-            "Refresh from disk",
-            "Reload",
-            PaletteAction::Refresh,
-            engine.has_workspace(),
-        ),
-        (
-            "Open workspace folder",
-            "Ctrl/Cmd O",
-            PaletteAction::OpenWorkspace,
-            can_pick_folder,
-        ),
-        ("Settings", "Ctrl/Cmd ,", PaletteAction::OpenSettings, true),
-        (
-            "Manage statuses",
-            "Statuses",
-            PaletteAction::ManageStatuses,
-            engine.has_workspace(),
-        ),
-        (
-            "Search everything",
-            "Ctrl/Cmd J",
-            PaletteAction::Search,
-            engine.has_workspace(),
-        ),
-        (
-            "People",
-            "Directory",
-            PaletteAction::People,
-            engine.has_workspace(),
-        ),
-        (
-            "Whiteboards",
-            "Canvas",
-            PaletteAction::Whiteboards,
-            engine.has_workspace(),
-        ),
-        (
-            "Automations",
-            "Rules",
-            PaletteAction::Automations,
-            engine.has_workspace(),
-        ),
-        ("Toggle theme", "Theme", PaletteAction::ToggleTheme, true),
-    ];
-    for (label, hint, action, enabled) in commands {
-        if matches(label) {
-            items.push(Item {
-                section: "Commands",
-                label: label.to_owned(),
-                hint: hint.to_owned(),
-                action,
-                enabled,
-                dot: None,
-            });
+    if query.is_empty() {
+        for command in PaletteCommand::CURATED {
+            items.push(command_item(command, engine, can_pick_folder));
+        }
+        return items;
+    }
+
+    for command in PaletteCommand::ALL {
+        if command.matches(query) {
+            items.push(command_item(command, engine, can_pick_folder));
         }
     }
+
+    let matches = |haystack: &str| haystack.to_lowercase().contains(query);
 
     for filter in Filter::QUICK {
         let label = format!("Go to {}", filter.label());
@@ -436,7 +606,7 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
                 hint: "Filter".to_owned(),
                 action: PaletteAction::Filter(filter),
                 enabled: true,
-                dot: None,
+                leading: None,
             });
         }
     }
@@ -452,18 +622,18 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
                 hint: "List".to_owned(),
                 action: PaletteAction::List(list),
                 enabled: true,
-                dot: None,
+                leading: None,
             });
         }
     }
 
-    let task_limit = if query.is_empty() { 5 } else { 20 };
+    let task_limit = 20;
     let mut shown = 0;
     for task in engine.tasks() {
         if shown >= task_limit {
             break;
         }
-        if !query.is_empty() && !task.matches_query(query) {
+        if !task.matches_query(query) {
             continue;
         }
         let hint = match &task.list {
@@ -476,7 +646,7 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
             hint,
             action: PaletteAction::SelectTask(task.key()),
             enabled: true,
-            dot: Some(tokens.task_status_color(task)),
+            leading: Some(PaletteLeading::Dot(tokens.task_status_color(task))),
         });
         shown += 1;
     }
@@ -1627,5 +1797,98 @@ mod tests {
         let mut state = opened();
         state.apply_filter_defaults(None, None, None, None, None, false);
         assert!(state.due_text.is_empty());
+    }
+
+    fn palette_tokens() -> Tokens {
+        Tokens::dark(crate::theme::AccentScheme::default())
+    }
+
+    #[test]
+    fn every_required_command_is_available() {
+        let required = [
+            "New task",
+            "New list",
+            "New doc",
+            "New whiteboard",
+            "New dashboard",
+            "New goal",
+            "New person",
+            "New automation",
+            "Open My Tasks",
+            "Open Inbox",
+            "Open Docs",
+            "Open Whiteboards",
+            "Open Dashboards",
+            "Open Goals",
+            "Open People",
+            "Open Automations",
+            "Open Settings",
+            "Toggle theme",
+            "Sync Git",
+            "Search workspace",
+        ];
+        for label in required {
+            assert!(
+                PaletteCommand::ALL
+                    .iter()
+                    .any(|command| command.label() == label),
+                "missing command {label:?}"
+            );
+        }
+
+        let mut labels = std::collections::HashSet::new();
+        for command in PaletteCommand::ALL {
+            assert!(
+                labels.insert(command.label()),
+                "duplicate command label {:?}",
+                command.label()
+            );
+        }
+    }
+
+    #[test]
+    fn empty_query_shows_only_the_curated_commands() {
+        let engine = Engine::sample();
+        let items = build_items(&engine, "", false, &palette_tokens());
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+
+        assert_eq!(
+            labels,
+            ["New task", "Search workspace", "New doc", "Open Settings"]
+        );
+        assert!(items.iter().all(|item| item.section == "Commands"));
+        assert!(items
+            .iter()
+            .all(|item| matches!(item.leading, Some(PaletteLeading::Icon(_)))));
+    }
+
+    #[test]
+    fn matching_commands_stay_above_task_results() {
+        let engine = Engine::sample();
+        let items = build_items(&engine, "task", false, &palette_tokens());
+
+        assert!(items.iter().any(|item| item.label == "New task"));
+        assert!(items.iter().any(|item| item.label == "Open My Tasks"));
+
+        let last_command = items
+            .iter()
+            .rposition(|item| item.section == "Commands")
+            .expect("matched commands");
+        let first_task = items
+            .iter()
+            .position(|item| item.section == "Tasks")
+            .unwrap_or(items.len());
+        assert!(
+            last_command < first_task,
+            "commands must render above task results"
+        );
+    }
+
+    #[test]
+    fn home_is_reachable_by_its_sidebar_name() {
+        assert!(PaletteCommand::Home.matches("home"));
+        assert!(PaletteCommand::Home.matches("my tasks"));
+        assert!(PaletteCommand::Home.matches("go to home"));
+        assert!(!PaletteCommand::Home.matches("docs"));
     }
 }

@@ -69,6 +69,15 @@ click "Create task"
 shot created
 ```
 
+[`palette-commands.txt`](ui-lab/palette-commands.txt) is a checked-in scenario
+for the palette's curated Commands section, filtered command results, and
+running a command with Enter:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/palette-commands.txt --out target/ui-lab/palette
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

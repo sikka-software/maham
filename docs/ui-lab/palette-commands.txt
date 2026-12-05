@@ -1,0 +1,14 @@
+# Command palette: curated commands, a filtered Commands section, arrow-key
+# selection, and running "Go to Docs" with Enter. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/palette-commands.txt --out target/ui-lab/palette
+resize 1440x900
+hotkey ctrl+k
+shot palette-commands
+type "doc"
+shot palette-commands-search
+key Down
+shot palette-command-selected
+key Enter
+shot palette-docs-open

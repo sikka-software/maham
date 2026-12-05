@@ -136,6 +136,13 @@ impl WhiteboardsPage {
         self.pan_drag = None;
     }
 
+    /// Opens the New whiteboard modal, for example from the command palette.
+    pub fn open_create(&mut self) {
+        self.create_open = true;
+        self.create_name.clear();
+        self.create_focus = true;
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -257,9 +264,7 @@ impl WhiteboardsPage {
                 if widgets::button(ui, tokens, "New whiteboard", ButtonStyle::Primary, false)
                     .clicked()
                 {
-                    self.create_open = true;
-                    self.create_name.clear();
-                    self.create_focus = true;
+                    self.open_create();
                     self.error = None;
                 }
             });

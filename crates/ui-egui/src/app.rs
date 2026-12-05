@@ -1251,6 +1251,67 @@ impl MahamApp {
                     self.open_new_list(None);
                 }
             }
+            PaletteAction::NewDoc => {
+                if self.engine.has_workspace() {
+                    self.open_docs();
+                    self.create_doc_page(None);
+                }
+            }
+            PaletteAction::NewWhiteboard => {
+                if self.engine.has_workspace() {
+                    self.open_whiteboards();
+                    self.whiteboards_page.open_create();
+                }
+            }
+            PaletteAction::NewDashboard => {
+                if self.engine.has_workspace() {
+                    self.open_dashboard();
+                    self.dashboard_cards_open = true;
+                }
+            }
+            PaletteAction::NewGoal => {
+                if self.engine.has_workspace() {
+                    self.open_goals();
+                    self.goal_editor = Some(GoalEditor::new());
+                }
+            }
+            PaletteAction::NewPerson => {
+                if self.engine.has_workspace() {
+                    self.open_people();
+                    self.people_page.open_add();
+                }
+            }
+            PaletteAction::NewAutomation => {
+                if self.engine.has_workspace() {
+                    self.open_automations();
+                    self.automations_page.open_new();
+                }
+            }
+            PaletteAction::Home => {
+                if self.engine.has_workspace() {
+                    self.open_home();
+                }
+            }
+            PaletteAction::Inbox => {
+                if self.engine.has_workspace() {
+                    self.open_inbox();
+                }
+            }
+            PaletteAction::Docs => {
+                if self.engine.has_workspace() {
+                    self.open_docs();
+                }
+            }
+            PaletteAction::Dashboards => {
+                if self.engine.has_workspace() {
+                    self.open_dashboard();
+                }
+            }
+            PaletteAction::Goals => {
+                if self.engine.has_workspace() {
+                    self.open_goals();
+                }
+            }
             PaletteAction::OpenWorkspace => self.open_workspace_dialog(),
             PaletteAction::SyncGit => self.sync_git(),
             PaletteAction::ToggleTheme => {
@@ -9044,6 +9105,37 @@ impl MahamApp {
             .flat_map(|task| task.activity.iter())
             .filter(|entry| entry.created_at.timestamp_millis() > since)
             .count()
+    }
+
+    fn open_home(&mut self) {
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
+        self.home_view = true;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.goals_view = false;
+        self.people_view = false;
+        self.whiteboards_view = false;
+        self.automations_view = false;
+        self.comment_page = None;
+        self.home_task_open = false;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
+        self.prefs.gantt_view = false;
+        self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self.engine.execute(Command::SetListFilter {
+            list: ListFilter::Any,
+        });
+        let _ = self.engine.execute(Command::SelectTask { key: None });
     }
 
     fn open_inbox(&mut self) {

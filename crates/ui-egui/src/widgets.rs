@@ -1999,6 +1999,15 @@ pub fn empty_inspector(ui: &mut Ui, tokens: &Tokens) {
     });
 }
 
+/// The small mark before a palette row's label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteLeading {
+    /// A command glyph.
+    Icon(Icon),
+    /// A task status dot.
+    Dot(Color32),
+}
+
 /// Renders one result row in the command palette.
 pub fn palette_row(
     ui: &mut Ui,
@@ -2007,7 +2016,7 @@ pub fn palette_row(
     hint: &str,
     selected: bool,
     enabled: bool,
-    dot: Option<Color32>,
+    leading: Option<PaletteLeading>,
 ) -> Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
@@ -2020,19 +2029,34 @@ pub fn palette_row(
         ui.painter()
             .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_hover);
     }
-    let text_left = if let Some(color) = dot {
-        ui.painter()
-            .circle_filled(pos2(rect.left() + 13.0, rect.center().y), 3.0, color);
-        rect.left() + 25.0
-    } else {
-        rect.left() + 11.0
-    };
     let text_color = if !enabled {
         tokens.text_faint
     } else if selected {
         tokens.text
     } else {
         tokens.text_muted
+    };
+    let text_left = match leading {
+        Some(PaletteLeading::Icon(icon)) => {
+            paint_icon(
+                ui.painter(),
+                Rect::from_center_size(pos2(rect.left() + 17.0, rect.center().y), vec2(13.0, 13.0)),
+                icon,
+                if enabled {
+                    tokens.text_muted
+                } else {
+                    tokens.text_faint
+                },
+                Color32::TRANSPARENT,
+            );
+            rect.left() + 31.0
+        }
+        Some(PaletteLeading::Dot(color)) => {
+            ui.painter()
+                .circle_filled(pos2(rect.left() + 13.0, rect.center().y), 3.0, color);
+            rect.left() + 25.0
+        }
+        None => rect.left() + 11.0,
     };
     ui.painter().text(
         pos2(text_left, rect.center().y),

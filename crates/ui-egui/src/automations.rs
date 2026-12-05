@@ -166,6 +166,12 @@ impl AutomationsPage {
         Self::default()
     }
 
+    /// Opens the New automation modal, for example from the command palette.
+    pub fn open_new(&mut self) {
+        self.editor = Some(AutomationEditor::new());
+        self.error = None;
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -195,8 +201,7 @@ impl AutomationsPage {
                 if widgets::button(ui, tokens, "New automation", ButtonStyle::Primary, false)
                     .clicked()
                 {
-                    self.editor = Some(AutomationEditor::new());
-                    self.error = None;
+                    self.open_new();
                 }
             });
         });
