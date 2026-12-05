@@ -216,6 +216,7 @@ pub struct MahamApp {
     doc_body_id: Option<egui::Id>,
     doc_selection: Option<(usize, usize)>,
     doc_last_edit: Option<Instant>,
+    last_reminder_check: Option<Instant>,
     comment_page: Option<CommentPage>,
     goals_view: bool,
     whiteboards_view: bool,
@@ -558,6 +559,7 @@ impl MahamApp {
             doc_body_id: None,
             doc_selection: None,
             doc_last_edit: None,
+            last_reminder_check: None,
             comment_page: None,
             goals_view: false,
             whiteboards_view: false,
@@ -7406,6 +7408,72 @@ impl MahamApp {
                 ui.add_space(6.0);
             }
         });
+    }
+
+    fn check_reminders(&mut self, ctx: &egui::Context) {
+        if self
+            .last_reminder_check
+            .is_some_and(|last| last.elapsed() < Duration::from_secs(15))
+        {
+            ctx.request_repaint_after(Duration::from_secs(30));
+            return;
+        }
+        self.last_reminder_check = Some(Instant::now());
+        ctx.request_repaint_after(Duration::from_secs(30));
+        if !self.engine.has_workspace() {
+            return;
+        }
+        let now = chrono::Local::now();
+        let mut firings: Vec<(
+            String,
+            String,
+            chrono::NaiveDate,
+            Vec<maham_engine::Reminder>,
+            String,
+        )> = Vec::new();
+        for task in self.engine.tasks() {
+            if task.is_done() || task.archived {
+                continue;
+            }
+            let Some(due) = task.due_date else {
+                continue;
+            };
+            for reminder in &task.reminders {
+                if reminder.fired {
+                    continue;
+                }
+                if reminder.fire_at(due).is_some_and(|fire| fire <= now) {
+                    firings.push((
+                        task.key(),
+                        task.title.clone(),
+                        due,
+                        task.reminders.clone(),
+                        reminder.id.clone(),
+                    ));
+                }
+            }
+        }
+        for (key, title, due, mut reminders, reminder_id) in firings {
+            for reminder in &mut reminders {
+                if reminder.id == reminder_id {
+                    reminder.fired = true;
+                }
+            }
+            if let Err(err) = self.engine.execute(Command::UpdateTask {
+                key,
+                patch: TaskPatch {
+                    reminders: Some(reminders),
+                    ..Default::default()
+                },
+            }) {
+                self.toast
+                    .error(format!("Could not mark reminder as fired: {err}"));
+            }
+            self.toast.info(format!(
+                "Reminder · {title} is due {}",
+                due.format("%b %-d")
+            ));
+        }
     }
 
     fn unread_inbox_count(&self) -> usize {
@@ -14470,6 +14538,7 @@ impl eframe::App for MahamApp {
         #[cfg(not(target_arch = "wasm32"))]
         self.handle_window_edges(&ctx);
         self.engine.poll();
+        self.check_reminders(&ctx);
         self.handle_git_transition();
         self.sync_preferences(&ctx);
 

@@ -1585,6 +1585,9 @@ impl Engine {
                 item.done = false;
             }
         }
+        for reminder in &mut copy.reminders {
+            reminder.fired = false;
+        }
         copy.status = self
             .config
             .default_status_for_list(copy.list.as_deref())
@@ -4676,7 +4679,7 @@ fn load_docs(root: &std::path::Path) -> Vec<Doc> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Priority, Recurrence, RecurrenceFrequency, Status};
+    use crate::model::{Priority, Recurrence, RecurrenceFrequency, Reminder, Status};
 
     fn engine_with_temp_workspace() -> (Engine, tempfile::TempDir) {
         let dir = crate::test_support::tempdir();
@@ -6058,6 +6061,69 @@ mod tests {
             monthly.next_due(NaiveDate::from_ymd_opt(2026, 1, 31).unwrap()),
             NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()
         );
+    }
+
+    #[test]
+    fn reminders_round_trip_and_reset_when_due_date_changes() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Call the bank".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let due = NaiveDate::from_ymd_opt(2026, 12, 5);
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    due_date: Some(due),
+                    reminders: Some(vec![Reminder::new(1_440)]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.reminders.len(), 1);
+        assert!(!task.reminders[0].fired);
+        let fire = task.reminders[0].fire_at(due.unwrap()).unwrap();
+        assert_eq!(
+            fire.date_naive(),
+            NaiveDate::from_ymd_opt(2026, 12, 4).unwrap()
+        );
+        assert_eq!(fire.time().to_string(), "09:00:00");
+
+        let mut reminders = task.reminders.clone();
+        reminders[0].fired = true;
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    reminders: Some(reminders),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(engine.task(&key).unwrap().reminders[0].fired);
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    due_date: Some(NaiveDate::from_ymd_opt(2026, 12, 8)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(!engine.task(&key).unwrap().reminders[0].fired);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let task = reopened.task(&key).unwrap();
+        assert_eq!(task.reminders.len(), 1);
+        assert_eq!(task.reminders[0].minutes_before, 1_440);
+        assert_eq!(task.due_date, NaiveDate::from_ymd_opt(2026, 12, 8));
     }
 
     #[test]

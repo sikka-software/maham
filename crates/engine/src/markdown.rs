@@ -13,7 +13,7 @@ use serde::{Deserialize, Deserializer};
 
 use crate::model::{
     default_status_id, is_valid_task_id, normalize_assignees, normalize_tags, title_from_id, Doc,
-    FieldValue, Priority, Recurrence, Status, Task,
+    FieldValue, Priority, Recurrence, Reminder, Status, Task,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -43,6 +43,8 @@ struct Frontmatter {
     due_date: Option<NaiveDate>,
     #[serde(default)]
     recurrence: Option<Recurrence>,
+    #[serde(default)]
+    reminders: Vec<Reminder>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
     created_at: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -299,6 +301,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         watchers: normalize_assignees(frontmatter.watchers),
         due_date: frontmatter.due_date,
         recurrence: frontmatter.recurrence.map(Recurrence::normalized),
+        reminders: frontmatter.reminders,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
         order: frontmatter.order,
         archived: frontmatter.archived,
@@ -386,6 +389,20 @@ pub fn serialize_task(task: &Task) -> String {
             yaml_string(recurrence.frequency.as_str())
         );
         let _ = writeln!(out, "  interval: {}", recurrence.interval.max(1));
+    }
+    if !task.reminders.is_empty() {
+        out.push_str("reminders:\n");
+        for reminder in &task.reminders {
+            let _ = writeln!(out, "  - id: {}", yaml_string(&reminder.id));
+            let _ = writeln!(
+                out,
+                "    minutes_before: {}",
+                reminder.minutes_before.max(0)
+            );
+            if reminder.fired {
+                out.push_str("    fired: true\n");
+            }
+        }
     }
     let _ = writeln!(
         out,

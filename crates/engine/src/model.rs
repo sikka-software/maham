@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 pub type TaskId = String;
@@ -806,6 +806,59 @@ fn add_months_clamped(date: NaiveDate, months: i32) -> NaiveDate {
         .unwrap_or(date)
 }
 
+/// A local reminder attached to a task's due date. Reminders use 09:00 local
+/// time on the due date as their anchor because tasks store date-only due
+/// dates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reminder {
+    #[serde(default)]
+    pub id: String,
+    /// Minutes before 09:00 local on the due date. Zero means at that time.
+    #[serde(default)]
+    pub minutes_before: i64,
+    #[serde(default)]
+    pub fired: bool,
+}
+
+impl Reminder {
+    pub fn new(minutes_before: i64) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "rm{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            minutes_before: minutes_before.max(0),
+            fired: false,
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self.minutes_before {
+            0 => "At due time (9:00)".to_owned(),
+            60 => "1 hour before".to_owned(),
+            1_440 => "1 day before".to_owned(),
+            2_880 => "2 days before".to_owned(),
+            10_080 => "1 week before".to_owned(),
+            minutes if minutes % 1_440 == 0 => {
+                format!("{} days before", minutes / 1_440)
+            }
+            minutes if minutes % 60 == 0 => {
+                format!("{} hours before", minutes / 60)
+            }
+            minutes => format!("{minutes} minutes before"),
+        }
+    }
+
+    pub fn fire_at(&self, due: NaiveDate) -> Option<DateTime<Local>> {
+        let naive = due.and_hms_opt(9, 0, 0)?;
+        let base = Local.from_local_datetime(&naive).single()?;
+        base.checked_sub_signed(chrono::Duration::minutes(self.minutes_before.max(0)))
+    }
+}
+
 /// A single Markdown-backed task.
 ///
 /// The `id` doubles as the file stem under `<workspace>/tasks/`, so it must
@@ -851,6 +904,8 @@ pub struct Task {
     /// When set, completing this task creates the next occurrence.
     #[serde(default)]
     pub recurrence: Option<Recurrence>,
+    #[serde(default)]
+    pub reminders: Vec<Reminder>,
     pub created_at: DateTime<Utc>,
     /// Manual position within a view. Tasks created inline keep this value so
     /// they stay at the end of their group instead of jumping to the top.
@@ -1011,6 +1066,7 @@ impl Task {
             watchers: Vec::new(),
             due_date: None,
             recurrence: None,
+            reminders: Vec::new(),
             created_at,
             order: None,
             archived: false,
@@ -1224,6 +1280,9 @@ impl Task {
                 };
                 self.activity.push(ActivityEntry::new("due", message));
                 self.due_date = due;
+                for reminder in &mut self.reminders {
+                    reminder.fired = false;
+                }
             }
         }
         if let Some(recurrence) = &patch.recurrence {
@@ -1236,6 +1295,31 @@ impl Task {
                 self.activity
                     .push(ActivityEntry::new("recurrence", message));
                 self.recurrence = next;
+            }
+        }
+        if let Some(reminders) = &patch.reminders {
+            let mut next = Vec::new();
+            let mut seen = std::collections::BTreeSet::new();
+            for mut reminder in reminders.clone() {
+                reminder.minutes_before = reminder.minutes_before.max(0);
+                reminder.id = reminder.id.trim().to_owned();
+                if reminder.id.is_empty() || !seen.insert(reminder.id.clone()) {
+                    reminder.id = Reminder::new(reminder.minutes_before).id;
+                    seen.insert(reminder.id.clone());
+                }
+                next.push(reminder);
+            }
+            next.sort_by_key(|reminder| reminder.minutes_before);
+            if next != self.reminders {
+                self.activity.push(ActivityEntry::new(
+                    "reminder",
+                    if next.is_empty() {
+                        "removed the reminder".to_owned()
+                    } else {
+                        "set a reminder".to_owned()
+                    },
+                ));
+                self.reminders = next;
             }
         }
         if let Some(body) = &patch.body {
@@ -1483,6 +1567,7 @@ pub struct TaskPatch {
     pub due_date: Option<Option<NaiveDate>>,
     /// `Some(None)` clears the recurrence rule.
     pub recurrence: Option<Option<Recurrence>>,
+    pub reminders: Option<Vec<Reminder>>,
     pub body: Option<String>,
     pub time_estimate: Option<Option<u64>>,
     pub order: Option<f64>,
@@ -1499,6 +1584,7 @@ impl TaskPatch {
             && self.checklists.is_none()
             && self.due_date.is_none()
             && self.recurrence.is_none()
+            && self.reminders.is_none()
             && self.body.is_none()
             && self.time_estimate.is_none()
             && self.order.is_none()

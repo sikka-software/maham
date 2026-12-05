@@ -31,8 +31,8 @@ pub use model::{
     split_task_key, task_id_for, task_key, title_from_id, ActivityEntry, Attachment, Automation,
     AutomationAction, AutomationTrigger, Checklist, ChecklistItem, Comment, Doc, DocPatch,
     FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person, Priority,
-    Reaction, Recurrence, RecurrenceFrequency, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch,
-    TimeEntry, Whiteboard, WhiteboardEdge, WhiteboardNode, WhiteboardNodeKind,
+    Reaction, Recurrence, RecurrenceFrequency, Reminder, Status, StatusDef, Task, TaskId, TaskKey,
+    TaskPatch, TimeEntry, Whiteboard, WhiteboardEdge, WhiteboardNode, WhiteboardNodeKind,
 };
 pub use search::{search_workspace, SearchFilters, SearchHit, SearchKind, SearchResults};
 #[cfg(not(target_arch = "wasm32"))]

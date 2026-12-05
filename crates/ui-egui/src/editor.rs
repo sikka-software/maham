@@ -2582,8 +2582,89 @@ impl EditorState {
                     ui.add_space(4.0);
                     widgets::menu_separator(ui, tokens);
                     self.recurrence_section(ui, tokens, engine, toast);
+                    ui.add_space(4.0);
+                    widgets::menu_separator(ui, tokens);
+                    self.reminder_section(ui, tokens, engine, toast);
                 });
         });
+    }
+
+    fn reminder_section(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let current = self
+            .base
+            .as_ref()
+            .and_then(|task| task.reminders.first())
+            .map(|reminder| reminder.minutes_before);
+        let has_due = self
+            .base
+            .as_ref()
+            .is_some_and(|task| task.due_date.is_some());
+        ui.label(
+            RichText::new("Remind me")
+                .font(fonts::medium(12.0))
+                .color(tokens.text_muted),
+        );
+        ui.add_space(2.0);
+        if widgets::menu_item_selected(
+            ui,
+            tokens,
+            Icon::Bell,
+            "No reminder",
+            tokens.text_muted,
+            current.is_none(),
+        )
+        .clicked()
+        {
+            self.dispatch_meta_patch(
+                engine,
+                toast,
+                TaskPatch {
+                    reminders: Some(Vec::new()),
+                    ..Default::default()
+                },
+            );
+            ui.close();
+        }
+        for (minutes, label) in [
+            (0, "At due time (9:00)"),
+            (60, "1 hour before"),
+            (1_440, "1 day before"),
+            (10_080, "1 week before"),
+        ] {
+            if widgets::menu_item_selected(
+                ui,
+                tokens,
+                Icon::Bell,
+                label,
+                tokens.text,
+                current == Some(minutes),
+            )
+            .clicked()
+            {
+                self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        reminders: Some(vec![maham_engine::Reminder::new(minutes)]),
+                        ..Default::default()
+                    },
+                );
+                ui.close();
+            }
+        }
+        if !has_due {
+            ui.label(
+                RichText::new("Add a due date for the reminder to fire.")
+                    .font(fonts::regular(10.0))
+                    .color(tokens.danger),
+            );
+        }
     }
 
     fn recurrence_section(

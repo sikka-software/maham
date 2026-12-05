@@ -203,8 +203,10 @@ building more screens.
       due date creates the next occurrence with reset status and checklists.
       Weekdays, monthly modes, end conditions, close-date based rules,
       skip/reschedule, and this/future/all edit scope remain.
-- [ ] Add reminders: absolute/relative, before due/start, recurring, delegated,
-      snoozed.
+- [x] **Partial:** one relative reminder per task (at 09:00 local on the due
+      date, or 1 hour/1 day/1 week before). Due reminders toast while the app is
+      open and persist a fired flag. Multiple, absolute, recurring, snoozed,
+      delegated, and OS-level notifications remain.
 - [ ] **Partial:** running timer, manual entries with description/tags/billable,
       task estimates, tracked table columns, and subtask rollups work. Missing:
       approvals, estimates per assignee, and timesheets.
@@ -547,8 +549,9 @@ building more screens.
 - [x] **Partial:** recurring tasks with a Repeat picker and interval; completing
       one creates the next occurrence. Series editing, future occurrence
       previews, skip, and end conditions remain.
-- [ ] Reminders: absolute, relative, recurring, delegated, snoozed, and
-      notification delivery.
+- [x] **Partial:** relative due-date reminders with in-app toasts and persisted
+      fired state. Absolute, recurring, snoozed, delegated, and notification
+      delivery remain.
 - [ ] **Partial:** per-task time estimate works and formats in the table and
       panel. Per-assignee estimates and subtask estimate rollups are pending.
 - [ ] Sprint points: per task and per assignee; rollup subtask points.
