@@ -437,9 +437,12 @@ still TODO.
   selected day, Today/Clear actions, and a manual `YYYY-MM-DD` fallback.
   Selecting a day applies it immediately and returns to the main page. The
   popover keeps its content inside one layer so selecting a repeat, reminder, or
-  date never dismisses it. Reference:
+  date never dismisses it. Outside the popover, due dates use relative labels:
+  Today, Tomorrow, Yesterday, or the weekday for the near week, then
+  `Dec 8` / `Dec 8, 2027`; ranges read like `Today – Tomorrow`. Reference:
   `target/ui-lab/date-calendar/date-main.png`,
-  `date-calendar.png`, and `date-applied.png`.
+  `date-calendar.png`, and `date-applied.png`,
+  `target/ui-lab/relative-dates-panel-range.png`.
 - Task reminders live in the Dates popup: no reminder, at 09:00 local on the
   due date, 1 hour, 1 day, or 1 week before, or a custom absolute local
   date-time. While the app is open, due reminders show a toast and persist a
