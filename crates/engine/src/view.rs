@@ -573,14 +573,10 @@ impl WorkspaceConfig {
             person.email = person.email.trim().to_owned();
             person.title = person.title.trim().to_owned();
             person.color = normalize_hex_color(&person.color);
-            if person.id.is_empty()
+            !(person.id.is_empty()
                 || person.name.is_empty()
                 || !seen_people_ids.insert(person.id.clone())
-                || !seen_people_names.insert(person.name.to_lowercase())
-            {
-                return false;
-            }
-            true
+                || !seen_people_names.insert(person.name.to_lowercase()))
         });
         if self.people.is_empty() {
             self.people = default_people();
