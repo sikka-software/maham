@@ -602,11 +602,12 @@ still TODO.
   conditions de-duplicate custom statuses against the built-in To do /
   In progress / Done labels, so the row stays one compact line. Status,
   Priority, Due date, Assignee, Tag, Task type, and Closed conditions are
-  supported, with chips in the toolbar and a Clear all action. **Saved filters** opens an inline 260 px panel that
-  saves the current combination, lists saved snapshots, applies one on click,
-  and deletes with its trash control; snapshots persist in
-  `tasks/.maham.yaml`. Remaining: ClickUp's value dropdowns instead of inline
-  option pills, AND/OR groups, and renaming saved filters. Reference captures:
+  supported, with chips in the toolbar and a Clear all action. **Saved filters**
+  opens an inline 260 px panel that saves the current combination, lists saved
+  snapshots, applies one on click, renames inline with the pencil control, and
+  deletes with its trash control; snapshots persist in `tasks/.maham.yaml`.
+  Remaining: ClickUp's value dropdowns instead of inline option pills, AND/OR
+  groups, and personal vs workspace saved-filter scope. Reference captures:
   `target/ui-lab/filter-audit/filter-add-current.png`,
   `target/ui-lab/saved-filter/saved-filter-list.png`, and
   `target/clickup/clickup-filter-menu.png`.
