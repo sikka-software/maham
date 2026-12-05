@@ -337,6 +337,11 @@ still TODO.
   1/2/3/5/10 presets; the header count switches to `count/limit` and the column
   turns red when over capacity. WIP limits persist per saved board view.
   Reference: `target/ui-lab/wip/board-wip-limit.png`.
+- The **Table** view is a saved view kind that reuses the full-width task grid
+  without group headers, so tasks read as one spreadsheet-like table. It has its
+  own tab, active underline, and window title. Row numbers, frozen columns,
+  range copy/paste, and fill-down remain. Reference:
+  `target/ui-lab/table-view/table-view.png`.
 - List toolbar: `Group: <field>` purple pill with layers glyph, `Subtasks`,
   `Me Mode` quick assignee toggle with the current user, then Columns / Filter /
   Closed / Assignee / Customize / Add Task on the right. Me Mode uses the normal

@@ -36,6 +36,7 @@ pub enum ViewKind {
     #[default]
     List,
     Board,
+    Table,
     Calendar,
     Workload,
     Gantt,
@@ -48,6 +49,7 @@ impl ViewKind {
         match self {
             ViewKind::List => "List",
             ViewKind::Board => "Board",
+            ViewKind::Table => "Table",
             ViewKind::Calendar => "Calendar",
             ViewKind::Workload => "Workload",
             ViewKind::Gantt => "Gantt",
@@ -1155,6 +1157,7 @@ pub fn next_view_id(views: &[ViewConfig], kind: ViewKind) -> String {
     let base = match kind {
         ViewKind::List => "view-list",
         ViewKind::Board => "view-board",
+        ViewKind::Table => "view-table",
         ViewKind::Calendar => "view-calendar",
         ViewKind::Workload => "view-workload",
         ViewKind::Gantt => "view-gantt",

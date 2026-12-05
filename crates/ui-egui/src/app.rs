@@ -1399,7 +1399,16 @@ impl MahamApp {
                         .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                 }
 
-                let kind = if self.prefs.timeline_view {
+                let active_is_table = self
+                    .engine
+                    .config()
+                    .views
+                    .iter()
+                    .find(|view| view.id == self.prefs.active_view)
+                    .is_some_and(|view| view.kind == ViewKind::Table);
+                let kind = if active_is_table {
+                    "Table"
+                } else if self.prefs.timeline_view {
                     "Timeline"
                 } else if self.prefs.activity_view {
                     "Activity"
@@ -7755,7 +7764,7 @@ impl MahamApp {
                                 Some(ViewKind::Board),
                             ),
                             ("Dashboard", Icon::Chart, MENU_BLUE, false, None),
-                            ("Table", Icon::Grid, MENU_BLUE, false, None),
+                            ("Table", Icon::Grid, MENU_BLUE, true, Some(ViewKind::Table)),
                             (
                                 "Timeline",
                                 Icon::CalendarDays,
@@ -9439,7 +9448,14 @@ impl MahamApp {
                     return;
                 }
 
-                let grouped = self.prefs.group_by != "none";
+                let table_view = self
+                    .engine
+                    .config()
+                    .views
+                    .iter()
+                    .find(|view| view.id == self.prefs.active_view)
+                    .is_some_and(|view| view.kind == ViewKind::Table);
+                let grouped = self.prefs.group_by != "none" && !table_view;
 
                 if self.prefs.board_view {
                     self.show_board(ui, &tokens, &visible);
@@ -12663,6 +12679,13 @@ impl MahamApp {
     }
 
     fn active_view_id(&self) -> Option<String> {
+        let views = &self.engine.config().views;
+        if let Some(active) = views
+            .iter()
+            .find(|view| view.id == self.prefs.active_view && view.kind == ViewKind::Table)
+        {
+            return Some(active.id.clone());
+        }
         let kind = if self.prefs.timeline_view {
             ViewKind::Timeline
         } else if self.prefs.activity_view {
@@ -12678,7 +12701,6 @@ impl MahamApp {
         } else {
             ViewKind::List
         };
-        let views = &self.engine.config().views;
         views
             .iter()
             .find(|view| view.id == self.prefs.active_view && view.kind == kind)
@@ -13729,6 +13751,7 @@ impl MahamApp {
                             (Icon::CalendarDays, Some(Color32::from_rgb(74, 158, 255)))
                         }
                         ViewKind::Activity => (Icon::Clock, Some(Color32::from_rgb(249, 217, 0))),
+                        ViewKind::Table => (Icon::Grid, Some(Color32::from_rgb(74, 158, 255))),
                         ViewKind::List => (Icon::List, None),
                     };
                     let active = active_id.as_deref() == Some(view.id.as_str());
@@ -13753,7 +13776,7 @@ impl MahamApp {
                                 self.docs_view = false;
                                 self.column_manager.close();
                             }
-                            ViewKind::List => {
+                            ViewKind::List | ViewKind::Table => {
                                 self.prefs.board_view = false;
                                 self.prefs.calendar_view = false;
                                 self.prefs.workload_view = false;

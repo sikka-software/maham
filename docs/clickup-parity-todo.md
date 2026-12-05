@@ -948,8 +948,9 @@ Implement every non-AI ClickUp field type:
 
 #### Table
 
-- [ ] Spreadsheet grid with row numbers, frozen first column, resizable columns,
-      and column calculations.
+- [x] **Partial:** full-width table grid without group headers, saved as its own
+      Table view with active tab/title. Row numbers, frozen columns, and
+      column calculations remain.
 - [ ] Copy/paste ranges, fill down, multi-cell edit, and keyboard navigation.
 - [ ] Inline field editors for every field type.
 - [ ] Sort, filter, group, hide columns, and export.
