@@ -403,20 +403,23 @@ building more screens.
 
 ### 2.4 Command bar
 
-- [ ] Turn the current palette into ClickUp's command bar: search tasks, Docs,
-      people, Lists, Spaces, views, Dashboards, Whiteboards, Goals, Forms, and
-      Chat, plus action commands and navigation commands.
-- [ ] Add sections, recent commands, keyboard hints, previews, and empty/error
-      states.
+- [x] **Partial:** command bar searches tasks/Docs/Lists/Spaces/Goals and now
+      includes create/navigation/action commands plus a Commands section.
+      People, views, Dashboards, Whiteboards, Forms, and Chat results remain.
+- [x] **Partial:** Commands section, keyboard hints, curated empty state, and
+      arrow/Enter traversal between commands and tasks. Recent commands,
+      previews, and error states remain.
 - [ ] **Partial:** search supports Assignee, Status, Tag, and List chips;
       search operators (`assignee:me`, `due:today`, `status:active`,
       `list:...`, `tag:...`, `created:...`) remain.
-- [ ] Add create actions: task, subtask, Doc, Whiteboard, Dashboard, List,
-      Folder, Space, Form, Goal, reminder, Chat channel.
+- [x] **Partial:** create actions for task, Doc, Whiteboard, Dashboard, List,
+      Goal, Person, and Automation. Subtask, Folder, Space, Form, reminder, and
+      Chat channel remain.
 - [ ] Add task actions: complete, assign, set status/priority/date, move, copy
       link, duplicate, archive, delete, add to list, watch.
-- [ ] Add navigation actions: Home, Inbox, Everything, My Tasks, each Space/
-      Folder/List, each view, each Doc, each Dashboard, each setting page.
+- [x] **Partial:** navigation actions for Home/My Tasks, Inbox, Docs,
+      Whiteboards, Dashboards, Goals, People, Automations, and Settings. Each
+      Space/Folder/List, view, Doc, and Dashboard remains.
 - [ ] Add custom commands (open a link, copy saved text, run a local script with
       explicit permission).
 - [ ] Add command bar access from anywhere, including a global desktop shortcut,

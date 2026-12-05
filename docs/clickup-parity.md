@@ -704,6 +704,14 @@ still TODO.
   `target/ui-lab/filter-value-menu/filter-value-open.png`,
   `target/ui-lab/saved-filter/saved-filter-list.png`, and
   `target/clickup/clickup-filter-menu.png`.
+- The command palette (`Ctrl/Cmd + K`) lists create, navigation, and action
+  commands above task results. Commands cover new task/list/doc/whiteboard/
+  dashboard/goal/person/automation; Home, Inbox, Docs, Whiteboards, Dashboards,
+  Goals, People, Automations, Settings; toggle theme, sync Git, search, open
+  workspace, refresh, and manage statuses. Empty query shows a curated launchpad;
+  only real shortcuts are shown; arrow keys traverse commands and tasks and
+  Enter runs the selection. Reference: `target/ui-lab/palette/palette-commands.png`,
+  `palette-commands-search.png`, and `palette-command-selected.png`.
 - The rail **Search** item, `Ctrl/Cmd + J`, `Ctrl/Cmd + F`, `/`, the command
   palette, or Enter in the top search field opens a global search overlay.
   It ranks tasks, Docs, Whiteboards, Lists, Spaces, and Goals, filters by type,
