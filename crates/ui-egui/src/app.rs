@@ -5964,20 +5964,58 @@ impl MahamApp {
                                             },
                                             tokens.text,
                                         );
-                                        if *favorite {
+                                        let star_rect = Rect::from_center_size(
+                                            egui::pos2(rect.right() - 12.0, rect.center().y),
+                                            egui::vec2(18.0, 18.0),
+                                        );
+                                        let star = ui.interact(
+                                            star_rect,
+                                            ui.make_persistent_id(("doc-favorite", id)),
+                                            Sense::click(),
+                                        );
+                                        let label = if *favorite {
+                                            "Remove doc from Favorites"
+                                        } else {
+                                            "Add doc to Favorites"
+                                        };
+                                        star.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::Role::Button,
+                                                true,
+                                                label,
+                                            )
+                                        });
+                                        if *favorite || response.hovered() || star.hovered() {
                                             widgets::paint_icon(
                                                 ui.painter(),
                                                 Rect::from_center_size(
-                                                    egui::pos2(
-                                                        rect.right() - 12.0,
-                                                        rect.center().y,
-                                                    ),
+                                                    star_rect.center(),
                                                     egui::vec2(11.0, 11.0),
                                                 ),
                                                 Icon::Star,
-                                                tokens.warning,
+                                                if *favorite || star.hovered() {
+                                                    tokens.warning
+                                                } else {
+                                                    tokens.text_faint
+                                                },
                                                 Color32::TRANSPARENT,
                                             );
+                                        }
+                                        if star.on_hover_text(label).clicked() {
+                                            if let Err(err) =
+                                                self.engine.execute(Command::UpdateDoc {
+                                                    id: id.clone(),
+                                                    patch: maham_engine::DocPatch {
+                                                        favorite: Some(!*favorite),
+                                                        ..Default::default()
+                                                    },
+                                                })
+                                            {
+                                                self.toast.error(format!(
+                                                    "Could not update doc favorite: {err}"
+                                                ));
+                                            }
+                                            continue;
                                         }
                                         if response.clicked() {
                                             chosen = Some(id.clone());

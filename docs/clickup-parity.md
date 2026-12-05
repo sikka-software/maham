@@ -401,7 +401,8 @@ still TODO.
   a Markdown formatting toolbar (bold, italic, strike, inline code, code block,
   headings, lists, checklists, quotes, dividers, links), an Edit/Preview toggle
   with rendered headings, emphasis, code, links, task lists, quotes, rules, and
-  simple tables, a word count, and 700 ms autosave. Reference:
+  simple tables, a word count, and 700 ms autosave. Each Doc row has a persisted
+  favorite star that toggles in place. Reference:
   `target/ui-lab/docs-empty.png`, `docs-editor.png`, `docs-saved.png`,
   `target/ui-lab/docs-format/docs-preview.png`, and
   `target/ui-lab/docs-format5/docs-select-all-preview.png`.

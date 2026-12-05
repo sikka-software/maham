@@ -364,9 +364,10 @@ building more screens.
       assigned to me, including comments and checklist items).
 - [ ] Make "My Tasks" a real assigned-to-me page. Today it is a filter alias.
 - [x] **Partial:** list favorites toggle from the list-header star, persist in
-      `favorite_lists:`, and appear in the sidebar Favorites section. Favorites
-      for tasks, folders, spaces, views, Docs, Dashboards, Whiteboards, Goals,
-      forms, and chat; reordering; and multiple sections remain.
+      `favorite_lists:`, and appear in the sidebar Favorites section. Doc rows
+      also toggle a persisted favorite star. Favorites for tasks, folders,
+      spaces, views, Dashboards, Whiteboards, Goals, forms, and chat;
+      reordering; and multiple sections remain.
 - [ ] Add custom sidebar sections: create, rename, reorder, collapse, hide, and
       drag items into them.
 - [ ] Add the "Tray": pin tasks/Docs to the bottom of the sidebar and reopen
@@ -1076,9 +1077,10 @@ Implement every non-AI ClickUp field type:
 
 - [ ] **Partial:** a Docs hub with a searchable nested page tree, Markdown
       create/edit/save/delete, `.maham-docs` storage, a formatting toolbar,
-      Edit/Preview rendering, word counts, and autosave. Slash commands,
-      comments, history, permissions, embeds, exports, favourites, page icons,
-      covers, drag reorder, and wiki features remain.
+      Edit/Preview rendering, word counts, and autosave. Doc row favorite stars
+      toggle and persist. Slash commands, comments, history, permissions,
+      embeds, exports, favorite filtering, page icons, covers, drag reorder, and
+      wiki features remain.
 - [ ] Docs Hub: browse, search, sort, filter, favourite, create, duplicate,
       archive, delete, and bulk actions.
 - [ ] Doc tree with nested pages, drag reorder, page icons, covers, and
