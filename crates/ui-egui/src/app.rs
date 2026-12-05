@@ -2294,7 +2294,9 @@ impl MahamApp {
         };
         let mut chosen = None;
         let mut filter_change = None;
-        let mut recent_choice = None;
+        let mut query_choice = None;
+        let mut save_current = false;
+        let mut remove_saved: Option<String> = None;
         let mut clear_recents = false;
 
         let modal = egui::Modal::new(egui::Id::unique("global-search"))
@@ -2382,6 +2384,11 @@ impl MahamApp {
                     {
                         filter_change = Some(Some(kind));
                     }
+                }
+                if !self.global_query.trim().is_empty()
+                    && toolbar_pill(ui, tokens, Icon::Star, "Save search", false, false).clicked()
+                {
+                    save_current = true;
                 }
             });
             ui.add_space(4.0);
@@ -2547,7 +2554,9 @@ impl MahamApp {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if self.global_query.trim().is_empty() {
-                        if self.prefs.recent_searches.is_empty() {
+                        let has_saved = !self.prefs.saved_searches.is_empty();
+                        let has_recent = !self.prefs.recent_searches.is_empty();
+                        if !has_saved && !has_recent {
                             ui.add_space(36.0);
                             ui.vertical_centered(|ui| {
                                 widgets::paint_icon(
@@ -2576,66 +2585,137 @@ impl MahamApp {
                                 );
                             });
                         } else {
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
+                            if has_saved {
+                                ui.add_space(4.0);
                                 ui.label(
-                                    RichText::new("Recent searches")
+                                    RichText::new("Saved searches")
                                         .font(fonts::medium(12.5))
                                         .color(tokens.text_muted),
                                 );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if widgets::button(
-                                        ui,
-                                        tokens,
-                                        "Clear",
-                                        ButtonStyle::Ghost,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        clear_recents = true;
-                                    }
-                                });
-                            });
-                            ui.add_space(2.0);
-                            for query in self.prefs.recent_searches.iter().take(6) {
-                                let (rect, response) = ui.allocate_exact_size(
-                                    egui::vec2(ui.available_width(), 36.0),
-                                    Sense::click(),
-                                );
-                                response.widget_info(|| {
-                                    egui::WidgetInfo::labeled(Role::Button, true, query)
-                                });
-                                if response.hovered() {
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        CornerRadius::same(RADIUS_SM),
-                                        tokens.panel_hover,
-                                    );
+                                ui.add_space(2.0);
+                                for saved in self.prefs.saved_searches.iter().take(6) {
+                                    ui.horizontal(|ui| {
+                                        let row_width = (ui.available_width()
+                                            - 24.0
+                                            - ui.spacing().item_spacing.x)
+                                            .max(80.0);
+                                        let (rect, response) = ui.allocate_exact_size(
+                                            egui::vec2(row_width, 36.0),
+                                            Sense::click(),
+                                        );
+                                        response.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                Role::Button,
+                                                true,
+                                                &saved.name,
+                                            )
+                                        });
+                                        if response.hovered() {
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                CornerRadius::same(RADIUS_SM),
+                                                tokens.panel_hover,
+                                            );
+                                        }
+                                        let icon_rect = Rect::from_center_size(
+                                            egui::pos2(rect.left() + 16.0, rect.center().y),
+                                            egui::vec2(15.0, 15.0),
+                                        );
+                                        widgets::paint_icon(
+                                            ui.painter(),
+                                            icon_rect,
+                                            Icon::Star,
+                                            tokens.accent,
+                                            Color32::TRANSPARENT,
+                                        );
+                                        ui.painter().text(
+                                            egui::pos2(rect.left() + 32.0, rect.center().y),
+                                            Align2::LEFT_CENTER,
+                                            truncate_text(&saved.name, 90),
+                                            fonts::regular(12.0),
+                                            tokens.text,
+                                        );
+                                        if response.clicked() {
+                                            query_choice = Some(saved.query.clone());
+                                        }
+                                        if widgets::icon_button_sized(
+                                            ui,
+                                            tokens,
+                                            Icon::Trash,
+                                            &format!("Delete saved search {}", saved.name),
+                                            false,
+                                            24.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            remove_saved = Some(saved.id.clone());
+                                        }
+                                    });
                                 }
-                                let icon_rect = Rect::from_center_size(
-                                    egui::pos2(rect.left() + 16.0, rect.center().y),
-                                    egui::vec2(15.0, 15.0),
-                                );
-                                widgets::paint_icon(
-                                    ui.painter(),
-                                    icon_rect,
-                                    Icon::Search,
-                                    tokens.text_faint,
-                                    Color32::TRANSPARENT,
-                                );
-                                ui.painter().text(
-                                    egui::pos2(rect.left() + 32.0, rect.center().y),
-                                    Align2::LEFT_CENTER,
-                                    truncate_text(query, 90),
-                                    fonts::regular(12.0),
-                                    tokens.text,
-                                );
-                                if response.clicked() {
-                                    recent_choice = Some(query.clone());
-                                }
+                                ui.add_space(6.0);
                             }
-                            ui.add_space(4.0);
+                            if has_recent {
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("Recent searches")
+                                            .font(fonts::medium(12.5))
+                                            .color(tokens.text_muted),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if widgets::button(
+                                            ui,
+                                            tokens,
+                                            "Clear",
+                                            ButtonStyle::Ghost,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            clear_recents = true;
+                                        }
+                                    });
+                                });
+                                ui.add_space(2.0);
+                                for query in self.prefs.recent_searches.iter().take(6) {
+                                    let (rect, response) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), 36.0),
+                                        Sense::click(),
+                                    );
+                                    response.widget_info(|| {
+                                        egui::WidgetInfo::labeled(Role::Button, true, query)
+                                    });
+                                    if response.hovered() {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            CornerRadius::same(RADIUS_SM),
+                                            tokens.panel_hover,
+                                        );
+                                    }
+                                    let icon_rect = Rect::from_center_size(
+                                        egui::pos2(rect.left() + 16.0, rect.center().y),
+                                        egui::vec2(15.0, 15.0),
+                                    );
+                                    widgets::paint_icon(
+                                        ui.painter(),
+                                        icon_rect,
+                                        Icon::Search,
+                                        tokens.text_faint,
+                                        Color32::TRANSPARENT,
+                                    );
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 32.0, rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        truncate_text(query, 90),
+                                        fonts::regular(12.0),
+                                        tokens.text,
+                                    );
+                                    if response.clicked() {
+                                        query_choice = Some(query.clone());
+                                    }
+                                }
+                                ui.add_space(4.0);
+                            }
                         }
                     } else if filtered.is_empty() {
                         ui.add_space(36.0);
@@ -2744,10 +2824,21 @@ impl MahamApp {
             self.global_filter = filter;
             self.global_selected = 0;
         }
-        if let Some(query) = recent_choice {
+        if let Some(query) = query_choice {
             self.global_query = query;
             self.global_selected = 0;
             self.global_focus = true;
+        }
+        if save_current {
+            let query = self.global_query.trim().to_owned();
+            if self.prefs.save_search(&query) {
+                self.toast.success("Search saved");
+            } else {
+                self.toast.info("Search already saved");
+            }
+        }
+        if let Some(id) = remove_saved {
+            self.prefs.remove_saved_search(&id);
         }
         if clear_recents {
             self.prefs.recent_searches.clear();

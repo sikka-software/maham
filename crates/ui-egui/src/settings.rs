@@ -26,6 +26,21 @@ const SCALES: [(f32, &str); 4] = [(0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1
 /// How many queries the search overlay remembers.
 const MAX_RECENT_SEARCHES: usize = 8;
 
+/// How many named searches the user can keep.
+const MAX_SAVED_SEARCHES: usize = 20;
+
+/// A named query pinned in the global search overlay.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedSearch {
+    /// Stable key used to delete the entry.
+    pub id: String,
+    /// Label shown in the empty search overlay.
+    pub name: String,
+    /// Query applied when the entry is chosen.
+    pub query: String,
+}
+
 /// User-configurable presentation settings, stored by the host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -85,6 +100,9 @@ pub struct Preferences {
     /// Queries opened from the global search overlay, newest first.
     #[serde(default)]
     pub recent_searches: Vec<String>,
+    /// Named queries pinned in the global search overlay, newest first.
+    #[serde(default)]
+    pub saved_searches: Vec<SavedSearch>,
 }
 
 fn default_dashboard_cards() -> Vec<String> {
@@ -129,6 +147,7 @@ impl Default for Preferences {
             dashboard_cards: default_dashboard_cards(),
             wip_limits: BTreeMap::new(),
             recent_searches: Vec::new(),
+            saved_searches: Vec::new(),
         }
     }
 }
@@ -165,6 +184,7 @@ impl Preferences {
             .filter(|card| !card.is_empty() && seen.insert(card.clone()))
             .collect();
         self.recent_searches = normalize_recent_searches(self.recent_searches);
+        self.saved_searches = normalize_saved_searches(self.saved_searches);
         self
     }
 
@@ -181,6 +201,87 @@ impl Preferences {
             .retain(|existing| !existing.eq_ignore_ascii_case(query));
         self.recent_searches.insert(0, query.to_owned());
         self.recent_searches.truncate(MAX_RECENT_SEARCHES);
+    }
+
+    /// Pins a query in the global search overlay.
+    ///
+    /// The trimmed query becomes the default name. Empty queries and queries
+    /// already saved (case-insensitively) are ignored; the return value says
+    /// whether a new entry was added.
+    pub fn save_search(&mut self, query: &str) -> bool {
+        let query = query.trim();
+        if query.is_empty()
+            || self
+                .saved_searches
+                .iter()
+                .any(|saved| saved.query.eq_ignore_ascii_case(query))
+        {
+            return false;
+        }
+        let id = saved_search_id(query, &self.saved_searches);
+        self.saved_searches.insert(
+            0,
+            SavedSearch {
+                id,
+                name: query.to_owned(),
+                query: query.to_owned(),
+            },
+        );
+        self.saved_searches.truncate(MAX_SAVED_SEARCHES);
+        true
+    }
+
+    /// Removes a pinned query by id.
+    pub fn remove_saved_search(&mut self, id: &str) {
+        self.saved_searches.retain(|saved| saved.id != id);
+    }
+}
+
+/// Trims, de-duplicates case-insensitively, and caps stored saved searches.
+fn normalize_saved_searches(searches: Vec<SavedSearch>) -> Vec<SavedSearch> {
+    let mut normalized: Vec<SavedSearch> = Vec::new();
+    for search in searches {
+        let name = search.name.trim();
+        let query = search.query.trim();
+        if name.is_empty()
+            || query.is_empty()
+            || normalized
+                .iter()
+                .any(|existing| existing.query.eq_ignore_ascii_case(query))
+        {
+            continue;
+        }
+        let id = search.id.trim();
+        let id = if id.is_empty() || normalized.iter().any(|existing| existing.id == id) {
+            saved_search_id(query, &normalized)
+        } else {
+            id.to_owned()
+        };
+        normalized.push(SavedSearch {
+            id,
+            name: name.to_owned(),
+            query: query.to_owned(),
+        });
+        if normalized.len() == MAX_SAVED_SEARCHES {
+            break;
+        }
+    }
+    normalized
+}
+
+/// Builds an id from the query, adding a numeric suffix if it is taken.
+fn saved_search_id(query: &str, saved: &[SavedSearch]) -> String {
+    let base = query.to_lowercase();
+    if !saved.iter().any(|existing| existing.id == base) {
+        return base;
+    }
+    let mut suffix = 2;
+    loop {
+        let candidate = format!("{base}-{suffix}");
+        if !saved.iter().any(|existing| existing.id == candidate) {
+            return candidate;
+        }
+        suffix += 1;
     }
 }
 
@@ -753,6 +854,11 @@ mod tests {
             dashboard_cards: vec!["stats".to_owned(), "goals".to_owned()],
             wip_limits: BTreeMap::from([("todo".to_owned(), 2)]),
             recent_searches: vec!["roadmap".to_owned(), "design".to_owned()],
+            saved_searches: vec![SavedSearch {
+                id: "roadmap".to_owned(),
+                name: "Roadmap".to_owned(),
+                query: "roadmap".to_owned(),
+            }],
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));
@@ -766,6 +872,7 @@ mod tests {
         assert_eq!(prefs.accent, AccentScheme::Violet);
         assert!(prefs.group_completed);
         assert!(prefs.recent_searches.is_empty());
+        assert!(prefs.saved_searches.is_empty());
     }
 
     #[test]
@@ -801,6 +908,81 @@ mod tests {
         assert_eq!(
             prefs.recent_searches,
             ["Work", "HOME", "a", "b", "c", "d", "e", "f"]
+        );
+    }
+
+    #[test]
+    fn save_search_trims_dedupes_and_names_after_the_query() {
+        let mut prefs = Preferences::default();
+        assert!(prefs.save_search("  roadmap  "));
+        assert_eq!(
+            prefs.saved_searches,
+            [SavedSearch {
+                id: "roadmap".to_owned(),
+                name: "roadmap".to_owned(),
+                query: "roadmap".to_owned(),
+            }]
+        );
+        assert!(!prefs.save_search("ROADMAP"));
+        assert!(!prefs.save_search("   "));
+        assert_eq!(prefs.saved_searches.len(), 1);
+
+        prefs.remove_saved_search("roadmap");
+        assert!(prefs.saved_searches.is_empty());
+    }
+
+    #[test]
+    fn saved_searches_keep_the_twenty_newest_queries() {
+        let mut prefs = Preferences::default();
+        for index in 0..25 {
+            assert!(prefs.save_search(&format!("query {index}")));
+        }
+
+        assert_eq!(prefs.saved_searches.len(), MAX_SAVED_SEARCHES);
+        assert_eq!(prefs.saved_searches.first().unwrap().query, "query 24");
+        assert!(!prefs
+            .saved_searches
+            .iter()
+            .any(|saved| saved.query == "query 0"));
+    }
+
+    #[test]
+    fn stored_saved_searches_are_trimmed_deduped_and_capped() {
+        let mut entries = vec![
+            r#"{"id": "", "name": " Roadmap ", "query": " roadmap "}"#.to_owned(),
+            r#"{"id": "design", "name": "Roadmap again", "query": "ROADMAP"}"#.to_owned(),
+            r#"{"id": "", "name": " ", "query": "empty name"}"#.to_owned(),
+            r#"{"id": "blank", "name": "Blank", "query": "   "}"#.to_owned(),
+        ];
+        for index in 0..22 {
+            entries.push(format!(
+                r#"{{"id": "", "name": "Search {index}", "query": "query {index}"}}"#
+            ));
+        }
+        let json = format!(r#"{{"saved_searches": [{}]}}"#, entries.join(","));
+        let prefs = Preferences::from_json(&json).expect("preferences with saved searches");
+
+        assert_eq!(prefs.saved_searches.len(), MAX_SAVED_SEARCHES);
+        assert_eq!(
+            prefs.saved_searches.first().unwrap(),
+            &SavedSearch {
+                id: "roadmap".to_owned(),
+                name: "Roadmap".to_owned(),
+                query: "roadmap".to_owned(),
+            }
+        );
+        assert_eq!(prefs.saved_searches[1].query, "query 0");
+        assert!(prefs
+            .saved_searches
+            .iter()
+            .all(|saved| !saved.name.is_empty() && !saved.query.is_empty()));
+        assert_eq!(
+            prefs
+                .saved_searches
+                .iter()
+                .filter(|saved| saved.query.eq_ignore_ascii_case("roadmap"))
+                .count(),
+            1
         );
     }
 

@@ -1021,7 +1021,8 @@ Implement every non-AI ClickUp field type:
       filters remain.
 - [ ] Search operators and natural phrases.
 - [x] Recent searches, recorded when a result is opened and shown in the empty
-      overlay with Clear. Saved searches remain.
+      overlay with Clear. Saved searches persist with names and a delete
+      control, capped at twenty entries.
 - [ ] Search within the current view and within comments.
 - [ ] Connected search for configured integrations (Drive, GitHub, Slack, etc.).
 - [ ] Search result actions: open, open in new window, preview, copy link.
