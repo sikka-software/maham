@@ -505,10 +505,12 @@ building more screens.
 
 ### 4.1 Task creation
 
-- [ ] Quick-create modal from anywhere, with title, location, assignees, dates,
-      priority, status, tags, fields, and "create another".
-- [ ] Inline create at the bottom of a List group, at the bottom of a Board
-      column, and in Calendar/Gantt/Timeline/Table/Workload views.
+- [x] **Partial:** quick-create modal with title, location, status, priority,
+      task type, due date, tags, and notes, plus templates and keyboard submit.
+      Assignees, custom fields, and "create another" remain.
+- [x] **Partial:** inline create at the bottom of a List group, with the group's
+      value pre-filled and the draft kept open. Board columns and
+      Calendar/Gantt/Timeline/Table/Workload views remain.
 - [ ] Create with the current view's filter values pre-filled.
 - [ ] Create from a template, duplicate, comment, Chat message, Doc, Whiteboard
       shape, form submission, email, calendar event, or API call.

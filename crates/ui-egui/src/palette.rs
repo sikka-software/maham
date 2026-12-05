@@ -495,6 +495,7 @@ pub struct NewTaskState {
     list: Option<String>,
     priority: Priority,
     status: String,
+    task_type: String,
     due_text: String,
     tags_text: String,
     due_invalid: bool,
@@ -507,6 +508,7 @@ pub struct NewTaskDraft {
     pub title: String,
     pub list: Option<String>,
     pub status: String,
+    pub task_type: String,
     pub priority: Priority,
     pub due_date: Option<NaiveDate>,
     pub tags: Vec<String>,
@@ -533,6 +535,7 @@ impl NewTaskState {
         self.list = list;
         self.priority = Priority::None;
         self.status = "todo".to_owned();
+        self.task_type = "task".to_owned();
         self.due_text.clear();
         self.tags_text.clear();
         self.due_invalid = false;
@@ -558,6 +561,7 @@ impl NewTaskState {
         self.list = None;
         self.priority = Priority::None;
         self.status = "todo".to_owned();
+        self.task_type = "task".to_owned();
         self.due_text.clear();
         self.tags_text.clear();
         self.due_invalid = false;
@@ -651,39 +655,39 @@ impl NewTaskState {
             }
             ui.add_space(SPACE_4);
 
+            let field = field_frame(tokens).show(ui, |ui| {
+                let response = ui
+                    .add(
+                        TextEdit::singleline(&mut self.title)
+                            .font(fonts::regular(14.0))
+                            .text_color(tokens.text)
+                            .hint_text("What needs doing?")
+                            .frame(Frame::NONE)
+                            .margin(Margin::ZERO)
+                            .desired_width(f32::INFINITY)
+                            .id_salt("new-task-title"),
+                    )
+                    .accessible_name("New task title");
+                if self.focus {
+                    response.request_focus();
+                    self.focus = false;
+                }
+                if enter && response.has_focus() && !self.title.trim().is_empty() {
+                    submitted = true;
+                    close = true;
+                }
+                response
+            });
+            if field.inner.has_focus() {
+                widgets::paint_focus_ring(ui, tokens, field.response.rect);
+            }
+
+            ui.add_space(SPACE_4);
             egui::ScrollArea::vertical()
                 .id_salt("new-task-form")
-                .max_height(360.0)
+                .max_height(430.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    let field = field_frame(tokens).show(ui, |ui| {
-                        let response = ui
-                            .add(
-                                TextEdit::singleline(&mut self.title)
-                                    .font(fonts::regular(14.0))
-                                    .text_color(tokens.text)
-                                    .hint_text("What needs doing?")
-                                    .frame(Frame::NONE)
-                                    .margin(Margin::ZERO)
-                                    .desired_width(f32::INFINITY)
-                                    .id_salt("new-task-title"),
-                            )
-                            .accessible_name("New task title");
-                        if self.focus {
-                            response.request_focus();
-                            self.focus = false;
-                        }
-                        if enter && response.has_focus() && !self.title.trim().is_empty() {
-                            submitted = true;
-                            close = true;
-                        }
-                        response
-                    });
-                    if field.inner.has_focus() {
-                        widgets::paint_focus_ring(ui, tokens, field.response.rect);
-                    }
-
-                    ui.add_space(SPACE_4);
                     widgets::field_label(ui, tokens, "Priority");
                     ui.add_space(SPACE_2);
                     let priority_options: Vec<(&str, Option<Color32>)> = Priority::ALL
@@ -707,6 +711,38 @@ impl NewTaskState {
                     widgets::field_label(ui, tokens, "Status");
                     ui.add_space(SPACE_2);
                     status_field(ui, tokens, &statuses, &mut self.status);
+
+                    if !config.task_types.is_empty() {
+                        ui.add_space(SPACE_3);
+                        widgets::field_label(ui, tokens, "Task type");
+                        ui.add_space(SPACE_2);
+                        let type_options: Vec<(&str, Option<Color32>)> = config
+                            .task_types
+                            .iter()
+                            .map(|task_type| {
+                                (
+                                    task_type.name.as_str(),
+                                    Some(
+                                        crate::theme::parse_color(&task_type.color)
+                                            .unwrap_or(tokens.accent),
+                                    ),
+                                )
+                            })
+                            .collect();
+                        let type_selected = config
+                            .task_types
+                            .iter()
+                            .position(|task_type| task_type.id == self.task_type);
+                        if let Some(index) = widgets::segmented(
+                            ui,
+                            tokens,
+                            "new-task-type",
+                            &type_options,
+                            type_selected,
+                        ) {
+                            self.task_type = config.task_types[index].id.clone();
+                        }
+                    }
 
                     ui.add_space(SPACE_3);
                     widgets::field_label(ui, tokens, "List");
@@ -929,6 +965,7 @@ impl NewTaskState {
                         title: self.title.trim().to_owned(),
                         list: self.list.clone(),
                         status: self.status.clone(),
+                        task_type: self.task_type.clone(),
                         priority: self.priority,
                         due_date,
                         tags: parse_tags(&self.tags_text),

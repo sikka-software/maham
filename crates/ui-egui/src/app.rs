@@ -815,6 +815,7 @@ impl MahamApp {
             title,
             list,
             status,
+            task_type,
             priority,
             due_date,
             tags,
@@ -836,6 +837,7 @@ impl MahamApp {
                 };
                 let patch = TaskPatch {
                     status: (status != default_status).then_some(status),
+                    task_type: (task_type != "task").then_some(task_type),
                     priority: (priority != Priority::None).then_some(priority),
                     due_date: due_date.map(Some),
                     tags: (!tags.is_empty()).then_some(tags),
