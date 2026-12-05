@@ -1488,6 +1488,66 @@ impl Engine {
         Ok(Outcome::created(key))
     }
 
+    fn spawn_recurring_occurrence(
+        &mut self,
+        source: &Task,
+    ) -> Result<Option<TaskKey>, EngineError> {
+        let Some(rule) = source.recurrence.clone() else {
+            return Ok(None);
+        };
+        let Some(due) = source.due_date else {
+            return Ok(None);
+        };
+        let next_due = rule.next_due(due);
+        self.require_store()?;
+        let base = task_id_for(&source.title, next_due);
+        let mut id = base.clone();
+        let mut suffix = 2;
+        while self
+            .tasks
+            .iter()
+            .any(|task| task.list == source.list && task.id == id)
+        {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+
+        let mut copy = source.clone();
+        copy.id = id;
+        copy.due_date = Some(next_due);
+        copy.created_at = Utc::now();
+        copy.archived = false;
+        copy.order = None;
+        copy.comments.clear();
+        copy.time_entries.clear();
+        copy.waiting_on.clear();
+        copy.activity.clear();
+        copy.activity.push(ActivityEntry::new(
+            "created",
+            format!(
+                "created the next occurrence due {}",
+                next_due.format("%b %-d, %Y")
+            ),
+        ));
+        for checklist in &mut copy.checklists {
+            for item in &mut checklist.items {
+                item.done = false;
+            }
+        }
+        copy.status = self
+            .config
+            .default_status_for_list(copy.list.as_deref())
+            .id
+            .clone();
+        let key = copy.key();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&copy)?;
+        self.tasks.push(copy);
+        self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
+        Ok(Some(key))
+    }
+
     fn set_task_archived(&mut self, key: &str, archived: bool) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let index = self
@@ -1853,6 +1913,7 @@ impl Engine {
 
         let mut task = self.tasks[index].clone();
         let previous = task.clone();
+        let was_done = task.is_done();
         task.apply_patch(&patch);
         validate_title(&task.title)?;
         if patch.assignees.is_some() {
@@ -1915,12 +1976,18 @@ impl Engine {
         }
         self.run_automations(&mut task, &events);
         let key = task.key();
+        let recurring_occurrence =
+            (!was_done && task.is_done() && task.recurrence.is_some() && task.due_date.is_some())
+                .then(|| task.clone());
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
         self.apply_status_catalog();
+        if let Some(source) = recurring_occurrence {
+            self.spawn_recurring_occurrence(&source)?;
+        }
         Ok(Outcome::updated(key))
     }
 
@@ -2166,6 +2233,7 @@ impl Engine {
             .position(|task| task.key() == key)
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
         let mut task = self.tasks[index].clone();
+        let was_done = task.is_done();
         let statuses = self.config.statuses_for_list(task.list.as_deref());
         let target = if task.is_done() {
             statuses
@@ -2187,12 +2255,20 @@ impl Engine {
         };
         task.status = target.id.clone();
         let key = task.key();
+        let recurring_occurrence = (!was_done
+            && target.kind == crate::model::Status::Done
+            && task.recurrence.is_some()
+            && task.due_date.is_some())
+        .then(|| task.clone());
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
         self.apply_status_catalog();
+        if let Some(source) = recurring_occurrence {
+            self.spawn_recurring_occurrence(&source)?;
+        }
         Ok(Outcome::updated(key))
     }
 
@@ -4549,7 +4625,7 @@ fn load_docs(root: &std::path::Path) -> Vec<Doc> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Priority, Status};
+    use crate::model::{Priority, Recurrence, RecurrenceFrequency, Status};
 
     fn engine_with_temp_workspace() -> (Engine, tempfile::TempDir) {
         let dir = crate::test_support::tempdir();
@@ -5858,6 +5934,66 @@ mod tests {
         let goal = reopened.goal(&id).unwrap();
         assert_eq!(goal.targets[0].kind, GoalTargetKind::Tasks);
         assert!((reopened.goal_progress(goal) - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn recurring_task_creates_next_occurrence() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Water the plants".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    due_date: Some(NaiveDate::from_ymd_opt(2026, 12, 5)),
+                    recurrence: Some(Some(Recurrence::new(RecurrenceFrequency::Weekly))),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::ToggleStatus { key: key.clone() })
+            .unwrap();
+
+        assert_eq!(engine.tasks().len(), 2);
+        let next = engine
+            .tasks()
+            .iter()
+            .find(|task| task.key() != key)
+            .unwrap();
+        assert_eq!(next.title, "Water the plants");
+        assert_eq!(next.due_date, NaiveDate::from_ymd_opt(2026, 12, 12));
+        assert!(!next.is_done());
+        assert_eq!(
+            next.recurrence,
+            Some(Recurrence::new(RecurrenceFrequency::Weekly))
+        );
+        let next_key = next.key();
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let next = reopened
+            .tasks()
+            .iter()
+            .find(|task| task.key() == next_key)
+            .unwrap();
+        assert_eq!(next.due_date, NaiveDate::from_ymd_opt(2026, 12, 12));
+        assert_eq!(
+            next.recurrence,
+            Some(Recurrence::new(RecurrenceFrequency::Weekly))
+        );
+
+        let monthly = Recurrence::new(RecurrenceFrequency::Monthly);
+        assert_eq!(
+            monthly.next_due(NaiveDate::from_ymd_opt(2026, 1, 31).unwrap()),
+            NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()
+        );
     }
 
     #[test]

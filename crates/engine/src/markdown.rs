@@ -13,7 +13,7 @@ use serde::{Deserialize, Deserializer};
 
 use crate::model::{
     default_status_id, is_valid_task_id, normalize_assignees, normalize_tags, title_from_id, Doc,
-    FieldValue, Priority, Status, Task,
+    FieldValue, Priority, Recurrence, Status, Task,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -41,6 +41,8 @@ struct Frontmatter {
     watchers: Vec<String>,
     #[serde(default, deserialize_with = "deserialize_due_date")]
     due_date: Option<NaiveDate>,
+    #[serde(default)]
+    recurrence: Option<Recurrence>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
     created_at: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -296,6 +298,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         assignees: normalize_assignees(frontmatter.assignees),
         watchers: normalize_assignees(frontmatter.watchers),
         due_date: frontmatter.due_date,
+        recurrence: frontmatter.recurrence.map(Recurrence::normalized),
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
         order: frontmatter.order,
         archived: frontmatter.archived,
@@ -374,6 +377,15 @@ pub fn serialize_task(task: &Task) -> String {
             "due_date: {}",
             yaml_string(&due.format("%Y-%m-%d").to_string())
         );
+    }
+    if let Some(recurrence) = &task.recurrence {
+        out.push_str("recurrence:\n");
+        let _ = writeln!(
+            out,
+            "  frequency: {}",
+            yaml_string(recurrence.frequency.as_str())
+        );
+        let _ = writeln!(out, "  interval: {}", recurrence.interval.max(1));
     }
     let _ = writeln!(
         out,

@@ -703,6 +703,109 @@ pub fn parse_duration(input: &str) -> Option<u64> {
     (total > 0.0).then(|| total.round() as u64)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecurrenceFrequency {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+impl RecurrenceFrequency {
+    pub fn label(self) -> &'static str {
+        match self {
+            RecurrenceFrequency::Daily => "Daily",
+            RecurrenceFrequency::Weekly => "Weekly",
+            RecurrenceFrequency::Monthly => "Monthly",
+            RecurrenceFrequency::Yearly => "Yearly",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RecurrenceFrequency::Daily => "daily",
+            RecurrenceFrequency::Weekly => "weekly",
+            RecurrenceFrequency::Monthly => "monthly",
+            RecurrenceFrequency::Yearly => "yearly",
+        }
+    }
+
+    pub fn unit_label(self) -> &'static str {
+        match self {
+            RecurrenceFrequency::Daily => "day",
+            RecurrenceFrequency::Weekly => "week",
+            RecurrenceFrequency::Monthly => "month",
+            RecurrenceFrequency::Yearly => "year",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recurrence {
+    pub frequency: RecurrenceFrequency,
+    #[serde(default = "default_recurrence_interval")]
+    pub interval: u32,
+}
+
+fn default_recurrence_interval() -> u32 {
+    1
+}
+
+impl Recurrence {
+    pub fn new(frequency: RecurrenceFrequency) -> Self {
+        Self {
+            frequency,
+            interval: 1,
+        }
+    }
+
+    pub fn normalized(mut self) -> Self {
+        self.interval = self.interval.clamp(1, 999);
+        self
+    }
+
+    pub fn label(&self) -> String {
+        if self.interval <= 1 {
+            format!("Every {}", self.frequency.unit_label())
+        } else {
+            format!("Every {} {}s", self.interval, self.frequency.unit_label())
+        }
+    }
+
+    /// Next due date after completing an occurrence on `date`.
+    pub fn next_due(&self, date: NaiveDate) -> NaiveDate {
+        match self.frequency {
+            RecurrenceFrequency::Daily => date + chrono::Days::new(u64::from(self.interval.max(1))),
+            RecurrenceFrequency::Weekly => {
+                date + chrono::Days::new(u64::from(self.interval.max(1)) * 7)
+            }
+            RecurrenceFrequency::Monthly => {
+                add_months_clamped(date, i32::try_from(self.interval.max(1)).unwrap_or(999))
+            }
+            RecurrenceFrequency::Yearly => add_months_clamped(
+                date,
+                i32::try_from(self.interval.max(1)).unwrap_or(999) * 12,
+            ),
+        }
+    }
+}
+
+/// Adds calendar months, clamping to the last day of the target month.
+fn add_months_clamped(date: NaiveDate, months: i32) -> NaiveDate {
+    use chrono::{Datelike, Months};
+    if let Some(shifted) = date.checked_add_months(Months::new(months.max(0) as u32)) {
+        return shifted;
+    }
+    let total = date.year() * 12 + date.month0() as i32 + months.max(0);
+    let year = total.div_euclid(12);
+    let month = total.rem_euclid(12) as u32 + 1;
+    (28..=31)
+        .rev()
+        .find_map(|day| NaiveDate::from_ymd_opt(year, month, day))
+        .unwrap_or(date)
+}
+
 /// A single Markdown-backed task.
 ///
 /// The `id` doubles as the file stem under `<workspace>/tasks/`, so it must
@@ -745,6 +848,9 @@ pub struct Task {
     #[serde(default)]
     pub watchers: Vec<String>,
     pub due_date: Option<NaiveDate>,
+    /// When set, completing this task creates the next occurrence.
+    #[serde(default)]
+    pub recurrence: Option<Recurrence>,
     pub created_at: DateTime<Utc>,
     /// Manual position within a view. Tasks created inline keep this value so
     /// they stay at the end of their group instead of jumping to the top.
@@ -904,6 +1010,7 @@ impl Task {
             assignees: Vec::new(),
             watchers: Vec::new(),
             due_date: None,
+            recurrence: None,
             created_at,
             order: None,
             archived: false,
@@ -1119,6 +1226,18 @@ impl Task {
                 self.due_date = due;
             }
         }
+        if let Some(recurrence) = &patch.recurrence {
+            let next = recurrence.clone().map(Recurrence::normalized);
+            if next != self.recurrence {
+                let message = match &next {
+                    Some(rule) => format!("set the task to repeat {}", rule.label()),
+                    None => "stopped repeating this task".to_owned(),
+                };
+                self.activity
+                    .push(ActivityEntry::new("recurrence", message));
+                self.recurrence = next;
+            }
+        }
         if let Some(body) = &patch.body {
             self.body = body.clone();
         }
@@ -1327,6 +1446,8 @@ pub struct TaskPatch {
     pub watchers: Option<Vec<String>>,
     pub checklists: Option<Vec<Checklist>>,
     pub due_date: Option<Option<NaiveDate>>,
+    /// `Some(None)` clears the recurrence rule.
+    pub recurrence: Option<Option<Recurrence>>,
     pub body: Option<String>,
     pub time_estimate: Option<Option<u64>>,
     pub order: Option<f64>,
@@ -1342,6 +1463,7 @@ impl TaskPatch {
             && self.watchers.is_none()
             && self.checklists.is_none()
             && self.due_date.is_none()
+            && self.recurrence.is_none()
             && self.body.is_none()
             && self.time_estimate.is_none()
             && self.order.is_none()

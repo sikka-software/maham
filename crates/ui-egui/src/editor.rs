@@ -12,7 +12,8 @@ use egui::{
 };
 use maham_engine::{
     format_duration, list_name, list_space, parse_duration, Checklist, ChecklistItem, Command,
-    Comment, Engine, FieldDef, FieldKind, FieldValue, Priority, Status, Task, TaskPatch, TimeEntry,
+    Comment, Engine, FieldDef, FieldKind, FieldValue, Priority, Recurrence, RecurrenceFrequency,
+    Status, Task, TaskPatch, TimeEntry,
 };
 
 use crate::fonts;
@@ -2518,9 +2519,15 @@ impl EditorState {
         let invalid = self.due_invalid;
         property_row(ui, tokens, Icon::Calendar, "Dates", |ui| {
             let due = self.base.as_ref().and_then(|task| task.due_date);
-            let label = due
-                .map(|date| date.format("%b %-d, %Y").to_string())
-                .unwrap_or_else(|| "Start → Due".to_owned());
+            let recurrence = self.base.as_ref().and_then(|task| task.recurrence.clone());
+            let label = match (due, recurrence.as_ref()) {
+                (Some(date), Some(rule)) => {
+                    format!("{} · {}", date.format("%b %-d, %Y"), rule.label())
+                }
+                (Some(date), None) => date.format("%b %-d, %Y").to_string(),
+                (None, Some(rule)) => format!("Start → Due · {}", rule.label()),
+                (None, None) => "Start → Due".to_owned(),
+            };
             let response = inline_value(
                 ui,
                 tokens,
@@ -2572,8 +2579,123 @@ impl EditorState {
                             ui.close();
                         }
                     });
+                    ui.add_space(4.0);
+                    widgets::menu_separator(ui, tokens);
+                    self.recurrence_section(ui, tokens, engine, toast);
                 });
         });
+    }
+
+    fn recurrence_section(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let recurrence = self.base.as_ref().and_then(|task| task.recurrence.clone());
+        ui.label(
+            RichText::new("Repeat")
+                .font(fonts::medium(12.0))
+                .color(tokens.text_muted),
+        );
+        ui.add_space(2.0);
+        if widgets::menu_item_selected(
+            ui,
+            tokens,
+            Icon::Repeat,
+            "Does not repeat",
+            tokens.text_muted,
+            recurrence.is_none(),
+        )
+        .clicked()
+        {
+            self.dispatch_meta_patch(
+                engine,
+                toast,
+                TaskPatch {
+                    recurrence: Some(None),
+                    ..Default::default()
+                },
+            );
+            ui.close();
+        }
+        for frequency in [
+            RecurrenceFrequency::Daily,
+            RecurrenceFrequency::Weekly,
+            RecurrenceFrequency::Monthly,
+            RecurrenceFrequency::Yearly,
+        ] {
+            let selected = recurrence
+                .as_ref()
+                .is_some_and(|rule| rule.frequency == frequency);
+            if widgets::menu_item_selected(
+                ui,
+                tokens,
+                Icon::Calendar,
+                &format!("Every {}", frequency.unit_label()),
+                tokens.text,
+                selected,
+            )
+            .clicked()
+            {
+                self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        recurrence: Some(Some(Recurrence::new(frequency))),
+                        ..Default::default()
+                    },
+                );
+                ui.close();
+            }
+        }
+        if let Some(rule) = &recurrence {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Every")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_muted),
+                );
+                let mut interval = rule.interval.max(1);
+                let response = ui.add(
+                    egui::DragValue::new(&mut interval)
+                        .speed(1.0)
+                        .range(1..=999),
+                );
+                ui.label(
+                    RichText::new(format!("{}s", rule.frequency.unit_label()))
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_muted),
+                );
+                if response.changed() {
+                    self.dispatch_meta_patch(
+                        engine,
+                        toast,
+                        TaskPatch {
+                            recurrence: Some(Some(Recurrence {
+                                frequency: rule.frequency,
+                                interval,
+                            })),
+                            ..Default::default()
+                        },
+                    );
+                }
+            });
+            ui.label(
+                RichText::new("The next occurrence is created when this task is done.")
+                    .font(fonts::regular(10.0))
+                    .color(tokens.text_faint),
+            );
+            if self.base.as_ref().and_then(|task| task.due_date).is_none() {
+                ui.label(
+                    RichText::new("Add a due date to generate occurrences.")
+                        .font(fonts::regular(10.0))
+                        .color(tokens.danger),
+                );
+            }
+        }
     }
 
     fn show_tags(

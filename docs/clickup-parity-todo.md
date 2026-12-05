@@ -198,8 +198,11 @@ building more screens.
       sides consistent.
 - [ ] Add relationships: linked tasks, linked Docs, and relationship custom
       fields.
-- [ ] Add recurring task rules: frequency, interval, weekdays, monthly mode,
-      end condition, based on due date or close date, skip/reschedule.
+- [x] **Partial:** recurring task rules store frequency (daily, weekly,
+      monthly, yearly) and an interval in frontmatter; completing a task with a
+      due date creates the next occurrence with reset status and checklists.
+      Weekdays, monthly modes, end conditions, close-date based rules,
+      skip/reschedule, and this/future/all edit scope remain.
 - [ ] Add reminders: absolute/relative, before due/start, recurring, delegated,
       snoozed.
 - [ ] **Partial:** running timer, manual entries with description/tags/billable,
@@ -541,8 +544,9 @@ building more screens.
       range, duration, and natural-language parsing.
 - [ ] Relative date display (Today, Tomorrow, weekday, date) with a user
       preference.
-- [ ] Recurring tasks: create/edit/delete series, future occurrences, skip,
-      end conditions, and "this/future/all" edit scope.
+- [x] **Partial:** recurring tasks with a Repeat picker and interval; completing
+      one creates the next occurrence. Series editing, future occurrence
+      previews, skip, and end conditions remain.
 - [ ] Reminders: absolute, relative, recurring, delegated, snoozed, and
       notification delivery.
 - [ ] **Partial:** per-task time estimate works and formats in the table and
@@ -1276,8 +1280,9 @@ Implement every non-AI ClickUp card:
 
 ### 14.2 Recurring tasks and reminders
 
-- [ ] Recurring task UI and engine (already listed under Tasks) integrated with
-      the scheduler.
+- [x] **Partial:** recurring task UI and engine; completing an occurrence
+      creates the next task. Scheduler integration, previews, and series editing
+      remain.
 - [ ] Future occurrence previews in Calendar, Timeline, Gantt, and Workload.
 - [ ] Recurring task overview page.
 - [ ] Edit/delete this/future/all occurrences.

@@ -353,6 +353,12 @@ still TODO.
   logged time. Files owns attachments and Time owns estimates and entries.
   Reference: `target/ui-lab/editor-activity-filled.png`, `editor-files.png`, and
   `editor-time.png`.
+- Recurring tasks: the task panel Repeat row sets daily, weekly, monthly, or
+  yearly rules and an interval. Completing a recurring task with a due date
+  writes the next occurrence as a new Markdown task with an advanced due date,
+  reset status and checklists, and cleared comments and time entries.
+  Reference: `target/ui-lab/recurrence2/recurrence-set.png` and
+  `recurrence-created.png`.
 - Home/sidebar now has Replies and Assigned Comments pages backed by task comment
   threads. Each feed shows author, body, task/list context, timestamps, and the
   assigned person; clicking opens the task panel on its Comments tab. Reference:
