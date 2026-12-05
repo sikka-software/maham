@@ -915,14 +915,10 @@ Implement every non-AI ClickUp field type:
 
 #### Gantt
 
-- [ ] Task bars positioned by start/due dates, grouped by List or field.
-- [ ] Drag bars to reschedule, resize to change duration, and link dependencies.
-- [ ] Dependency arrows, waiting-on/blocking, and reschedule warnings.
-- [ ] Milestones, progress fill, baselines, and critical path/slack.
-- [ ] Zoom from years to hours; today line; weekends and non-working days.
-- [ ] Collapsible task tree and left-hand table columns.
-- [ ] PDF export and public Gantt view.
-- [ ] Scroll-sync between chart and table.
+- [x] **Partial:** Gantt bars positioned by start and due dates across a month,
+      with a task column, day header, status colours, today line, month
+      navigation, and click-to-open rows. Dragging, resizing, dependency arrows,
+      milestones, baselines, zoom levels, and export remain.
 
 #### Timeline
 
