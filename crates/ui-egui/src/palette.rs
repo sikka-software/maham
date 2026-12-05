@@ -496,6 +496,7 @@ pub struct NewTaskState {
     priority: Priority,
     status: String,
     task_type: String,
+    assignees: Vec<String>,
     due_text: String,
     tags_text: String,
     due_invalid: bool,
@@ -509,6 +510,7 @@ pub struct NewTaskDraft {
     pub list: Option<String>,
     pub status: String,
     pub task_type: String,
+    pub assignees: Vec<String>,
     pub priority: Priority,
     pub due_date: Option<NaiveDate>,
     pub tags: Vec<String>,
@@ -536,6 +538,7 @@ impl NewTaskState {
         self.priority = Priority::None;
         self.status = "todo".to_owned();
         self.task_type = "task".to_owned();
+        self.assignees.clear();
         self.due_text.clear();
         self.tags_text.clear();
         self.due_invalid = false;
@@ -562,6 +565,7 @@ impl NewTaskState {
         self.priority = Priority::None;
         self.status = "todo".to_owned();
         self.task_type = "task".to_owned();
+        self.assignees.clear();
         self.due_text.clear();
         self.tags_text.clear();
         self.due_invalid = false;
@@ -742,6 +746,40 @@ impl NewTaskState {
                         ) {
                             self.task_type = config.task_types[index].id.clone();
                         }
+                    }
+
+                    if !config.people.is_empty() {
+                        ui.add_space(SPACE_3);
+                        widgets::field_label(ui, tokens, "Assignees");
+                        ui.add_space(SPACE_2);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for person in &config.people {
+                                let selected = self
+                                    .assignees
+                                    .iter()
+                                    .any(|assignee| assignee.eq_ignore_ascii_case(&person.name));
+                                let color = crate::theme::parse_color(&person.color)
+                                    .unwrap_or(tokens.accent);
+                                if widgets::selectable_pill(
+                                    ui,
+                                    tokens,
+                                    &person.name,
+                                    selected,
+                                    color,
+                                )
+                                .clicked()
+                                {
+                                    if selected {
+                                        self.assignees.retain(|assignee| {
+                                            !assignee.eq_ignore_ascii_case(&person.name)
+                                        });
+                                    } else {
+                                        self.assignees.push(person.name.clone());
+                                    }
+                                }
+                            }
+                        });
                     }
 
                     ui.add_space(SPACE_3);
@@ -966,6 +1004,7 @@ impl NewTaskState {
                         list: self.list.clone(),
                         status: self.status.clone(),
                         task_type: self.task_type.clone(),
+                        assignees: self.assignees.clone(),
                         priority: self.priority,
                         due_date,
                         tags: parse_tags(&self.tags_text),

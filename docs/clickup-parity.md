@@ -370,10 +370,10 @@ still TODO.
   and group menu `Add task` open the same draft. Ungrouped lists keep one Add
   Task footer row.
 - The toolbar **New task** dialog is a 560 px modal: title stays pinned above a
-  scrollable property area, then Priority, Status, Task type, List, Due date,
-  Tags, and Notes, with a Cancel/Create footer and keyboard hints. Creating a
-  Bug/Feature/Idea writes the matching `task_type` in the same update as the
-  other chosen properties. Reference: `target/ui-lab/new-task/new-task-modal.png`
+  scrollable property area, then Priority, Status, Task type, Assignees, List,
+  Due date, Tags, and Notes, with a Cancel/Create footer and keyboard hints.
+  Creating a Bug/Feature/Idea writes the matching `task_type` in the same update
+  as the other chosen properties. Reference: `target/ui-lab/new-task/new-task-modal.png`
   and `new-task-filled.png`.
 - The **Fields** panel is ClickUp's right-side 320 px surface: search, Create
   new / Add existing tabs, a `Shown` section with accent switches, a
