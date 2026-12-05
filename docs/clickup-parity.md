@@ -529,15 +529,23 @@ still TODO.
   `target/ui-lab/goal-subgoals/goal-subgoals.png`.
 - The nav rail Docs opens a working Docs hub backed by
   `tasks/.maham-docs/*.md`: searchable nested page tree, Markdown editor,
-  Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. The editor adds
+  Create/Save/Delete, Ctrl+S, titles, and persisted timestamps. The tree nests
+  pages through the `parent` frontmatter field, indents children under their
+  parent, shows expand/collapse carets with session collapse state, and treats
+  unknown parents as roots. A row's plus action or context menu creates a child
+  page under that row, selects it, and focuses the title; the editor breadcrumb
+  shows the parent trail and clicking an ancestor opens it. The editor adds
   a Markdown formatting toolbar (bold, italic, strike, inline code, code block,
   headings, lists, checklists, quotes, dividers, links), an Edit/Preview toggle
   with rendered headings, emphasis, code, links, task lists, quotes, rules, and
   simple tables, a word count, and 700 ms autosave. Each Doc row has a persisted
   favorite star that toggles in place. Reference:
   `target/ui-lab/docs-empty.png`, `docs-editor.png`, `docs-saved.png`,
-  `target/ui-lab/docs-format/docs-preview.png`, and
-  `target/ui-lab/docs-format5/docs-select-all-preview.png`.
+  `target/ui-lab/docs-format/docs-preview.png`,
+  `target/ui-lab/docs-format5/docs-select-all-preview.png`,
+  `target/ui-lab/docs-nested/docs-tree.png`,
+  `target/ui-lab/docs-nested/docs-child-created.png`, and
+  `target/ui-lab/docs-nested/docs-collapsed.png`.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
   workload, recent activity, and a Goals card. **Manage cards** adds, removes,

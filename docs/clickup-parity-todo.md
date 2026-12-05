@@ -1113,14 +1113,17 @@ Implement every non-AI ClickUp field type:
 
 - [ ] **Partial:** a Docs hub with a searchable nested page tree, Markdown
       create/edit/save/delete, `.maham-docs` storage, a formatting toolbar,
-      Edit/Preview rendering, word counts, and autosave. Doc row favorite stars
-      toggle and persist. Slash commands, comments, history, permissions,
-      embeds, exports, favorite filtering, page icons, covers, drag reorder, and
-      wiki features remain.
+      Edit/Preview rendering, word counts, and autosave. The tree indents
+      children, expands/collapses with session state, creates child pages, and
+      shows a clickable parent breadcrumb. Doc row favorite stars toggle and
+      persist. Slash commands, comments, history, permissions, embeds, exports,
+      favorite filtering, page icons, covers, drag reorder, and wiki features
+      remain.
 - [ ] Docs Hub: browse, search, sort, filter, favourite, create, duplicate,
       archive, delete, and bulk actions.
-- [ ] Doc tree with nested pages, drag reorder, page icons, covers, and
-      collapse.
+- [ ] **Partial:** the nested page tree covers indentation, expand/collapse,
+      child-page creation, and parent breadcrumbs; drag reorder, page icons,
+      and covers remain.
 - [ ] **Partial:** the Markdown editor toolbar covers headings, bold, italic,
       strike, inline code, code blocks, quotes, dividers, bulleted/numbered/
       checklist lists, and links; Preview renders those plus simple tables.

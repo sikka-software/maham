@@ -305,6 +305,8 @@ pub struct MahamApp {
     doc_search: String,
     doc_preview: bool,
     doc_body_id: Option<egui::Id>,
+    doc_title_focus: bool,
+    collapsed_docs: HashSet<String>,
     doc_selection: Option<(usize, usize)>,
     doc_last_edit: Option<Instant>,
     last_reminder_check: Option<Instant>,
@@ -690,6 +692,8 @@ impl MahamApp {
             doc_search: String::new(),
             doc_preview: false,
             doc_body_id: None,
+            doc_title_focus: false,
+            collapsed_docs: HashSet::new(),
             doc_selection: None,
             doc_last_edit: None,
             last_reminder_check: None,
@@ -6323,6 +6327,7 @@ impl MahamApp {
         let Some(doc) = self.engine.doc(id).cloned() else {
             return;
         };
+        self.reveal_doc_parents(&doc);
         self.selected_doc = Some(doc.id);
         self.doc_title = doc.title;
         self.doc_body = doc.body;
@@ -6330,6 +6335,80 @@ impl MahamApp {
         self.doc_preview = false;
         self.doc_selection = None;
         self.doc_last_edit = None;
+    }
+
+    /// Expands the collapsed ancestors of a Doc so selecting it makes the row
+    /// visible in the tree.
+    fn reveal_doc_parents(&mut self, doc: &maham_engine::Doc) {
+        let mut ancestor = doc.parent.clone();
+        let mut seen = HashSet::new();
+        while let Some(id) = ancestor {
+            if !seen.insert(id.clone()) {
+                break;
+            }
+            self.collapsed_docs.remove(&id);
+            ancestor = self
+                .engine
+                .doc(&id)
+                .and_then(|parent| parent.parent.clone());
+        }
+    }
+
+    /// Creates a Doc page, optionally nested under `parent`, and opens it with
+    /// the title field focused so the placeholder can be replaced immediately.
+    fn create_doc_page(&mut self, parent: Option<String>) {
+        match self.engine.execute(Command::CreateDoc {
+            title: "Untitled Doc".to_owned(),
+            parent: parent.clone(),
+        }) {
+            Ok(outcome) => {
+                let Some(id) = outcome.doc else {
+                    return;
+                };
+                if let Some(parent) = parent.as_deref() {
+                    self.collapsed_docs.remove(parent);
+                }
+                self.select_doc(&id);
+                self.doc_title_focus = true;
+            }
+            Err(err) => self.toast.error(format!("Could not create Doc: {err}")),
+        }
+    }
+
+    /// Root-to-leaf trail for the selected Doc, ignoring unknown or cyclic
+    /// parents. The current title comes from the editor so the crumb follows
+    /// unsaved typing.
+    fn doc_trail(&self) -> Vec<(String, String)> {
+        let Some(id) = self.selected_doc.as_deref() else {
+            return Vec::new();
+        };
+        let mut trail = Vec::new();
+        let mut current = id.to_owned();
+        let mut seen = HashSet::new();
+        while seen.insert(current.clone()) {
+            let Some(doc) = self.engine.doc(&current) else {
+                break;
+            };
+            trail.push((doc.id.clone(), doc.title.clone()));
+            match doc
+                .parent
+                .clone()
+                .filter(|parent| self.engine.doc(parent).is_some())
+            {
+                Some(parent) => current = parent,
+                None => break,
+            }
+        }
+        trail.reverse();
+        if let Some((_, title)) = trail.last_mut() {
+            let edited = self.doc_title.trim();
+            *title = if edited.is_empty() {
+                "Untitled Doc".to_owned()
+            } else {
+                edited.to_owned()
+            };
+        }
+        trail
     }
 
     fn save_doc(&mut self) {
@@ -6401,7 +6480,6 @@ impl MahamApp {
                 )
             })
             .collect();
-        let rows = doc_tree_rows(&docs);
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -6423,20 +6501,7 @@ impl MahamApp {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::button(ui, tokens, "New Doc", ButtonStyle::Primary, false).clicked() {
-                    match self.engine.execute(Command::CreateDoc {
-                        title: "Untitled Doc".to_owned(),
-                        parent: None,
-                    }) {
-                        Ok(outcome) => {
-                            if let Some(id) = outcome.doc {
-                                self.selected_doc = Some(id.clone());
-                                self.doc_title = "Untitled Doc".to_owned();
-                                self.doc_body.clear();
-                                self.doc_dirty = false;
-                            }
-                        }
-                        Err(err) => self.toast.error(format!("Could not create Doc: {err}")),
-                    }
+                    self.create_doc_page(None);
                 }
             });
         });
@@ -6471,13 +6536,31 @@ impl MahamApp {
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     let query = self.doc_search.trim().to_lowercase();
+                                    let rows = {
+                                        let no_collapsed = HashSet::new();
+                                        let collapsed = if query.is_empty() {
+                                            &self.collapsed_docs
+                                        } else {
+                                            &no_collapsed
+                                        };
+                                        doc_tree_rows(&docs, collapsed)
+                                    };
                                     let mut chosen = None;
-                                    for (id, title, favorite, depth) in &rows {
+                                    let mut child_parent = None;
+                                    for row in &rows {
+                                        let DocTreeRow {
+                                            id,
+                                            title,
+                                            favorite,
+                                            depth,
+                                            has_children,
+                                        } = row;
                                         if !query.is_empty()
                                             && !title.to_lowercase().contains(&query)
                                         {
                                             continue;
                                         }
+                                        let collapsed_here = self.collapsed_docs.contains(id);
                                         let selected =
                                             self.selected_doc.as_deref() == Some(id.as_str());
                                         let (rect, response) = ui.allocate_exact_size(
@@ -6504,11 +6587,57 @@ impl MahamApp {
                                             );
                                         }
                                         let indent = 8.0 + *depth as f32 * 14.0;
+                                        let mut toggle = false;
+                                        if *has_children {
+                                            let caret_rect = Rect::from_center_size(
+                                                egui::pos2(
+                                                    rect.left() + indent + 7.0,
+                                                    rect.center().y,
+                                                ),
+                                                egui::vec2(16.0, 16.0),
+                                            );
+                                            let caret = ui.interact(
+                                                caret_rect,
+                                                ui.make_persistent_id(("doc-caret", id)),
+                                                Sense::click(),
+                                            );
+                                            let caret_label = if collapsed_here {
+                                                format!("Expand {title}")
+                                            } else {
+                                                format!("Collapse {title}")
+                                            };
+                                            caret.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    &caret_label,
+                                                )
+                                            });
+                                            widgets::paint_icon(
+                                                ui.painter(),
+                                                Rect::from_center_size(
+                                                    caret_rect.center(),
+                                                    egui::vec2(12.0, 12.0),
+                                                ),
+                                                if collapsed_here {
+                                                    Icon::ChevronRight
+                                                } else {
+                                                    Icon::ChevronDown
+                                                },
+                                                if response.hovered() || caret.hovered() {
+                                                    tokens.text_muted
+                                                } else {
+                                                    tokens.text_faint
+                                                },
+                                                Color32::TRANSPARENT,
+                                            );
+                                            toggle = caret.on_hover_text(caret_label).clicked();
+                                        }
                                         widgets::paint_icon(
                                             ui.painter(),
                                             Rect::from_center_size(
                                                 egui::pos2(
-                                                    rect.left() + indent + 6.0,
+                                                    rect.left() + indent + 22.0,
                                                     rect.center().y,
                                                 ),
                                                 egui::vec2(13.0, 13.0),
@@ -6517,20 +6646,66 @@ impl MahamApp {
                                             tokens.text_muted,
                                             Color32::TRANSPARENT,
                                         );
-                                        ui.painter().text(
-                                            egui::pos2(
-                                                rect.left() + indent + 20.0,
-                                                rect.center().y,
-                                            ),
-                                            Align2::LEFT_CENTER,
-                                            title,
+                                        let text_left = rect.left() + indent + 32.0;
+                                        let text_width = (rect.right() - text_left - 52.0).max(0.0);
+                                        let galley = ui.painter().layout(
+                                            title.clone(),
                                             if selected {
                                                 fonts::medium(12.5)
                                             } else {
                                                 fonts::regular(12.5)
                                             },
                                             tokens.text,
+                                            text_width,
                                         );
+                                        let text_rect = Rect::from_min_max(
+                                            egui::pos2(text_left, rect.top()),
+                                            egui::pos2(text_left + text_width, rect.bottom()),
+                                        );
+                                        ui.painter().with_clip_rect(text_rect).galley(
+                                            egui::pos2(
+                                                text_left,
+                                                rect.center().y - galley.size().y / 2.0,
+                                            ),
+                                            galley,
+                                            tokens.text,
+                                        );
+                                        let show_actions = selected || response.hovered();
+                                        let plus_rect = Rect::from_center_size(
+                                            egui::pos2(rect.right() - 32.0, rect.center().y),
+                                            egui::vec2(18.0, 18.0),
+                                        );
+                                        let plus = ui.interact(
+                                            plus_rect,
+                                            ui.make_persistent_id(("doc-new-child", id)),
+                                            Sense::click(),
+                                        );
+                                        let plus_label = format!("New child page of {title}");
+                                        plus.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::Role::Button,
+                                                true,
+                                                &plus_label,
+                                            )
+                                        });
+                                        if show_actions || plus.hovered() {
+                                            widgets::paint_icon(
+                                                ui.painter(),
+                                                Rect::from_center_size(
+                                                    plus_rect.center(),
+                                                    egui::vec2(12.0, 12.0),
+                                                ),
+                                                Icon::Plus,
+                                                if plus.hovered() {
+                                                    tokens.text
+                                                } else {
+                                                    tokens.text_faint
+                                                },
+                                                Color32::TRANSPARENT,
+                                            );
+                                        }
+                                        let plus_clicked =
+                                            plus.on_hover_text("New child page").clicked();
                                         let star_rect = Rect::from_center_size(
                                             egui::pos2(rect.right() - 12.0, rect.center().y),
                                             egui::vec2(18.0, 18.0),
@@ -6552,7 +6727,7 @@ impl MahamApp {
                                                 label,
                                             )
                                         });
-                                        if *favorite || response.hovered() || star.hovered() {
+                                        if *favorite || show_actions || star.hovered() {
                                             widgets::paint_icon(
                                                 ui.painter(),
                                                 Rect::from_center_size(
@@ -6584,12 +6759,47 @@ impl MahamApp {
                                             }
                                             continue;
                                         }
+                                        if toggle {
+                                            if collapsed_here {
+                                                self.collapsed_docs.remove(id);
+                                            } else {
+                                                self.collapsed_docs.insert(id.clone());
+                                            }
+                                            continue;
+                                        }
+                                        if plus_clicked {
+                                            child_parent = Some(id.clone());
+                                            continue;
+                                        }
+                                        let mut menu_child = false;
+                                        response.context_menu(|ui| {
+                                            widgets::menu_ui(ui, tokens);
+                                            if widgets::menu_item(
+                                                ui,
+                                                tokens,
+                                                Icon::Plus,
+                                                "New child page",
+                                                tokens.text_muted,
+                                            )
+                                            .clicked()
+                                            {
+                                                menu_child = true;
+                                                ui.close();
+                                            }
+                                        });
+                                        if menu_child {
+                                            child_parent = Some(id.clone());
+                                            continue;
+                                        }
                                         if response.clicked() {
                                             chosen = Some(id.clone());
                                         }
                                     }
                                     if let Some(id) = chosen {
                                         self.select_doc(&id);
+                                    }
+                                    if let Some(parent) = child_parent {
+                                        self.create_doc_page(Some(parent));
                                     }
                                 });
                         });
@@ -6637,8 +6847,56 @@ impl MahamApp {
                         .inner_margin(Margin::same(18))
                         .show(ui, |ui| {
                             ui.set_width((width - tree_width - 12.0) - 38.0);
+                            let trail = self.doc_trail();
+                            if trail.len() > 1 {
+                                let mut trail_target = None;
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    for (index, (id, title)) in trail.iter().enumerate() {
+                                        if index > 0 {
+                                            ui.label(
+                                                RichText::new("/")
+                                                    .font(fonts::regular(11.0))
+                                                    .color(tokens.text_faint),
+                                            );
+                                        }
+                                        if index + 1 == trail.len() {
+                                            ui.label(
+                                                RichText::new(title)
+                                                    .font(fonts::medium(11.5))
+                                                    .color(tokens.text_muted),
+                                            );
+                                        } else {
+                                            let response = ui
+                                                .add(
+                                                    egui::Label::new(
+                                                        RichText::new(title)
+                                                            .font(fonts::regular(11.5))
+                                                            .color(tokens.text_faint),
+                                                    )
+                                                    .sense(Sense::click()),
+                                                )
+                                                .on_hover_cursor(CursorIcon::PointingHand);
+                                            response.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Link,
+                                                    true,
+                                                    format!("Open {title}"),
+                                                )
+                                            });
+                                            if response.clicked() {
+                                                trail_target = Some(id.clone());
+                                            }
+                                        }
+                                    }
+                                });
+                                if let Some(id) = trail_target {
+                                    self.select_doc(&id);
+                                }
+                                ui.add_space(2.0);
+                            }
                             ui.horizontal(|ui| {
-                                let title_changed = ui
+                                let title_response = ui
                                     .add(
                                         egui::TextEdit::singleline(&mut self.doc_title)
                                             .font(fonts::semibold(22.0))
@@ -6648,9 +6906,12 @@ impl MahamApp {
                                             .desired_width(ui.available_width() - 130.0)
                                             .id_salt("doc-title"),
                                     )
-                                    .accessible_name("Doc title")
-                                    .changed();
-                                if title_changed {
+                                    .accessible_name("Doc title");
+                                if self.doc_title_focus {
+                                    title_response.request_focus();
+                                    self.doc_title_focus = false;
+                                }
+                                if title_response.changed() {
                                     self.doc_dirty = true;
                                     self.doc_last_edit = Some(Instant::now());
                                 }
@@ -19171,23 +19432,36 @@ fn dashboard_bar(
     response.clicked()
 }
 
+/// One visible row of the Docs hub tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DocTreeRow {
+    id: String,
+    title: String,
+    favorite: bool,
+    depth: usize,
+    has_children: bool,
+}
+
+/// Flattens Docs into root-first tree order. Unknown parents and cycles fall
+/// back to roots so every page stays reachable, and pages under a collapsed
+/// parent are omitted from `out` while still counting as visited.
 fn doc_tree_rows(
     docs: &[(String, String, bool, Option<String>)],
-) -> Vec<(String, String, bool, usize)> {
+    collapsed: &HashSet<String>,
+) -> Vec<DocTreeRow> {
     fn walk(
         docs: &[(String, String, bool, Option<String>)],
-        parent: Option<&str>,
+        parent: &str,
         depth: usize,
+        collapsed: &HashSet<String>,
+        visible: bool,
         visited: &mut HashSet<String>,
-        out: &mut Vec<(String, String, bool, usize)>,
+        out: &mut Vec<DocTreeRow>,
     ) {
         let mut children: Vec<&(String, String, bool, Option<String>)> = docs
             .iter()
             .filter(|(id, _, _, doc_parent)| {
-                !visited.contains(id)
-                    && doc_parent
-                        .as_deref()
-                        .map_or(parent.is_none(), |doc_parent| parent == Some(doc_parent))
+                !visited.contains(id) && doc_parent.as_deref() == Some(parent)
             })
             .collect();
         children.sort_by_key(|(_, title, _, _)| title.to_lowercase());
@@ -19195,28 +19469,82 @@ fn doc_tree_rows(
             if !visited.insert(id.clone()) {
                 continue;
             }
-            out.push((id.clone(), title.clone(), *favorite, depth));
-            walk(docs, Some(id), depth + 1, visited, out);
+            let has_children = docs
+                .iter()
+                .any(|(_, _, _, doc_parent)| doc_parent.as_deref() == Some(id.as_str()));
+            if visible {
+                out.push(DocTreeRow {
+                    id: id.clone(),
+                    title: title.clone(),
+                    favorite: *favorite,
+                    depth,
+                    has_children,
+                });
+            }
+            walk(
+                docs,
+                id,
+                depth + 1,
+                collapsed,
+                visible && !collapsed.contains(id),
+                visited,
+                out,
+            );
         }
     }
 
-    let mut out = Vec::new();
-    let mut visited = HashSet::new();
     let known: HashSet<&str> = docs.iter().map(|(id, _, _, _)| id.as_str()).collect();
     let mut roots: Vec<&(String, String, bool, Option<String>)> = docs
         .iter()
-        .filter(|(_, _, _, parent)| {
+        .filter(|(id, _, _, parent)| {
             parent
                 .as_deref()
-                .is_none_or(|parent| !known.contains(parent))
+                .is_none_or(|parent| parent == id || !known.contains(parent))
         })
         .collect();
     roots.sort_by_key(|(_, title, _, _)| title.to_lowercase());
-    for (id, title, favorite, _) in roots {
-        if visited.insert(id.clone()) {
-            out.push((id.clone(), title.clone(), *favorite, 0));
-            walk(docs, Some(id), 1, &mut visited, &mut out);
+
+    let mut out = Vec::new();
+    let mut visited = HashSet::new();
+    let walk_root = |root: &(String, String, bool, Option<String>),
+                     visited: &mut HashSet<String>,
+                     out: &mut Vec<DocTreeRow>| {
+        let (id, title, favorite, _) = root;
+        if !visited.insert(id.clone()) {
+            return;
         }
+        let has_children = docs
+            .iter()
+            .any(|(_, _, _, doc_parent)| doc_parent.as_deref() == Some(id.as_str()));
+        out.push(DocTreeRow {
+            id: id.clone(),
+            title: title.clone(),
+            favorite: *favorite,
+            depth: 0,
+            has_children,
+        });
+        walk(
+            docs,
+            id,
+            1,
+            collapsed,
+            !collapsed.contains(id),
+            visited,
+            out,
+        );
+    };
+    for root in roots {
+        walk_root(root, &mut visited, &mut out);
+    }
+    // A page can be unreachable when its parent chain forms a cycle without a
+    // root. Show it at the top level instead of dropping it.
+    let mut leftovers: Vec<&(String, String, bool, Option<String>)> = docs
+        .iter()
+        .filter(|(id, _, _, _)| !visited.contains(id))
+        .collect();
+    leftovers.sort_by_key(|(_, title, _, _)| title.to_lowercase());
+    for root in leftovers {
+        walk_root(root, &mut visited, &mut out);
     }
     out
 }
@@ -21697,6 +22025,100 @@ mod tests {
 
     fn board_card_rect(top: f32) -> Rect {
         Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(200.0, 50.0))
+    }
+
+    fn doc_row(
+        id: &str,
+        title: &str,
+        parent: Option<&str>,
+        favorite: bool,
+    ) -> (String, String, bool, Option<String>) {
+        (
+            id.to_owned(),
+            title.to_owned(),
+            favorite,
+            parent.map(str::to_owned),
+        )
+    }
+
+    #[test]
+    fn doc_tree_nests_children_under_parents() {
+        let docs = vec![
+            doc_row("root", "Handbook", None, false),
+            doc_row("child-b", "Beta", Some("root"), false),
+            doc_row("child-a", "Alpha", Some("root"), true),
+            doc_row("grandchild", "Details", Some("child-a"), false),
+            doc_row("other", "Archive", None, false),
+        ];
+
+        let rows = doc_tree_rows(&docs, &HashSet::new());
+        let order: Vec<(&str, usize)> = rows
+            .iter()
+            .map(|row| (row.id.as_str(), row.depth))
+            .collect();
+
+        assert_eq!(
+            order,
+            vec![
+                ("other", 0),
+                ("root", 0),
+                ("child-a", 1),
+                ("grandchild", 2),
+                ("child-b", 1),
+            ]
+        );
+        let parent = rows.iter().find(|row| row.id == "root").expect("root");
+        assert!(parent.has_children);
+        let child = rows.iter().find(|row| row.id == "child-a").expect("child");
+        assert!(child.has_children);
+        assert!(child.favorite);
+    }
+
+    #[test]
+    fn doc_tree_hides_collapsed_subtrees_without_orphaning_them() {
+        let docs = vec![
+            doc_row("root", "Handbook", None, false),
+            doc_row("child", "Child", Some("root"), false),
+            doc_row("grandchild", "Grandchild", Some("child"), false),
+            doc_row("other", "Archive", None, false),
+        ];
+        let collapsed: HashSet<String> = ["root".to_owned()].into_iter().collect();
+
+        let rows = doc_tree_rows(&docs, &collapsed);
+
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, vec!["other", "root"]);
+    }
+
+    #[test]
+    fn doc_tree_promotes_orphans_and_self_parents_to_roots() {
+        let docs = vec![
+            doc_row("orphan", "Orphan", Some("missing"), false),
+            doc_row("self", "Self", Some("self"), false),
+            doc_row("root", "Root", None, false),
+        ];
+
+        let rows = doc_tree_rows(&docs, &HashSet::new());
+        let order: Vec<(&str, usize)> = rows
+            .iter()
+            .map(|row| (row.id.as_str(), row.depth))
+            .collect();
+
+        assert_eq!(order, vec![("orphan", 0), ("root", 0), ("self", 0)]);
+    }
+
+    #[test]
+    fn doc_tree_keeps_cyclic_pages_reachable() {
+        let docs = vec![
+            doc_row("a", "A", Some("b"), false),
+            doc_row("b", "B", Some("a"), false),
+        ];
+
+        let rows = doc_tree_rows(&docs, &HashSet::new());
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+
+        assert_eq!(ids, vec!["a", "b"]);
+        assert_eq!(rows[1].depth, 1);
     }
 
     #[test]

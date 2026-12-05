@@ -720,6 +720,23 @@ mod tests {
     }
 
     #[test]
+    fn round_trips_a_doc_with_a_parent() {
+        let mut doc = crate::model::Doc::new("d-child", "Child page");
+        doc.parent = Some("d-parent".to_owned());
+        doc.favorite = true;
+        doc.created_at = parse_timestamp("2026-12-06T09:00:00Z").unwrap();
+        doc.updated_at = parse_timestamp("2026-12-06T10:00:00Z").unwrap();
+        doc.body = "## Nested\n\nChild content.\n".to_owned();
+
+        let text = serialize_doc(&doc);
+        assert!(text.contains("parent: \"d-parent\""));
+        assert!(text.contains("favorite: true"));
+
+        let parsed = parse_doc(&text, "fallback-id").unwrap();
+        assert_eq!(parsed, doc);
+    }
+
+    #[test]
     fn round_trips_a_task() {
         let original = sample();
         let parsed = parse_task(&serialize_task(&original), &original.id).unwrap();
