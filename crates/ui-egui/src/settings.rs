@@ -17,7 +17,7 @@ use crate::fonts;
 use crate::theme::{
     AccentScheme, Tokens, CONTROL_HEIGHT, RADIUS_LG, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
 };
-use crate::widgets::{self, ButtonStyle};
+use crate::widgets::{self, ButtonStyle, Icon};
 
 const CONTENT_WIDTH: f32 = 760.0;
 
@@ -146,13 +146,14 @@ impl Preferences {
 }
 
 /// Actions the settings page asks the app to perform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsAction {
     Close,
     OpenWorkspace,
     Refresh,
     SyncGit,
     ResetDefaults,
+    DeleteTaskTemplate(String),
 }
 
 #[derive(Debug, Default)]
@@ -226,6 +227,7 @@ impl SettingsPage {
                         .show(ui, |ui| {
                             appearance(ui, tokens, prefs);
                             tasks(ui, tokens, prefs);
+                            task_templates(ui, tokens, engine, &mut action);
                             workspace(ui, tokens, engine, can_pick_folder, &mut action);
                             about(ui, tokens, &mut action);
                             ui.add_space(SPACE_5);
@@ -389,6 +391,73 @@ fn tasks(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
                 "New tasks go into the list you are viewing instead of the inbox.",
                 &mut prefs.new_tasks_in_current_list,
             );
+        },
+    );
+}
+
+fn task_templates(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Task templates",
+        "Reusable blueprints saved from a task's menu.",
+        |ui| {
+            let templates = &engine.config().task_templates;
+            if templates.is_empty() {
+                ui.label(
+                    RichText::new("No templates yet. Save one from a task's More menu.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                );
+                return;
+            }
+            for template in templates {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(&template.name)
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {} tag{} · {} checklist{}",
+                                template.title,
+                                template.tags.len(),
+                                if template.tags.len() == 1 { "" } else { "s" },
+                                template.checklists.len(),
+                                if template.checklists.len() == 1 {
+                                    ""
+                                } else {
+                                    "s"
+                                }
+                            ))
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::icon_button_sized(
+                            ui,
+                            tokens,
+                            Icon::Trash,
+                            &format!("Delete template {}", template.name),
+                            false,
+                            22.0,
+                        )
+                        .clicked()
+                        {
+                            *action = Some(SettingsAction::DeleteTaskTemplate(template.id.clone()));
+                        }
+                    });
+                });
+                ui.add_space(SPACE_2);
+            }
         },
     );
 }

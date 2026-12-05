@@ -1341,9 +1341,14 @@ Implement every non-AI ClickUp card:
 
 ## 16. Templates
 
-- [ ] Template Center: browse, search, filter, preview, apply, favourite, and
-      share.
-- [ ] Task templates with subtasks, checklists, fields, assignees, attachments.
+- [x] **Partial:** task templates persisted in the workspace config with save,
+      apply, and delete. Template Center, search, previews, editing, sharing,
+      and date remapping remain.
+- [x] **Partial:** task templates can be saved from a task's More menu and
+      applied from the New task dialog; Settings lists and deletes them.
+      Templates copy title, priority, tags, assignees, watchers, body,
+      checklists, fields, and estimate. Template Center, previews, editing,
+      sharing, subtasks, attachments, and date remapping remain.
 - [ ] Checklist templates.
 - [ ] List templates with tasks, views, automations, fields, and statuses.
 - [ ] Folder templates with subfolders and Lists.

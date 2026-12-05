@@ -511,6 +511,14 @@ pub struct NewTaskDraft {
     pub notes: String,
 }
 
+pub enum NewTaskOutcome {
+    Create(NewTaskDraft),
+    FromTemplate {
+        template: String,
+        list: Option<String>,
+    },
+}
+
 impl NewTaskState {
     pub fn is_open(&self) -> bool {
         self.open
@@ -561,7 +569,7 @@ impl NewTaskState {
         tokens: &Tokens,
         lists: &[String],
         config: &WorkspaceConfig,
-    ) -> Option<NewTaskDraft> {
+    ) -> Option<NewTaskOutcome> {
         if !self.open {
             return None;
         }
@@ -585,6 +593,7 @@ impl NewTaskState {
 
         let mut submitted = false;
         let mut close = false;
+        let mut template_request: Option<String> = None;
 
         let modal = Modal::new(Id::unique("new-task"))
             .backdrop_color(tokens.overlay)
@@ -607,6 +616,37 @@ impl NewTaskState {
                     .font(fonts::regular(12.0))
                     .color(tokens.text_muted),
             );
+            if !config.task_templates.is_empty() {
+                ui.add_space(SPACE_3);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Start from a template")
+                            .font(fonts::regular(12.0))
+                            .color(tokens.text_muted),
+                    );
+                    let templates =
+                        widgets::button(ui, tokens, "Templates", ButtonStyle::Secondary, false);
+                    egui::Popup::menu(&templates).show(|ui| {
+                        ui.set_min_width(200.0);
+                        widgets::menu_ui(ui, tokens);
+                        for template in &config.task_templates {
+                            if widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::Layers,
+                                &template.name,
+                                tokens.text,
+                            )
+                            .clicked()
+                            {
+                                template_request = Some(template.id.clone());
+                                close = true;
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+            }
             ui.add_space(SPACE_4);
 
             egui::ScrollArea::vertical()
@@ -899,10 +939,15 @@ impl NewTaskState {
                 }
             }
         }
+        if let Some(template) = template_request {
+            let list = self.list.clone();
+            self.close();
+            return Some(NewTaskOutcome::FromTemplate { template, list });
+        }
         if close {
             self.close();
         }
-        draft
+        draft.map(NewTaskOutcome::Create)
     }
 }
 

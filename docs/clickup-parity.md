@@ -368,6 +368,13 @@ still TODO.
   are stored under `favorite_lists:` in `tasks/.maham.yaml`, render with the
   list icon and task count, and open the list on click.
   Reference: `target/ui-lab/favorites/favorite-after.png`.
+- Task templates save a task's title, priority, tags, assignees, watchers, body,
+  checklists, fields, and estimate into `task_templates:` in
+  `tasks/.maham.yaml`. The New task dialog offers a Templates menu that creates
+  a task from the blueprint in the chosen list, resetting checklist state, and
+  Settings lists templates with delete. Reference:
+  `target/ui-lab/task-templates/template-menu.png` and
+  `target/ui-lab/templates-settings2/settings-templates-scrolled.png`.
 - Task reminders live in the Dates popup: no reminder, at 09:00 local on the
   due date, or 1 hour, 1 day, or 1 week before. While the app is open, due
   reminders show a toast and persist a fired flag; changing the due date re-arms

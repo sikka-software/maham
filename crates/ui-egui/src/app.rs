@@ -22,7 +22,8 @@ use crate::docs_format::FormatAction;
 use crate::editor::EditorState;
 use crate::fonts;
 use crate::palette::{
-    ListEditAction, ListEditorState, NewTaskDraft, NewTaskState, PaletteAction, PaletteState,
+    ListEditAction, ListEditorState, NewTaskDraft, NewTaskOutcome, NewTaskState, PaletteAction,
+    PaletteState,
 };
 use crate::people::PeoplePage;
 use crate::platform::{Platform, WebPlatform};
@@ -14561,11 +14562,23 @@ impl MahamApp {
 
         if self.new_task.is_open() {
             let lists = self.engine.lists().to_vec();
-            if let Some(draft) = self
-                .new_task
-                .show(ctx, &self.tokens, &lists, self.engine.config())
+            if let Some(outcome) =
+                self.new_task
+                    .show(ctx, &self.tokens, &lists, self.engine.config())
             {
-                self.create_task(draft);
+                match outcome {
+                    NewTaskOutcome::Create(draft) => self.create_task(draft),
+                    NewTaskOutcome::FromTemplate { template, list } => {
+                        match self.engine.execute(Command::CreateTaskFromTemplate {
+                            template,
+                            list,
+                            title: None,
+                        }) {
+                            Ok(_) => self.toast.success("Task created from template"),
+                            Err(err) => self.toast.error(format!("Could not create task: {err}")),
+                        }
+                    }
+                }
             }
             return;
         }
@@ -14601,6 +14614,14 @@ impl MahamApp {
             SettingsAction::ResetDefaults => {
                 self.prefs = Preferences::default();
                 self.toast.info("Settings reset to defaults");
+            }
+            SettingsAction::DeleteTaskTemplate(id) => {
+                match self.engine.execute(Command::DeleteTaskTemplate { id }) {
+                    Ok(_) => self.toast.success("Template deleted"),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not delete template: {err}")),
+                }
             }
         }
     }

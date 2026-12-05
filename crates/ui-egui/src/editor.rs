@@ -1829,6 +1829,24 @@ impl EditorState {
                         header_icon_button_sized(ui, tokens, Icon::Ellipsis, "More", false, 28.0);
                     egui::Popup::menu(&more).show(|ui| {
                         widgets::menu_ui(ui, tokens);
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Layers,
+                            "Save as template",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            match engine.execute(Command::SaveTaskAsTemplate {
+                                key: task.key(),
+                                name: task.title.clone(),
+                            }) {
+                                Ok(_) => toast.success("Task saved as a template"),
+                                Err(err) => toast.error(format!("Could not save template: {err}")),
+                            }
+                            ui.close();
+                        }
                         if widgets::menu_item(ui, tokens, Icon::Trash, "Delete task", tokens.danger)
                             .clicked()
                         {

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     list_space, slugify, Automation, AutomationAction, AutomationTrigger, FieldValue, Person,
-    Priority, Status, StatusDef, Whiteboard, WhiteboardNodeKind,
+    Priority, Status, StatusDef, TaskTemplate, Whiteboard, WhiteboardNodeKind,
 };
 
 pub const COL_TITLE: &str = "title";
@@ -333,6 +333,8 @@ pub struct WorkspaceConfig {
     /// List keys starred in the sidebar Favorites section.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorite_lists: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub task_templates: Vec<TaskTemplate>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -352,6 +354,7 @@ impl Default for WorkspaceConfig {
             whiteboards: Vec::new(),
             automations: Vec::new(),
             favorite_lists: Vec::new(),
+            task_templates: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -416,6 +419,26 @@ impl WorkspaceConfig {
         self.favorite_lists.retain_mut(|list| {
             *list = list.trim().to_owned();
             !list.is_empty() && seen_favorites.insert(list.to_lowercase())
+        });
+
+        let mut seen_template_ids = std::collections::BTreeSet::new();
+        self.task_templates.retain_mut(|template| {
+            template.id = template.id.trim().to_owned();
+            template.name = template.name.trim().to_owned();
+            if template.name.is_empty() {
+                template.name = if template.title.trim().is_empty() {
+                    "Untitled template".to_owned()
+                } else {
+                    template.title.trim().to_owned()
+                };
+            }
+            template.title = template.title.trim().to_owned();
+            template.tags = crate::model::normalize_tags(template.tags.iter().cloned());
+            template.assignees =
+                crate::model::normalize_assignees(template.assignees.iter().cloned());
+            template.watchers =
+                crate::model::normalize_assignees(template.watchers.iter().cloned());
+            !template.id.is_empty() && seen_template_ids.insert(template.id.clone())
         });
 
         if self.views.is_empty() {

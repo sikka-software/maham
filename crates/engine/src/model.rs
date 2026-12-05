@@ -859,6 +859,70 @@ impl Reminder {
     }
 }
 
+/// A reusable task blueprint stored in the workspace configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskTemplate {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub priority: Priority,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub assignees: Vec<String>,
+    #[serde(default)]
+    pub watchers: Vec<String>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub checklists: Vec<Checklist>,
+    #[serde(default)]
+    pub fields: BTreeMap<String, FieldValue>,
+    #[serde(default)]
+    pub time_estimate: Option<u64>,
+}
+
+impl TaskTemplate {
+    pub fn new(name: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "tt{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: name.into().trim().to_owned(),
+            title: String::new(),
+            priority: Priority::None,
+            tags: Vec::new(),
+            assignees: Vec::new(),
+            watchers: Vec::new(),
+            body: String::new(),
+            checklists: Vec::new(),
+            fields: BTreeMap::new(),
+            time_estimate: None,
+        }
+    }
+
+    pub fn from_task(name: impl Into<String>, task: &Task) -> Self {
+        let mut template = Self::new(name);
+        template.title = task.title.clone();
+        template.priority = task.priority;
+        template.tags = task.tags.clone();
+        template.assignees = task.assignees.clone();
+        template.watchers = task.watchers.clone();
+        template.body = task.body.clone();
+        template.checklists = task.checklists.clone();
+        template.fields = task.fields.clone();
+        template.time_estimate = task.time_estimate;
+        template
+    }
+}
+
 /// A single Markdown-backed task.
 ///
 /// The `id` doubles as the file stem under `<workspace>/tasks/`, so it must

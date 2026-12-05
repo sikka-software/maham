@@ -17,6 +17,18 @@ pub enum Command {
         /// Target list folder. `None` creates an unfiled task in the inbox.
         list: Option<String>,
     },
+    SaveTaskAsTemplate {
+        key: String,
+        name: String,
+    },
+    DeleteTaskTemplate {
+        id: String,
+    },
+    CreateTaskFromTemplate {
+        template: String,
+        list: Option<String>,
+        title: Option<String>,
+    },
     CreateDoc {
         title: String,
         parent: Option<String>,

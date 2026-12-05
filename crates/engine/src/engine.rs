@@ -23,7 +23,7 @@ use crate::model::{
     slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment,
     Automation, AutomationAction, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch,
     GoalTarget, GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch,
-    Whiteboard,
+    TaskTemplate, Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -780,6 +780,13 @@ impl Engine {
     pub fn execute(&mut self, command: Command) -> Result<Outcome, EngineError> {
         match command {
             Command::CreateTask { title, list } => self.create_task(title, list),
+            Command::SaveTaskAsTemplate { key, name } => self.save_task_as_template(&key, name),
+            Command::DeleteTaskTemplate { id } => self.delete_task_template(&id),
+            Command::CreateTaskFromTemplate {
+                template,
+                list,
+                title,
+            } => self.create_task_from_template(&template, list, title),
             Command::CreateDoc { title, parent } => self.create_doc(title, parent),
             Command::UpdateDoc { id, patch } => self.update_doc(&id, patch),
             Command::DeleteDoc { id } => self.delete_doc(&id),
@@ -1062,6 +1069,135 @@ impl Engine {
         task.list = list.clone();
         task.activity
             .push(ActivityEntry::new("created", "created this task"));
+        self.run_automations(&mut task, &[AutomationEvent::Created]);
+        let key = task.key();
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks.push(task);
+        self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
+        self.filter = Filter::All;
+        self.status_filter = None;
+        self.tag_filter = None;
+        self.query.clear();
+        if let Some(list) = &list {
+            self.list_filter = ListFilter::List(list.clone());
+        } else if self.list_filter.is_active() {
+            self.list_filter = ListFilter::Inbox;
+        }
+        self.selected_key = Some(key.clone());
+        Ok(Outcome::created(key))
+    }
+
+    fn save_task_as_template(&mut self, key: &str, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let source = self
+            .tasks
+            .iter()
+            .find(|task| task.key() == key)
+            .cloned()
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let name = name.trim();
+        let name = if name.is_empty() {
+            source.title.clone()
+        } else {
+            name.to_owned()
+        };
+        let mut template = TaskTemplate::from_task(name, &source);
+        let mut suffix = 2;
+        let base = template.id.clone();
+        while self
+            .config
+            .task_templates
+            .iter()
+            .any(|existing| existing.id == template.id)
+        {
+            template.id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        self.config.task_templates.push(template);
+        self.config.normalize();
+        self.save_config()?;
+        Ok(Outcome::none())
+    }
+
+    fn delete_task_template(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        let before = self.config.task_templates.len();
+        self.config
+            .task_templates
+            .retain(|template| template.id != id);
+        if self.config.task_templates.len() != before {
+            self.save_config()?;
+        }
+        Ok(Outcome::none())
+    }
+
+    fn create_task_from_template(
+        &mut self,
+        template_id: &str,
+        list: Option<String>,
+        title: Option<String>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let template = self
+            .config
+            .task_templates
+            .iter()
+            .find(|template| template.id == template_id)
+            .cloned()
+            .ok_or_else(|| EngineError::TaskNotFound(template_id.to_owned()))?;
+        let list = self.canonical_list(list)?;
+        let title = title
+            .map(|title| title.trim().to_owned())
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| {
+                if template.title.trim().is_empty() {
+                    template.name.clone()
+                } else {
+                    template.title.clone()
+                }
+            });
+        validate_title(&title)?;
+
+        let today = self.today();
+        let base = task_id_for(&title, today);
+        let mut id = base.clone();
+        let mut suffix = 2;
+        while self
+            .tasks
+            .iter()
+            .any(|task| task.list == list && task.id == id)
+        {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+
+        let mut task = Task::new(id, &title, Utc::now());
+        let default_status = self.config.default_status_for_list(list.as_deref()).clone();
+        task.status = default_status.id;
+        task.status_kind = default_status.kind;
+        task.status_name = default_status.name;
+        task.status_color = default_status.color;
+        task.priority = template.priority;
+        task.tags = crate::model::normalize_tags(template.tags.iter().cloned());
+        task.assignees = crate::model::normalize_assignees(template.assignees.iter().cloned());
+        task.watchers = crate::model::normalize_assignees(template.watchers.iter().cloned());
+        task.body = template.body.clone();
+        task.checklists = template.checklists.clone();
+        for checklist in &mut task.checklists {
+            for item in &mut checklist.items {
+                item.done = false;
+            }
+        }
+        task.time_estimate = template.time_estimate;
+        apply_field_defaults(&self.config.fields, &mut task);
+        task.fields = template.fields.clone();
+        task.list = list.clone();
+        task.activity.push(ActivityEntry::new(
+            "created",
+            format!("created from the {} template", template.name),
+        ));
         self.run_automations(&mut task, &[AutomationEvent::Created]);
         let key = task.key();
 
@@ -6153,6 +6289,67 @@ mod tests {
         assert_eq!(task.reminders.len(), 1);
         assert_eq!(task.reminders[0].minutes_before, 1_440);
         assert_eq!(task.due_date, NaiveDate::from_ymd_opt(2026, 12, 8));
+    }
+
+    #[test]
+    fn task_templates_save_and_apply() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Launch checklist".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let mut checklist = crate::model::Checklist::new("Launch steps");
+        let mut item = crate::model::ChecklistItem::new("Write the announcement");
+        item.done = true;
+        checklist.items.push(item);
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    priority: Some(Priority::High),
+                    tags: Some(vec!["launch".to_owned()]),
+                    checklists: Some(vec![checklist]),
+                    time_estimate: Some(Some(3_600)),
+                    body: Some("Use the launch checklist.".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::SaveTaskAsTemplate {
+                key: key.clone(),
+                name: "Launch template".to_owned(),
+            })
+            .unwrap();
+        let template = engine.config().task_templates[0].clone();
+        assert_eq!(template.name, "Launch template");
+        assert_eq!(template.tags, vec!["launch"]);
+
+        let created = engine
+            .execute(Command::CreateTaskFromTemplate {
+                template: template.id.clone(),
+                list: None,
+                title: Some("Second launch".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let task = engine.task(&created).unwrap();
+        assert_eq!(task.title, "Second launch");
+        assert_eq!(task.priority, Priority::High);
+        assert_eq!(task.tags, vec!["launch"]);
+        assert_eq!(task.time_estimate, Some(3_600));
+        assert_eq!(task.checklists.len(), 1);
+        assert!(!task.checklists[0].items[0].done);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.config().task_templates.len(), 1);
+        assert_eq!(reopened.config().task_templates[0].name, "Launch template");
     }
 
     #[test]
