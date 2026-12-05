@@ -2138,6 +2138,7 @@ impl MahamApp {
     }
 
     fn open_search_hit(&mut self, hit: SearchHit) {
+        self.prefs.push_recent_search(&self.global_query);
         self.search_open = false;
         match hit.kind {
             SearchKind::Task => {
@@ -2250,6 +2251,8 @@ impl MahamApp {
         };
         let mut chosen = None;
         let mut filter_change = None;
+        let mut recent_choice = None;
+        let mut clear_recents = false;
 
         let modal = egui::Modal::new(egui::Id::unique("global-search"))
             .backdrop_color(tokens.overlay)
@@ -2501,32 +2504,96 @@ impl MahamApp {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if self.global_query.trim().is_empty() {
-                        ui.add_space(36.0);
-                        ui.vertical_centered(|ui| {
-                            widgets::paint_icon(
-                                ui.painter(),
-                                Rect::from_center_size(
-                                    ui.cursor().min + egui::vec2(ui.available_width() / 2.0, 0.0),
-                                    egui::vec2(28.0, 28.0),
-                                ),
-                                Icon::Search,
-                                tokens.text_faint,
-                                Color32::TRANSPARENT,
-                            );
-                            ui.add_space(44.0);
-                            ui.label(
-                                RichText::new("Search across the whole workspace")
-                                    .font(fonts::medium(13.0))
-                                    .color(tokens.text_muted),
-                            );
-                            ui.label(
-                                RichText::new(
-                                    "Tasks, Docs, Lists, Spaces, and Goals are searched as you type.",
-                                )
-                                .font(fonts::regular(11.5))
-                                .color(tokens.text_faint),
-                            );
-                        });
+                        if self.prefs.recent_searches.is_empty() {
+                            ui.add_space(36.0);
+                            ui.vertical_centered(|ui| {
+                                widgets::paint_icon(
+                                    ui.painter(),
+                                    Rect::from_center_size(
+                                        ui.cursor().min
+                                            + egui::vec2(ui.available_width() / 2.0, 0.0),
+                                        egui::vec2(28.0, 28.0),
+                                    ),
+                                    Icon::Search,
+                                    tokens.text_faint,
+                                    Color32::TRANSPARENT,
+                                );
+                                ui.add_space(44.0);
+                                ui.label(
+                                    RichText::new("Search across the whole workspace")
+                                        .font(fonts::medium(13.0))
+                                        .color(tokens.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(
+                                        "Tasks, Docs, Lists, Spaces, and Goals are searched as you type.",
+                                    )
+                                    .font(fonts::regular(11.5))
+                                    .color(tokens.text_faint),
+                                );
+                            });
+                        } else {
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Recent searches")
+                                        .font(fonts::medium(12.5))
+                                        .color(tokens.text_muted),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::button(
+                                        ui,
+                                        tokens,
+                                        "Clear",
+                                        ButtonStyle::Ghost,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        clear_recents = true;
+                                    }
+                                });
+                            });
+                            ui.add_space(2.0);
+                            for query in self.prefs.recent_searches.iter().take(6) {
+                                let (rect, response) = ui.allocate_exact_size(
+                                    egui::vec2(ui.available_width(), 36.0),
+                                    Sense::click(),
+                                );
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(Role::Button, true, query)
+                                });
+                                if response.hovered() {
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        CornerRadius::same(RADIUS_SM),
+                                        tokens.panel_hover,
+                                    );
+                                }
+                                let icon_rect = Rect::from_center_size(
+                                    egui::pos2(rect.left() + 16.0, rect.center().y),
+                                    egui::vec2(15.0, 15.0),
+                                );
+                                widgets::paint_icon(
+                                    ui.painter(),
+                                    icon_rect,
+                                    Icon::Search,
+                                    tokens.text_faint,
+                                    Color32::TRANSPARENT,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(rect.left() + 32.0, rect.center().y),
+                                    Align2::LEFT_CENTER,
+                                    truncate_text(query, 90),
+                                    fonts::regular(12.0),
+                                    tokens.text,
+                                );
+                                if response.clicked() {
+                                    recent_choice = Some(query.clone());
+                                }
+                            }
+                            ui.add_space(4.0);
+                        }
                     } else if filtered.is_empty() {
                         ui.add_space(36.0);
                         ui.vertical_centered(|ui| {
@@ -2633,6 +2700,14 @@ impl MahamApp {
         if let Some(filter) = filter_change {
             self.global_filter = filter;
             self.global_selected = 0;
+        }
+        if let Some(query) = recent_choice {
+            self.global_query = query;
+            self.global_selected = 0;
+            self.global_focus = true;
+        }
+        if clear_recents {
+            self.prefs.recent_searches.clear();
         }
         if let Some(hit) = chosen.or(open.take()) {
             self.open_search_hit(hit);

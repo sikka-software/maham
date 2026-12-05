@@ -23,6 +23,9 @@ const CONTENT_WIDTH: f32 = 760.0;
 
 const SCALES: [(f32, &str); 4] = [(0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%")];
 
+/// How many queries the search overlay remembers.
+const MAX_RECENT_SEARCHES: usize = 8;
+
 /// User-configurable presentation settings, stored by the host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -79,6 +82,9 @@ pub struct Preferences {
     /// Per-status board WIP limits keyed by status id.
     #[serde(default)]
     pub wip_limits: BTreeMap<String, usize>,
+    /// Queries opened from the global search overlay, newest first.
+    #[serde(default)]
+    pub recent_searches: Vec<String>,
 }
 
 fn default_dashboard_cards() -> Vec<String> {
@@ -122,6 +128,7 @@ impl Default for Preferences {
             ],
             dashboard_cards: default_dashboard_cards(),
             wip_limits: BTreeMap::new(),
+            recent_searches: Vec::new(),
         }
     }
 }
@@ -157,8 +164,44 @@ impl Preferences {
             .map(|card| card.trim().to_owned())
             .filter(|card| !card.is_empty() && seen.insert(card.clone()))
             .collect();
+        self.recent_searches = normalize_recent_searches(self.recent_searches);
         self
     }
+
+    /// Remembers a search query, newest first.
+    ///
+    /// Empty queries are ignored and a repeat moves the existing entry to the
+    /// front instead of adding a duplicate.
+    pub fn push_recent_search(&mut self, query: &str) {
+        let query = query.trim();
+        if query.is_empty() {
+            return;
+        }
+        self.recent_searches
+            .retain(|existing| !existing.eq_ignore_ascii_case(query));
+        self.recent_searches.insert(0, query.to_owned());
+        self.recent_searches.truncate(MAX_RECENT_SEARCHES);
+    }
+}
+
+/// Trims, de-duplicates case-insensitively, and caps a stored search history.
+fn normalize_recent_searches(searches: Vec<String>) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for search in searches {
+        let search = search.trim();
+        if search.is_empty()
+            || normalized
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(search))
+        {
+            continue;
+        }
+        normalized.push(search.to_owned());
+        if normalized.len() == MAX_RECENT_SEARCHES {
+            break;
+        }
+    }
+    normalized
 }
 
 /// Actions the settings page asks the app to perform.
@@ -709,6 +752,7 @@ mod tests {
             home_cards: vec!["recents".to_owned(), "goals".to_owned()],
             dashboard_cards: vec!["stats".to_owned(), "goals".to_owned()],
             wip_limits: BTreeMap::from([("todo".to_owned(), 2)]),
+            recent_searches: vec!["roadmap".to_owned(), "design".to_owned()],
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));
@@ -721,6 +765,43 @@ mod tests {
         assert_eq!(prefs.theme, Theme::Dark);
         assert_eq!(prefs.accent, AccentScheme::Violet);
         assert!(prefs.group_completed);
+        assert!(prefs.recent_searches.is_empty());
+    }
+
+    #[test]
+    fn push_recent_search_trims_dedupes_and_keeps_newest_first() {
+        let mut prefs = Preferences::default();
+        prefs.push_recent_search("  roadmap  ");
+        prefs.push_recent_search("Design");
+        prefs.push_recent_search("ROADMAP");
+        prefs.push_recent_search("   ");
+
+        assert_eq!(prefs.recent_searches, ["ROADMAP", "Design"]);
+    }
+
+    #[test]
+    fn recent_searches_keep_the_eight_newest_queries() {
+        let mut prefs = Preferences::default();
+        for index in 0..10 {
+            prefs.push_recent_search(&format!("query {index}"));
+        }
+
+        assert_eq!(prefs.recent_searches.len(), MAX_RECENT_SEARCHES);
+        assert_eq!(prefs.recent_searches.first().unwrap(), "query 9");
+        assert!(!prefs.recent_searches.iter().any(|query| query == "query 0"));
+    }
+
+    #[test]
+    fn stored_recent_searches_are_trimmed_deduped_and_capped() {
+        let prefs = Preferences::from_json(
+            r#"{"recent_searches": [" Work ", "", "work", "HOME", "home", "a", "b", "c", "d", "e", "f", "g"]}"#,
+        )
+        .expect("preferences with recent searches");
+
+        assert_eq!(
+            prefs.recent_searches,
+            ["Work", "HOME", "a", "b", "c", "d", "e", "f"]
+        );
     }
 
     #[test]
