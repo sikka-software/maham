@@ -917,7 +917,8 @@ Implement every non-AI ClickUp field type:
 - [x] **Partial:** drag cards between columns to change status, and drag within
       a column to reorder with midpoint orders. Dragging between lanes remains.
 - [x] Add-card row with inline title entry.
-- [ ] Card size/density settings.
+- [x] Card size/density settings: Small / Medium / Large, persisted per board
+      view.
 - [ ] Empty column state and "add task" affordance.
 - [ ] Public Board view and embedded Board view.
 
