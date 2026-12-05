@@ -6622,38 +6622,105 @@ impl MahamApp {
                         }
                     }
                 });
-                if widgets::button(ui, tokens, "Export CSV", ButtonStyle::Ghost, false).clicked() {
-                    let mut csv =
-                        String::from("Key,Title,Status,Priority,Assignee,Due date,List\n");
-                    for task in &tasks {
-                        let assignee = task.assignees.join("; ");
-                        let due = task
-                            .due_date
-                            .map(|date| date.format("%Y-%m-%d").to_string())
-                            .unwrap_or_default();
-                        let list = task
-                            .list
-                            .as_deref()
-                            .map(maham_engine::list_name)
-                            .unwrap_or("Inbox");
-                        csv.push_str(&format!(
-                            "{},{},{},{},{},{},{}\n",
-                            csv_field(task.key().as_str()),
-                            csv_field(&task.title),
-                            csv_field(&task.status_name),
-                            csv_field(task.priority.label()),
-                            csv_field(&assignee),
-                            csv_field(&due),
-                            csv_field(list),
+                let export = widgets::button(ui, tokens, "Export", ButtonStyle::Ghost, false);
+                egui::Popup::menu(&export).show(|ui| {
+                    ui.set_min_width(180.0);
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item(ui, tokens, Icon::Doc, "Copy CSV", tokens.text)
+                        .clicked()
+                    {
+                        let mut csv =
+                            String::from("Key,Title,Status,Priority,Assignee,Due date,List\n");
+                        for task in &tasks {
+                            let assignee = task.assignees.join("; ");
+                            let due = task
+                                .due_date
+                                .map(|date| date.format("%Y-%m-%d").to_string())
+                                .unwrap_or_default();
+                            let list = task
+                                .list
+                                .as_deref()
+                                .map(maham_engine::list_name)
+                                .unwrap_or("Inbox");
+                            csv.push_str(&format!(
+                                "{},{},{},{},{},{},{}\n",
+                                csv_field(task.key().as_str()),
+                                csv_field(&task.title),
+                                csv_field(&task.status_name),
+                                csv_field(task.priority.label()),
+                                csv_field(&assignee),
+                                csv_field(&due),
+                                csv_field(list),
+                            ));
+                        }
+                        ui.ctx().copy_text(csv);
+                        self.toast.success(format!(
+                            "Copied {} task{} as CSV",
+                            tasks.len(),
+                            if tasks.len() == 1 { "" } else { "s" }
                         ));
+                        ui.close();
                     }
-                    ui.ctx().copy_text(csv);
-                    self.toast.success(format!(
-                        "Copied {} task{} as CSV",
-                        tasks.len(),
-                        if tasks.len() == 1 { "" } else { "s" }
-                    ));
-                }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::ExternalLink,
+                        "Copy HTML snapshot",
+                        tokens.text,
+                    )
+                    .clicked()
+                    {
+                        let mut html = String::from(
+                            "<!doctype html><html><head><meta charset=\"utf-8\">\
+                             <title>Maham dashboard</title></head>\
+                             <body style=\"font-family:system-ui,sans-serif;background:#1e1e1e;color:#eee;padding:24px\">\
+                             <h1 style=\"font-size:20px\">Maham dashboard</h1>\
+                             <table style=\"border-collapse:collapse;width:100%;font-size:13px\">\
+                             <thead><tr>\
+                             <th style=\"text-align:left;padding:8px;border-bottom:1px solid #444\">Task</th>\
+                             <th style=\"text-align:left;padding:8px;border-bottom:1px solid #444\">Status</th>\
+                             <th style=\"text-align:left;padding:8px;border-bottom:1px solid #444\">Priority</th>\
+                             <th style=\"text-align:left;padding:8px;border-bottom:1px solid #444\">Assignee</th>\
+                             <th style=\"text-align:left;padding:8px;border-bottom:1px solid #444\">Due</th>\
+                             <th style=\"text-align:left;padding:8px;border-bottom:1px solid #444\">List</th>\
+                             </tr></thead><tbody>",
+                        );
+                        for task in &tasks {
+                            let assignee = task.assignees.join(", ");
+                            let due = task
+                                .due_date
+                                .map(|date| date.format("%Y-%m-%d").to_string())
+                                .unwrap_or_default();
+                            let list = task
+                                .list
+                                .as_deref()
+                                .map(maham_engine::list_name)
+                                .unwrap_or("Inbox");
+                            html.push_str(&format!(
+                                "<tr><td style=\"padding:8px;border-bottom:1px solid #333\">{}</td>\
+                                 <td style=\"padding:8px;border-bottom:1px solid #333\">{}</td>\
+                                 <td style=\"padding:8px;border-bottom:1px solid #333\">{}</td>\
+                                 <td style=\"padding:8px;border-bottom:1px solid #333\">{}</td>\
+                                 <td style=\"padding:8px;border-bottom:1px solid #333\">{}</td>\
+                                 <td style=\"padding:8px;border-bottom:1px solid #333\">{}</td></tr>",
+                                html_escape(&task.title),
+                                html_escape(&task.status_name),
+                                html_escape(task.priority.label()),
+                                html_escape(&assignee),
+                                html_escape(&due),
+                                html_escape(list),
+                            ));
+                        }
+                        html.push_str("</tbody></table></body></html>");
+                        ui.ctx().copy_text(html);
+                        self.toast.success(format!(
+                            "Copied an HTML snapshot of {} task{}",
+                            tasks.len(),
+                            if tasks.len() == 1 { "" } else { "s" }
+                        ));
+                        ui.close();
+                    }
+                });
                 ui.label(
                     RichText::new("● Live")
                         .font(fonts::medium(10.5))
@@ -16113,6 +16180,14 @@ fn csv_field(value: &str) -> String {
     } else {
         value.to_owned()
     }
+}
+
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn week_start(date: NaiveDate) -> NaiveDate {
