@@ -790,11 +790,14 @@ Implement every non-AI ClickUp field type:
 - [ ] Tag chips in every view, filter, and task panel.
 - [ ] Task type manager with icon, names, description, status set, fields, and
       default type.
-- [x] **Partial:** task type selector in the status picker and task panel.
-      Create flows and type-specific filters/views remain.
-- [x] **Partial:** task-type filter in the filter builder and type glyphs on
-      Board cards. Type-specific views and type icons in List/Calendar remain.
-- [ ] Milestones: task flag, icon, Gantt diamond, timeline marker, filters.
+- [x] **Partial:** task type selector in the status picker, task panel, and
+      New task modal. Type-specific fields/statuses and custom type management
+      remain.
+- [x] **Partial:** task-type filter in the filter builder, type glyphs on Board
+      cards, and an optional Task type table column. Type-specific views and
+      Calendar chip icons remain.
+- [x] **Partial:** milestone flag, icons, and List/Calendar/Board/Gantt
+      rendering. Milestone filters remain.
 - [ ] Sprint points: per task and per assignee, rollups, workload/velocity.
 - [ ] ClickApps toggles for every optional capability.
 
