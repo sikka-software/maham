@@ -547,12 +547,6 @@ impl NewTaskState {
         self.focus = true;
     }
 
-    /// Opens quick-create with a preset status, used by board and group actions.
-    pub fn open_with_status(&mut self, list: Option<String>, status: String) {
-        self.open(list);
-        self.status = status;
-    }
-
     /// Opens quick-create with the workspace's default status.
     pub fn open_with_default_status(&mut self, list: Option<String>, status: String) {
         self.open(list);

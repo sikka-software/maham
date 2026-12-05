@@ -333,13 +333,17 @@ still TODO.
   with tinted cells, shows weekly task totals and estimate rollups, and supports
   Today/previous/next week. Reference: `target/ui-lab/workload2/workload-status.png`.
 - The **Board** view shows status columns with draggable cards and a sticky
-  add-card row. Each column header opens a WIP menu with a custom maximum and
-  1/2/3/5/10 presets; the header count switches to `count/limit`, turns amber
-  one task before the limit, and the column turns red when over capacity. WIP
-  limits persist per saved board view. Cards use the same relative due labels as
-  the table (`Today`, `Tomorrow`, weekday), keeping danger/warning colours for
-  overdue and today. Reference: `target/ui-lab/wip/board-wip-limit.png` and
-  `target/ui-lab/board-relative-dates.png`.
+  add-card row that opens an inline title field in place. Enter creates the card
+  at the bottom of the column with that column's status and keeps the field open
+  for the next card; Escape cancels. Each column header opens a WIP menu with a
+  custom maximum and 1/2/3/5/10 presets; the header count switches to
+  `count/limit`, turns amber one task before the limit, and the column turns red
+  when over capacity. WIP limits persist per saved board view. Cards use the
+  same relative due labels as the table (`Today`, `Tomorrow`, weekday), keeping
+  danger/warning colours for overdue and today. Reference:
+  `target/ui-lab/wip/board-wip-limit.png`,
+  `target/ui-lab/board-relative-dates.png`, and
+  `target/ui-lab/board-inline/board-inline-created.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its
   own tab, active underline, and window title. Row numbers, frozen columns,
@@ -541,8 +545,9 @@ still TODO.
   `target/ui-lab/whiteboards13/wb-connector.png`.
 - The Board has status columns with counts, header add buttons, draggable cards,
   card status/list/tag/priority/due data, comment and attachment counts,
-  assignee avatars, and a sticky per-column Add task row. Reference:
-  `target/ui-lab/board-enhanced.png`.
+  assignee avatars, and a sticky per-column Add task row with inline title
+  entry. Reference: `target/ui-lab/board-enhanced.png` and
+  `target/ui-lab/board-inline/board-inline-created.png`.
 - The sidebar/top-bar Inbox now opens a notification feed instead of unfiled
   tasks. It has All/Assigned/Comments/Updates tabs, unread dots and counts,
   relative timestamps, task/list context, Mark all read, and a persisted

@@ -509,8 +509,8 @@ building more screens.
       task type, assignees, due date, tags, notes, templates, keyboard submit,
       and "Create & add another" preserving the chosen properties. Custom
       fields remain.
-- [x] **Partial:** inline create at the bottom of a List group, with the group's
-      value pre-filled and the draft kept open. Board columns and
+- [x] **Partial:** inline create at the bottom of a List group and a Board
+      column, with the group/column value pre-filled and the draft kept open.
       Calendar/Gantt/Timeline/Table/Workload views remain.
 - [ ] Create with the current view's filter values pre-filled.
 - [ ] Create from a template, duplicate, comment, Chat message, Doc, Whiteboard
@@ -898,15 +898,15 @@ Implement every non-AI ClickUp field type:
 
 - [x] **Partial:** status columns with counts, header add buttons, draggable
       cards, title, list/tag chips, priority, due date, comment/attachment
-      counts, assignee avatars, a sticky per-column Add task row, and WIP limits
-      with presets and over-capacity styling. Covers, subtask/checklist
-      progress, custom fields, swimlanes, card density, and within-column
-      reorder remain.
+      counts, assignee avatars, a sticky per-column Add task row with inline
+      title entry, and WIP limits with presets and over-capacity styling.
+      Covers, subtask/checklist progress, custom fields, swimlanes, card density,
+      and within-column reorder remain.
 - [x] **Partial:** column headers carry colour, count, WIP limit menu (custom
       and presets), and add button. Collapse remains.
 - [ ] Swimlanes/subgroups.
 - [ ] Drag cards between columns and lanes; drag within a column to reorder.
-- [ ] Add-card row with inline title entry.
+- [x] Add-card row with inline title entry.
 - [ ] Card size/density settings.
 - [ ] Empty column state and "add task" affordance.
 - [ ] Public Board view and embedded Board view.

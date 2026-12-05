@@ -174,6 +174,7 @@ pub struct MahamApp {
     global_selected: usize,
     global_focus: bool,
     group_add: Option<GroupAddState>,
+    board_add: Option<BoardAddState>,
     group_field_menu: bool,
     group_panel_open: bool,
     group_panel_anchor: Option<Rect>,
@@ -551,6 +552,7 @@ impl MahamApp {
             global_selected: 0,
             global_focus: false,
             group_add: None,
+            board_add: None,
             group_field_menu: false,
             group_panel_open: false,
             group_panel_anchor: None,
@@ -10531,7 +10533,7 @@ impl MahamApp {
         }
     }
 
-    fn create_task_in_group(&mut self, title: String, value: GroupValue) {
+    fn create_task_in_group(&mut self, title: String, value: GroupValue) -> bool {
         let previous = self.engine.selected_key().map(str::to_owned);
         let list = match &value {
             GroupValue::Status(status) => self.default_list_for_status(status),
@@ -10541,11 +10543,11 @@ impl MahamApp {
             Ok(outcome) => outcome,
             Err(err) => {
                 self.toast.error(format!("Could not add task: {err}"));
-                return;
+                return false;
             }
         };
         let Some(key) = outcome.created else {
-            return;
+            return false;
         };
         let today = self.engine.today();
         let order = self
@@ -10632,6 +10634,7 @@ impl MahamApp {
             }
         }
         let _ = self.engine.execute(Command::SelectTask { key: previous });
+        true
     }
 
     fn show_list_view(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task], grouped: bool) {
@@ -12655,6 +12658,127 @@ impl MahamApp {
         });
     }
 
+    /// Opens the inline add-card field for a column, or closes it when the same
+    /// column is requested again.
+    fn activate_board_add(&mut self, status: &str) {
+        if self
+            .board_add
+            .as_ref()
+            .is_some_and(|state| state.status == status)
+        {
+            self.board_add = None;
+            return;
+        }
+        self.board_add = Some(BoardAddState {
+            status: status.to_owned(),
+            draft: String::new(),
+            focus: true,
+        });
+    }
+
+    fn show_board_add_row(&mut self, ui: &mut Ui, tokens: &Tokens, status: &str, highlight: bool) {
+        if self
+            .board_add
+            .as_ref()
+            .is_some_and(|state| state.status == status)
+        {
+            self.show_board_draft_row(ui, tokens, status);
+            return;
+        }
+        if widgets::board_add_card(ui, tokens, highlight).clicked() {
+            self.activate_board_add(status);
+        }
+    }
+
+    /// Inline title field that replaces the board footer row while a card is
+    /// being drafted. Enter creates and keeps the field open for the next card;
+    /// Escape closes it.
+    fn show_board_draft_row(&mut self, ui: &mut Ui, tokens: &Tokens, status: &str) {
+        let width = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 30.0), Sense::hover());
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(RADIUS_SM),
+            tokens.panel_alt,
+            Stroke::new(1.0, tokens.border_strong),
+            StrokeKind::Inside,
+        );
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                egui::pos2(rect.left() + 12.0, rect.center().y),
+                egui::vec2(12.0, 12.0),
+            ),
+            Icon::Plus,
+            tokens.text_faint,
+            Color32::TRANSPARENT,
+        );
+        let editor_rect = Rect::from_min_max(
+            egui::pos2(rect.left() + 24.0, rect.center().y - 10.0),
+            egui::pos2(rect.right() - 8.0, rect.center().y + 10.0),
+        );
+        let mut commit = false;
+        let mut cancel = false;
+        {
+            let Some(state) = self.board_add.as_mut() else {
+                return;
+            };
+            let mut editor = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(editor_rect)
+                    .layout(Layout::left_to_right(Align::Center))
+                    .id_salt(("board-add-editor", status)),
+            );
+            let response = editor
+                .add(
+                    TextEdit::singleline(&mut state.draft)
+                        .font(fonts::medium(13.0))
+                        .text_color(tokens.text)
+                        .frame(Frame::NONE)
+                        .margin(Margin::symmetric(0, 2))
+                        .hint_text("Task name")
+                        .desired_width(editor_rect.width())
+                        .id_salt(("board-add-input", status)),
+                )
+                .accessible_name("New task name");
+            if state.focus {
+                response.request_focus();
+                state.focus = false;
+            }
+            // A single-line field surrenders focus on Enter before this code
+            // runs, so the event also arrives through `lost_focus`.
+            let enter = ui.input(|input| input.key_pressed(Key::Enter));
+            if enter && (response.has_focus() || response.lost_focus()) {
+                commit = true;
+            }
+            if ui.input(|input| input.key_pressed(Key::Escape)) {
+                cancel = true;
+            }
+        }
+        if commit {
+            let title = self
+                .board_add
+                .as_ref()
+                .map(|state| state.draft.trim().to_owned())
+                .unwrap_or_default();
+            if title.is_empty() {
+                if let Some(state) = self.board_add.as_mut() {
+                    state.focus = true;
+                }
+                return;
+            }
+            let created = self.create_task_in_group(title, GroupValue::Status(status.to_owned()));
+            if let Some(state) = self.board_add.as_mut() {
+                if created {
+                    state.draft.clear();
+                }
+                state.focus = true;
+            }
+        } else if cancel {
+            self.board_add = None;
+        }
+    }
+
     fn show_board(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
         let selected = self.engine.selected_key().map(str::to_owned);
         let height = ui.available_height();
@@ -12787,12 +12911,7 @@ impl MahamApp {
                                                     )
                                                     .clicked()
                                                     {
-                                                        self.new_task.open_with_status(
-                                                            self.default_list_for_status(
-                                                                &status.id,
-                                                            ),
-                                                            status.id.clone(),
-                                                        );
+                                                        self.activate_board_add(&status.id);
                                                     }
                                                     let wip = widgets::icon_button_sized(
                                                         ui,
@@ -12913,14 +13032,12 @@ impl MahamApp {
                                                 ui.add_space(SPACE_2);
                                             });
                                         ui.add_space(SPACE_2);
-                                        if widgets::board_add_card(ui, tokens, drop_target)
-                                            .clicked()
-                                        {
-                                            self.new_task.open_with_status(
-                                                self.default_list_for_status(&status.id),
-                                                status.id.clone(),
-                                            );
-                                        }
+                                        self.show_board_add_row(
+                                            ui,
+                                            tokens,
+                                            &status.id,
+                                            drop_target,
+                                        );
                                     });
                             },
                         );
@@ -17541,6 +17658,12 @@ enum GroupValue {
 
 struct GroupAddState {
     group: String,
+    draft: String,
+    focus: bool,
+}
+
+struct BoardAddState {
+    status: String,
     draft: String,
     focus: bool,
 }
