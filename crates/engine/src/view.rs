@@ -93,6 +93,9 @@ pub struct ViewSettings {
     pub sort: Option<SortSpec>,
     /// Empty means the view has not captured its own column snapshot yet.
     pub columns: Vec<ColumnConfig>,
+    /// Board column WIP limits keyed by status id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wip_limits: BTreeMap<String, usize>,
 }
 
 impl Default for ViewSettings {
@@ -112,6 +115,7 @@ impl Default for ViewSettings {
             tag_filter: None,
             sort: None,
             columns: Vec::new(),
+            wip_limits: BTreeMap::new(),
         }
     }
 }
@@ -457,6 +461,12 @@ impl WorkspaceConfig {
                     let text = text.trim().to_owned();
                     *value = (!text.is_empty()).then_some(text);
                 }
+            }
+            settings
+                .wip_limits
+                .retain(|status, limit| !status.trim().is_empty() && *limit > 0);
+            for limit in settings.wip_limits.values_mut() {
+                *limit = (*limit).min(999);
             }
             true
         });
@@ -1217,6 +1227,22 @@ mod tests {
         assert!(config
             .column(COL_ASSIGNEE)
             .is_some_and(|column| column.visible));
+    }
+
+    #[test]
+    fn normalize_clamps_board_wip_limits() {
+        let mut config = WorkspaceConfig::default();
+        config.views[0]
+            .settings
+            .wip_limits
+            .insert("todo".to_owned(), 0);
+        config.views[0]
+            .settings
+            .wip_limits
+            .insert("done".to_owned(), 2_000);
+        config.normalize();
+        assert!(!config.views[0].settings.wip_limits.contains_key("todo"));
+        assert_eq!(config.views[0].settings.wip_limits.get("done"), Some(&999));
     }
 
     #[test]

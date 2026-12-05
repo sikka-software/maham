@@ -294,6 +294,11 @@ still TODO.
   `target/ui-lab/view-state/list-restored.png`,
   `target/ui-lab/view-filter/list-filter-restored.png`, and
   `target/ui-lab/view-columns2/list-no-priority-restored.png`.
+- The **Board** view shows status columns with draggable cards and a sticky
+  add-card row. Each column header opens a WIP menu with a custom maximum and
+  1/2/3/5/10 presets; the header count switches to `count/limit` and the column
+  turns red when over capacity. WIP limits persist per saved board view.
+  Reference: `target/ui-lab/wip/board-wip-limit.png`.
 - List toolbar: `Group: <field>` purple pill with layers glyph, `Subtasks`
   toggle, then Columns / Filter / Closed / Assignee / Customize / Add Task on
   the right. The group builder is a compact 374 px panel with a 28 px field

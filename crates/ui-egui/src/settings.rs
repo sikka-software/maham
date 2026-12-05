@@ -4,6 +4,8 @@
 //! behaves but never touch task files. The host shell stores them through
 //! [`crate::Platform`], so this module stays free of file I/O.
 
+use std::collections::BTreeMap;
+
 use egui::{
     vec2, Align, CentralPanel, Color32, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea,
     Stroke, Ui,
@@ -62,6 +64,9 @@ pub struct Preferences {
     /// Enabled Dashboard cards in display order.
     #[serde(default = "default_dashboard_cards")]
     pub dashboard_cards: Vec<String>,
+    /// Per-status board WIP limits keyed by status id.
+    #[serde(default)]
+    pub wip_limits: BTreeMap<String, usize>,
 }
 
 fn default_dashboard_cards() -> Vec<String> {
@@ -100,6 +105,7 @@ impl Default for Preferences {
                 "assigned".to_owned(),
             ],
             dashboard_cards: default_dashboard_cards(),
+            wip_limits: BTreeMap::new(),
         }
     }
 }
@@ -613,6 +619,7 @@ mod tests {
             last_inbox_seen: 1_234_567,
             home_cards: vec!["recents".to_owned(), "goals".to_owned()],
             dashboard_cards: vec!["stats".to_owned(), "goals".to_owned()],
+            wip_limits: BTreeMap::from([("todo".to_owned(), 2)]),
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));

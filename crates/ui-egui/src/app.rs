@@ -11419,6 +11419,7 @@ impl MahamApp {
             .and_then(|drag| self.engine.task(&drag.key).map(|task| task.status.clone()));
         let mut pending_drop: Option<(String, String)> = None;
         let statuses = self.scope_statuses();
+        let wip_limits = self.prefs.wip_limits.clone();
 
         egui::ScrollArea::horizontal()
             .id_salt("board-scroll")
@@ -11433,6 +11434,12 @@ impl MahamApp {
                             Layout::top_down(Align::Min),
                             |ui| {
                                 ui.set_width(column_width);
+                                let limit = wip_limits.get(&status.id).copied();
+                                let column_count = visible
+                                    .iter()
+                                    .filter(|task| task.status == status.id)
+                                    .count();
+                                let over_limit = limit.is_some_and(|value| column_count > value);
                                 let column_rect = Rect::from_min_size(
                                     ui.cursor().min,
                                     egui::vec2(column_width, height),
@@ -11458,6 +11465,8 @@ impl MahamApp {
                                 Frame::NONE
                                     .fill(if drop_target {
                                         tokens.accent_soft
+                                    } else if over_limit {
+                                        tokens.danger_soft
                                     } else {
                                         tokens.panel
                                     })
@@ -11465,6 +11474,8 @@ impl MahamApp {
                                         if drop_target { 1.5 } else { 1.0 },
                                         if drop_target {
                                             tokens.accent
+                                        } else if over_limit {
+                                            tokens.danger
                                         } else {
                                             tokens.border
                                         },
@@ -11498,10 +11509,20 @@ impl MahamApp {
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
                                                 |ui| {
+                                                    let count_label = match limit {
+                                                        Some(limit) => {
+                                                            format!("{column_count}/{limit}")
+                                                        }
+                                                        None => column_count.to_string(),
+                                                    };
                                                     ui.label(
-                                                        RichText::new(tasks.len().to_string())
+                                                        RichText::new(count_label)
                                                             .font(fonts::medium(11.0))
-                                                            .color(tokens.text_faint),
+                                                            .color(if over_limit {
+                                                                tokens.danger
+                                                            } else {
+                                                                tokens.text_faint
+                                                            }),
                                                     );
                                                     if widgets::icon_button_sized(
                                                         ui,
@@ -11520,6 +11541,91 @@ impl MahamApp {
                                                             status.id.clone(),
                                                         );
                                                     }
+                                                    let wip = widgets::icon_button_sized(
+                                                        ui,
+                                                        tokens,
+                                                        Icon::Sliders,
+                                                        &format!("WIP limit for {}", status.name),
+                                                        false,
+                                                        20.0,
+                                                    );
+                                                    egui::Popup::menu(&wip).show(|ui| {
+                                                        ui.set_min_width(190.0);
+                                                        widgets::menu_ui(ui, tokens);
+                                                        ui.label(
+                                                            RichText::new(format!(
+                                                                "WIP limit · {}",
+                                                                status.name
+                                                            ))
+                                                            .font(fonts::medium(11.0))
+                                                            .color(tokens.text_muted),
+                                                        );
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(
+                                                                RichText::new("Max tasks")
+                                                                    .font(fonts::regular(11.0))
+                                                                    .color(tokens.text_faint),
+                                                            );
+                                                            let mut value = limit.unwrap_or(5);
+                                                            if ui
+                                                                .add(
+                                                                    egui::DragValue::new(
+                                                                        &mut value,
+                                                                    )
+                                                                    .speed(1.0)
+                                                                    .range(1..=999),
+                                                                )
+                                                                .changed()
+                                                            {
+                                                                self.prefs.wip_limits.insert(
+                                                                    status.id.clone(),
+                                                                    value,
+                                                                );
+                                                            }
+                                                        });
+                                                        if self
+                                                            .prefs
+                                                            .wip_limits
+                                                            .contains_key(&status.id)
+                                                            && widgets::menu_item(
+                                                                ui,
+                                                                tokens,
+                                                                Icon::Close,
+                                                                "Remove limit",
+                                                                tokens.text_muted,
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            self.prefs
+                                                                .wip_limits
+                                                                .remove(&status.id);
+                                                            ui.close();
+                                                        }
+                                                        ui.add_space(2.0);
+                                                        for preset in [1usize, 2, 3, 5, 10] {
+                                                            let label = if preset == 1 {
+                                                                "1 task".to_owned()
+                                                            } else {
+                                                                format!("{preset} tasks")
+                                                            };
+                                                            if widgets::menu_item_selected(
+                                                                ui,
+                                                                tokens,
+                                                                Icon::Sliders,
+                                                                &label,
+                                                                tokens.text,
+                                                                limit == Some(preset),
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                self.prefs.wip_limits.insert(
+                                                                    status.id.clone(),
+                                                                    preset,
+                                                                );
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                    });
                                                 },
                                             );
                                         });
@@ -11614,6 +11720,7 @@ impl MahamApp {
             tag_filter: self.engine.tag_filter().map(str::to_owned),
             sort: self.engine.sort().cloned(),
             columns: self.engine.config().columns.clone(),
+            wip_limits: self.prefs.wip_limits.clone(),
         }
     }
 
@@ -11623,6 +11730,7 @@ impl MahamApp {
         self.prefs.show_empty_groups = settings.show_empty_groups;
         self.prefs.row_height = settings.row_height.clone();
         self.prefs.show_subtasks = settings.show_subtasks;
+        self.prefs.wip_limits = settings.wip_limits.clone();
         let _ = self.engine.execute(Command::SetFilter {
             filter: filter_from_key(&settings.filter),
         });

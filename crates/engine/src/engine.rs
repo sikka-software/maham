@@ -4811,6 +4811,7 @@ mod tests {
             tag_filter: Some("work".to_owned()),
             sort: Some(SortSpec::new(COL_DUE_DATE, true)),
             columns: engine.config().columns.clone(),
+            wip_limits: BTreeMap::from([("todo".to_owned(), 3)]),
         };
         engine
             .execute(Command::SaveViewSettings {

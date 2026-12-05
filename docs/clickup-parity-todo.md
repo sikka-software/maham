@@ -875,12 +875,14 @@ Implement every non-AI ClickUp field type:
 
 #### Board
 
-- [ ] **Partial:** status columns with counts, header add buttons, draggable
+- [x] **Partial:** status columns with counts, header add buttons, draggable
       cards, title, list/tag chips, priority, due date, comment/attachment
-      counts, assignee avatars, and a sticky per-column Add task row. Covers,
-      subtask/checklist progress, custom fields, swimlanes, WIP limits, card
-      density, and within-column reorder remain.
-- [ ] Column headers with colour, count, WIP limit, add button, and collapse.
+      counts, assignee avatars, a sticky per-column Add task row, and WIP limits
+      with presets and over-capacity styling. Covers, subtask/checklist
+      progress, custom fields, swimlanes, card density, and within-column
+      reorder remain.
+- [x] **Partial:** column headers carry colour, count, WIP limit menu (custom
+      and presets), and add button. Collapse remains.
 - [ ] Swimlanes/subgroups.
 - [ ] Drag cards between columns and lanes; drag within a column to reorder.
 - [ ] Add-card row with inline title entry.
@@ -1255,7 +1257,9 @@ Implement every non-AI ClickUp card:
 - [ ] Sprint Dashboard cards.
 - [ ] Sprint view/workload integration.
 - [ ] Milestones in List, Board, Calendar, Gantt, Timeline, and filters.
-- [ ] Work-in-progress limits per Board column.
+- [x] **Partial:** board WIP limits per status with presets, custom values,
+      over-capacity styling, and per-view persistence. Per-lane limits and hard
+      enforcement remain.
 - [ ] Capacity planning with time off and working days.
 
 ## 14. Automations
