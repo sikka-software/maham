@@ -381,6 +381,7 @@ impl EditorState {
         tokens: &Tokens,
         engine: &mut Engine,
         toast: &mut ToastState,
+        absolute_dates: bool,
     ) {
         let Some(task) = engine.selected_task().cloned() else {
             widgets::empty_inspector(ui, tokens);
@@ -434,7 +435,7 @@ impl EditorState {
                 Layout::top_down(Align::Min),
                 |ui| match self.tab {
                     EditorTab::Properties => {
-                        self.show_properties_tab(ui, tokens, engine, toast, &task)
+                        self.show_properties_tab(ui, tokens, engine, toast, &task, absolute_dates)
                     }
                     EditorTab::Activity => self.show_activity_tab(ui, tokens, &task),
                     EditorTab::Comments => self.show_comments_tab(ui, tokens, engine, toast, &task),
@@ -461,6 +462,7 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
         task: &Task,
+        absolute_dates: bool,
     ) {
         egui::ScrollArea::vertical()
             .id_salt("inspector-scroll")
@@ -475,7 +477,7 @@ impl EditorState {
                 ui.add_space(16.0);
                 self.show_status(ui, tokens, engine, toast);
                 self.show_assignees(ui, tokens, engine, toast);
-                self.show_due_date(ui, tokens, engine, toast);
+                self.show_due_date(ui, tokens, engine, toast, absolute_dates);
                 self.show_priority(ui, tokens, engine, toast);
                 self.show_time_estimate(ui, tokens, engine, toast);
                 self.show_tags(ui, tokens, engine, toast);
@@ -2659,6 +2661,7 @@ impl EditorState {
         tokens: &Tokens,
         engine: &mut Engine,
         toast: &mut ToastState,
+        absolute_dates: bool,
     ) {
         let invalid = self.due_invalid || self.start_invalid;
         property_row(ui, tokens, Icon::Calendar, "Dates", |ui| {
@@ -2669,13 +2672,14 @@ impl EditorState {
             let base = match (start, due) {
                 (Some(start), Some(due)) => format!(
                     "{} – {}",
-                    widgets::relative_date_label(start, today),
-                    widgets::relative_date_label(due, today)
+                    widgets::relative_date_label_with(start, today, absolute_dates),
+                    widgets::relative_date_label_with(due, today, absolute_dates)
                 ),
-                (Some(start), None) => {
-                    format!("Starts {}", widgets::relative_date_label(start, today))
-                }
-                (None, Some(due)) => widgets::relative_date_label(due, today),
+                (Some(start), None) => format!(
+                    "Starts {}",
+                    widgets::relative_date_label_with(start, today, absolute_dates)
+                ),
+                (None, Some(due)) => widgets::relative_date_label_with(due, today, absolute_dates),
                 (None, None) => "Start → Due".to_owned(),
             };
             let label = match recurrence.as_ref() {

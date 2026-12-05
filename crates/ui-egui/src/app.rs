@@ -11619,6 +11619,7 @@ impl MahamApp {
                                             task,
                                             &people,
                                             today,
+                                            self.prefs.absolute_dates,
                                             selected.as_deref() == Some(key.as_str())
                                                 || bulk_selected,
                                             bulk_selected,
@@ -11666,6 +11667,7 @@ impl MahamApp {
                                     task,
                                     &people,
                                     today,
+                                    self.prefs.absolute_dates,
                                     selected.as_deref() == Some(key.as_str()) || bulk_selected,
                                     bulk_selected,
                                     table::RowTree {
@@ -14091,6 +14093,7 @@ impl MahamApp {
                                                         task,
                                                         task_type,
                                                         card_size,
+                                                        self.prefs.absolute_dates,
                                                         selected.as_deref()
                                                             == Some(task.key().as_str()),
                                                     );
@@ -18263,8 +18266,13 @@ impl MahamApp {
                         egui::vec2(width, ui.available_height()),
                         Layout::top_down(Align::Min),
                         |ui| {
-                            self.editor
-                                .show(ui, &tokens, &mut self.engine, &mut self.toast);
+                            self.editor.show(
+                                ui,
+                                &tokens,
+                                &mut self.engine,
+                                &mut self.toast,
+                                self.prefs.absolute_dates,
+                            );
                         },
                     );
                 });
@@ -18343,8 +18351,13 @@ impl MahamApp {
                     panel.top()..=(panel.bottom() - 7.0),
                     Stroke::new(1.0, tokens.border),
                 );
-                self.editor
-                    .show(ui, &tokens, &mut self.engine, &mut self.toast);
+                self.editor.show(
+                    ui,
+                    &tokens,
+                    &mut self.engine,
+                    &mut self.toast,
+                    self.prefs.absolute_dates,
+                );
                 self.handle_editor_attach_request();
                 self.handle_editor_open_window();
                 if self.editor.take_expand_request() {

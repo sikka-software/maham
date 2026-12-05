@@ -794,6 +794,7 @@ pub fn row(
     task: &Task,
     people: &[(String, Color32)],
     today: chrono::NaiveDate,
+    absolute_dates: bool,
     selected: bool,
     bulk_selected: bool,
     tree: RowTree,
@@ -1238,7 +1239,7 @@ pub fn row(
                 }
             }
             COL_DUE_DATE => {
-                draw_due(&clip, tokens, inner, task, today);
+                draw_due(&clip, tokens, inner, task, today, absolute_dates);
                 if cell_response.clicked() {
                     result.edit = Some(CellEditRequest {
                         key: task.key(),
@@ -1627,6 +1628,7 @@ fn draw_due(
     inner: Rect,
     task: &Task,
     today: chrono::NaiveDate,
+    absolute_dates: bool,
 ) {
     let Some(due) = task.due_date else {
         widgets::paint_icon(
@@ -1639,7 +1641,7 @@ fn draw_due(
         return;
     };
     let overdue = due < today && !task.is_done();
-    let label = widgets::relative_date_label(due, today);
+    let label = widgets::relative_date_label_with(due, today, absolute_dates);
     let color = if overdue {
         tokens.danger
     } else if due == today || due == today + chrono::Days::new(1) {

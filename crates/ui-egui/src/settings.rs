@@ -94,6 +94,9 @@ pub struct Preferences {
     pub show_subtasks: bool,
     /// Pre-fill the new-task dialog with the list currently being viewed.
     pub new_tasks_in_current_list: bool,
+    /// Show absolute due dates instead of Today, Tomorrow, and weekdays.
+    #[serde(default)]
+    pub absolute_dates: bool,
     /// Spaces the user has collapsed in the sidebar.
     pub collapsed_spaces: Vec<String>,
     /// Folders the user has collapsed in the sidebar.
@@ -158,6 +161,7 @@ impl Default for Preferences {
             board_card_size: default_board_card_size(),
             show_subtasks: true,
             new_tasks_in_current_list: true,
+            absolute_dates: false,
             collapsed_spaces: Vec::new(),
             collapsed_folders: Vec::new(),
             spaces_sidebar: false,
@@ -535,6 +539,15 @@ fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
                     }
                 },
             );
+
+            ui.add_space(SPACE_4);
+            toggle_row(
+                ui,
+                tokens,
+                "Use absolute due dates",
+                "Always show Dec 8 instead of Today/Tomorrow.",
+                &mut prefs.absolute_dates,
+            );
         },
     );
 }
@@ -878,6 +891,7 @@ mod tests {
             board_card_size: "large".to_owned(),
             show_subtasks: false,
             new_tasks_in_current_list: false,
+            absolute_dates: true,
             collapsed_spaces: vec!["Work".to_owned()],
             collapsed_folders: vec!["Work/Website".to_owned()],
             spaces_sidebar: true,
@@ -913,6 +927,7 @@ mod tests {
         assert!(prefs.saved_searches.is_empty());
         assert!(prefs.dashboard_note.is_empty());
         assert_eq!(prefs.dashboard_bookmark, DashboardBookmark::default());
+        assert!(!prefs.absolute_dates);
     }
 
     #[test]

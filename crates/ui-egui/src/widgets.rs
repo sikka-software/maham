@@ -1126,6 +1126,7 @@ pub fn board_card(
     task: &Task,
     task_type: BoardCardType<'_>,
     size: BoardCardSize,
+    absolute_dates: bool,
     selected: bool,
 ) -> TaskRowResponse {
     let metrics = size.metrics();
@@ -1208,7 +1209,11 @@ pub fn board_card(
                         } else {
                             tokens.text_faint
                         };
-                        due_chip(ui, &relative_date_label(due, today), color);
+                        due_chip(
+                            ui,
+                            &relative_date_label_with(due, today, absolute_dates),
+                            color,
+                        );
                     }
                 });
             });
@@ -1392,14 +1397,23 @@ pub fn tag_pill(ui: &mut Ui, tokens: &Tokens, tag: &str) {
 /// The current week is named ("Today", "Tomorrow", "Yesterday", "Mon") and
 /// dates further away keep the compact absolute form. The year appears only
 /// when it differs from `today`, so a label never loses information.
-pub fn relative_date_label(date: NaiveDate, today: NaiveDate) -> String {
-    match (date - today).num_days() {
-        0 => "Today".to_owned(),
-        1 => "Tomorrow".to_owned(),
-        -1 => "Yesterday".to_owned(),
-        -6..=-2 | 2..=6 => date.format("%a").to_string(),
-        _ if date.year() == today.year() => date.format("%b %-d").to_string(),
-        _ => date.format("%b %-d, %Y").to_string(),
+///
+/// When `force_absolute` is set, every date uses `Dec 8` (or `Dec 8, 2027`
+/// across a year boundary) instead of the relative words.
+pub fn relative_date_label_with(date: NaiveDate, today: NaiveDate, force_absolute: bool) -> String {
+    if !force_absolute {
+        match (date - today).num_days() {
+            0 => return "Today".to_owned(),
+            1 => return "Tomorrow".to_owned(),
+            -1 => return "Yesterday".to_owned(),
+            -6..=-2 | 2..=6 => return date.format("%a").to_string(),
+            _ => {}
+        }
+    }
+    if date.year() == today.year() {
+        date.format("%b %-d").to_string()
+    } else {
+        date.format("%b %-d, %Y").to_string()
     }
 }
 
@@ -2047,10 +2061,15 @@ pub fn palette_row(
 mod tests {
     use chrono::NaiveDate;
 
-    use super::relative_date_label;
+    use super::relative_date_label_with;
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).expect("valid test date")
+    }
+
+    /// The default relative mode, used by the near-week tests.
+    fn relative(date: NaiveDate, today: NaiveDate) -> String {
+        relative_date_label_with(date, today, false)
     }
 
     #[test]
@@ -2058,13 +2077,13 @@ mod tests {
         // Saturday, 5 December 2026.
         let today = date(2026, 12, 5);
 
-        assert_eq!(relative_date_label(today, today), "Today");
-        assert_eq!(relative_date_label(date(2026, 12, 6), today), "Tomorrow");
-        assert_eq!(relative_date_label(date(2026, 12, 4), today), "Yesterday");
-        assert_eq!(relative_date_label(date(2026, 12, 7), today), "Mon");
-        assert_eq!(relative_date_label(date(2026, 12, 11), today), "Fri");
-        assert_eq!(relative_date_label(date(2026, 12, 3), today), "Thu");
-        assert_eq!(relative_date_label(date(2026, 11, 29), today), "Sun");
+        assert_eq!(relative(today, today), "Today");
+        assert_eq!(relative(date(2026, 12, 6), today), "Tomorrow");
+        assert_eq!(relative(date(2026, 12, 4), today), "Yesterday");
+        assert_eq!(relative(date(2026, 12, 7), today), "Mon");
+        assert_eq!(relative(date(2026, 12, 11), today), "Fri");
+        assert_eq!(relative(date(2026, 12, 3), today), "Thu");
+        assert_eq!(relative(date(2026, 11, 29), today), "Sun");
     }
 
     #[test]
@@ -2072,16 +2091,61 @@ mod tests {
         // Saturday, 5 December 2026.
         let today = date(2026, 12, 5);
 
-        assert_eq!(relative_date_label(date(2026, 12, 12), today), "Dec 12");
-        assert_eq!(relative_date_label(date(2026, 11, 28), today), "Nov 28");
-        assert_eq!(relative_date_label(date(2026, 1, 20), today), "Jan 20");
+        assert_eq!(relative(date(2026, 12, 12), today), "Dec 12");
+        assert_eq!(relative(date(2026, 11, 28), today), "Nov 28");
+        assert_eq!(relative(date(2026, 1, 20), today), "Jan 20");
+        assert_eq!(relative(date(2027, 1, 15), today), "Jan 15, 2027");
+        assert_eq!(relative(date(2025, 12, 20), today), "Dec 20, 2025");
+    }
+
+    #[test]
+    fn forced_absolute_dates_ignore_relative_words() {
+        // Saturday, 5 December 2026.
+        let today = date(2026, 12, 5);
+
         assert_eq!(
-            relative_date_label(date(2027, 1, 15), today),
+            relative_date_label_with(today, today, true),
+            "Dec 5",
+            "today should be absolute"
+        );
+        assert_eq!(
+            relative_date_label_with(date(2026, 12, 6), today, true),
+            "Dec 6",
+            "tomorrow should be absolute"
+        );
+        assert_eq!(
+            relative_date_label_with(date(2026, 12, 4), today, true),
+            "Dec 4",
+            "yesterday should be absolute"
+        );
+        assert_eq!(
+            relative_date_label_with(date(2026, 12, 7), today, true),
+            "Dec 7",
+            "weekdays should be absolute"
+        );
+        assert_eq!(
+            relative_date_label_with(date(2026, 12, 12), today, true),
+            "Dec 12",
+            "far dates should keep the compact form"
+        );
+    }
+
+    #[test]
+    fn forced_absolute_dates_show_a_different_year() {
+        // Saturday, 5 December 2026.
+        let today = date(2026, 12, 5);
+
+        assert_eq!(
+            relative_date_label_with(date(2027, 1, 15), today, true),
             "Jan 15, 2027"
         );
         assert_eq!(
-            relative_date_label(date(2025, 12, 20), today),
+            relative_date_label_with(date(2025, 12, 20), today, true),
             "Dec 20, 2025"
+        );
+        assert_eq!(
+            relative_date_label_with(date(2027, 1, 1), today, false),
+            "Jan 1, 2027"
         );
     }
 
