@@ -449,6 +449,9 @@ pub struct GroupResponse {
 
 /// Visual description of one List group header.
 pub struct GroupHeader<'a> {
+    /// Stable identity for widget ids. Labels can repeat when a deleted task
+    /// type falls back to the same name as a catalogue type.
+    pub key: &'a str,
     pub label: &'a str,
     pub count: usize,
     pub color: Color32,
@@ -498,7 +501,7 @@ pub fn group_header(
     let check_rect = Rect::from_center_size(pos2(left + 30.0, content_y), vec2(14.0, 14.0));
     let check = ui.interact(
         check_rect,
-        ui.scope_id().with(("group-select", spec.label)),
+        ui.scope_id().with(("group-select", spec.key)),
         Sense::click(),
     );
     check.widget_info(|| {
@@ -532,7 +535,7 @@ pub fn group_header(
     let caret_rect = Rect::from_center_size(pos2(left + 50.0, content_y), vec2(20.0, 20.0));
     let caret = ui.interact(
         caret_rect,
-        ui.scope_id().with(("group-caret", spec.label)),
+        ui.scope_id().with(("group-caret", spec.key)),
         Sense::click(),
     );
     caret.widget_info(|| {
@@ -671,7 +674,7 @@ pub fn group_header(
     );
     let more = ui.interact(
         more_rect,
-        ui.scope_id().with(("group-more", spec.label)),
+        ui.scope_id().with(("group-more", spec.key)),
         Sense::click(),
     );
     more.widget_info(|| {
@@ -685,7 +688,7 @@ pub fn group_header(
         Rect::from_center_size(pos2(more_rect.right() + 16.0, content_y), vec2(24.0, 24.0));
     let add = ui.interact(
         add_rect,
-        ui.scope_id().with(("group-add", spec.label)),
+        ui.scope_id().with(("group-add", spec.key)),
         Sense::click(),
     );
     add.widget_info(|| {
@@ -728,7 +731,7 @@ pub fn group_header(
     if add_clicked {
         result.add = true;
     }
-    if response.clicked() && !add_clicked && !more_clicked {
+    if (response.clicked() || caret.clicked()) && !add_clicked && !more_clicked {
         result.toggle = true;
     }
     result.more = Some(more);

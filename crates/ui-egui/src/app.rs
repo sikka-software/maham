@@ -14,7 +14,7 @@ use egui::{
 use maham_engine::{
     list_folder, list_name, list_space, ColumnConfig, Command, DueFilter, Engine, FieldValue,
     Filter, GitStatus, ListFilter, Priority, SearchFilters, SearchHit, SearchKind, Status,
-    StatusDef, Task, TaskPatch, Theme, ViewKind, ViewSettings, COL_TITLE,
+    StatusDef, Task, TaskPatch, TaskTypeDef, Theme, ViewKind, ViewSettings, COL_TITLE,
 };
 
 use crate::automations::AutomationsPage;
@@ -11030,8 +11030,10 @@ impl MahamApp {
         match self.prefs.group_by.as_str() {
             "status" => {
                 for status in self.scope_statuses() {
+                    let label = status.name.to_uppercase();
                     groups.push(ListGroup {
-                        label: status.name.to_uppercase(),
+                        key: label.clone(),
+                        label,
                         tasks: visible
                             .iter()
                             .filter(|task| task.status == status.id)
@@ -11045,20 +11047,47 @@ impl MahamApp {
                     });
                 }
             }
+            "task_type" => {
+                for group in task_type_groups(visible, &self.engine.config().task_types) {
+                    let color = group
+                        .definition
+                        .and_then(|definition| theme::parse_color(&definition.color))
+                        .unwrap_or(tokens.text_muted);
+                    let icon = group.definition.map_or(Icon::List, |definition| {
+                        widgets::task_type_icon(&definition.icon)
+                    });
+                    let value = group.definition.map_or(GroupValue::None, |definition| {
+                        GroupValue::TaskType(definition.id.clone())
+                    });
+                    groups.push(ListGroup {
+                        key: group.key,
+                        label: group.label,
+                        tasks: group.tasks,
+                        color,
+                        filled: false,
+                        icon: Some(icon),
+                        avatar: None,
+                        status: None,
+                        value,
+                    });
+                }
+            }
             "assignee" => {
                 let mut names = self.engine.assignees();
                 names.sort_by_key(|name| name.to_lowercase());
                 for name in names {
+                    let tasks = visible
+                        .iter()
+                        .filter(|task| {
+                            task.assignees
+                                .iter()
+                                .any(|assignee| assignee.eq_ignore_ascii_case(&name))
+                        })
+                        .collect();
                     groups.push(ListGroup {
+                        key: name.clone(),
                         label: name.clone(),
-                        tasks: visible
-                            .iter()
-                            .filter(|task| {
-                                task.assignees
-                                    .iter()
-                                    .any(|assignee| assignee.eq_ignore_ascii_case(&name))
-                            })
-                            .collect(),
+                        tasks,
                         color: Color32::TRANSPARENT,
                         filled: false,
                         icon: None,
@@ -11067,8 +11096,10 @@ impl MahamApp {
                         value: GroupValue::Assignee(Some(name)),
                     });
                 }
+                let label = "Unassigned".to_owned();
                 groups.push(ListGroup {
-                    label: "Unassigned".to_owned(),
+                    key: label.clone(),
+                    label,
                     tasks: visible
                         .iter()
                         .filter(|task| task.assignees.is_empty())
@@ -11083,8 +11114,10 @@ impl MahamApp {
             }
             "priority" => {
                 for priority in Priority::ALL {
+                    let label = priority.label().to_owned();
                     groups.push(ListGroup {
-                        label: priority.label().to_owned(),
+                        key: label.clone(),
+                        label,
                         tasks: visible
                             .iter()
                             .filter(|task| task.priority == priority)
@@ -11109,8 +11142,10 @@ impl MahamApp {
                     ("No due date", Icon::Calendar, tokens.text_faint),
                 ];
                 for (index, (label, icon, color)) in buckets.into_iter().enumerate() {
+                    let label = label.to_owned();
                     groups.push(ListGroup {
-                        label: label.to_owned(),
+                        key: label.clone(),
+                        label: label.clone(),
                         tasks: visible
                             .iter()
                             .filter(|task| due_bucket(task, today) == index)
@@ -11120,7 +11155,7 @@ impl MahamApp {
                         icon: Some(icon),
                         avatar: None,
                         status: None,
-                        value: GroupValue::Due(label.to_owned()),
+                        value: GroupValue::Due(label),
                     });
                 }
             }
@@ -11137,6 +11172,7 @@ impl MahamApp {
                 for tag in tags {
                     let color = table::option_color(&tag);
                     groups.push(ListGroup {
+                        key: tag.clone(),
                         label: tag.clone(),
                         tasks: visible
                             .iter()
@@ -11154,8 +11190,10 @@ impl MahamApp {
                         value: GroupValue::Tag(Some(tag)),
                     });
                 }
+                let label = "No tags".to_owned();
                 groups.push(ListGroup {
-                    label: "No tags".to_owned(),
+                    key: label.clone(),
+                    label,
                     tasks: visible.iter().filter(|task| task.tags.is_empty()).collect(),
                     color: Color32::TRANSPARENT,
                     filled: false,
@@ -11175,6 +11213,7 @@ impl MahamApp {
                         for option in &field.options {
                             let color = table::field_option_color(&field, option);
                             groups.push(ListGroup {
+                                key: option.clone(),
                                 label: option.clone(),
                                 tasks: visible
                                     .iter()
@@ -11225,6 +11264,7 @@ impl MahamApp {
                         values.sort_by_key(|(label, _)| label.to_lowercase());
                         for (label, tasks) in values {
                             groups.push(ListGroup {
+                                key: label.clone(),
                                 label: label.clone(),
                                 tasks,
                                 color: Color32::TRANSPARENT,
@@ -11239,12 +11279,12 @@ impl MahamApp {
                 }
             }
         }
-        if !self.prefs.show_empty_groups {
-            groups.retain(|group| !group.tasks.is_empty());
-        }
-        if self.prefs.group_descending {
-            groups.reverse();
-        }
+        finish_groups(
+            &mut groups,
+            self.prefs.show_empty_groups,
+            self.prefs.group_descending,
+            |group| group.tasks.is_empty(),
+        );
         groups
     }
 
@@ -11253,23 +11293,26 @@ impl MahamApp {
         ui: &mut Ui,
         tokens: &Tokens,
         layout: &table::TableLayout,
-        label: &str,
-        value: &GroupValue,
+        group: &ListGroup<'_>,
         row_height: f32,
     ) {
         if self
             .group_add
             .as_ref()
-            .is_some_and(|state| state.group == label)
+            .is_some_and(|state| state.group == group.key)
         {
-            self.show_group_draft_row(ui, tokens, layout, label, value, row_height);
+            self.show_group_draft_row(ui, tokens, layout, &group.key, &group.value, row_height);
             return;
         }
         let width = layout.total_width.max(ui.available_width());
         let (rect, response) =
             ui.allocate_exact_size(egui::vec2(width, row_height), Sense::click());
         response.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Add task to {label}"))
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                format!("Add task to {}", group.label),
+            )
         });
         let Some(title_slot) = layout.title_slot() else {
             return;
@@ -11305,11 +11348,11 @@ impl MahamApp {
         );
         if response.clicked() {
             self.group_add = Some(GroupAddState {
-                group: label.to_owned(),
+                group: group.key.clone(),
                 draft: String::new(),
                 focus: true,
             });
-            self.collapsed_groups.remove(label);
+            self.collapsed_groups.remove(&group.key);
         }
     }
 
@@ -11318,7 +11361,7 @@ impl MahamApp {
         ui: &mut Ui,
         tokens: &Tokens,
         layout: &table::TableLayout,
-        label: &str,
+        group_key: &str,
         value: &GroupValue,
         row_height: f32,
     ) {
@@ -11345,6 +11388,20 @@ impl MahamApp {
                     .unwrap_or((Status::Todo, tokens.text_faint));
                 table::paint_status_colored(ui.painter(), status_center, kind, color);
             }
+            GroupValue::TaskType(type_id) => {
+                let definition = self.engine.config().task_type(type_id);
+                let icon = definition.map_or(Icon::List, |def| widgets::task_type_icon(&def.icon));
+                let color = definition
+                    .and_then(|def| theme::parse_color(&def.color))
+                    .unwrap_or(tokens.text_muted);
+                widgets::paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(status_center, egui::vec2(14.0, 14.0)),
+                    icon,
+                    color,
+                    Color32::TRANSPARENT,
+                );
+            }
             _ => {
                 ui.painter()
                     .circle_stroke(status_center, 6.5, Stroke::new(1.5, tokens.text_faint));
@@ -11367,7 +11424,7 @@ impl MahamApp {
                 egui::UiBuilder::new()
                     .max_rect(editor_rect)
                     .layout(Layout::left_to_right(Align::Min))
-                    .id_salt(("group-add-editor", label)),
+                    .id_salt(("group-add-editor", group_key)),
             );
             let response = editor
                 .add(
@@ -11377,7 +11434,7 @@ impl MahamApp {
                         .frame(Frame::NONE)
                         .margin(Margin::symmetric(0, 4))
                         .desired_width(editor_rect.width())
-                        .id_salt(("group-add-input", label)),
+                        .id_salt(("group-add-input", group_key)),
                 )
                 .accessible_name("New task name");
             if state.focus {
@@ -11450,6 +11507,10 @@ impl MahamApp {
         match value {
             GroupValue::Status(status) => {
                 patch.status = Some(status);
+                patch_changed = true;
+            }
+            GroupValue::TaskType(task_type) => {
+                patch.task_type = Some(task_type);
                 patch_changed = true;
             }
             GroupValue::Priority(priority) => {
@@ -11567,10 +11628,11 @@ impl MahamApp {
                         let group_width = layout.total_width.max(ui.available_width());
                         if grouped {
                             let groups = self.build_list_groups(visible, tokens, today);
-                            let all_labels: Vec<String> =
-                                groups.iter().map(|group| group.label.clone()).collect();
+                            let all_keys: Vec<String> =
+                                groups.iter().map(|group| group.key.clone()).collect();
                             let group_count = groups.len();
                             for (index, group) in groups.into_iter().enumerate() {
+                                let group_key = group.key.clone();
                                 let label = group.label.clone();
                                 let group_tasks = group.tasks.clone();
                                 let group_order: Vec<String> =
@@ -11592,7 +11654,7 @@ impl MahamApp {
                                     &self.collapsed_subtasks,
                                     self.prefs.show_subtasks,
                                 );
-                                let collapsed = self.collapsed_groups.contains(&label);
+                                let collapsed = self.collapsed_groups.contains(&group_key);
                                 let all_selected = !nodes.is_empty()
                                     && nodes
                                         .iter()
@@ -11603,6 +11665,7 @@ impl MahamApp {
                                     &people,
                                     group_width,
                                     table::GroupHeader {
+                                        key: &group_key,
                                         label: &label,
                                         count: nodes.len(),
                                         color: group.color,
@@ -11615,8 +11678,8 @@ impl MahamApp {
                                     },
                                 );
                                 if let Some(more) = header.more {
-                                    let menu_label = label.clone();
-                                    let labels = all_labels.clone();
+                                    let menu_key = group_key.clone();
+                                    let keys = all_keys.clone();
                                     egui::Popup::menu(&more).show(|ui| {
                                         widgets::menu_ui(ui, tokens);
                                         let collapse_label = if collapsed {
@@ -11638,9 +11701,9 @@ impl MahamApp {
                                         .clicked()
                                         {
                                             if collapsed {
-                                                self.collapsed_groups.remove(&menu_label);
+                                                self.collapsed_groups.remove(&menu_key);
                                             } else {
-                                                self.collapsed_groups.insert(menu_label.clone());
+                                                self.collapsed_groups.insert(menu_key.clone());
                                             }
                                             ui.close();
                                         }
@@ -11653,8 +11716,8 @@ impl MahamApp {
                                         )
                                         .clicked()
                                         {
-                                            for label in &labels {
-                                                self.collapsed_groups.insert(label.clone());
+                                            for key in &keys {
+                                                self.collapsed_groups.insert(key.clone());
                                             }
                                             ui.close();
                                         }
@@ -11667,8 +11730,8 @@ impl MahamApp {
                                         )
                                         .clicked()
                                         {
-                                            for label in &labels {
-                                                self.collapsed_groups.remove(label);
+                                            for key in &keys {
+                                                self.collapsed_groups.remove(key);
                                             }
                                             ui.close();
                                         }
@@ -11705,9 +11768,9 @@ impl MahamApp {
                                         )
                                         .clicked()
                                         {
-                                            self.collapsed_groups.remove(&label);
+                                            self.collapsed_groups.remove(&group_key);
                                             self.group_add = Some(GroupAddState {
-                                                group: label.clone(),
+                                                group: group_key.clone(),
                                                 draft: String::new(),
                                                 focus: true,
                                             });
@@ -11717,9 +11780,9 @@ impl MahamApp {
                                 }
                                 if header.toggle {
                                     if collapsed {
-                                        self.collapsed_groups.remove(&label);
+                                        self.collapsed_groups.remove(&group_key);
                                     } else {
-                                        self.collapsed_groups.insert(label.clone());
+                                        self.collapsed_groups.insert(group_key.clone());
                                     }
                                 }
                                 if header.select_all {
@@ -11733,9 +11796,9 @@ impl MahamApp {
                                     }
                                 }
                                 if header.add {
-                                    self.collapsed_groups.remove(&label);
+                                    self.collapsed_groups.remove(&group_key);
                                     self.group_add = Some(GroupAddState {
-                                        group: label.clone(),
+                                        group: group_key.clone(),
                                         draft: String::new(),
                                         focus: true,
                                     });
@@ -11764,15 +11827,19 @@ impl MahamApp {
                                             position + 1,
                                             self.row_height(),
                                         );
-                                        self.apply_row_drop(&row, &group_order, &key);
+                                        self.apply_row_drop(
+                                            &row,
+                                            &group_order,
+                                            &key,
+                                            Some(&group.value),
+                                        );
                                         self.handle_table_row(ui, task, row);
                                     }
                                     self.show_group_add_row(
                                         ui,
                                         tokens,
                                         &layout,
-                                        &label,
-                                        &group.value,
+                                        &group,
                                         self.row_height(),
                                     );
                                 }
@@ -11811,7 +11878,7 @@ impl MahamApp {
                                     position + 1,
                                     self.row_height(),
                                 );
-                                self.apply_row_drop(&row, &order_keys, &key);
+                                self.apply_row_drop(&row, &order_keys, &key, None);
                                 self.handle_table_row(ui, task, row);
                             }
                         }
@@ -13216,12 +13283,41 @@ impl MahamApp {
         }
     }
 
-    fn apply_row_drop(&mut self, row: &table::RowResponse, order: &[String], target: &str) {
+    fn apply_row_drop(
+        &mut self,
+        row: &table::RowResponse,
+        order: &[String],
+        target: &str,
+        group: Option<&GroupValue>,
+    ) {
         let Some(dragged) = row.dropped_key.as_ref() else {
             return;
         };
-        if dragged == target || !order.contains(dragged) {
+        if dragged == target {
             return;
+        }
+        let in_group = order.contains(dragged);
+        // A drop onto another Task type group reassigns the type. Other group
+        // fields stay reorder-only, and the deleted-type fallback has no valid
+        // id to apply.
+        let next_type = match group {
+            Some(GroupValue::TaskType(id)) if !in_group => Some(id.clone()),
+            _ => None,
+        };
+        if !in_group && next_type.is_none() {
+            return;
+        }
+        if let Some(task_type) = next_type {
+            if let Err(err) = self.engine.execute(Command::UpdateTask {
+                key: dragged.clone(),
+                patch: TaskPatch {
+                    task_type: Some(task_type),
+                    ..Default::default()
+                },
+            }) {
+                self.toast.error(format!("Could not move task: {err}"));
+                return;
+            }
         }
         let mut keys = order.to_vec();
         keys.retain(|key| key != dragged);
@@ -15821,6 +15917,7 @@ impl MahamApp {
     fn group_label(&self) -> String {
         match self.prefs.group_by.as_str() {
             "status" => "Status".to_owned(),
+            "task_type" => "Task type".to_owned(),
             "assignee" => "Assignee".to_owned(),
             "priority" => "Priority".to_owned(),
             "due" => "Due date".to_owned(),
@@ -15933,6 +16030,7 @@ impl MahamApp {
                             let custom_fields = self.engine.config().fields.clone();
                             let mut options: Vec<(String, String, Icon)> = vec![
                                 ("status".to_owned(), "Status".to_owned(), Icon::Circle),
+                                ("task_type".to_owned(), "Task type".to_owned(), Icon::List),
                                 ("assignee".to_owned(), "Assignee".to_owned(), Icon::Users),
                                 ("priority".to_owned(), "Priority".to_owned(), Icon::Flag),
                                 ("tags".to_owned(), "Tags".to_owned(), Icon::Tag),
@@ -19752,6 +19850,9 @@ fn home_empty_state(ui: &mut Ui, tokens: &Tokens, icon: Icon, text: &str) {
 }
 
 struct ListGroup<'a> {
+    /// Stable identity for collapse and inline-add state. The label is display
+    /// text and can repeat (for example a deleted type falls back to "Task").
+    key: String,
     label: String,
     tasks: Vec<&'a Task>,
     color: Color32,
@@ -19766,11 +19867,71 @@ struct ListGroup<'a> {
 enum GroupValue {
     None,
     Status(String),
+    TaskType(String),
     Priority(Priority),
     Assignee(Option<String>),
     Due(String),
     Tag(Option<String>),
     Field(String, String),
+}
+
+struct TaskTypeGroup<'a, 'b> {
+    key: String,
+    label: String,
+    definition: Option<&'b TaskTypeDef>,
+    tasks: Vec<&'a Task>,
+}
+
+/// Splits the visible tasks into workspace task types in catalogue order. Tasks
+/// whose type id is no longer in the catalogue share a muted fallback group.
+fn task_type_groups<'a, 'b>(
+    visible: &'a [Task],
+    task_types: &'b [TaskTypeDef],
+) -> Vec<TaskTypeGroup<'a, 'b>> {
+    let mut groups: Vec<TaskTypeGroup<'a, 'b>> = task_types
+        .iter()
+        .map(|definition| TaskTypeGroup {
+            key: format!("task_type:{}", definition.id.to_lowercase()),
+            label: definition.name.clone(),
+            definition: Some(definition),
+            tasks: visible
+                .iter()
+                .filter(|task| task.task_type.eq_ignore_ascii_case(&definition.id))
+                .collect(),
+        })
+        .collect();
+    let unknown: Vec<&Task> = visible
+        .iter()
+        .filter(|task| {
+            !task_types
+                .iter()
+                .any(|definition| definition.id.eq_ignore_ascii_case(&task.task_type))
+        })
+        .collect();
+    if !unknown.is_empty() {
+        groups.push(TaskTypeGroup {
+            key: "task_type:__unknown".to_owned(),
+            label: "Task".to_owned(),
+            definition: None,
+            tasks: unknown,
+        });
+    }
+    groups
+}
+
+/// Applies the view's empty-group preference and descending order.
+fn finish_groups<T>(
+    groups: &mut Vec<T>,
+    show_empty_groups: bool,
+    descending: bool,
+    is_empty: impl Fn(&T) -> bool,
+) {
+    if !show_empty_groups {
+        groups.retain(|group| !is_empty(group));
+    }
+    if descending {
+        groups.reverse();
+    }
 }
 
 struct GroupAddState {
@@ -22156,6 +22317,23 @@ mod tests {
         task
     }
 
+    fn type_def(id: &str, name: &str) -> TaskTypeDef {
+        TaskTypeDef {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            color: "#7B68EE".to_owned(),
+            icon: "list".to_owned(),
+        }
+    }
+
+    fn typed_task(id: &str, task_type: &str) -> Task {
+        let mut task = task(&[], date(2026, 12, 1));
+        task.id = id.to_owned();
+        task.title = id.to_owned();
+        task.task_type = task_type.to_owned();
+        task
+    }
+
     fn board_task(id: &str, order: Option<f64>) -> Task {
         let mut task = Task::new(
             id,
@@ -22265,6 +22443,86 @@ mod tests {
 
         assert_eq!(ids, vec!["a", "b"]);
         assert_eq!(rows[1].depth, 1);
+    }
+
+    #[test]
+    fn task_type_groups_follow_catalogue_order_and_fall_back_for_deleted_types() {
+        let types = vec![
+            type_def("task", "Task"),
+            type_def("bug", "Bug"),
+            type_def("feature", "Feature"),
+        ];
+        let tasks = vec![
+            typed_task("feature-one", "feature"),
+            typed_task("deleted-one", "removed"),
+            typed_task("bug-one", "BUG"),
+            typed_task("task-one", "task"),
+        ];
+
+        let groups = task_type_groups(&tasks, &types);
+
+        let keys: Vec<&str> = groups.iter().map(|group| group.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "task_type:task",
+                "task_type:bug",
+                "task_type:feature",
+                "task_type:__unknown"
+            ]
+        );
+        let labels: Vec<&str> = groups.iter().map(|group| group.label.as_str()).collect();
+        assert_eq!(labels, ["Task", "Bug", "Feature", "Task"]);
+        assert!(groups[3].definition.is_none());
+        assert_eq!(
+            groups[1]
+                .tasks
+                .iter()
+                .map(|task| task.id.as_str())
+                .collect::<Vec<_>>(),
+            ["bug-one"]
+        );
+        assert_eq!(
+            groups[3]
+                .tasks
+                .iter()
+                .map(|task| task.id.as_str())
+                .collect::<Vec<_>>(),
+            ["deleted-one"]
+        );
+    }
+
+    #[test]
+    fn task_type_groups_respect_empty_and_descending_preferences() {
+        let types = vec![
+            type_def("task", "Task"),
+            type_def("bug", "Bug"),
+            type_def("feature", "Feature"),
+        ];
+        let tasks = vec![typed_task("bug-one", "bug")];
+
+        let mut groups = task_type_groups(&tasks, &types);
+        finish_groups(&mut groups, true, false, |group| group.tasks.is_empty());
+        let keys: Vec<&str> = groups.iter().map(|group| group.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["task_type:task", "task_type:bug", "task_type:feature"]
+        );
+        assert!(groups[0].tasks.is_empty());
+        assert!(groups[2].tasks.is_empty());
+
+        let mut groups = task_type_groups(&tasks, &types);
+        finish_groups(&mut groups, false, false, |group| group.tasks.is_empty());
+        let keys: Vec<&str> = groups.iter().map(|group| group.key.as_str()).collect();
+        assert_eq!(keys, ["task_type:bug"]);
+
+        let mut groups = task_type_groups(&tasks, &types);
+        finish_groups(&mut groups, true, true, |group| group.tasks.is_empty());
+        let keys: Vec<&str> = groups.iter().map(|group| group.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["task_type:feature", "task_type:bug", "task_type:task"]
+        );
     }
 
     #[test]

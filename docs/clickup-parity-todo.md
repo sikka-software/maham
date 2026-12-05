@@ -863,21 +863,22 @@ Implement every non-AI ClickUp field type:
 
 ### 6.3 Grouping, sorting, and display
 
-- [x] **Partial:** group by Status, Assignee, Priority, Due date, Tags, and
-      custom fields. Task type remains.
+- [x] **Partial:** group by Status, Task type, Assignee, Priority, Due date,
+      Tags, and custom fields.
 - [ ] Multiple grouping levels with a defined order.
 - [x] Collapse/expand groups; remember state; collapse all.
 - [x] Show empty groups.
 - [x] Group summaries and counts.
 - [x] Group colours and status ordering.
 - [ ] Board swimlanes/subgroups by a second field.
-- [ ] Reorder groups and drag tasks between groups.
+- [ ] Reorder groups.
+- [x] **Partial:** dragging between Task type groups changes the task type.
+      Drops between status, priority, assignee, and custom-field groups remain.
 - [ ] **Partial:** manual drag order within a group/list is stored in task
-      frontmatter and survives reloads. Dragging between groups and resetting
-      manual order remain.
+      frontmatter and survives reloads. Resetting manual order remains.
 - [ ] Multi-column sorting with direction and priority.
 - [ ] **Partial:** manual drag order per view works within the visible group;
-      reset and cross-group moves remain.
+      reset and the other cross-group moves remain.
 - [ ] **Partial:** display settings cover columns/fields, order, widths, row
       height, subtask visibility, task locations, closed tasks, and empty
       groups. Pin/freeze, wrap text, task progress, and task colours remain.
