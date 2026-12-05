@@ -325,6 +325,13 @@ impl Engine {
             / goal.targets.len() as f32
     }
 
+    pub fn is_favorite_list(&self, list: &str) -> bool {
+        self.config
+            .favorite_lists
+            .iter()
+            .any(|favorite| favorite == list)
+    }
+
     pub fn lists(&self) -> &[String] {
         &self.lists
     }
@@ -790,6 +797,7 @@ impl Engine {
             Command::SetGoalTargets { goal, targets } => self.set_goal_targets(&goal, targets),
             Command::AddGoalUpdate { goal, text } => self.add_goal_update(&goal, text),
             Command::DeleteGoalUpdate { goal, update } => self.delete_goal_update(&goal, &update),
+            Command::ToggleFavoriteList { list } => self.toggle_favorite_list(&list),
             Command::CreateSubtask { parent, title } => self.create_subtask(&parent, title),
             Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
             Command::DuplicateTask { key } => self.duplicate_task(&key),
@@ -2938,6 +2946,26 @@ impl Engine {
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.save_config(&self.config)?;
         Ok(())
+    }
+
+    fn toggle_favorite_list(&mut self, list: &str) -> Result<Outcome, EngineError> {
+        let list = list.trim().to_owned();
+        if !self.lists.iter().any(|candidate| candidate == &list) {
+            return Err(EngineError::TaskNotFound(list));
+        }
+        if let Some(index) = self
+            .config
+            .favorite_lists
+            .iter()
+            .position(|favorite| favorite == &list)
+        {
+            self.config.favorite_lists.remove(index);
+        } else {
+            self.config.favorite_lists.push(list);
+        }
+        self.config.normalize();
+        self.save_config()?;
+        Ok(Outcome::none())
     }
 
     fn replace_config(&mut self, next: WorkspaceConfig) -> Result<(), EngineError> {
@@ -6124,6 +6152,37 @@ mod tests {
         assert_eq!(task.reminders.len(), 1);
         assert_eq!(task.reminders[0].minutes_before, 1_440);
         assert_eq!(task.due_date, NaiveDate::from_ymd_opt(2026, 12, 8));
+    }
+
+    #[test]
+    fn favorite_lists_toggle_and_persist() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Team".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let list = "Team/Work".to_owned();
+        assert!(!engine.is_favorite_list(&list));
+        engine
+            .execute(Command::ToggleFavoriteList { list: list.clone() })
+            .unwrap();
+        assert!(engine.is_favorite_list(&list));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.is_favorite_list(&list));
+        reopened
+            .execute(Command::ToggleFavoriteList { list: list.clone() })
+            .unwrap();
+        assert!(!reopened.is_favorite_list(&list));
     }
 
     #[test]

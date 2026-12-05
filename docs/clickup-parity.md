@@ -359,6 +359,10 @@ still TODO.
   reset status and checklists, and cleared comments and time entries.
   Reference: `target/ui-lab/recurrence2/recurrence-set.png` and
   `recurrence-created.png`.
+- List header star toggles a list in the sidebar **Favorites** section. Favorites
+  are stored under `favorite_lists:` in `tasks/.maham.yaml`, render with the
+  list icon and task count, and open the list on click.
+  Reference: `target/ui-lab/favorites/favorite-after.png`.
 - Task reminders live in the Dates popup: no reminder, at 09:00 local on the
   due date, or 1 hour, 1 day, or 1 week before. While the app is open, due
   reminders show a toast and persist a fired flag; changing the due date re-arms

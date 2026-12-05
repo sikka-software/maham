@@ -3080,6 +3080,29 @@ impl MahamApp {
                             self.docs_view = false;
                         }
 
+                        let list_counts: HashMap<String, usize> =
+                            self.engine.list_summaries().into_iter().collect();
+                        for key in self.engine.config().favorite_lists.clone() {
+                            if !self.engine.lists().iter().any(|list| list == &key) {
+                                continue;
+                            }
+                            let selected = !self.prefs.board_view
+                                && active_list == ListFilter::List(key.clone());
+                            if sidebar_row_icon(
+                                ui,
+                                &tokens,
+                                Icon::List,
+                                list_name(&key),
+                                *list_counts.get(&key).unwrap_or(&0),
+                                selected,
+                                Some(tokens.accent),
+                            )
+                            .clicked()
+                            {
+                                self.enter_list(ListFilter::List(key));
+                            }
+                        }
+
                         ui.add_space(8.0);
                         if sidebar_section(ui, &tokens, "Spaces", true) {
                             create_space = true;
@@ -12330,6 +12353,13 @@ impl MahamApp {
             ListFilter::Folder { folder, .. } => folder.clone(),
             ListFilter::List(name) => list_name(name).to_owned(),
         };
+        let favorite_key = match self.engine.list_filter() {
+            ListFilter::List(key) => Some(key.clone()),
+            _ => None,
+        };
+        let favorite = favorite_key
+            .as_ref()
+            .is_some_and(|key| self.engine.is_favorite_list(key));
         let (list_icon, list_color) = match self.engine.list_filter() {
             ListFilter::Any => (Icon::Grid, tokens.accent),
             ListFilter::Inbox => (Icon::Inbox, tokens.text_faint),
@@ -12429,16 +12459,34 @@ impl MahamApp {
                     ui.painter().text(
                         star_rect.center(),
                         Align2::CENTER_CENTER,
-                        "★",
+                        if favorite { "★" } else { "☆" },
                         fonts::regular(15.0),
-                        if star.hovered() {
+                        if star.hovered() || favorite {
                             tokens.warning
                         } else {
-                            Color32::from_rgb(249, 217, 0)
+                            tokens.text_faint
                         },
                     );
-                    if star.on_hover_text("Favorite").clicked() {
-                        self.toast.info("Favorites aren't part of Maham yet");
+                    let favorite_label = if favorite {
+                        "Remove from Favorites"
+                    } else {
+                        "Add to Favorites"
+                    };
+                    star.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, favorite_label)
+                    });
+                    if star.on_hover_text(favorite_label).clicked() {
+                        if let Some(key) = favorite_key.clone() {
+                            if let Err(err) = self
+                                .engine
+                                .execute(Command::ToggleFavoriteList { list: key })
+                            {
+                                self.toast
+                                    .error(format!("Could not update favorites: {err}"));
+                            }
+                        } else {
+                            self.toast.info("Open a List to add it to Favorites");
+                        }
                     }
                     let (chevron, _) =
                         ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());

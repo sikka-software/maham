@@ -225,7 +225,8 @@ building more screens.
       Forms, Chat channels/messages, Views, Templates, Automations, and
       notifications as engine-owned models. Whiteboards and automations are
       done; the rest remain.
-- [ ] Add favourites, recents, pins/tray, and sidebar custom sections.
+- [x] **Partial:** list favourites with a header star and sidebar rows.
+      Remaining favourites, pins/tray, and custom sections are still open.
 - [ ] Add trash/archive metadata and retention for every entity.
 - [ ] Add workspace settings: timezone, week start, date/time formats, working
       days/hours, holidays, capacity defaults, ClickApps, default privacy.
@@ -362,9 +363,10 @@ building more screens.
 - [ ] Add "Everything" (all tasks in the workspace) and "Me Mode" (only work
       assigned to me, including comments and checklist items).
 - [ ] Make "My Tasks" a real assigned-to-me page. Today it is a filter alias.
-- [ ] Add Favourites for tasks, Lists, Folders, Spaces, views, Docs,
-      Dashboards, Whiteboards, Goals, Forms, and Chat channels; drag to reorder;
-      remove; multiple sections.
+- [x] **Partial:** list favorites toggle from the list-header star, persist in
+      `favorite_lists:`, and appear in the sidebar Favorites section. Favorites
+      for tasks, folders, spaces, views, Docs, Dashboards, Whiteboards, Goals,
+      forms, and chat; reordering; and multiple sections remain.
 - [ ] Add custom sidebar sections: create, rename, reorder, collapse, hide, and
       drag items into them.
 - [ ] Add the "Tray": pin tasks/Docs to the bottom of the sidebar and reopen

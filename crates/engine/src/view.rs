@@ -326,6 +326,9 @@ pub struct WorkspaceConfig {
     pub whiteboards: Vec<Whiteboard>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automations: Vec<Automation>,
+    /// List keys starred in the sidebar Favorites section.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub favorite_lists: Vec<String>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -344,6 +347,7 @@ impl Default for WorkspaceConfig {
             people: default_people(),
             whiteboards: Vec::new(),
             automations: Vec::new(),
+            favorite_lists: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -403,6 +407,12 @@ impl WorkspaceConfig {
         if let Some(width) = self.title_width {
             self.title_width = width.is_finite().then(|| width.clamp(240.0, 2400.0));
         }
+
+        let mut seen_favorites = std::collections::BTreeSet::new();
+        self.favorite_lists.retain_mut(|list| {
+            *list = list.trim().to_owned();
+            !list.is_empty() && seen_favorites.insert(list.to_lowercase())
+        });
 
         if self.views.is_empty() {
             self.views = default_views();

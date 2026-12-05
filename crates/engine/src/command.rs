@@ -61,6 +61,9 @@ pub enum Command {
         goal: String,
         update: String,
     },
+    ToggleFavoriteList {
+        list: String,
+    },
     /// Creates a child task in the parent's list.
     CreateSubtask {
         parent: TaskKey,
