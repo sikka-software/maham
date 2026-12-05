@@ -396,6 +396,17 @@ still TODO.
   carries `+ Add Task` with its options menu and a per-column `Calculate`
   control. Reference: `target/clickup/clickup-list-current.png` and
   `target/ui-lab/list-footer.png`.
+- A built-in **Task type** column is off by default, so saved List and Table
+  layouts keep their exact column anchors until it is enabled from Fields.
+  Cells show the workspace type's 12 px icon and name in its catalogue colour;
+  a task pointing at a removed type falls back to "Task" and a muted list
+  glyph. Clicking a cell opens the status picker on its Task Type tab, and the
+  column sorts by catalogue order. Normalizing an older configuration adds the
+  column hidden without moving existing columns. Reference:
+  `target/ui-lab/task-type-column/01-list-default.png`,
+  `target/ui-lab/task-type-column/03-list-task-type.png`,
+  `target/ui-lab/task-type-column/04-task-type-picker.png`, and
+  `target/ui-lab/task-type-column/05-list-task-types.png`.
 - Grouping works by Status, Assignee, Priority, Due date (Overdue / Today /
   Tomorrow / This week / Next week / Later / No due date), Tags, and custom
   fields. Status groups use filled status-coloured pills; assignee groups use

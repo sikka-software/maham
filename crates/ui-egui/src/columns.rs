@@ -8,8 +8,8 @@ use egui::{
 use maham_engine::{
     field_id_from_column, format_duration, parse_duration, ColumnConfig, Engine, FieldDef,
     FieldKind, FieldSpec, FieldValue, Priority, TaskPatch, WorkspaceConfig, COL_ASSIGNEE,
-    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE,
-    COL_TITLE, COL_WATCHERS,
+    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE,
+    COL_TIME_ESTIMATE, COL_TITLE, COL_WATCHERS,
 };
 
 use crate::fonts;
@@ -760,6 +760,7 @@ fn field_icon(id: &str, field: Option<&FieldDef>) -> Icon {
         COL_DUE_DATE => Icon::Calendar,
         COL_PRIORITY => Icon::Flag,
         COL_STATUS => Icon::Circle,
+        COL_TASK_TYPE => Icon::Layers,
         "comments" => Icon::Comment,
         COL_TAGS => Icon::Tag,
         COL_LIST => Icon::List,

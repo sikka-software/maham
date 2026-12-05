@@ -12870,6 +12870,13 @@ impl MahamApp {
             self.status_menu_tab = StatusMenuTab::Status;
             self.status_menu_focus = true;
         }
+        if let Some(task_type) = response.task_type_menu {
+            self.status_menu_target = Some(key.clone());
+            self.status_menu_rect = Some(task_type.rect);
+            self.status_menu_search.clear();
+            self.status_menu_tab = StatusMenuTab::TaskType;
+            self.status_menu_focus = true;
+        }
         if response.select_toggle {
             if !self.selected_tasks.insert(key.clone()) {
                 self.selected_tasks.remove(&key);
@@ -19476,6 +19483,7 @@ fn column_value_empty(task: &Task, column: &str) -> bool {
         "time_estimate" => task.time_estimate.is_none(),
         "tracked_time" => task.tracked_seconds() == 0,
         "status" | "priority" | "list" | "created_at" => false,
+        "task_type" => false,
         other => maham_engine::field_id_from_column(other).is_none_or(|id| {
             task.field(id).is_none_or(
                 |value| matches!(value, FieldValue::Text(text) if text.trim().is_empty()),

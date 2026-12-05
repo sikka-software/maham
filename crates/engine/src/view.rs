@@ -19,6 +19,7 @@ pub const COL_COMMENTS: &str = "comments";
 pub const COL_ASSIGNEE: &str = "assignee";
 pub const COL_WATCHERS: &str = "watchers";
 pub const COL_STATUS: &str = "status";
+pub const COL_TASK_TYPE: &str = "task_type";
 pub const COL_PRIORITY: &str = "priority";
 pub const COL_DUE_DATE: &str = "due_date";
 pub const COL_TAGS: &str = "tags";
@@ -1138,6 +1139,7 @@ pub fn is_builtin_column(id: &str) -> bool {
             | COL_ASSIGNEE
             | COL_WATCHERS
             | COL_STATUS
+            | COL_TASK_TYPE
             | COL_PRIORITY
             | COL_DUE_DATE
             | COL_TAGS
@@ -1314,6 +1316,7 @@ fn default_columns() -> Vec<ColumnConfig> {
         ColumnConfig::new(COL_DUE_DATE, true, 160.0),
         ColumnConfig::new(COL_PRIORITY, true, 160.0),
         ColumnConfig::new(COL_STATUS, false, 132.0),
+        ColumnConfig::new(COL_TASK_TYPE, false, 130.0),
         ColumnConfig::new(COL_COMMENTS, false, 100.0),
         ColumnConfig::new(COL_TAGS, false, 160.0),
         ColumnConfig::new(COL_LIST, false, 130.0),
@@ -1331,7 +1334,7 @@ mod tests {
     fn default_config_has_all_builtin_columns() {
         let config = WorkspaceConfig::default();
         assert_eq!(config.version, 1);
-        assert_eq!(config.columns.len(), 12);
+        assert_eq!(config.columns.len(), 13);
         assert!(config
             .column(COL_TITLE)
             .is_some_and(|column| column.visible));
@@ -1347,6 +1350,10 @@ mod tests {
         assert!(config
             .column(COL_CREATED_AT)
             .is_some_and(|column| !column.visible));
+        assert!(config
+            .column(COL_TASK_TYPE)
+            .is_some_and(|column| !column.visible && column.width == 130.0));
+        assert!(is_builtin_column(COL_TASK_TYPE));
         assert_eq!(config.views.len(), 3);
         assert_eq!(next_view_name(&config.views, ViewKind::List), "List 2");
     }
@@ -1435,6 +1442,42 @@ views:
         assert!(config
             .column(COL_ASSIGNEE)
             .is_some_and(|column| column.visible));
+    }
+
+    #[test]
+    fn normalize_adds_the_task_type_column_without_moving_existing_columns() {
+        let mut config = WorkspaceConfig::default();
+        // Simulate a workspace saved before the Task type column existed.
+        config.columns.retain(|column| column.id != COL_TASK_TYPE);
+        let view = config
+            .views
+            .iter_mut()
+            .find(|view| view.id == "view-list")
+            .expect("default list view");
+        view.settings.columns = vec![
+            ColumnConfig::new(COL_TITLE, true, 340.0),
+            ColumnConfig::new(COL_DUE_DATE, true, 160.0),
+        ];
+
+        config.normalize();
+
+        let column = config
+            .column(COL_TASK_TYPE)
+            .expect("normalize adds the built-in column");
+        assert!(!column.visible);
+        assert_eq!(column.width, 130.0);
+        let view = config
+            .views
+            .iter()
+            .find(|view| view.id == "view-list")
+            .expect("default list view");
+        assert!(view
+            .settings
+            .columns
+            .iter()
+            .any(|column| column.id == COL_TASK_TYPE && !column.visible));
+        assert_eq!(config.columns[0].id, COL_TITLE);
+        assert_eq!(config.columns[0].width, 340.0);
     }
 
     #[test]

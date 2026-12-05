@@ -11,9 +11,10 @@ use egui::{
     Stroke, StrokeKind, Ui, WidgetInfo,
 };
 use maham_engine::{
-    format_duration, FieldDef, FieldKind, FieldValue, Priority, Status, Task, WorkspaceConfig,
-    COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS,
-    COL_TAGS, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME, COL_WATCHERS,
+    format_duration, FieldDef, FieldKind, FieldValue, Priority, Status, Task, TaskTypeDef,
+    WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST,
+    COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE,
+    COL_TRACKED_TIME, COL_WATCHERS,
 };
 
 use crate::fonts;
@@ -55,6 +56,9 @@ pub struct TableLayout {
     /// The Table view reserves a gutter before the checkbox/Name column for
     /// 1-based row numbers. List and Board pass `false` and stay identical.
     pub row_numbers: bool,
+    /// Resolved task type catalogue, so row painting can show names and
+    /// colours without threading the whole workspace config through `row`.
+    task_types: Vec<TaskTypeDef>,
 }
 
 impl TableLayout {
@@ -98,11 +102,18 @@ impl TableLayout {
             add_column_x: x,
             slots,
             row_numbers,
+            task_types: config.task_types.clone(),
         }
     }
 
     pub fn title_slot(&self) -> Option<&ColumnSlot> {
         self.slots.iter().find(|slot| slot.id == COL_TITLE)
+    }
+
+    pub fn task_type(&self, id: &str) -> Option<&TaskTypeDef> {
+        self.task_types
+            .iter()
+            .find(|task_type| task_type.id.eq_ignore_ascii_case(id))
     }
 
     /// Width reserved to the left of the checkbox/Name column.
@@ -744,6 +755,8 @@ pub struct RowResponse {
     pub quick_subtask: Option<Response>,
     /// Clicked status circle; the app opens the status picker.
     pub status_menu: Option<Response>,
+    /// Clicked Task type cell; the app opens the picker on its Task Type tab.
+    pub task_type_menu: Option<Response>,
     /// Toggles the expanded subtask list for this row.
     pub toggle_children: bool,
     /// Committed inline rename text.
@@ -1208,6 +1221,12 @@ pub fn row(
                     });
                 }
             }
+            COL_TASK_TYPE => {
+                draw_task_type(&clip, tokens, inner, layout.task_type(&task.task_type));
+                if cell_response.clicked() {
+                    result.task_type_menu = Some(cell_response.clone());
+                }
+            }
             COL_PRIORITY => {
                 draw_priority(&clip, tokens, inner, task.priority);
                 if cell_response.clicked() {
@@ -1491,6 +1510,7 @@ pub fn row(
 
     if row_response.clicked()
         && result.edit.is_none()
+        && result.task_type_menu.is_none()
         && !more_clicked
         && !quick_clicked
         && !result.select_toggle
@@ -1549,6 +1569,37 @@ fn draw_status_chip(
         pos2(pill.left() + 18.0, pill.center().y - galley.size().y / 2.0),
         galley,
         color,
+    );
+}
+
+fn draw_task_type(
+    painter: &egui::Painter,
+    tokens: &Tokens,
+    inner: Rect,
+    task_type: Option<&TaskTypeDef>,
+) {
+    let (label, icon, color) = match task_type {
+        Some(task_type) => (
+            task_type.name.as_str(),
+            widgets::task_type_icon(&task_type.icon),
+            crate::theme::parse_color(&task_type.color).unwrap_or(tokens.text_muted),
+        ),
+        // A task can point at a type that was removed from the catalogue.
+        None => ("Task", Icon::List, tokens.text_faint),
+    };
+    widgets::paint_icon(
+        painter,
+        Rect::from_center_size(pos2(inner.left() + 6.0, inner.center().y), vec2(12.0, 12.0)),
+        icon,
+        color,
+        Color32::TRANSPARENT,
+    );
+    painter.text(
+        pos2(inner.left() + 18.0, inner.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        fonts::regular(12.0),
+        tokens.text_muted,
     );
 }
 
@@ -2064,6 +2115,7 @@ pub fn column_title(id: &str, field: Option<&FieldDef>) -> String {
         COL_ASSIGNEE => "Assignee".to_owned(),
         COL_WATCHERS => "Watchers".to_owned(),
         COL_STATUS => "Status".to_owned(),
+        COL_TASK_TYPE => "Task type".to_owned(),
         COL_PRIORITY => "Priority".to_owned(),
         COL_DUE_DATE => "Due date".to_owned(),
         COL_TAGS => "Tags".to_owned(),
@@ -2168,5 +2220,42 @@ mod tests {
         assert!((list_title.width - table_title.width - ROW_NUMBER_WIDTH).abs() < 0.01);
         assert_eq!(list.total_width, 1200.0);
         assert_eq!(table.total_width, 1200.0);
+    }
+
+    #[test]
+    fn task_type_column_is_hidden_by_default_and_appends_when_enabled() {
+        let mut config = WorkspaceConfig::default();
+        assert_eq!(column_title(COL_TASK_TYPE, None), "Task type");
+        let hidden = TableLayout::new(1200.0, &config, false);
+        assert!(!hidden.slots.iter().any(|slot| slot.id == COL_TASK_TYPE));
+
+        let column = config
+            .columns
+            .iter_mut()
+            .find(|column| column.id == COL_TASK_TYPE)
+            .expect("task type column");
+        column.visible = true;
+        let shown = TableLayout::new(1200.0, &config, false);
+        let slot = shown.slots.last().expect("task type slot");
+        assert_eq!(slot.id, COL_TASK_TYPE);
+        assert_eq!(slot.width, 130.0);
+        for (before, after) in hidden.slots.iter().zip(&shown.slots) {
+            assert_eq!(before.id, after.id);
+            if before.id != COL_TITLE {
+                assert_eq!(before.width, after.width);
+            }
+        }
+    }
+
+    #[test]
+    fn task_type_lookup_uses_the_workspace_catalogue() {
+        let config = WorkspaceConfig::default();
+        let layout = TableLayout::new(1200.0, &config, false);
+        let bug = layout
+            .task_type("BUG")
+            .expect("case-insensitive type lookup");
+        assert_eq!(bug.name, "Bug");
+        assert_eq!(bug.icon, "bug");
+        assert!(layout.task_type("removed-type").is_none());
     }
 }

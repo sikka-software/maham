@@ -36,7 +36,7 @@ use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ColumnConfig, FieldDef,
     FieldKind, FieldSpec, SavedFilter, SortSpec, ViewConfig, ViewKind, ViewSettings,
     WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
-    COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
+    COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -4940,6 +4940,20 @@ fn compare_by_column(
             Some(rank(a).cmp(&rank(b)))
         }
         COL_PRIORITY => Some(a.priority.rank().cmp(&b.priority.rank())),
+        COL_TASK_TYPE => {
+            let rank = |task: &Task| {
+                config
+                    .task_types
+                    .iter()
+                    .position(|task_type| task_type.id.eq_ignore_ascii_case(&task.task_type))
+                    .unwrap_or(usize::MAX)
+            };
+            Some(
+                rank(a)
+                    .cmp(&rank(b))
+                    .then_with(|| a.task_type.cmp(&b.task_type)),
+            )
+        }
         COL_TAGS => Some(
             a.tags
                 .join(", ")
@@ -6174,6 +6188,66 @@ mod tests {
             .unwrap();
         assert_eq!(engine.task_type_filter(), Some("bug"));
         assert_eq!(engine.visible_tasks().len(), 1);
+    }
+
+    #[test]
+    fn sorts_by_task_type_catalogue_order() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        for (title, task_type) in [
+            ("Task one", "task"),
+            ("Bug one", "bug"),
+            ("Feature one", "feature"),
+        ] {
+            let key = engine
+                .execute(Command::CreateTask {
+                    title: title.to_owned(),
+                    list: None,
+                })
+                .unwrap()
+                .created
+                .unwrap();
+            engine
+                .execute(Command::UpdateTask {
+                    key,
+                    patch: TaskPatch {
+                        task_type: Some(task_type.to_owned()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+
+        let mut columns = engine.config().columns.clone();
+        if let Some(column) = columns.iter_mut().find(|column| column.id == COL_TASK_TYPE) {
+            column.visible = true;
+        }
+        engine.execute(Command::SetColumns { columns }).unwrap();
+
+        engine
+            .execute(Command::SetSort {
+                column: Some(COL_TASK_TYPE.to_owned()),
+                descending: false,
+            })
+            .unwrap();
+        let titles: Vec<String> = engine
+            .visible_tasks()
+            .iter()
+            .map(|task| task.title.clone())
+            .collect();
+        assert_eq!(titles, vec!["Task one", "Bug one", "Feature one"]);
+
+        engine
+            .execute(Command::SetSort {
+                column: Some(COL_TASK_TYPE.to_owned()),
+                descending: true,
+            })
+            .unwrap();
+        let titles: Vec<String> = engine
+            .visible_tasks()
+            .iter()
+            .map(|task| task.title.clone())
+            .collect();
+        assert_eq!(titles, vec!["Feature one", "Bug one", "Task one"]);
     }
 
     #[test]
