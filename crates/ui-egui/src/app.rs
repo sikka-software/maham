@@ -14342,6 +14342,9 @@ impl MahamApp {
                         toolbar_pill(ui, tokens, Icon::Sliders, "Filter", filter_active, false);
                     if filter_button.clicked() {
                         self.filter_panel_open = !self.filter_panel_open;
+                        if !self.filter_panel_open {
+                            self.filter_saved_rename = None;
+                        }
                         self.filter_anchor = Some(filter_button.rect);
                         self.filter_search.clear();
                         self.filter_focus = self.filter_panel_open;
@@ -14835,6 +14838,7 @@ impl MahamApp {
         }
         let Some(anchor) = self.filter_anchor else {
             self.filter_panel_open = false;
+            self.filter_saved_rename = None;
             return;
         };
         let screen = ui.ctx().content_rect();
@@ -14850,6 +14854,7 @@ impl MahamApp {
         let escape = ui.input(|input| input.key_pressed(Key::Escape));
         if escape {
             self.filter_panel_open = false;
+            self.filter_saved_rename = None;
             return;
         }
         if clicked {
@@ -14859,6 +14864,7 @@ impl MahamApp {
                     && !menu_rect.is_some_and(|rect| rect.contains(pointer))
                 {
                     self.filter_panel_open = false;
+                    self.filter_saved_rename = None;
                 }
             }
         }
@@ -14977,6 +14983,9 @@ impl MahamApp {
                         toolbar_pill(ui, tokens, Icon::Sliders, "Filter", filter_active, false);
                     if filter_button.clicked() {
                         self.filter_panel_open = !self.filter_panel_open;
+                        if !self.filter_panel_open {
+                            self.filter_saved_rename = None;
+                        }
                         self.filter_anchor = Some(filter_button.rect);
                         self.filter_search.clear();
                         self.filter_focus = self.filter_panel_open;
