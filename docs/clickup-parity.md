@@ -307,13 +307,16 @@ still TODO.
   1/2/3/5/10 presets; the header count switches to `count/limit` and the column
   turns red when over capacity. WIP limits persist per saved board view.
   Reference: `target/ui-lab/wip/board-wip-limit.png`.
-- List toolbar: `Group: <field>` purple pill with layers glyph, `Subtasks`
-  toggle, then Columns / Filter / Closed / Assignee / Customize / Add Task on
-  the right. The group builder is a compact 374 px panel with a 28 px field
+- List toolbar: `Group: <field>` purple pill with layers glyph, `Subtasks`,
+  `Me Mode` quick assignee toggle with the current user, then Columns / Filter /
+  Closed / Assignee / Customize / Add Task on the right. Me Mode uses the normal
+  assignee filter, so it persists per saved view and clears with the chip. The
+  group builder is a compact 374 px panel with a 28 px field
   select, Ascending/Descending select, delete control, and a field menu for
   Status, Assignee, Priority, Tags, Due date, custom fields, and None.
   Reference: `target/clickup/clickup-group-menu.png`,
-  `target/ui-lab/group-builder.png`, and `group-priority.png`.
+  `target/ui-lab/group-builder.png`, `group-priority.png`, and
+  `target/ui-lab/me-mode/me-mode.png`.
 - ClickUp table: grouped List with 36 px group headers (14 px checkbox at +23,
   20 px caret at +40, coloured group pill at +60, count, options, add task),
   48 px between groups, 36 px rows separated by a 1 px rule, 12 px/500 header

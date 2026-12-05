@@ -802,7 +802,9 @@ Implement every non-AI ClickUp field type:
 - [ ] View caching for fast reopening; invalidate on data changes.
 - [x] View-level filter/group/sort/columns state persisted per view.
 - [ ] Assignee/people sidebar to filter a view by one or more people.
-- [ ] Per-view "Me Mode" toggle.
+- [x] **Partial:** Me Mode toggle sets the normal assignee filter to the current
+      user and persists with the saved view. Me operators for creator, watcher,
+      and comment assignee remain.
 - [ ] Default-private views option for a workspace, alongside protected and
       required views.
 - [ ] Public views with static/GitHub-backed rendering.

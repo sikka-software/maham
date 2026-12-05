@@ -13085,6 +13085,21 @@ impl MahamApp {
                 {
                     self.prefs.show_subtasks = !self.prefs.show_subtasks;
                 }
+                let me = self
+                    .engine
+                    .current_person()
+                    .map(|person| person.name.clone());
+                let me_active = me.as_deref().is_some_and(|name| {
+                    self.engine
+                        .assignee_filter()
+                        .is_some_and(|filter| filter.eq_ignore_ascii_case(name))
+                });
+                if toolbar_pill(ui, tokens, Icon::Users, "Me Mode", me_active, false).clicked() {
+                    let next = if me_active { None } else { me.clone() };
+                    let _ = self
+                        .engine
+                        .execute(Command::SetAssigneeFilter { assignee: next });
+                }
 
                 if let Some(tag) = self.engine.tag_filter().map(str::to_owned) {
                     if filter_token(ui, tokens, &format!("#{tag}")).clicked() {
