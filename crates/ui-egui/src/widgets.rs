@@ -1042,7 +1042,24 @@ fn board_person_color(name: &str) -> Color32 {
     COLORS[hash as usize % COLORS.len()]
 }
 
-pub fn board_card(ui: &mut Ui, tokens: &Tokens, task: &Task, selected: bool) -> TaskRowResponse {
+/// Presentational task-type metadata for a board card.
+///
+/// The caller resolves the workspace type, so this widget stays independent of
+/// engine config while still matching ClickUp's coloured type glyph.
+#[derive(Debug, Clone, Copy)]
+pub struct BoardCardType<'a> {
+    pub icon: Icon,
+    pub name: &'a str,
+    pub color: Color32,
+}
+
+pub fn board_card(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    task: &Task,
+    task_type: BoardCardType<'_>,
+    selected: bool,
+) -> TaskRowResponse {
     let today = Local::now().date_naive();
     let width = ui.available_width();
     let frame = Frame::NONE
@@ -1078,7 +1095,20 @@ pub fn board_card(ui: &mut Ui, tokens: &Tokens, task: &Task, selected: bool) -> 
             if task.is_done() {
                 title = title.strikethrough();
             }
-            ui.add(egui::Label::new(title).wrap().selectable(false));
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (icon_rect, icon_response) =
+                    ui.allocate_exact_size(vec2(12.0, 17.0), Sense::hover());
+                paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(icon_rect.center(), vec2(12.0, 12.0)),
+                    task_type.icon,
+                    task_type.color,
+                    Color32::TRANSPARENT,
+                );
+                icon_response.on_hover_text(task_type.name);
+                ui.add(egui::Label::new(title).wrap().selectable(false));
+            });
 
             if task.list.is_some() || !task.tags.is_empty() {
                 ui.add_space(6.0);

@@ -340,9 +340,11 @@ still TODO.
   `count/limit`, turns amber one task before the limit, and the column turns red
   when over capacity. WIP limits persist per saved board view. Cards use the
   same relative due labels as the table (`Today`, `Tomorrow`, weekday), keeping
-  danger/warning colours for overdue and today. Reference:
+  danger/warning colours for overdue and today. Every card also shows its
+  workspace task-type glyph in the type colour on the title row. Reference:
   `target/ui-lab/wip/board-wip-limit.png`,
-  `target/ui-lab/board-relative-dates.png`, and
+  `target/ui-lab/board-relative-dates.png`,
+  `target/ui-lab/board-types/board-types.png`, and
   `target/ui-lab/board-inline/board-inline-created.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its

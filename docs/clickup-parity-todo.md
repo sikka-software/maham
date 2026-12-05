@@ -565,10 +565,11 @@ building more screens.
       panel. Per-assignee estimates and subtask estimate rollups are pending.
 - [ ] Sprint points: per task and per assignee; rollup subtask points.
 - [ ] Custom task ID: visible, copyable, searchable, and stable.
-- [x] **Partial:** task type selector in the status picker and a type icon/name
-      pill in the task panel header, backed by default workspace types (Task,
-      Bug, Feature, Idea) and `task_type:` frontmatter. Type-specific
-      fields/statuses and custom type management remain.
+- [x] **Partial:** task type selector in the status picker, a type icon/name
+      pill in the task panel header, and a coloured type glyph on Board cards,
+      backed by default workspace types (Task, Bug, Feature, Idea) and
+      `task_type:` frontmatter. Type-specific fields/statuses and custom type
+      management remain.
 - [ ] Milestone flag and milestone rendering.
 - [ ] Private task toggle and sharing.
 - [ ] Task locations: show the primary List and any additional Lists.
@@ -789,8 +790,8 @@ Implement every non-AI ClickUp field type:
       default type.
 - [x] **Partial:** task type selector in the status picker and task panel.
       Create flows and type-specific filters/views remain.
-- [x] **Partial:** task-type filter in the filter builder. Type-specific views
-      and type icons in List/Board/Calendar remain.
+- [x] **Partial:** task-type filter in the filter builder and type glyphs on
+      Board cards. Type-specific views and type icons in List/Calendar remain.
 - [ ] Milestones: task flag, icon, Gantt diamond, timeline marker, filters.
 - [ ] Sprint points: per task and per assignee, rollups, workload/velocity.
 - [ ] ClickApps toggles for every optional capability.
@@ -900,11 +901,11 @@ Implement every non-AI ClickUp field type:
 #### Board
 
 - [x] **Partial:** status columns with counts, header add buttons, draggable
-      cards, title, list/tag chips, priority, due date, comment/attachment
-      counts, assignee avatars, a sticky per-column Add task row with inline
-      title entry, and WIP limits with presets and over-capacity styling.
-      Covers, subtask/checklist progress, custom fields, swimlanes, card density,
-      and within-column reorder remain.
+      cards, title with the workspace task-type glyph, list/tag chips, priority,
+      due date, comment/attachment counts, assignee avatars, a sticky
+      per-column Add task row with inline title entry, and WIP limits with
+      presets and over-capacity styling. Covers, subtask/checklist progress,
+      custom fields, swimlanes, card density, and within-column reorder remain.
 - [x] **Partial:** column headers carry colour, count, WIP limit menu (custom
       and presets), and add button. Collapse remains.
 - [ ] Swimlanes/subgroups.

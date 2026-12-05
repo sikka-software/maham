@@ -13041,10 +13041,33 @@ impl MahamApp {
                                                     board_empty(ui, tokens, drop_target);
                                                 }
                                                 for task in tasks {
+                                                    let type_def = self
+                                                        .engine
+                                                        .config()
+                                                        .task_type(&task.task_type);
+                                                    let task_type = widgets::BoardCardType {
+                                                        icon: widgets::task_type_icon(
+                                                            type_def.map_or("list", |task_type| {
+                                                                task_type.icon.as_str()
+                                                            }),
+                                                        ),
+                                                        name: type_def
+                                                            .map_or("Task", |task_type| {
+                                                                task_type.name.as_str()
+                                                            }),
+                                                        color: type_def
+                                                            .and_then(|task_type| {
+                                                                crate::theme::parse_color(
+                                                                    &task_type.color,
+                                                                )
+                                                            })
+                                                            .unwrap_or(tokens.text_muted),
+                                                    };
                                                     let response = widgets::board_card(
                                                         ui,
                                                         tokens,
                                                         task,
+                                                        task_type,
                                                         selected.as_deref()
                                                             == Some(task.key().as_str()),
                                                     );
