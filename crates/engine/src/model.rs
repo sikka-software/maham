@@ -1024,6 +1024,10 @@ pub struct Task {
     /// Milestones render as diamonds instead of task dots/bars.
     #[serde(default)]
     pub milestone: bool,
+    /// Marks the task as private. Maham is single-user and local-first, so
+    /// this is metadata for future sharing, not access control.
+    #[serde(default)]
+    pub private: bool,
     /// Free-form Markdown notes, including checklists.
     pub body: String,
     /// Values for workspace-defined custom fields, keyed by field id.
@@ -1183,6 +1187,7 @@ impl Task {
             order: None,
             archived: false,
             milestone: false,
+            private: false,
             body: String::new(),
             fields: BTreeMap::new(),
             comments: Vec::new(),
@@ -1479,6 +1484,19 @@ impl Task {
                 self.milestone = milestone;
             }
         }
+        if let Some(private) = patch.private {
+            if private != self.private {
+                self.activity.push(ActivityEntry::new(
+                    "private",
+                    if private {
+                        "made this task private"
+                    } else {
+                        "made this task public"
+                    },
+                ));
+                self.private = private;
+            }
+        }
         if let Some(estimate) = patch.time_estimate {
             let next = estimate.filter(|seconds| *seconds > 0);
             if next != self.time_estimate {
@@ -1731,6 +1749,7 @@ pub struct TaskPatch {
     pub body: Option<String>,
     pub time_estimate: Option<Option<u64>>,
     pub milestone: Option<bool>,
+    pub private: Option<bool>,
     pub order: Option<f64>,
 }
 
@@ -1751,6 +1770,7 @@ impl TaskPatch {
             && self.body.is_none()
             && self.time_estimate.is_none()
             && self.milestone.is_none()
+            && self.private.is_none()
             && self.order.is_none()
     }
 }

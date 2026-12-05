@@ -6848,6 +6848,66 @@ mod tests {
     }
 
     #[test]
+    fn task_private_round_trips() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Project notes".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(!engine.task(&key).unwrap().private);
+
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    private: Some(true),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert!(task.private);
+        assert!(task
+            .activity
+            .iter()
+            .any(|entry| entry.message == "made this task private"));
+
+        let path = dir.path().join("tasks").join(format!("{key}.md"));
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("private: true\n"));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.task(&key).unwrap().private);
+
+        reopened
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    private: Some(false),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let task = reopened.task(&key).unwrap();
+        assert!(!task.private);
+        assert!(task
+            .activity
+            .iter()
+            .any(|entry| entry.message == "made this task public"));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(!reopened.task(&key).unwrap().private);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("private: true"));
+    }
+
+    #[test]
     fn task_start_date_round_trips() {
         let (mut engine, dir) = engine_with_temp_workspace();
         let key = engine

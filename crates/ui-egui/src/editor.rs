@@ -1905,6 +1905,25 @@ impl EditorState {
                             }
                             ui.close();
                         }
+                        let (private_label, private_color) = if task.private {
+                            ("Make public", tokens.accent)
+                        } else {
+                            ("Make private", tokens.text_muted)
+                        };
+                        if widgets::menu_item(ui, tokens, Icon::Lock, private_label, private_color)
+                            .clicked()
+                        {
+                            if let Err(err) = engine.execute(Command::UpdateTask {
+                                key: task.key(),
+                                patch: TaskPatch {
+                                    private: Some(!task.private),
+                                    ..Default::default()
+                                },
+                            }) {
+                                toast.error(format!("Could not update privacy: {err}"));
+                            }
+                            ui.close();
+                        }
                         if widgets::menu_item(
                             ui,
                             tokens,
@@ -2043,6 +2062,22 @@ impl EditorState {
             response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Task type"));
             response.on_hover_text("Task type");
+
+            if task.private {
+                ui.add_space(7.0);
+                let (lock, response) = ui.allocate_exact_size(vec2(13.0, 13.0), Sense::hover());
+                widgets::paint_icon(
+                    ui.painter(),
+                    lock,
+                    Icon::Lock,
+                    tokens.text_muted,
+                    Color32::TRANSPARENT,
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Label, true, "Private task")
+                });
+                response.on_hover_text("Private task");
+            }
 
             ui.add_space(10.0);
             let (code_icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());

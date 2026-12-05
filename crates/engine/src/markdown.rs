@@ -66,6 +66,8 @@ struct Frontmatter {
     #[serde(default)]
     milestone: bool,
     #[serde(default)]
+    private: bool,
+    #[serde(default)]
     attachments: Vec<crate::model::Attachment>,
     #[serde(default)]
     cover: Option<String>,
@@ -314,6 +316,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         order: frontmatter.order,
         archived: frontmatter.archived,
         milestone: frontmatter.milestone,
+        private: frontmatter.private,
         body,
         fields: frontmatter.fields,
         comments: frontmatter.comments,
@@ -358,6 +361,9 @@ pub fn serialize_task(task: &Task) -> String {
     }
     if task.milestone {
         out.push_str("milestone: true\n");
+    }
+    if task.private {
+        out.push_str("private: true\n");
     }
 
     out.push_str("tags: [");
