@@ -919,7 +919,9 @@ Implement every non-AI ClickUp field type:
 - [x] Add-card row with inline title entry.
 - [x] Card size/density settings: Small / Medium / Large, persisted per board
       view.
-- [ ] Empty column state and "add task" affordance.
+- [x] Empty column state and "add task" affordance: a compact panel with a
+      muted status glyph, "No tasks", a short hint, and an inline Add task link
+      that opens the column draft row.
 - [ ] Public Board view and embedded Board view.
 
 #### Calendar

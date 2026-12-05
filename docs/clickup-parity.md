@@ -354,7 +354,10 @@ still TODO.
   workspace task-type glyph in the type colour on the title row. Board card
   density is saved per view: Customize view offers Small/Medium/Large, which
   change padding, title size, and avatar scale while keeping the type glyph,
-  priority, due chip, and assignees visible. Reference:
+  priority, due chip, and assignees visible. An empty status column shows a
+  compact filled panel with a muted status glyph, "No tasks", a short hint, and
+  an inline Add task link that opens the same draft row; the panel gives way to
+  the draft while it is open. Reference:
   `target/ui-lab/wip/board-wip-limit.png`,
   `target/ui-lab/board-relative-dates.png`,
   `target/ui-lab/board-types/board-types.png`,
@@ -362,8 +365,10 @@ still TODO.
   `target/ui-lab/board-reorder/board-reorder-insertion.png`,
   `target/ui-lab/board-reorder/board-reorder-after.png`,
   `target/ui-lab/board-reorder/board-reorder-sorted-hint.png`,
-  `target/ui-lab/board-cards-density/board-cards-compact.png`, and
-  `target/ui-lab/board-cards-density/board-cards-large.png`.
+  `target/ui-lab/board-cards-density/board-cards-compact.png`,
+  `target/ui-lab/board-cards-density/board-cards-large.png`,
+  `target/ui-lab/board-empty-column/board-empty.png`, and
+  `target/ui-lab/board-empty-column/board-empty-created.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its
   own tab, active underline, and window title. A 36 px gutter before the

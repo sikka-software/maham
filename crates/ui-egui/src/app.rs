@@ -13766,14 +13766,31 @@ impl MahamApp {
                                         );
                                         ui.add_space(SPACE_2);
 
+                                        let drafting = self
+                                            .board_add
+                                            .as_ref()
+                                            .is_some_and(|state| state.status == status.id);
+                                        let empty_icon = if status.kind.is_done() {
+                                            Icon::CheckCircle
+                                        } else {
+                                            Icon::Circle
+                                        };
                                         egui::ScrollArea::vertical()
                                             .id_salt(("board-column", &status.id))
                                             .auto_shrink([false, false])
                                             .max_height((ui.available_height() - 38.0).max(80.0))
                                             .show(ui, |ui| {
                                                 ui.spacing_mut().item_spacing.y = SPACE_2;
-                                                if tasks.is_empty() {
-                                                    board_empty(ui, tokens, drop_target);
+                                                if tasks.is_empty()
+                                                    && !drafting
+                                                    && board_empty(
+                                                        ui,
+                                                        tokens,
+                                                        drop_target,
+                                                        empty_icon,
+                                                    )
+                                                {
+                                                    self.activate_board_add(&status.id);
                                                 }
                                                 let mut cards: Vec<(&Task, Rect)> =
                                                     Vec::with_capacity(tasks.len());
@@ -21508,41 +21525,95 @@ fn view_tab(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn board_empty(ui: &mut Ui, tokens: &Tokens, drop_target: bool) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), Sense::hover());
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(RADIUS_MD),
-        if drop_target {
-            tokens.accent_soft
-        } else {
-            tokens.panel_alt
-        },
-        Stroke::new(
-            1.0,
-            if drop_target {
-                tokens.accent_border
+fn board_empty(ui: &mut Ui, tokens: &Tokens, drop_target: bool, icon: Icon) -> bool {
+    if drop_target {
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), Sense::hover());
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(RADIUS_MD),
+            tokens.accent_soft,
+            Stroke::new(1.0, tokens.accent_border),
+            StrokeKind::Inside,
+        );
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "Drop to move",
+            fonts::regular(11.0),
+            tokens.accent,
+        );
+        return false;
+    }
+
+    let mut add_clicked = false;
+    Frame::NONE
+        .fill(tokens.panel_alt)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(RADIUS_MD))
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
+                widgets::paint_icon(
+                    ui.painter(),
+                    icon_rect,
+                    icon,
+                    tokens.text_faint,
+                    Color32::TRANSPARENT,
+                );
+                ui.label(
+                    RichText::new("No tasks")
+                        .font(fonts::medium(12.0))
+                        .color(tokens.text_muted),
+                );
+            });
+            ui.label(
+                RichText::new("Add a task to get started")
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_faint),
+            );
+            let label = "Add task";
+            let galley = ui.painter().layout_no_wrap(
+                label.to_owned(),
+                fonts::medium(11.5),
+                Color32::PLACEHOLDER,
+            );
+            let link_width = 12.0 + 4.0 + galley.size().x + 4.0;
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(link_width, 20.0), Sense::click());
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
+            let hovered = ui.rect_contains_pointer(rect);
+            let color = if hovered {
+                tokens.accent_hover
             } else {
-                tokens.border
-            },
-        ),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        if drop_target {
-            "Drop to move"
-        } else {
-            "No tasks"
-        },
-        fonts::regular(11.0),
-        if drop_target {
-            tokens.accent
-        } else {
-            tokens.text_faint
-        },
-    );
+                tokens.accent
+            };
+            if hovered {
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.accent_soft);
+            }
+            widgets::paint_icon(
+                ui.painter(),
+                Rect::from_center_size(
+                    egui::pos2(rect.left() + 6.0, rect.center().y),
+                    egui::vec2(12.0, 12.0),
+                ),
+                Icon::Plus,
+                color,
+                Color32::TRANSPARENT,
+            );
+            ui.painter().galley(
+                egui::pos2(rect.left() + 16.0, rect.center().y - galley.size().y / 2.0),
+                galley,
+                color,
+            );
+            add_clicked = response.on_hover_cursor(CursorIcon::PointingHand).clicked();
+        });
+    add_clicked
 }
 
 fn high_priority_count(engine: &Engine) -> usize {
