@@ -53,6 +53,14 @@ pub enum Command {
         goal: String,
         targets: Vec<crate::model::GoalTarget>,
     },
+    AddGoalUpdate {
+        goal: String,
+        text: String,
+    },
+    DeleteGoalUpdate {
+        goal: String,
+        update: String,
+    },
     /// Creates a child task in the parent's list.
     CreateSubtask {
         parent: TaskKey,

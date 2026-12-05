@@ -1205,7 +1205,9 @@ Implement every non-AI ClickUp card:
 - [ ] Key results and sub-goals.
 - [x] **Partial:** progress for task-completion targets derives from linked
       tasks/lists. Task-picker scoping, custom fields, and manual updates remain.
-- [ ] Goal updates feed with comments and history.
+- [x] **Partial:** goal updates feed with author, timestamp, text, progress
+      snapshot, post, and delete. Comments, edit history, and progress-over-time
+      charts remain.
 - [ ] Goal permissions and sharing.
 - [x] Goals card on Dashboards.
 - [ ] Link tasks/Lists to goals; show goal progress in task panels.

@@ -22,7 +22,8 @@ use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
     slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Attachment,
     Automation, AutomationAction, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch,
-    GoalTarget, GoalTargetKind, Person, Status, StatusDef, Task, TaskKey, TaskPatch, Whiteboard,
+    GoalTarget, GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch,
+    Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -787,6 +788,8 @@ impl Engine {
                 current,
             } => self.set_goal_target(&goal, &target, current),
             Command::SetGoalTargets { goal, targets } => self.set_goal_targets(&goal, targets),
+            Command::AddGoalUpdate { goal, text } => self.add_goal_update(&goal, text),
+            Command::DeleteGoalUpdate { goal, update } => self.delete_goal_update(&goal, &update),
             Command::CreateSubtask { parent, title } => self.create_subtask(&parent, title),
             Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
             Command::DuplicateTask { key } => self.duplicate_task(&key),
@@ -1357,6 +1360,54 @@ impl Engine {
         self.goals[index].targets = normalized;
         self.goals[index].updated_at = Utc::now();
         self.save_goals()?;
+        Ok(Outcome::goal(goal_id.to_owned()))
+    }
+
+    fn add_goal_update(&mut self, goal_id: &str, text: String) -> Result<Outcome, EngineError> {
+        let text = text.trim().to_owned();
+        if text.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A goal update cannot be empty".to_owned(),
+            ));
+        }
+        let index = self
+            .goals
+            .iter()
+            .position(|goal| goal.id == goal_id)
+            .ok_or_else(|| EngineError::TaskNotFound(goal_id.to_owned()))?;
+        let progress = {
+            let goal = &self.goals[index];
+            self.goal_progress(goal)
+        };
+        let author = self
+            .current_person()
+            .map(|person| person.name.clone())
+            .unwrap_or_else(|| "You".to_owned());
+        let update = GoalUpdate::new(text, author, progress);
+        self.goals[index].updates.push(update);
+        self.goals[index].updated_at = Utc::now();
+        self.save_goals()?;
+        Ok(Outcome::goal(goal_id.to_owned()))
+    }
+
+    fn delete_goal_update(
+        &mut self,
+        goal_id: &str,
+        update_id: &str,
+    ) -> Result<Outcome, EngineError> {
+        let index = self
+            .goals
+            .iter()
+            .position(|goal| goal.id == goal_id)
+            .ok_or_else(|| EngineError::TaskNotFound(goal_id.to_owned()))?;
+        let before = self.goals[index].updates.len();
+        self.goals[index]
+            .updates
+            .retain(|update| update.id != update_id);
+        if self.goals[index].updates.len() != before {
+            self.goals[index].updated_at = Utc::now();
+            self.save_goals()?;
+        }
         Ok(Outcome::goal(goal_id.to_owned()))
     }
 
@@ -5852,7 +5903,17 @@ mod tests {
                 targets: vec![first, second],
             })
             .unwrap();
+        engine
+            .execute(Command::AddGoalUpdate {
+                goal: id.clone(),
+                text: "Quarterly kickoff is complete".to_owned(),
+            })
+            .unwrap();
         let goal = engine.goal(&id).unwrap();
+        assert_eq!(goal.updates.len(), 1);
+        assert_eq!(goal.updates[0].author, "You");
+        assert!((goal.updates[0].progress - 0.25).abs() < 0.01);
+        let update_id = goal.updates[0].id.clone();
         assert_eq!(goal.name, "Grow revenue to 100k");
         assert_eq!(goal.owner.as_deref(), Some("You"));
         assert_eq!(goal.folder.as_deref(), Some("Company"));
@@ -5867,6 +5928,9 @@ mod tests {
         assert_eq!(goal.targets.len(), 2);
         assert_eq!(goal.folder.as_deref(), Some("Company"));
         assert_eq!(goal.targets[0].current, 25_000.0);
+        assert_eq!(goal.updates.len(), 1);
+        assert_eq!(goal.updates[0].id, update_id);
+        assert_eq!(goal.updates[0].text, "Quarterly kickoff is complete");
     }
 
     #[test]

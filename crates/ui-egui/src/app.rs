@@ -195,6 +195,8 @@ pub struct MahamApp {
     dashboard_filters: DashboardFilters,
     dashboard_drill: Option<DashboardDrill>,
     goal_editor: Option<GoalEditor>,
+    goal_updates: Option<String>,
+    goal_update_text: String,
     goal_search: String,
     goal_show_archived: bool,
     task_expanded: bool,
@@ -535,6 +537,8 @@ impl MahamApp {
             dashboard_filters: DashboardFilters::default(),
             dashboard_drill: None,
             goal_editor: None,
+            goal_updates: None,
+            goal_update_text: String::new(),
             goal_search: String::new(),
             goal_show_archived: false,
             task_expanded: false,
@@ -4565,6 +4569,7 @@ impl MahamApp {
                 );
             });
             self.show_goal_editor(ui.ctx(), tokens);
+            self.show_goal_updates(ui.ctx(), tokens);
             return;
         }
         let query = self.goal_search.trim().to_lowercase();
@@ -4600,6 +4605,7 @@ impl MahamApp {
                 );
             });
             self.show_goal_editor(ui.ctx(), tokens);
+            self.show_goal_updates(ui.ctx(), tokens);
             return;
         }
         let active: Vec<&maham_engine::Goal> = visible
@@ -4671,6 +4677,210 @@ impl MahamApp {
             self.goal_grid(ui, tokens, &archived, column_width, "archived");
         }
         self.show_goal_editor(ui.ctx(), tokens);
+        self.show_goal_updates(ui.ctx(), tokens);
+    }
+
+    fn show_goal_updates(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+        let Some(goal_id) = self.goal_updates.clone() else {
+            return;
+        };
+        let Some(goal) = self.engine.goal(&goal_id).cloned() else {
+            self.goal_updates = None;
+            return;
+        };
+        let mut close = false;
+        let mut post = false;
+        let mut delete: Option<String> = None;
+        let modal = egui::Modal::new(egui::Id::unique("goal-updates"))
+            .backdrop_color(tokens.overlay)
+            .frame(
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_XL))
+                    .inner_margin(Margin::same(20))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 16],
+                        blur: 48,
+                        spread: 0,
+                        color: tokens.shadow,
+                    }),
+            )
+            .area(
+                egui::Modal::default_area(egui::Id::unique("goal-updates"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            );
+        modal.show(ctx, |ui| {
+            ui.set_width(480.0);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Goal updates")
+                            .font(fonts::semibold(18.0))
+                            .color(tokens.text),
+                    );
+                    ui.label(
+                        RichText::new(&goal.name)
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::icon_button(ui, tokens, Icon::Close, "Close", false).clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            widgets::divider(ui, tokens);
+            ui.add_space(8.0);
+            if goal.updates.is_empty() {
+                ui.add_space(16.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new("No updates yet")
+                            .font(fonts::medium(12.5))
+                            .color(tokens.text_muted),
+                    );
+                    ui.label(
+                        RichText::new("Share progress, blockers, or a win with your team.")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                });
+                ui.add_space(16.0);
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("goal-updates-scroll")
+                    .max_height(280.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for update in goal.updates.iter().rev() {
+                            ui.horizontal(|ui| {
+                                let (avatar, _) =
+                                    ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::hover());
+                                ui.painter()
+                                    .circle_filled(avatar.center(), 11.0, tokens.accent);
+                                ui.painter().text(
+                                    avatar.center(),
+                                    Align2::CENTER_CENTER,
+                                    person_initials(&update.author),
+                                    fonts::semibold(8.5),
+                                    Color32::WHITE,
+                                );
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(if update.author.is_empty() {
+                                                "You"
+                                            } else {
+                                                &update.author
+                                            })
+                                            .font(fonts::medium(11.5))
+                                            .color(tokens.text),
+                                        );
+                                        ui.label(
+                                            RichText::new(
+                                                update
+                                                    .created_at
+                                                    .with_timezone(&chrono::Local)
+                                                    .format("%b %-d, %H:%M")
+                                                    .to_string(),
+                                            )
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.text_faint),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{}%",
+                                                (update.progress * 100.0).round() as i32
+                                            ))
+                                            .font(fonts::medium(10.0))
+                                            .color(tokens.accent),
+                                        );
+                                    });
+                                    ui.label(
+                                        RichText::new(&update.text)
+                                            .font(fonts::regular(12.0))
+                                            .color(tokens.text_muted),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::icon_button_sized(
+                                        ui,
+                                        tokens,
+                                        Icon::Trash,
+                                        "Delete update",
+                                        false,
+                                        20.0,
+                                    )
+                                    .clicked()
+                                    {
+                                        delete = Some(update.id.clone());
+                                    }
+                                });
+                            });
+                            ui.add_space(6.0);
+                        }
+                    });
+            }
+            ui.add_space(6.0);
+            widgets::divider(ui, tokens);
+            ui.add_space(8.0);
+            let response = ui.add(
+                egui::TextEdit::multiline(&mut self.goal_update_text)
+                    .font(fonts::regular(12.0))
+                    .hint_text("Share an update on this goal")
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(2)
+                    .margin(Margin::symmetric(10, 8))
+                    .id_salt("goal-update-text"),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Goal update")
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "Post update", ButtonStyle::Primary, false).clicked()
+                {
+                    post = true;
+                }
+                ui.label(
+                    RichText::new("The current goal progress is saved with each update.")
+                        .font(fonts::regular(10.0))
+                        .color(tokens.text_faint),
+                );
+            });
+        });
+
+        if ctx.input(|input| input.key_pressed(Key::Escape)) {
+            close = true;
+        }
+        if close {
+            self.goal_updates = None;
+            self.goal_update_text.clear();
+        }
+        if let Some(update) = delete {
+            if let Err(err) = self.engine.execute(Command::DeleteGoalUpdate {
+                goal: goal_id.clone(),
+                update,
+            }) {
+                self.toast
+                    .error(format!("Could not delete goal update: {err}"));
+            }
+        }
+        if post {
+            match self.engine.execute(Command::AddGoalUpdate {
+                goal: goal_id,
+                text: self.goal_update_text.clone(),
+            }) {
+                Ok(_) => {
+                    self.goal_update_text.clear();
+                    self.toast.success("Goal update posted");
+                }
+                Err(err) => self.toast.error(format!("Could not post update: {err}")),
+            }
+        }
     }
 
     fn goal_grid(
@@ -4731,6 +4941,19 @@ impl MahamApp {
                                 }) {
                                     self.toast.error(format!("Could not delete goal: {err}"));
                                 }
+                            }
+                            if widgets::icon_button_sized(
+                                ui,
+                                tokens,
+                                Icon::Comment,
+                                &format!("Updates for {}", goal.name),
+                                false,
+                                20.0,
+                            )
+                            .clicked()
+                            {
+                                self.goal_updates = Some(goal.id.clone());
+                                self.goal_update_text.clear();
                             }
                             if widgets::icon_button_sized(
                                 ui,

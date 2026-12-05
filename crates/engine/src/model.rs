@@ -1372,6 +1372,38 @@ impl GoalTarget {
     }
 }
 
+/// One progress update posted on a Goal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GoalUpdate {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub author: String,
+    pub text: String,
+    #[serde(default = "Utc::now")]
+    pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub progress: f32,
+}
+
+impl GoalUpdate {
+    pub fn new(text: impl Into<String>, author: impl Into<String>, progress: f32) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "gu{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            author: author.into(),
+            text: text.into(),
+            created_at: Utc::now(),
+            progress,
+        }
+    }
+}
+
 /// A local Goal with one or more measurable targets.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Goal {
@@ -1391,6 +1423,8 @@ pub struct Goal {
     pub archived: bool,
     #[serde(default)]
     pub targets: Vec<GoalTarget>,
+    #[serde(default)]
+    pub updates: Vec<GoalUpdate>,
     #[serde(default = "Utc::now")]
     pub created_at: DateTime<Utc>,
     #[serde(default = "Utc::now")]
@@ -1410,6 +1444,7 @@ impl Goal {
             due_date: None,
             archived: false,
             targets: Vec::new(),
+            updates: Vec::new(),
             created_at: now,
             updated_at: now,
         }
