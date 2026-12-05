@@ -551,8 +551,8 @@ building more screens.
 - [ ] Start date and due date, with optional times, all-day, timezone, date
       range, duration, and natural-language parsing.
 - [x] Relative date display (Today, Tomorrow, Yesterday, weekday for the near
-      week, absolute date otherwise) in the table and task panel. A user
-      preference to force absolute dates remains.
+      week, absolute date otherwise) in the table, task panel, and Board cards.
+      A user preference to force absolute dates remains.
 - [x] **Partial:** recurring tasks with a Repeat picker and interval; completing
       one creates the next occurrence. Series editing, future occurrence
       previews, skip, and end conditions remain.
