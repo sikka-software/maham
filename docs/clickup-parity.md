@@ -385,8 +385,13 @@ still TODO.
   scrollable property area, then Priority, Status, Task type, Assignees, List,
   Due date, Tags, and Notes, with a Cancel/Create footer, Create & add another,
   and keyboard hints. Creating a Bug/Feature/Idea writes the matching
-  `task_type` in the same update as the other chosen properties. Reference:
-  `target/ui-lab/new-task/new-task-modal.png` and
+  `task_type` in the same update as the other chosen properties. Opening it
+  prefills the fields from the active filters: a concrete Status, Priority,
+  Assignee, Tag, Task type, and Today's due date. Board columns and grouped
+  List drafts keep their own status or group value. Reference:
+  `target/ui-lab/filter-prefill/new-task-prefilled.png`,
+  `target/ui-lab/filter-prefill/new-task-prefilled-tags.png`,
+  `target/ui-lab/new-task/new-task-modal.png`, and
   `target/ui-lab/create-another/create-another.png`.
 - The **Fields** panel is ClickUp's right-side 320 px surface: search, Create
   new / Add existing tabs, a `Shown` section with accent switches, a

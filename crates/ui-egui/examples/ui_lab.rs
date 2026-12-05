@@ -304,6 +304,13 @@ fn run_script(
                 );
                 drag_node(harness, label, index, delta)
             }
+            "scroll" => {
+                let [label, dy] = rest else {
+                    return Err("scroll expects LABEL DY".to_owned());
+                };
+                let dy = dy.parse().map_err(|_| "scroll: bad dy".to_owned())?;
+                scroll_node(harness, label, dy)
+            }
             "click_contains" => {
                 let text = one_arg(rest, "click_contains")?;
                 harness.get_by_label_contains(&text).click();
@@ -502,6 +509,29 @@ fn drag_node(
         pos: center + delta,
         button: egui::PointerButton::Primary,
         pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+    Ok(())
+}
+
+/// Moves the pointer over a widget and sends a vertical mouse-wheel event so
+/// screenshots can show content below the fold of a scroll area.
+fn scroll_node(harness: &mut Harness<'_, MahamApp>, label: &str, dy: f32) -> Result<(), String> {
+    let center = {
+        let node = harness
+            .query_all_by_label(label)
+            .next()
+            .ok_or_else(|| format!("no widget labelled {label:?}"))?;
+        node.rect().center()
+    };
+    harness.event(egui::Event::PointerMoved(center));
+    harness.run();
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, dy),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
         modifiers: egui::Modifiers::NONE,
     });
     harness.run();

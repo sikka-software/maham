@@ -1,6 +1,6 @@
 //! Command palette (Ctrl/Cmd+K), quick-create, and list dialogs.
 
-use chrono::NaiveDate;
+use chrono::{Local, NaiveDate};
 use egui::{
     epaint::Shadow, Align, Align2, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Modal,
     Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
@@ -487,6 +487,12 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
 // ---------------------------------------------------------------------------
 // New task
 
+/// Status a fresh New task dialog starts on before the workspace default or a
+/// filter is applied.
+const NEUTRAL_STATUS: &str = "todo";
+/// Task type a fresh New task dialog starts on.
+const DEFAULT_TASK_TYPE: &str = "task";
+
 #[derive(Default)]
 pub struct NewTaskState {
     open: bool,
@@ -538,8 +544,8 @@ impl NewTaskState {
         self.notes.clear();
         self.list = list;
         self.priority = Priority::None;
-        self.status = "todo".to_owned();
-        self.task_type = "task".to_owned();
+        self.status = NEUTRAL_STATUS.to_owned();
+        self.task_type = DEFAULT_TASK_TYPE.to_owned();
         self.assignees.clear();
         self.due_text.clear();
         self.tags_text.clear();
@@ -547,10 +553,47 @@ impl NewTaskState {
         self.focus = true;
     }
 
-    /// Opens quick-create with the workspace's default status.
-    pub fn open_with_default_status(&mut self, list: Option<String>, status: String) {
-        self.open(list);
-        self.status = status;
+    /// Applies the workspace default status unless a filter already chose one.
+    pub fn apply_default_status(&mut self, status: String) {
+        if self.status == NEUTRAL_STATUS {
+            self.status = status;
+        }
+    }
+
+    /// Prefills the dialog from the active filters.
+    ///
+    /// Only fields still at their neutral value are filled, so a status or list
+    /// chosen by another flow wins. `status` must be a concrete status id that
+    /// still exists; callers pass `None` for preset filters such as "To do".
+    pub fn apply_filter_defaults(
+        &mut self,
+        status: Option<String>,
+        priority: Option<Priority>,
+        assignee: Option<String>,
+        tag: Option<String>,
+        task_type: Option<String>,
+        due_today: bool,
+    ) {
+        if self.status == NEUTRAL_STATUS {
+            if let Some(status) = status {
+                self.status = status;
+            }
+        }
+        if self.priority == Priority::None {
+            self.priority = priority.unwrap_or(Priority::None);
+        }
+        if self.assignees.is_empty() {
+            self.assignees.extend(assignee);
+        }
+        if self.tags_text.trim().is_empty() {
+            self.tags_text = tag.unwrap_or_default();
+        }
+        if self.task_type == DEFAULT_TASK_TYPE {
+            self.task_type = task_type.unwrap_or_else(|| DEFAULT_TASK_TYPE.to_owned());
+        }
+        if due_today && self.due_text.trim().is_empty() {
+            self.due_text = Local::now().format("%Y-%m-%d").to_string();
+        }
     }
 
     pub fn close(&mut self) {
@@ -559,8 +602,8 @@ impl NewTaskState {
         self.notes.clear();
         self.list = None;
         self.priority = Priority::None;
-        self.status = "todo".to_owned();
-        self.task_type = "task".to_owned();
+        self.status = NEUTRAL_STATUS.to_owned();
+        self.task_type = DEFAULT_TASK_TYPE.to_owned();
         self.assignees.clear();
         self.due_text.clear();
         self.tags_text.clear();
@@ -1507,5 +1550,82 @@ impl ListEditorState {
             self.close();
         }
         action
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opened() -> NewTaskState {
+        let mut state = NewTaskState::default();
+        state.open(None);
+        state
+    }
+
+    #[test]
+    fn filter_defaults_fill_neutral_fields() {
+        let mut state = opened();
+        state.apply_filter_defaults(
+            Some("in-review".to_owned()),
+            Some(Priority::High),
+            Some("Layla Haddad".to_owned()),
+            Some("design".to_owned()),
+            Some("bug".to_owned()),
+            true,
+        );
+
+        assert_eq!(state.status, "in-review");
+        assert_eq!(state.priority, Priority::High);
+        assert_eq!(state.assignees, vec!["Layla Haddad".to_owned()]);
+        assert_eq!(state.tags_text, "design");
+        assert_eq!(state.task_type, "bug");
+        assert_eq!(state.due_text, Local::now().format("%Y-%m-%d").to_string());
+    }
+
+    #[test]
+    fn filter_defaults_keep_values_already_chosen() {
+        let mut state = opened();
+        state.status = "blocked".to_owned();
+        state.priority = Priority::Low;
+        state.assignees = vec!["You".to_owned()];
+        state.tags_text = "launch".to_owned();
+        state.task_type = "feature".to_owned();
+        state.due_text = "2026-12-31".to_owned();
+
+        state.apply_filter_defaults(
+            Some("in-review".to_owned()),
+            Some(Priority::Urgent),
+            Some("Layla Haddad".to_owned()),
+            Some("design".to_owned()),
+            Some("bug".to_owned()),
+            true,
+        );
+
+        assert_eq!(state.status, "blocked");
+        assert_eq!(state.priority, Priority::Low);
+        assert_eq!(state.assignees, vec!["You".to_owned()]);
+        assert_eq!(state.tags_text, "launch");
+        assert_eq!(state.task_type, "feature");
+        assert_eq!(state.due_text, "2026-12-31");
+    }
+
+    #[test]
+    fn default_status_fills_only_a_neutral_status() {
+        let mut state = opened();
+        state.apply_default_status("backlog".to_owned());
+        assert_eq!(state.status, "backlog");
+
+        let mut state = opened();
+        state.apply_filter_defaults(Some("in-review".to_owned()), None, None, None, None, false);
+        state.apply_default_status("backlog".to_owned());
+        assert_eq!(state.status, "in-review");
+    }
+
+    #[test]
+    fn due_filter_ignores_other_due_conditions() {
+        let mut state = opened();
+        state.apply_filter_defaults(None, None, None, None, None, false);
+        assert!(state.due_text.is_empty());
     }
 }

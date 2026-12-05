@@ -886,8 +886,29 @@ impl MahamApp {
     }
 
     fn open_new_task_in(&mut self, list: Option<String>) {
-        let status = self.engine.config().default_status().id.clone();
-        self.new_task.open_with_default_status(list, status);
+        let config = self.engine.config();
+        let default_status = config.default_status().id.clone();
+        // Only a concrete status that still exists can prefill the dialog.
+        let status = self
+            .engine
+            .status_filter()
+            .filter(|id| {
+                config
+                    .all_statuses()
+                    .iter()
+                    .any(|status| status.id.as_str() == *id)
+            })
+            .map(str::to_owned);
+        let priority = self.engine.priority_filter();
+        let assignee = self.engine.assignee_filter().map(str::to_owned);
+        let tag = self.engine.tag_filter().map(str::to_owned);
+        let task_type = self.engine.task_type_filter().map(str::to_owned);
+        let due_today = self.engine.due_filter() == Some(DueFilter::Today);
+
+        self.new_task.open(list);
+        self.new_task
+            .apply_filter_defaults(status, priority, assignee, tag, task_type, due_today);
+        self.new_task.apply_default_status(default_status);
     }
 
     fn open_new_list(&mut self, space: Option<String>) {

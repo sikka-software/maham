@@ -512,7 +512,9 @@ building more screens.
 - [x] **Partial:** inline create at the bottom of a List group and a Board
       column, with the group/column value pre-filled and the draft kept open.
       Calendar/Gantt/Timeline/Table/Workload views remain.
-- [ ] Create with the current view's filter values pre-filled.
+- [x] **Partial:** create with the current view's concrete status, priority,
+      assignee, tag, task type, and Today due date pre-filled. Other due
+      conditions and list filters remain.
 - [ ] Create from a template, duplicate, comment, Chat message, Doc, Whiteboard
       shape, form submission, email, calendar event, or API call.
 - [ ] Create subtasks from the parent, from selected text, or from a checklist
@@ -844,7 +846,8 @@ Implement every non-AI ClickUp field type:
       from the Saved filters panel, rename inline, and delete it. Personal vs
       workspace scope and applying saved filters from other locations remain.
 - [x] Clear all, remove individual chips, edit a chip inline.
-- [ ] Pre-fill new tasks with active filter values.
+- [x] **Partial:** pre-fill new tasks with an active concrete status, priority,
+      assignee, tag, task type, and Today due date. Other due conditions remain.
 - [ ] Search within a filtered view.
 - [ ] Empty-state copy that explains which filters are hiding tasks.
 
