@@ -12656,7 +12656,6 @@ impl MahamApp {
     }
 
     fn show_board(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
-        let today = self.engine.today();
         let selected = self.engine.selected_key().map(str::to_owned);
         let height = ui.available_height();
         let column_width = 288.0_f32.min((ui.available_width() - 24.0).max(150.0));
@@ -12906,7 +12905,6 @@ impl MahamApp {
                                                         ui,
                                                         tokens,
                                                         task,
-                                                        today,
                                                         selected.as_deref()
                                                             == Some(task.key().as_str()),
                                                     );

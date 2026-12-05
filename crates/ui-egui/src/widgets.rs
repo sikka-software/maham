@@ -4,7 +4,7 @@
 //! never touch engine state. Sizes deliberately follow the token scale in
 //! [`crate::theme`] so panels line up across the app.
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Local, NaiveDate};
 use egui::{
     epaint::{Shadow, Shape},
     pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Painter,
@@ -1042,13 +1042,8 @@ fn board_person_color(name: &str) -> Color32 {
     COLORS[hash as usize % COLORS.len()]
 }
 
-pub fn board_card(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    task: &Task,
-    today: NaiveDate,
-    selected: bool,
-) -> TaskRowResponse {
+pub fn board_card(ui: &mut Ui, tokens: &Tokens, task: &Task, selected: bool) -> TaskRowResponse {
+    let today = Local::now().date_naive();
     let width = ui.available_width();
     let frame = Frame::NONE
         .fill(if selected {
@@ -1101,18 +1096,15 @@ pub fn board_card(
             ui.horizontal(|ui| {
                 priority_badge(ui, tokens, task.priority);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some(label) = task.due_label(today) {
-                        let color = if task
-                            .due_date
-                            .is_some_and(|date| date < today && !task.is_done())
-                        {
+                    if let Some(due) = task.due_date {
+                        let color = if due < today && !task.is_done() {
                             tokens.danger
-                        } else if task.due_date == Some(today) {
+                        } else if due == today {
                             tokens.warning
                         } else {
                             tokens.text_faint
                         };
-                        due_chip(ui, &label, color);
+                        due_chip(ui, &relative_date_label(due, today), color);
                     }
                 });
             });
