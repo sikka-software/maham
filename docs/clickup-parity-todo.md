@@ -506,8 +506,9 @@ building more screens.
 ### 4.1 Task creation
 
 - [x] **Partial:** quick-create modal with title, location, status, priority,
-      task type, assignees, due date, tags, and notes, plus templates and
-      keyboard submit. Custom fields and "create another" remain.
+      task type, assignees, due date, tags, notes, templates, keyboard submit,
+      and "Create & add another" preserving the chosen properties. Custom
+      fields remain.
 - [x] **Partial:** inline create at the bottom of a List group, with the group's
       value pre-filled and the draft kept open. Board columns and
       Calendar/Gantt/Timeline/Table/Workload views remain.

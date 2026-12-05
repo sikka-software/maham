@@ -821,6 +821,7 @@ impl MahamApp {
             due_date,
             tags,
             notes,
+            another,
         } = draft;
 
         let default_status = self
@@ -858,6 +859,9 @@ impl MahamApp {
                     }
                 }
                 self.toast.success("Task created");
+                if another {
+                    self.new_task.reopen();
+                }
             }
             Err(err) => self.toast.error(format!("Could not create task: {err}")),
         }

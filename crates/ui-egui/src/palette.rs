@@ -515,6 +515,8 @@ pub struct NewTaskDraft {
     pub due_date: Option<NaiveDate>,
     pub tags: Vec<String>,
     pub notes: String,
+    /// Keep the modal open with the same properties after creating.
+    pub another: bool,
 }
 
 pub enum NewTaskOutcome {
@@ -572,6 +574,18 @@ impl NewTaskState {
         self.focus = false;
     }
 
+    /// Reopens the dialog after "Create & add another", keeping the chosen
+    /// location, status, type, priority, and assignees while clearing text.
+    pub fn reopen(&mut self) {
+        self.open = true;
+        self.title.clear();
+        self.notes.clear();
+        self.tags_text.clear();
+        self.due_text.clear();
+        self.due_invalid = false;
+        self.focus = true;
+    }
+
     /// Returns the finished draft when the user confirms.
     pub fn show(
         &mut self,
@@ -603,6 +617,7 @@ impl NewTaskState {
 
         let mut submitted = false;
         let mut close = false;
+        let mut another = false;
         let mut template_request: Option<String> = None;
 
         let modal = Modal::new(Id::unique("new-task"))
@@ -976,6 +991,20 @@ impl NewTaskState {
                             close = true;
                         }
                     });
+                    ui.add_enabled_ui(can_create, |ui| {
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Create & add another",
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            submitted = true;
+                            another = true;
+                        }
+                    });
                     if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
                         close = true;
                     }
@@ -1009,6 +1038,7 @@ impl NewTaskState {
                         due_date,
                         tags: parse_tags(&self.tags_text),
                         notes: self.notes.clone(),
+                        another,
                     });
                 }
                 Err(()) => {
