@@ -30,9 +30,9 @@ use crate::store::FsTaskStore;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ColumnConfig, FieldDef,
-    FieldKind, FieldSpec, SortSpec, ViewConfig, ViewKind, ViewSettings, WorkspaceConfig,
-    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TIME_ESTIMATE,
-    COL_TITLE, COL_TRACKED_TIME,
+    FieldKind, FieldSpec, SavedFilter, SortSpec, ViewConfig, ViewKind, ViewSettings,
+    WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
+    COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -919,6 +919,9 @@ impl Engine {
                 self.show_closed = show;
                 Ok(Outcome::none())
             }
+            Command::SaveFilter { name } => self.save_filter(name),
+            Command::ApplySavedFilter { id } => self.apply_saved_filter(&id),
+            Command::DeleteSavedFilter { id } => self.delete_saved_filter(&id),
             Command::SetColumns { columns } => self.set_columns(columns),
             Command::SetTitleWidth { width } => self.set_title_width(width),
             Command::AddView {
@@ -3206,6 +3209,64 @@ impl Engine {
         self.require_store()?;
         let mut next = self.config.clone();
         next.title_width = width;
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn save_filter(&mut self, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return Err(EngineError::InvalidView(
+                "A saved filter needs a name".to_owned(),
+            ));
+        }
+        let mut next = self.config.clone();
+        let mut index = next.saved_filters.len() + 1;
+        let id = loop {
+            let candidate = format!("filter-{index}");
+            if !next.saved_filters.iter().any(|saved| saved.id == candidate) {
+                break candidate;
+            }
+            index += 1;
+        };
+        next.saved_filters.push(SavedFilter {
+            id,
+            name,
+            filter: self.filter,
+            status_filter: self.status_filter.clone(),
+            priority_filter: self.priority_filter,
+            due_filter: self.due_filter,
+            assignee_filter: self.assignee_filter.clone(),
+            tag_filter: self.tag_filter.clone(),
+        });
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn apply_saved_filter(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        let saved = self
+            .config
+            .saved_filters
+            .iter()
+            .find(|saved| saved.id == id)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::InvalidView("That saved filter no longer exists".to_owned())
+            })?;
+        self.filter = saved.filter;
+        self.status_filter = saved.status_filter;
+        self.priority_filter = saved.priority_filter;
+        self.due_filter = saved.due_filter;
+        self.assignee_filter = saved.assignee_filter;
+        self.tag_filter = saved.tag_filter;
+        Ok(Outcome::none())
+    }
+
+    fn delete_saved_filter(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        next.saved_filters.retain(|saved| saved.id != id);
         self.replace_config(next)?;
         Ok(Outcome::none())
     }
@@ -5859,6 +5920,63 @@ mod tests {
             .iter()
             .all(|task| task.due_date.is_none()));
         engine.execute(Command::SetDueFilter { due: None }).unwrap();
+    }
+
+    #[test]
+    fn saved_filters_round_trip_and_apply() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::SetFilter {
+                filter: Filter::Todo,
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetPriorityFilter {
+                priority: Some(Priority::High),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetTagFilter {
+                tag: Some("work".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SaveFilter {
+                name: "My work".to_owned(),
+            })
+            .unwrap();
+        let saved = engine.config().saved_filters.clone();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "My work");
+        assert!(saved[0].is_active());
+
+        engine
+            .execute(Command::SetFilter {
+                filter: Filter::All,
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetPriorityFilter { priority: None })
+            .unwrap();
+        engine.execute(Command::SetTagFilter { tag: None }).unwrap();
+        engine
+            .execute(Command::ApplySavedFilter {
+                id: saved[0].id.clone(),
+            })
+            .unwrap();
+        assert_eq!(engine.filter(), Filter::Todo);
+        assert_eq!(engine.priority_filter(), Some(Priority::High));
+        assert_eq!(engine.tag_filter(), Some("work"));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.config().saved_filters.len(), 1);
+        reopened
+            .execute(Command::DeleteSavedFilter {
+                id: saved[0].id.clone(),
+            })
+            .unwrap();
+        assert!(reopened.config().saved_filters.is_empty());
     }
 
     #[test]

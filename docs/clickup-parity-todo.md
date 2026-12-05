@@ -834,8 +834,9 @@ Implement every non-AI ClickUp field type:
       location, and relationships remain.
 - [ ] "Me" operators for assignee, creator, watcher, and comment assignee.
 - [ ] Filter counts and result previews.
-- [ ] Save filter combinations as personal or workspace filters.
-- [ ] Apply saved filters to any view.
+- [x] **Partial:** save filter combinations as workspace snapshots, apply one
+      from the Saved filters panel, and delete it. Renaming, personal vs
+      workspace scope, and applying saved filters from other locations remain.
 - [x] Clear all, remove individual chips, edit a chip inline.
 - [ ] Pre-fill new tasks with active filter values.
 - [ ] Search within a filtered view.

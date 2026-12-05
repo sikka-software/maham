@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::filter::{DueFilter, Filter};
 use crate::model::{
     list_space, slugify, Automation, AutomationAction, AutomationTrigger, FieldValue, Person,
     Priority, Status, StatusDef, TaskTemplate, TaskTypeDef, Whiteboard, WhiteboardNodeKind,
@@ -53,6 +54,36 @@ impl ViewKind {
             ViewKind::Timeline => "Timeline",
             ViewKind::Activity => "Activity",
         }
+    }
+}
+
+/// A named snapshot of the list filter state, stored in the workspace config.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedFilter {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub filter: Filter,
+    #[serde(default)]
+    pub status_filter: Option<String>,
+    #[serde(default)]
+    pub priority_filter: Option<Priority>,
+    #[serde(default)]
+    pub due_filter: Option<DueFilter>,
+    #[serde(default)]
+    pub assignee_filter: Option<String>,
+    #[serde(default)]
+    pub tag_filter: Option<String>,
+}
+
+impl SavedFilter {
+    pub fn is_active(&self) -> bool {
+        self.filter != Filter::All
+            || self.status_filter.is_some()
+            || self.priority_filter.is_some()
+            || self.due_filter.is_some()
+            || self.assignee_filter.is_some()
+            || self.tag_filter.is_some()
     }
 }
 
@@ -361,6 +392,8 @@ pub struct WorkspaceConfig {
     /// available width.
     pub title_width: Option<f32>,
     pub views: Vec<ViewConfig>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_filters: Vec<SavedFilter>,
     pub sort: Option<SortSpec>,
 }
 
@@ -380,6 +413,7 @@ impl Default for WorkspaceConfig {
             columns: default_columns(),
             title_width: None,
             views: default_views(),
+            saved_filters: Vec::new(),
             sort: None,
         }
     }
@@ -420,6 +454,8 @@ impl WorkspaceConfig {
         if self.task_types.is_empty() {
             self.task_types = default_task_types();
         }
+        self.saved_filters
+            .retain(|saved| !saved.name.trim().is_empty());
         normalize_status_list(&mut self.statuses);
         if self.statuses.is_empty() {
             self.statuses = default_statuses();

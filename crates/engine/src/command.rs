@@ -246,6 +246,18 @@ pub enum Command {
     SetShowClosed {
         show: bool,
     },
+    /// Saves the current filter state under a generated id and the given name.
+    SaveFilter {
+        name: String,
+    },
+    /// Replaces the current filters with a saved snapshot.
+    ApplySavedFilter {
+        id: String,
+    },
+    /// Removes a saved filter from the workspace config.
+    DeleteSavedFilter {
+        id: String,
+    },
     /// Replaces the list-view column order, visibility, and widths.
     SetColumns {
         columns: Vec<ColumnConfig>,

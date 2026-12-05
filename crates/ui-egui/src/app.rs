@@ -192,6 +192,7 @@ pub struct MahamApp {
     /// Screen rect of the floating field menu, so clicking it does not count
     /// as clicking outside the Filters panel.
     filter_menu_rect: Option<Rect>,
+    filter_saved_open: bool,
     filter_panel_open: bool,
     filter_anchor: Option<Rect>,
     status_menu_target: Option<String>,
@@ -555,6 +556,7 @@ impl MahamApp {
             filter_focus: false,
             filter_add_open: false,
             filter_menu_rect: None,
+            filter_saved_open: false,
             filter_panel_open: false,
             filter_anchor: None,
             status_menu_target: None,
@@ -11281,23 +11283,121 @@ impl MahamApp {
                             .color(tokens.text),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (chevron, _) =
-                            ui.allocate_exact_size(egui::vec2(12.0, 12.0), Sense::hover());
+                        let (trigger, response) =
+                            ui.allocate_exact_size(egui::vec2(112.0, 24.0), Sense::click());
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, "Saved filters")
+                        });
+                        if response.hovered() {
+                            ui.painter().rect_filled(
+                                trigger,
+                                CornerRadius::same(5),
+                                tokens.panel_hover,
+                            );
+                        }
+                        ui.painter().text(
+                            egui::pos2(trigger.left() + 6.0, trigger.center().y),
+                            Align2::LEFT_CENTER,
+                            "Saved filters",
+                            fonts::regular(11.0),
+                            tokens.text_faint,
+                        );
                         widgets::paint_icon(
                             ui.painter(),
-                            chevron,
+                            Rect::from_center_size(
+                                egui::pos2(trigger.right() - 10.0, trigger.center().y),
+                                egui::vec2(12.0, 12.0),
+                            ),
                             Icon::ChevronDown,
                             tokens.text_faint,
                             Color32::TRANSPARENT,
                         );
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new("Saved filters")
-                                .font(fonts::regular(11.0))
-                                .color(tokens.text_faint),
-                        );
+                        if response.clicked() {
+                            self.filter_saved_open = !self.filter_saved_open;
+                        }
                     });
                 });
+                if self.filter_saved_open {
+                    ui.add_space(6.0);
+                    Frame::NONE
+                        .fill(tokens.panel_alt)
+                        .stroke(Stroke::new(1.0, tokens.border_strong))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.set_width(260.0);
+                            if widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::Plus,
+                                "Save current filters",
+                                tokens.text,
+                            )
+                            .clicked()
+                            {
+                                let name = format!(
+                                    "Filter {}",
+                                    self.engine.config().saved_filters.len() + 1
+                                );
+                                match self.engine.execute(Command::SaveFilter { name }) {
+                                    Ok(_) => self.toast.success("Filter saved"),
+                                    Err(err) => {
+                                        self.toast.error(format!("Could not save filter: {err}"))
+                                    }
+                                }
+                                self.filter_saved_open = false;
+                            }
+                            let saved = self.engine.config().saved_filters.clone();
+                            if !saved.is_empty() {
+                                widgets::menu_separator(ui, tokens);
+                            }
+                            for saved_filter in saved {
+                                ui.horizontal(|ui| {
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::Sliders,
+                                        &saved_filter.name,
+                                        tokens.text,
+                                    )
+                                    .clicked()
+                                    {
+                                        match self.engine.execute(Command::ApplySavedFilter {
+                                            id: saved_filter.id.clone(),
+                                        }) {
+                                            Ok(_) => {
+                                                self.filter_saved_open = false;
+                                            }
+                                            Err(err) => self
+                                                .toast
+                                                .error(format!("Could not apply filter: {err}")),
+                                        }
+                                    }
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if widgets::icon_button(
+                                            ui,
+                                            tokens,
+                                            Icon::Trash,
+                                            "Delete saved filter",
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            if let Err(err) =
+                                                self.engine.execute(Command::DeleteSavedFilter {
+                                                    id: saved_filter.id.clone(),
+                                                })
+                                            {
+                                                self.toast.error(format!(
+                                                    "Could not delete filter: {err}"
+                                                ));
+                                            }
+                                        }
+                                    });
+                                });
+                            }
+                        });
+                }
                 ui.add_space(12.0);
 
                 // ClickUp's "Select filter" is a dropdown; its search field
