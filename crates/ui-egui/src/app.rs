@@ -10888,7 +10888,7 @@ impl MahamApp {
         } else {
             sections.len() as f32 * 56.0 + (sections.len() - 1) as f32 * 17.0
         };
-        let menu_height = 84.0 + list_height + 8.0 + 38.0;
+        let menu_height = 80.0 + list_height + 8.0 + 38.0;
 
         egui::Popup::from_response(&anchor)
             .open_bool(&mut open)
@@ -10909,13 +10909,13 @@ impl MahamApp {
                     .show(ui, |ui| {
                         ui.spacing_mut().interact_size.y = 0.0;
                         let (menu, _) =
-                            ui.allocate_exact_size(egui::vec2(215.0, menu_height), Sense::hover());
+                            ui.allocate_exact_size(egui::vec2(210.0, menu_height), Sense::hover());
                         let origin = menu.min;
 
                         // 199 x 32 segmented control, inset by 8 px.
                         let tabs = Rect::from_min_size(
                             origin + egui::vec2(8.0, 8.0),
-                            egui::vec2(199.0, 32.0),
+                            egui::vec2(194.0, 28.0),
                         );
                         ui.painter().rect_filled(
                             tabs,
@@ -10926,7 +10926,7 @@ impl MahamApp {
                                 Color32::from_black_alpha(12)
                             },
                         );
-                        let tab_width = 97.5;
+                        let tab_width = 95.0;
                         let selected_x = match self.status_menu_tab {
                             StatusMenuTab::Status => tabs.left() + 2.0,
                             StatusMenuTab::TaskType => tabs.left() + 2.0 + tab_width,
@@ -10934,7 +10934,7 @@ impl MahamApp {
                         ui.painter().rect_filled(
                             Rect::from_min_size(
                                 egui::pos2(selected_x, tabs.top() + 2.0),
-                                egui::vec2(tab_width, 28.0),
+                                egui::vec2(tab_width, 24.0),
                             ),
                             CornerRadius::same(5),
                             tokens.bg,
@@ -10951,7 +10951,7 @@ impl MahamApp {
                                     tabs.left() + 2.0 + index as f32 * tab_width,
                                     tabs.top() + 2.0,
                                 ),
-                                egui::vec2(tab_width, 28.0),
+                                egui::vec2(tab_width, 24.0),
                             );
                             let response = ui.interact(
                                 tab_rect,
@@ -10970,7 +10970,7 @@ impl MahamApp {
                                 tab_rect.center(),
                                 Align2::CENTER_CENTER,
                                 label,
-                                fonts::medium(14.0),
+                                fonts::medium(13.0),
                                 if self.status_menu_tab == tab {
                                     tokens.text_muted
                                 } else {
@@ -10985,8 +10985,8 @@ impl MahamApp {
 
                         // 199 x 28 search field at y = 48.
                         let field = Rect::from_min_size(
-                            origin + egui::vec2(8.0, 48.0),
-                            egui::vec2(199.0, 28.0),
+                            origin + egui::vec2(8.0, 44.0),
+                            egui::vec2(194.0, 28.0),
                         );
                         ui.painter().rect(
                             field,
@@ -11019,14 +11019,14 @@ impl MahamApp {
                         if !task_type {
                             if sections.is_empty() {
                                 ui.painter().text(
-                                    origin + egui::vec2(16.0, 84.0 + 14.0),
+                                    origin + egui::vec2(16.0, 80.0 + 14.0),
                                     Align2::LEFT_CENTER,
                                     "No statuses found",
                                     fonts::regular(12.0),
                                     tokens.text_faint,
                                 );
                             } else {
-                                let mut y = 84.0;
+                                let mut y = 80.0;
                                 for (index, (status_id, label, kind, color, section)) in
                                     sections.iter().enumerate()
                                 {
@@ -11039,7 +11039,7 @@ impl MahamApp {
                                     );
                                     let row = Rect::from_min_size(
                                         origin + egui::vec2(8.0, y + 28.0),
-                                        egui::vec2(199.0, 28.0),
+                                        egui::vec2(194.0, 28.0),
                                     );
                                     let response = ui.interact(
                                         row,
@@ -11102,7 +11102,7 @@ impl MahamApp {
                         } else {
                             if task_types.is_empty() {
                                 ui.painter().text(
-                                    egui::pos2(origin.x + 16.0, origin.y + 84.0 + 14.0),
+                                    egui::pos2(origin.x + 16.0, origin.y + 80.0 + 14.0),
                                     Align2::LEFT_CENTER,
                                     "Task types aren't configured",
                                     fonts::regular(12.0),
@@ -11111,8 +11111,8 @@ impl MahamApp {
                             }
                             for (index, task_type) in task_types.iter().enumerate() {
                                 let row = Rect::from_min_size(
-                                    origin + egui::vec2(8.0, 84.0 + index as f32 * 28.0),
-                                    egui::vec2(199.0, 28.0),
+                                    origin + egui::vec2(8.0, 80.0 + index as f32 * 28.0),
+                                    egui::vec2(194.0, 28.0),
                                 );
                                 let response = ui.interact(
                                     row,
@@ -11174,15 +11174,15 @@ impl MahamApp {
                             }
                         }
 
-                        let footer_top = origin.y + 84.0 + list_height + 4.0;
+                        let footer_top = origin.y + 80.0 + list_height + 4.0;
                         ui.painter().hline(
-                            (origin.x + 8.0)..=(origin.x + 207.0),
+                            (origin.x + 8.0)..=(origin.x + 202.0),
                             footer_top,
                             Stroke::new(1.0, tokens.border),
                         );
                         let footer = Rect::from_min_size(
                             egui::pos2(origin.x + 8.0, footer_top + 4.0),
-                            egui::vec2(199.0, 30.0),
+                            egui::vec2(194.0, 30.0),
                         );
                         let response = ui.interact(
                             footer,

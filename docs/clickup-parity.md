@@ -554,8 +554,8 @@ still TODO.
   tag, move/add, copy, duplicate, archive, delete, and clear actions.
 - Task-row hover reveals ClickUp's quick actions at the right edge of the Name
   cell: add subtask, edit tags, rename, and assign, plus the far-right more
-  menu. The status icon before the title opens ClickUp's status picker (215 px
-  panel, 32 px segmented Status / Task Type tabs, 28 px search field, section
+  menu. The status icon before the title opens ClickUp's status picker (210 px
+  panel, 28 px segmented Status / Task Type tabs, 28 px search field, section
   headings, 28 px option rows with 16 px status icons, and a selected-row
   check). The picker now reads the task's Space status catalogue, so custom
   names, colours, order, kinds, and defaults flow through list groups, board
