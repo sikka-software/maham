@@ -1,6 +1,6 @@
 //! The composed Maham application.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -60,7 +60,7 @@ const HOME_CARD_DEFS: [(&str, &str, &str); 7] = [
     ("time", "Time tracked", "Recent time entries"),
 ];
 
-const DASHBOARD_CARD_DEFS: [(&str, &str, &str); 6] = [
+const DASHBOARD_CARD_DEFS: [(&str, &str, &str); 9] = [
     ("stats", "Summary", "Total, open, completed, and overdue"),
     (
         "status",
@@ -75,6 +75,17 @@ const DASHBOARD_CARD_DEFS: [(&str, &str, &str); 6] = [
     ("workload", "Workload", "Open work per person"),
     ("activity", "Recent activity", "Latest task changes"),
     ("goals", "Goals", "Progress across active goals"),
+    ("tags", "Tasks by tag", "Usage across task tags"),
+    (
+        "completed_week",
+        "Completed this week",
+        "Tasks closed in the current week",
+    ),
+    (
+        "status_workload",
+        "Workload by status",
+        "Per-status workload in the catalogue",
+    ),
 ];
 
 const DASHBOARD_TEMPLATES: [(&str, &[&str]); 4] = [
@@ -362,6 +373,8 @@ enum DashboardDrillKind {
     Priority(Priority),
     Assignee(String),
     Unassigned,
+    Tag(String),
+    CompletedThisWeek,
 }
 
 impl DashboardDrillKind {
@@ -380,6 +393,13 @@ impl DashboardDrillKind {
                 .iter()
                 .any(|assignee| assignee.eq_ignore_ascii_case(name)),
             DashboardDrillKind::Unassigned => task.assignees.is_empty(),
+            DashboardDrillKind::Tag(tag) => task
+                .tags
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(tag)),
+            DashboardDrillKind::CompletedThisWeek => {
+                task_completed_in_week(task, week_start(today))
+            }
         }
     }
 }
@@ -7488,6 +7508,9 @@ impl MahamApp {
             "workload" => self.dashboard_workload_card(ui, tokens, tasks, drill),
             "activity" => self.dashboard_activity_card(ui, tokens, tasks),
             "goals" => self.dashboard_goals_card(ui, tokens, open_goals),
+            "tags" => self.dashboard_tags_card(ui, tokens, tasks, drill),
+            "completed_week" => self.dashboard_completed_week_card(ui, tokens, tasks, drill),
+            "status_workload" => self.dashboard_status_workload_card(ui, tokens, tasks, drill),
             _ => {}
         }
     }
@@ -7979,6 +8002,142 @@ impl MahamApp {
                     max,
                     tokens.status_def_color(&status),
                     "status",
+                ) {
+                    *drill = Some(DashboardDrill {
+                        title: status.name.clone(),
+                        kind: DashboardDrillKind::Status(status.id.clone()),
+                    });
+                }
+            }
+        });
+    }
+
+    fn dashboard_tags_card(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        tasks: &[Task],
+        drill: &mut Option<DashboardDrill>,
+    ) {
+        dashboard_card(ui, tokens, "Tasks by tag", |ui| {
+            let tags = dashboard_tag_counts(tasks);
+            if tags.is_empty() {
+                dashboard_empty_state(ui, tokens, "No tags yet");
+                return;
+            }
+            let max = tags
+                .iter()
+                .map(|(_, count)| *count)
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            for (tag, count) in tags {
+                let label = format!("#{tag}");
+                if dashboard_bar(
+                    ui,
+                    tokens,
+                    &label,
+                    count,
+                    max,
+                    table::option_color(&tag),
+                    "tag",
+                ) {
+                    *drill = Some(DashboardDrill {
+                        title: label,
+                        kind: DashboardDrillKind::Tag(tag),
+                    });
+                }
+            }
+        });
+    }
+
+    fn dashboard_completed_week_card(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        tasks: &[Task],
+        drill: &mut Option<DashboardDrill>,
+    ) {
+        let start = week_start(self.engine.today());
+        let completed = tasks
+            .iter()
+            .filter(|task| task_completed_in_week(task, start))
+            .count();
+        dashboard_card(ui, tokens, "Completed this week", |ui| {
+            if tasks.is_empty() {
+                dashboard_empty_state(ui, tokens, "No tasks match this dashboard");
+                return;
+            }
+            let content = ui
+                .scope(|ui| {
+                    ui.label(
+                        RichText::new(completed.to_string())
+                            .font(fonts::semibold(28.0))
+                            .color(tokens.success),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(format!("{} of {} tasks", completed, tasks.len()))
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                    );
+                    if completed == 0 {
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new("No tasks completed this week")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                })
+                .response;
+            let response = ui
+                .interact(
+                    content.rect,
+                    ui.make_persistent_id("dashboard-completed-week"),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("View completed tasks");
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Completed this week")
+            });
+            if response.clicked() {
+                *drill = Some(DashboardDrill {
+                    title: "Completed this week".to_owned(),
+                    kind: DashboardDrillKind::CompletedThisWeek,
+                });
+            }
+        });
+    }
+
+    fn dashboard_status_workload_card(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        tasks: &[Task],
+        drill: &mut Option<DashboardDrill>,
+    ) {
+        dashboard_card(ui, tokens, "Workload by status", |ui| {
+            if tasks.is_empty() {
+                dashboard_empty_state(ui, tokens, "No tasks match this dashboard");
+                return;
+            }
+            let statuses = self.engine.config().all_statuses();
+            let counts: Vec<usize> = statuses
+                .iter()
+                .map(|status| tasks.iter().filter(|task| task.status == status.id).count())
+                .collect();
+            let max = counts.iter().copied().max().unwrap_or(1).max(1);
+            for (status, count) in statuses.into_iter().zip(counts) {
+                if dashboard_bar(
+                    ui,
+                    tokens,
+                    &status.name,
+                    count,
+                    max,
+                    tokens.status_def_color(&status),
+                    "status-workload",
                 ) {
                     *drill = Some(DashboardDrill {
                         title: status.name.clone(),
@@ -17337,6 +17496,33 @@ fn week_start(date: NaiveDate) -> NaiveDate {
     date - chrono::Duration::days(date.weekday().num_days_from_sunday() as i64)
 }
 
+/// The last status change recorded on a task, used as its close date.
+///
+/// Task files do not store a dedicated completion timestamp; the activity feed
+/// records status changes, so the newest status entry is the closest signal.
+fn task_closed_date(task: &Task) -> Option<NaiveDate> {
+    task.activity
+        .iter()
+        .filter(|entry| entry.kind == "status")
+        .max_by_key(|entry| entry.created_at)
+        .map(|entry| entry.created_at.date_naive())
+}
+
+/// Whether a closed task counts toward the week beginning on `start`.
+///
+/// A task qualifies when its due date, creation date, or inferred close date
+/// falls inside the week.
+fn task_completed_in_week(task: &Task, start: NaiveDate) -> bool {
+    if !task.is_done() {
+        return false;
+    }
+    let end = start + chrono::Duration::days(6);
+    let in_week = |date: NaiveDate| date >= start && date <= end;
+    task.due_date.is_some_and(in_week)
+        || in_week(task.created_at.date_naive())
+        || task_closed_date(task).is_some_and(in_week)
+}
+
 /// Whether a task has a real or projected occurrence on `date`. Unfinished
 /// recurring tasks project future due dates so Calendar can preview them before
 /// the next occurrence is written.
@@ -17461,6 +17647,38 @@ fn month_name(month: u32) -> &'static str {
         "November",
         "December",
     ][(month.saturating_sub(1) as usize).min(11)]
+}
+
+fn dashboard_empty_state(ui: &mut Ui, tokens: &Tokens, message: &str) {
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(message)
+            .font(fonts::regular(12.0))
+            .color(tokens.text_faint),
+    );
+}
+
+/// Tag usage for the dashboard, ordered by count then case-insensitive name.
+fn dashboard_tag_counts(tasks: &[Task]) -> Vec<(String, usize)> {
+    let mut tags: BTreeMap<String, (String, usize)> = BTreeMap::new();
+    for task in tasks {
+        for raw in &task.tags {
+            let tag = raw.trim().trim_start_matches('#').trim();
+            if tag.is_empty() {
+                continue;
+            }
+            let entry = tags
+                .entry(tag.to_lowercase())
+                .or_insert_with(|| (tag.to_owned(), 0));
+            entry.1 += 1;
+        }
+    }
+    let mut tags: Vec<(String, usize)> = tags.into_values().collect();
+    tags.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+    tags
 }
 
 fn dashboard_card(ui: &mut Ui, tokens: &Tokens, title: &str, add: impl FnOnce(&mut Ui)) {
@@ -20075,4 +20293,88 @@ fn welcome_card(ui: &mut Ui, tokens: &Tokens, width: f32, title: &str, body: &st
                 );
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).expect("valid test date")
+    }
+
+    fn task(tags: &[&str], created: NaiveDate) -> Task {
+        let mut task = Task::new(
+            "test-task",
+            "Test task",
+            created.and_hms_opt(12, 0, 0).expect("valid time").and_utc(),
+        );
+        task.tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+        task
+    }
+
+    #[test]
+    fn dashboard_tag_counts_order_by_count_then_name() {
+        let tasks = vec![
+            task(&["Work"], date(2026, 12, 1)),
+            task(&["work"], date(2026, 12, 1)),
+            task(&["urgent"], date(2026, 12, 1)),
+            task(&["Alpha"], date(2026, 12, 1)),
+            task(&["beta"], date(2026, 12, 1)),
+        ];
+
+        let counts = dashboard_tag_counts(&tasks);
+
+        assert_eq!(
+            counts,
+            vec![
+                ("Work".to_owned(), 2),
+                ("Alpha".to_owned(), 1),
+                ("beta".to_owned(), 1),
+                ("urgent".to_owned(), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn completed_this_week_accepts_due_created_or_closed_dates() {
+        let week = week_start(date(2026, 12, 5));
+
+        let mut due = task(&[], date(2025, 1, 1));
+        due.status = "done".to_owned();
+        due.status_kind = Status::Done;
+        due.due_date = Some(date(2026, 12, 2));
+
+        let mut created = task(&[], date(2026, 12, 3));
+        created.status = "done".to_owned();
+        created.status_kind = Status::Done;
+
+        let mut closed = task(&[], date(2025, 1, 1));
+        closed.status = "done".to_owned();
+        closed.status_kind = Status::Done;
+        let mut entry = maham_engine::ActivityEntry::new("status", "changed the status");
+        entry.created_at = date(2026, 12, 4)
+            .and_hms_opt(9, 0, 0)
+            .expect("valid time")
+            .and_utc();
+        closed.activity.push(entry);
+
+        assert!(task_completed_in_week(&due, week));
+        assert!(task_completed_in_week(&created, week));
+        assert!(task_completed_in_week(&closed, week));
+    }
+
+    #[test]
+    fn completed_this_week_ignores_open_and_older_tasks() {
+        let week = week_start(date(2026, 12, 5));
+
+        let mut open = task(&[], date(2026, 12, 3));
+        open.due_date = Some(date(2026, 12, 2));
+        assert!(!task_completed_in_week(&open, week));
+
+        let mut stale = task(&[], date(2025, 1, 1));
+        stale.status = "done".to_owned();
+        stale.status_kind = Status::Done;
+        assert!(!task_completed_in_week(&stale, week));
+    }
 }
