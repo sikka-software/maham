@@ -710,8 +710,12 @@ still TODO.
   Goals, People, Automations, Settings; toggle theme, sync Git, search, open
   workspace, refresh, and manage statuses. Empty query shows a curated launchpad;
   only real shortcuts are shown; arrow keys traverse commands and tasks and
-  Enter runs the selection. Reference: `target/ui-lab/palette/palette-commands.png`,
-  `palette-commands-search.png`, and `palette-command-selected.png`.
+  Enter runs the selection. When a task is selected, a Task section adds
+  complete/reopen, assign to me, due today/tomorrow, watch/unwatch, duplicate,
+  archive, copy key, and delete through the inspector confirmation. Reference:
+  `target/ui-lab/palette/palette-commands.png`,
+  `palette-commands-search.png`, and `palette-command-selected.png`,
+  `target/ui-lab/task-actions/palette-task-actions.png`.
 - The rail **Search** item, `Ctrl/Cmd + J`, `Ctrl/Cmd + F`, `/`, the command
   palette, or Enter in the top search field opens a global search overlay.
   It ranks tasks, Docs, Whiteboards, Lists, Spaces, and Goals, filters by type,
