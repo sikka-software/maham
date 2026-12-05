@@ -1261,7 +1261,9 @@ Implement every non-AI ClickUp card:
       totals, and over-capacity tint. Remaining capacity and scheduling details
       are still open.
 - [ ] Sprint view/workload integration.
-- [ ] Milestones in List, Board, Calendar, Gantt, Timeline, and filters.
+- [x] **Partial:** milestone tasks with a frontmatter flag, task-panel toggle,
+      and diamond markers in List, Board, Calendar, and Gantt. Milestone filters,
+      Timeline, and dedicated milestone entities remain.
 - [x] **Partial:** board WIP limits per status with presets, custom values,
       over-capacity styling, and per-view persistence. Per-lane limits and hard
       enforcement remain.

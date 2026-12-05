@@ -294,6 +294,10 @@ still TODO.
   `target/ui-lab/view-state/list-restored.png`,
   `target/ui-lab/view-filter/list-filter-restored.png`, and
   `target/ui-lab/view-columns2/list-no-priority-restored.png`.
+- Milestone tasks toggle from the task panel More menu. They persist as
+  `milestone: true` in frontmatter and render as warning-coloured diamonds in
+  List rows, Calendar chips, Board cards, and Gantt rows. Reference:
+  `target/ui-lab/milestone2/milestone-list.png`.
 - The **Activity** view is available from `+ View` and the View menu. It shows a
   newest-first live feed of task changes for the current view, grouped by date,
   with author initials, change text, task title, time, hover rows, and

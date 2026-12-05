@@ -1030,7 +1030,20 @@ pub fn row(
                     };
                     let galley =
                         clip.layout_no_wrap(task.title.clone(), fonts::medium(14.0), color);
-                    let text_pos = pos2(title_left, cell.center().y - galley.size().y / 2.0);
+                    let text_left = if task.milestone {
+                        title_left + 14.0
+                    } else {
+                        title_left
+                    };
+                    if task.milestone {
+                        crate::widgets::diamond(
+                            &clip,
+                            pos2(title_left + 4.0, cell.center().y),
+                            4.5,
+                            tokens.warning,
+                        );
+                    }
+                    let text_pos = pos2(text_left, cell.center().y - galley.size().y / 2.0);
                     let width = galley.size().x;
                     let strike_y = galley
                         .rows

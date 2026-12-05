@@ -987,14 +987,17 @@ pub fn board_card(
     let inner = frame.show(ui, |ui| {
         ui.set_width((width - 24.0).max(80.0));
         ui.vertical(|ui| {
-            let mut title =
-                RichText::new(&task.title)
-                    .font(fonts::medium(13.5))
-                    .color(if task.is_done() {
-                        tokens.text_faint
-                    } else {
-                        tokens.text
-                    });
+            let mut title = RichText::new(if task.milestone {
+                format!("◆ {}", task.title)
+            } else {
+                task.title.clone()
+            })
+            .font(fonts::medium(13.5))
+            .color(if task.is_done() {
+                tokens.text_faint
+            } else {
+                tokens.text
+            });
             if task.is_done() {
                 title = title.strikethrough();
             }
@@ -1276,6 +1279,20 @@ pub fn brand_mark(ui: &mut Ui, tokens: &Tokens, size: f32) -> Rect {
 
 // ---------------------------------------------------------------------------
 // Vector icons (no dependency on emoji fonts)
+
+/// Paints a filled diamond, used for milestone markers.
+pub fn diamond(painter: &Painter, center: egui::Pos2, radius: f32, fill: Color32) {
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(center.x, center.y - radius),
+            egui::pos2(center.x + radius, center.y),
+            egui::pos2(center.x, center.y + radius),
+            egui::pos2(center.x - radius, center.y),
+        ],
+        fill,
+        egui::Stroke::NONE,
+    ));
+}
 
 pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32, _bg: Color32) {
     let size = rect.width().min(rect.height());

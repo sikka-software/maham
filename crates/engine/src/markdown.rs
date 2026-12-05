@@ -62,6 +62,8 @@ struct Frontmatter {
     #[serde(default)]
     archived: bool,
     #[serde(default)]
+    milestone: bool,
+    #[serde(default)]
     attachments: Vec<crate::model::Attachment>,
     #[serde(default)]
     cover: Option<String>,
@@ -308,6 +310,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
         order: frontmatter.order,
         archived: frontmatter.archived,
+        milestone: frontmatter.milestone,
         body,
         fields: frontmatter.fields,
         comments: frontmatter.comments,
@@ -346,6 +349,9 @@ pub fn serialize_task(task: &Task) -> String {
     let _ = writeln!(out, "priority: {}", yaml_string(task.priority.as_str()));
     if task.archived {
         out.push_str("archived: true\n");
+    }
+    if task.milestone {
+        out.push_str("milestone: true\n");
     }
 
     out.push_str("tags: [");

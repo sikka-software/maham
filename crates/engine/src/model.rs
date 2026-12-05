@@ -981,6 +981,9 @@ pub struct Task {
     /// Archived tasks stay on disk but disappear from normal views.
     #[serde(default)]
     pub archived: bool,
+    /// Milestones render as diamonds instead of task dots/bars.
+    #[serde(default)]
+    pub milestone: bool,
     /// Free-form Markdown notes, including checklists.
     pub body: String,
     /// Values for workspace-defined custom fields, keyed by field id.
@@ -1138,6 +1141,7 @@ impl Task {
             created_at,
             order: None,
             archived: false,
+            milestone: false,
             body: String::new(),
             fields: BTreeMap::new(),
             comments: Vec::new(),
@@ -1410,6 +1414,19 @@ impl Task {
         if let Some(body) = &patch.body {
             self.body = body.clone();
         }
+        if let Some(milestone) = patch.milestone {
+            if milestone != self.milestone {
+                self.activity.push(ActivityEntry::new(
+                    "milestone",
+                    if milestone {
+                        "marked this task as a milestone"
+                    } else {
+                        "removed the milestone marker"
+                    },
+                ));
+                self.milestone = milestone;
+            }
+        }
         if let Some(estimate) = patch.time_estimate {
             let next = estimate.filter(|seconds| *seconds > 0);
             if next != self.time_estimate {
@@ -1660,6 +1677,7 @@ pub struct TaskPatch {
     pub reminders: Option<Vec<Reminder>>,
     pub body: Option<String>,
     pub time_estimate: Option<Option<u64>>,
+    pub milestone: Option<bool>,
     pub order: Option<f64>,
 }
 
@@ -1678,6 +1696,7 @@ impl TaskPatch {
             && self.reminders.is_none()
             && self.body.is_none()
             && self.time_estimate.is_none()
+            && self.milestone.is_none()
             && self.order.is_none()
     }
 }

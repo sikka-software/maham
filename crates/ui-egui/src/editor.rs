@@ -1836,6 +1836,35 @@ impl EditorState {
                         header_icon_button_sized(ui, tokens, Icon::Ellipsis, "More", false, 28.0);
                     egui::Popup::menu(&more).show(|ui| {
                         widgets::menu_ui(ui, tokens);
+                        let (milestone_label, milestone_icon) = if task.milestone {
+                            ("Remove milestone", Icon::Flag)
+                        } else {
+                            ("Mark as milestone", Icon::Flag)
+                        };
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            milestone_icon,
+                            milestone_label,
+                            if task.milestone {
+                                tokens.warning
+                            } else {
+                                tokens.text_muted
+                            },
+                        )
+                        .clicked()
+                        {
+                            if let Err(err) = engine.execute(Command::UpdateTask {
+                                key: task.key(),
+                                patch: TaskPatch {
+                                    milestone: Some(!task.milestone),
+                                    ..Default::default()
+                                },
+                            }) {
+                                toast.error(format!("Could not update milestone: {err}"));
+                            }
+                            ui.close();
+                        }
                         if widgets::menu_item(
                             ui,
                             tokens,

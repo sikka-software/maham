@@ -14188,11 +14188,20 @@ impl MahamApp {
                         tokens.panel_alt
                     },
                 );
-                painter.circle_filled(
-                    egui::pos2(chip.left() + 8.0, chip.center().y),
-                    3.5,
-                    tokens.task_status_color(task),
-                );
+                if task.milestone {
+                    widgets::diamond(
+                        &painter,
+                        egui::pos2(chip.left() + 8.0, chip.center().y),
+                        4.0,
+                        tokens.warning,
+                    );
+                } else {
+                    painter.circle_filled(
+                        egui::pos2(chip.left() + 8.0, chip.center().y),
+                        3.5,
+                        tokens.task_status_color(task),
+                    );
+                }
                 let mut clip = painter.clone();
                 clip.set_clip_rect(Rect::from_min_max(
                     egui::pos2(chip.left() + 15.0, chip.top()),
@@ -14331,11 +14340,20 @@ impl MahamApp {
                             tokens.panel_hover,
                         );
                     }
-                    ui.painter().circle_filled(
-                        egui::pos2(rect.left() + 16.0, rect.center().y),
-                        5.0,
-                        tokens.task_status_color(task),
-                    );
+                    if task.milestone {
+                        widgets::diamond(
+                            ui.painter(),
+                            egui::pos2(rect.left() + 16.0, rect.center().y),
+                            5.5,
+                            tokens.warning,
+                        );
+                    } else {
+                        ui.painter().circle_filled(
+                            egui::pos2(rect.left() + 16.0, rect.center().y),
+                            5.0,
+                            tokens.task_status_color(task),
+                        );
+                    }
                     ui.painter().text(
                         egui::pos2(rect.left() + 30.0, rect.center().y),
                         Align2::LEFT_CENTER,
@@ -14779,16 +14797,32 @@ impl MahamApp {
                     ),
                     egui::vec2((day_w * span - 4.0).max(4.0), row_h - 18.0),
                 );
-                painter.rect_filled(bar, CornerRadius::same(4), tokens.task_status_color(task));
-                let mut bar_clip = painter.clone();
-                bar_clip.set_clip_rect(bar.shrink2(egui::vec2(5.0, 0.0)));
-                bar_clip.text(
-                    egui::pos2(bar.left() + 6.0, bar.center().y),
-                    Align2::LEFT_CENTER,
-                    &task.title,
-                    fonts::medium(9.5),
-                    Color32::WHITE,
-                );
+                if task.milestone {
+                    widgets::diamond(&painter, bar.center(), 5.5, tokens.warning);
+                    let mut label_clip = painter.clone();
+                    label_clip.set_clip_rect(Rect::from_min_max(
+                        egui::pos2(bar.right() + 6.0, row_rect.top()),
+                        egui::pos2(grid.right() - 8.0, row_rect.bottom()),
+                    ));
+                    label_clip.text(
+                        egui::pos2(bar.right() + 6.0, bar.center().y),
+                        Align2::LEFT_CENTER,
+                        &task.title,
+                        fonts::regular(10.0),
+                        tokens.text_muted,
+                    );
+                } else {
+                    painter.rect_filled(bar, CornerRadius::same(4), tokens.task_status_color(task));
+                    let mut bar_clip = painter.clone();
+                    bar_clip.set_clip_rect(bar.shrink2(egui::vec2(5.0, 0.0)));
+                    bar_clip.text(
+                        egui::pos2(bar.left() + 6.0, bar.center().y),
+                        Align2::LEFT_CENTER,
+                        &task.title,
+                        fonts::medium(9.5),
+                        Color32::WHITE,
+                    );
+                }
                 if let Some(start) = task.start_date {
                     painter.text(
                         egui::pos2(bar.left(), bar.top() - 1.0),
@@ -15120,11 +15154,20 @@ impl MahamApp {
                         tokens.panel_alt
                     },
                 );
-                painter.circle_filled(
-                    egui::pos2(chip.left() + 8.0, chip.center().y),
-                    3.5,
-                    tokens.task_status_color(task),
-                );
+                if task.milestone {
+                    widgets::diamond(
+                        &painter,
+                        egui::pos2(chip.left() + 8.0, chip.center().y),
+                        4.0,
+                        tokens.warning,
+                    );
+                } else {
+                    painter.circle_filled(
+                        egui::pos2(chip.left() + 8.0, chip.center().y),
+                        3.5,
+                        tokens.task_status_color(task),
+                    );
+                }
                 let mut clip = painter.clone();
                 clip.set_clip_rect(Rect::from_min_max(
                     egui::pos2(chip.left() + 14.0, chip.top()),

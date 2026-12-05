@@ -6413,6 +6413,35 @@ mod tests {
     }
 
     #[test]
+    fn task_milestone_round_trips() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Beta launch".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    milestone: Some(true),
+                    start_date: Some(NaiveDate::from_ymd_opt(2026, 12, 10)),
+                    due_date: Some(NaiveDate::from_ymd_opt(2026, 12, 10)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let task = reopened.task(&key).unwrap();
+        assert!(task.milestone);
+        assert_eq!(task.due_date, NaiveDate::from_ymd_opt(2026, 12, 10));
+    }
+
+    #[test]
     fn task_start_date_round_trips() {
         let (mut engine, dir) = engine_with_temp_workspace();
         let key = engine
