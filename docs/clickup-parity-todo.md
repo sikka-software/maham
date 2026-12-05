@@ -522,10 +522,10 @@ building more screens.
 
 - [x] Editable title with in-row inline rename on the pencil action.
 - [ ] Multi-line titles and undo.
-- [ ] Rich task description: headings, bold/italic/underline/strike, inline
-      code, code blocks, lists, checklists, quotes, dividers, links, mentions,
-      task links, tables, images, embeds, colours, highlights, columns, and
-      Markdown shortcuts.
+- [x] **Partial:** Markdown description toolbar for bold, italic, underline,
+      strikethrough, inline code, H1/H2, bulleted/numbered lists, and quotes,
+      applied to the selected text. Code blocks, checklists, links, mentions,
+      tables, images, embeds, colours, and Markdown shortcuts remain.
 - [ ] Full-screen description editor, slash menu, floating text toolbar, block
       drag handles, and version history/restore.
 - [ ] Task cover image: upload, link, gallery, reposition, replace, remove.

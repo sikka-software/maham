@@ -666,9 +666,11 @@ still TODO.
   generated `MAHAM-xxxx` id, 24 px title, 35 px property rows (Status,
   Assignees, Dates, Priority, Time estimate, Tags, Watchers) with inline values
   and popup menus,
-  Description, custom fields, and the right-hand tool rail. There is no
-  autosave/created/delete footer; Delete lives in the `...` menu and only shows
-  a bottom confirmation bar when invoked.
+  a Description editor with a Markdown toolbar (bold, italic, underline,
+  strikethrough, inline code, H1/H2, bulleted/numbered list, quote), custom
+  fields, and the right-hand tool rail. There is no autosave/created/delete
+  footer; Delete lives in the `...` menu and only shows a bottom confirmation
+  bar when invoked. Reference: `target/ui-lab/description-format/description-format.png`.
 - **Expand** opens a full-window task view with the rail and sidebar hidden and
   the task centred at 980 px; the header panel icon and the rail Maximize button
   both toggle it. **Collapse**, Escape, or closing the task returns

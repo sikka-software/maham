@@ -27,6 +27,7 @@ pub struct EditorState {
     task_key: Option<String>,
     title: String,
     body: String,
+    body_selection: Option<(usize, usize)>,
     tags: Vec<String>,
     assignees: Vec<String>,
     watchers: Vec<String>,
@@ -84,6 +85,20 @@ enum DatesPage {
     DueDate,
     Repeat,
     Remind,
+}
+
+#[derive(Clone, Copy)]
+enum BodyFormat {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    Code,
+    Heading1,
+    Heading2,
+    Bullet,
+    Numbered,
+    Quote,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -4918,25 +4933,74 @@ impl EditorState {
             })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (format, label, tooltip) in [
+                        (BodyFormat::Bold, "B", "Bold"),
+                        (BodyFormat::Italic, "I", "Italic"),
+                        (BodyFormat::Underline, "U", "Underline"),
+                        (BodyFormat::Strike, "S", "Strikethrough"),
+                        (BodyFormat::Code, "</>", "Inline code"),
+                        (BodyFormat::Heading1, "H1", "Heading 1"),
+                        (BodyFormat::Heading2, "H2", "Heading 2"),
+                        (BodyFormat::Bullet, "•", "Bulleted list"),
+                        (BodyFormat::Numbered, "1.", "Numbered list"),
+                        (BodyFormat::Quote, "❝", "Quote"),
+                    ] {
+                        if format_button(ui, tokens, label, tooltip) {
+                            self.apply_body_format(format);
+                        }
+                    }
+                });
+                ui.add_space(2.0);
                 let inner = Frame::NONE.show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.add(
-                        TextEdit::multiline(&mut self.body)
-                            .font(fonts::regular(13.5))
-                            .text_color(tokens.text)
-                            .hint_text("Add description…")
-                            .frame(Frame::NONE)
-                            .margin(Margin::ZERO)
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(5)
-                            .id_salt("editor-body"),
-                    )
-                    .accessible_name("Description")
+                    TextEdit::multiline(&mut self.body)
+                        .font(fonts::regular(13.5))
+                        .text_color(tokens.text)
+                        .hint_text("Add description…")
+                        .frame(Frame::NONE)
+                        .margin(Margin::ZERO)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(5)
+                        .id_salt("editor-body")
+                        .show(ui)
                 });
-                if inner.inner.changed() {
+                let mut editor = inner.inner;
+                editor.response.response = editor.response.response.accessible_name("Description");
+                if let Some(range) = editor.cursor_range {
+                    self.body_selection = Some((
+                        range.primary.index.0.min(range.secondary.index.0),
+                        range.primary.index.0.max(range.secondary.index.0),
+                    ));
+                }
+                if editor.response.response.changed() {
                     self.mark_edited();
                 }
             });
+    }
+
+    fn apply_body_format(&mut self, format: BodyFormat) {
+        let (start, end) = self
+            .body_selection
+            .unwrap_or_else(|| (self.body.chars().count(), self.body.chars().count()));
+        match format {
+            BodyFormat::Bold => wrap_markdown(&mut self.body, start, end, "**", "**", "bold"),
+            BodyFormat::Italic => wrap_markdown(&mut self.body, start, end, "_", "_", "italic"),
+            BodyFormat::Underline => {
+                wrap_markdown(&mut self.body, start, end, "<u>", "</u>", "underline")
+            }
+            BodyFormat::Strike => {
+                wrap_markdown(&mut self.body, start, end, "~~", "~~", "strikethrough")
+            }
+            BodyFormat::Code => wrap_markdown(&mut self.body, start, end, "`", "`", "code"),
+            BodyFormat::Heading1 => prefix_markdown_lines(&mut self.body, start, end, "# "),
+            BodyFormat::Heading2 => prefix_markdown_lines(&mut self.body, start, end, "## "),
+            BodyFormat::Bullet => prefix_markdown_lines(&mut self.body, start, end, "- "),
+            BodyFormat::Numbered => prefix_markdown_lines(&mut self.body, start, end, "1. "),
+            BodyFormat::Quote => prefix_markdown_lines(&mut self.body, start, end, "> "),
+        }
+        self.mark_edited();
     }
 
     fn show_delete_confirm(
@@ -5223,6 +5287,79 @@ fn shift_picker_month(first: NaiveDate, delta: i32) -> NaiveDate {
         year += 1;
     }
     NaiveDate::from_ymd_opt(year, month as u32, 1).unwrap_or(first)
+}
+
+fn format_button(ui: &mut Ui, tokens: &Tokens, label: &str, tooltip: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(26.0, 24.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_hover);
+    }
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        fonts::medium(11.5),
+        if response.hovered() {
+            tokens.text
+        } else {
+            tokens.text_muted
+        },
+    );
+    response.on_hover_text(tooltip).clicked()
+}
+
+fn char_to_byte(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map(|(byte, _)| byte)
+        .unwrap_or(text.len())
+}
+
+fn wrap_markdown(
+    text: &mut String,
+    start: usize,
+    end: usize,
+    prefix: &str,
+    suffix: &str,
+    placeholder: &str,
+) {
+    let start_byte = char_to_byte(text, start.min(end));
+    let end_byte = char_to_byte(text, start.max(end));
+    let selected = text[start_byte..end_byte].to_owned();
+    let inner = if selected.is_empty() {
+        placeholder.to_owned()
+    } else {
+        selected
+    };
+    text.replace_range(start_byte..end_byte, &format!("{prefix}{inner}{suffix}"));
+}
+
+fn prefix_markdown_lines(text: &mut String, start: usize, end: usize, prefix: &str) {
+    let start_byte = char_to_byte(text, start.min(end));
+    let end_byte = char_to_byte(text, start.max(end));
+    let line_start = text[..start_byte]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let line_end = text[end_byte..]
+        .find('\n')
+        .map(|index| end_byte + index)
+        .unwrap_or(text.len());
+    let block = text[line_start..line_end].to_owned();
+    let prefixed = block
+        .lines()
+        .map(|line| {
+            if line.trim().is_empty() || line.starts_with(prefix) {
+                line.to_owned()
+            } else {
+                format!("{prefix}{line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    text.replace_range(line_start..line_end, &prefixed);
 }
 
 fn inline_value(
