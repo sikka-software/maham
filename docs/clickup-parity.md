@@ -642,6 +642,13 @@ still TODO.
   `notifications-filtered.png`, `notifications-quiet-hours.png`,
   `notifications-off.png`, `inbox-filtered.png`, `inbox-quiet-hours.png`, and
   `inbox-disabled.png`.
+- Settings → **Keyboard shortcuts** lists eleven actions (palette, search, new
+  task, settings, workspace folder, save doc, theme, sidebar, Inbox, Docs,
+  Calendar) with click-to-capture, Esc cancel, Backspace unbind, per-row reset,
+  and Reset all with confirmation. Duplicates block the change; hand-edited
+  invalid or duplicate bindings fall back to defaults per action. Reference:
+  `target/ui-lab/keyboard-shortcuts/shortcuts-table.png`,
+  `shortcuts-capture.png`, and `shortcuts-duplicate.png`.
 - List keyboard navigation: arrow keys move the selected row, Shift+arrow
   extends the bulk selection, and editors/menus keep their own keys.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column

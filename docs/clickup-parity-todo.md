@@ -1518,7 +1518,8 @@ Implement every non-AI ClickUp card:
       shortcuts, Labs, and bug report remain.
 - [x] **Partial:** in-app notification settings per event, mentions, and quiet
       hours. Desktop, browser, and email channels remain.
-- [ ] Keyboard shortcut editor with reset.
+- [x] Keyboard shortcut editor with per-row and reset-all, duplicate blocking,
+      capture/unbind, and default fallback.
 - [ ] Labs/beta feature toggles.
 - [ ] "What's new" and help center.
 - [ ] Report a bug with logs/screenshot.
