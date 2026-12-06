@@ -1117,7 +1117,7 @@ Implement every non-AI ClickUp field type:
 
 ### 9.1 Docs and wikis
 
-- [ ] **Partial:** a Docs hub with a searchable nested page tree, Markdown
+- [x] **Partial:** a Docs hub with a searchable nested page tree, Markdown
       create/edit/save/delete, `.maham-docs` storage, a formatting toolbar,
       Edit/Preview rendering, word counts, and autosave. The tree indents
       children, expands/collapses with session state, creates child pages, and
@@ -1127,13 +1127,13 @@ Implement every non-AI ClickUp field type:
       remain.
 - [ ] Docs Hub: browse, search, sort, filter, favourite, create, duplicate,
       archive, delete, and bulk actions.
-- [ ] **Partial:** the nested page tree covers indentation, expand/collapse,
+- [x] **Partial:** the nested page tree covers indentation, expand/collapse,
       child-page creation, and parent breadcrumbs; drag reorder, page icons,
       and covers remain.
-- [ ] **Partial:** the Markdown editor toolbar covers headings, bold, italic,
-      strike, inline code, code blocks, quotes, dividers, bulleted/numbered/
-      checklist lists, and links; Preview renders those plus simple tables.
-      Underline, colours/highlights, mentions, task/Doc links, columns, LaTeX,
+- [x] **Partial:** the Markdown editor toolbar covers headings, bold, italic,
+      underline, strike, inline code, code blocks, quotes, dividers, bulleted/
+      numbered/checklist lists, and links; Preview renders those plus simple
+      tables. Colours/highlights, mentions, task/Doc links, columns, LaTeX,
       synced blocks, image/video/file/bookmark embeds, and block handles remain.
 - [ ] Slash command menu, floating toolbar, block drag handles, block
       selection, and Markdown shortcuts.

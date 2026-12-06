@@ -537,8 +537,9 @@ still TODO.
   unknown parents as roots. A row's plus action or context menu creates a child
   page under that row, selects it, and focuses the title; the editor breadcrumb
   shows the parent trail and clicking an ancestor opens it. The editor adds
-  a Markdown formatting toolbar (bold, italic, strike, inline code, code block,
-  headings, lists, checklists, quotes, dividers, links), an Edit/Preview toggle
+  a Markdown formatting toolbar (bold, italic, underline, strike, inline code,
+  code block, headings, lists, checklists, quotes, dividers, links), an
+  Edit/Preview toggle
   with rendered headings, emphasis, code, links, task lists, quotes, rules, and
   simple tables, a word count, and 700 ms autosave. Each Doc row has a persisted
   favorite star that toggles in place. Reference:
