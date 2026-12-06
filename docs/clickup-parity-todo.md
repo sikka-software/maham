@@ -1160,12 +1160,17 @@ Implement every non-AI ClickUp field type:
       drag reorder and icon/cover history remain.
 - [x] **Partial:** the Markdown editor toolbar covers headings, bold, italic,
       underline, strike, inline code, code blocks, quotes, dividers, bulleted/
-      numbered/checklist lists, and links; Preview renders those plus simple
-      tables. Colours/highlights, mentions, task/Doc links, columns, LaTeX,
-      synced blocks, image/video/file/bookmark embeds, and block handles remain.
+      numbered/checklist lists, links, and Image/File pickers; Preview renders
+      those plus simple tables, local images, media/file cards, missing-asset
+      placeholders, and bookmark/provider cards. Colours/highlights, mentions,
+      task/Doc links, columns, LaTeX, synced blocks, inline playback, and block
+      handles remain.
 - [ ] Slash command menu, floating toolbar, block drag handles, block
       selection, and Markdown shortcuts.
-- [ ] Rich link previews/embeds when a URL is pasted, with a safe fallback.
+- [x] **Partial:** whole-paragraph links render as bookmark/provider cards
+      with a safe local fallback, and pasted workspace asset paths become
+      relative references. Rich metadata previews (titles/thumbnails) remain
+      intentionally unfetched.
 - [ ] Comments on pages and inline text comments.
 - [x] Page history, versions, compare, and restore. Each successful title/body
       save snapshots the previous page under

@@ -645,6 +645,15 @@ still TODO.
   `target/ui-lab/docs-history/docs-history-versions.png`,
   `docs-history-preview.png`, `docs-history-compare.png`, and
   `docs-history-empty.png`.
+- Docs **Image** and **File** toolbar pickers search workspace assets and insert
+  Markdown at the cursor; absolute paths pasted from inside `.maham/assets`
+  become relative, and other paths explain the restriction. Preview renders
+  rounded local images with captions, missing-file placeholders, safe
+  remote-image cards, media/file cards with native Open externally, and
+  whole-paragraph bookmark/provider cards (YouTube, Vimeo, Figma, Google
+  Docs/Sheets/Slides, Loom, Miro, Airtable) that never load remote embeds.
+  Reference: `target/ui-lab/docs-media/docs-media-preview.png` and
+  `docs-media-image-picker.png`.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
   workload, recent activity, and a Goals card. **Manage cards** adds, removes,
