@@ -657,6 +657,13 @@ still TODO.
   report (workspace path opt-in, logs explicitly not collected) with preview,
   clipboard copy, and native save. Reference: `target/ui-lab/help/about.png`,
   `about-and-whats-new.png`, and `bug-report-preview.png`.
+- Settings → **App lock** stores a salted, iterated SHA-256 hash of a local
+  passcode and can lock on startup or after 5/15/30/60 idle minutes, with
+  **Lock now** in Settings and the palette. The full-window lock screen accepts
+  Enter, shakes on a wrong passcode, and cannot be dismissed with Escape. Copy
+  states plainly that this is a local screen, not file encryption; recovery
+  uses the shown preferences path after quitting. Reference:
+  `target/ui-lab/app-lock/`.
 - List keyboard navigation: arrow keys move the selected row, Shift+arrow
   extends the bulk selection, and editors/menus keep their own keys.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column

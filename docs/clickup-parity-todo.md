@@ -1489,7 +1489,9 @@ Implement every non-AI ClickUp card:
 - [ ] Status-change and automation permissions.
 - [ ] Enforce permissions in the engine, not only the UI.
 - [ ] Audit log for permission and admin changes.
-- [ ] Local app lock / optional password for a workspace.
+- [x] **Partial:** local app lock with a salted passcode, idle timeout, and
+      lock on startup; a local screen, not file encryption. Per-workspace
+      passwords remain.
 - [ ] Document that file-system access can bypass app permissions; do not
       pretend otherwise.
 
@@ -1527,8 +1529,8 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** bug report form with diagnostics preview, clipboard copy, and
       native save; workspace path is opt-in and logs are explicitly not
       collected. Screenshot capture remains.
-- [ ] Session/sign-on settings are not applicable locally; provide app lock and
-      workspace access controls instead.
+- [x] Session/sign-on settings are not applicable locally; app lock with a
+      passcode replaces them.
 
 ## 18. Integrations, import/export, and API
 
