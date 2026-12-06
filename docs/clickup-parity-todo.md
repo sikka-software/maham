@@ -795,8 +795,10 @@ Implement every non-AI ClickUp field type:
 - [ ] Tag Manager: create, edit colour, rename, merge, delete, usage counts,
       search, bulk apply/remove.
 - [ ] Tag chips in every view, filter, and task panel.
-- [ ] Task type manager with icon, names, description, status set, fields, and
-      default type.
+- [x] **Partial:** Task type manager with stable ids, icon, name, colour,
+      reorder, add/edit/delete, task counts, and reassignment on delete.
+      Description, status set, type-specific fields, and a default-type picker
+      remain.
 - [x] **Partial:** task type selector in the status picker, task panel, and
       New task modal. Type-specific fields/statuses and custom type management
       remain.
@@ -1500,7 +1502,8 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** workspace settings for timezone, week start, date/time
       formats, and currency. Defaults, privacy, ClickApps, work schedule, and
       holidays remain.
-- [ ] Custom Field Manager, Status Manager, Task Type Manager, Tag Manager.
+- [x] **Partial:** Custom Field Manager, Status Manager, and Task Type Manager.
+      Tag Manager remains.
 - [ ] Templates, automations, forms, integrations, apps.
 - [ ] Trash, archive, retention, backups, export.
 - [ ] API tokens, webhooks, audit log.

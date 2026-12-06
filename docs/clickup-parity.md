@@ -861,6 +861,12 @@ still TODO.
   Markdown. Reference:
   `target/ui-lab/date-time-currency/settings-date-time-currency.png`,
   `table-iso-24h-eur.png`, and `task-time-24h-utc.png`.
+- Settings → **Task types** shows type counts and opens the Task Type Manager:
+  add/edit/delete/reorder with stable slug ids, icon presets, colour
+  swatches/hex, duplicate-name validation, task counts, and delete-with-
+  reassignment to the protected default Task type. Reference:
+  `target/ui-lab/task-type-manager/task-types-manager.png`,
+  `task-types-add-form.png`, and `task-types-edit.png`.
 
 ## Data and state parity
 
