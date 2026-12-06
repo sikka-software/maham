@@ -12,6 +12,7 @@ mod docs_format;
 mod editor;
 mod fonts;
 mod formats;
+mod gallery;
 mod markdown_format;
 mod palette;
 mod people;

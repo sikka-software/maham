@@ -7073,6 +7073,65 @@ mod tests {
     }
 
     #[test]
+    fn gallery_views_create_persist_and_delete_like_other_kinds() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = engine
+            .execute(Command::AddView {
+                kind: ViewKind::Gallery,
+                pinned: true,
+                private: true,
+            })
+            .unwrap()
+            .view
+            .unwrap();
+        assert_eq!(id, "view-gallery");
+        assert_eq!(engine.config().views[0].id, id);
+        let view = engine
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .expect("gallery view");
+        assert_eq!(view.kind, ViewKind::Gallery);
+        assert_eq!(view.name, "Gallery");
+        assert!(view.private);
+        assert_eq!(view.settings.gallery_size, "medium");
+
+        engine
+            .execute(Command::RenameView {
+                id: id.clone(),
+                name: "Visual board".to_owned(),
+            })
+            .unwrap();
+        let settings = ViewSettings {
+            gallery_size: "large".to_owned(),
+            ..ViewSettings::default()
+        };
+        engine
+            .execute(Command::SaveViewSettings {
+                id: id.clone(),
+                settings,
+            })
+            .unwrap();
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let view = reopened
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .expect("gallery view reloads");
+        assert_eq!(view.name, "Visual board");
+        assert_eq!(view.settings.gallery_size, "large");
+
+        reopened
+            .execute(Command::DeleteView { id: id.clone() })
+            .unwrap();
+        assert!(!reopened.config().views.iter().any(|view| view.id == id));
+    }
+
+    #[test]
     fn pinned_private_views_are_stored_first_and_persist() {
         let (mut engine, dir) = engine_with_temp_workspace();
         let before = engine.config().views.len();
@@ -7127,6 +7186,7 @@ mod tests {
             show_empty_groups: true,
             row_height: "tall".to_owned(),
             board_card_size: "large".to_owned(),
+            gallery_size: "small".to_owned(),
             show_subtasks: false,
             show_closed: false,
             filter: "todo".to_owned(),

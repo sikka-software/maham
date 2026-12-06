@@ -44,6 +44,7 @@ pub enum ViewKind {
     Gantt,
     Timeline,
     Activity,
+    Gallery,
 }
 
 impl ViewKind {
@@ -57,6 +58,7 @@ impl ViewKind {
             ViewKind::Gantt => "Gantt",
             ViewKind::Timeline => "Timeline",
             ViewKind::Activity => "Activity",
+            ViewKind::Gallery => "Gallery",
         }
     }
 }
@@ -139,6 +141,9 @@ pub struct ViewSettings {
     /// Board card density: `compact`, `medium`, or `large`.
     #[serde(default = "default_board_card_size")]
     pub board_card_size: String,
+    /// Gallery card size: `small`, `medium`, or `large`.
+    #[serde(default = "default_gallery_size")]
+    pub gallery_size: String,
     pub show_subtasks: bool,
     pub show_closed: bool,
     /// `all`, `today`, `todo`, `in_progress`, or `done`.
@@ -167,6 +172,7 @@ impl Default for ViewSettings {
             show_empty_groups: false,
             row_height: "medium".to_owned(),
             board_card_size: default_board_card_size(),
+            gallery_size: default_gallery_size(),
             show_subtasks: true,
             show_closed: true,
             filter: "all".to_owned(),
@@ -544,6 +550,11 @@ impl WorkspaceConfig {
             };
             settings.board_card_size = match settings.board_card_size.trim() {
                 "compact" => "compact".to_owned(),
+                "large" => "large".to_owned(),
+                _ => "medium".to_owned(),
+            };
+            settings.gallery_size = match settings.gallery_size.trim() {
+                "small" => "small".to_owned(),
                 "large" => "large".to_owned(),
                 _ => "medium".to_owned(),
             };
@@ -1175,6 +1186,10 @@ fn default_board_card_size() -> String {
     "medium".to_owned()
 }
 
+fn default_gallery_size() -> String {
+    "medium".to_owned()
+}
+
 pub fn default_views() -> Vec<ViewConfig> {
     vec![
         ViewConfig::new("view-board", "Board", ViewKind::Board),
@@ -1194,6 +1209,7 @@ pub fn next_view_id(views: &[ViewConfig], kind: ViewKind) -> String {
         ViewKind::Gantt => "view-gantt",
         ViewKind::Timeline => "view-timeline",
         ViewKind::Activity => "view-activity",
+        ViewKind::Gallery => "view-gallery",
     };
     if !views.iter().any(|view| view.id == base) {
         return base.to_owned();
@@ -1430,6 +1446,49 @@ views:
         assert_eq!(settings.status_filter.as_deref(), Some("todo"));
         assert_eq!(settings.task_type_filter, None);
         assert_eq!(settings.board_card_size, "medium");
+        assert_eq!(settings.gallery_size, "medium");
+    }
+
+    #[test]
+    fn gallery_view_kind_serializes_and_reloads() {
+        assert_eq!(ViewKind::Gallery.label(), "Gallery");
+        assert_eq!(
+            next_view_id(&[], ViewKind::Gallery),
+            "view-gallery".to_owned()
+        );
+
+        let view = ViewConfig::new("view-gallery", "Gallery", ViewKind::Gallery);
+        let yaml = serde_yaml_ng::to_string(&view).expect("view serializes");
+        assert!(yaml.contains("kind: gallery"));
+        assert!(yaml.contains("gallery_size: medium"));
+
+        let parsed: ViewConfig = serde_yaml_ng::from_str(&yaml).expect("view reloads");
+        assert_eq!(parsed.kind, ViewKind::Gallery);
+        assert_eq!(parsed.settings.gallery_size, "medium");
+    }
+
+    #[test]
+    fn gallery_size_defaults_and_normalizes() {
+        assert_eq!(ViewSettings::default().gallery_size, "medium");
+        assert_eq!(
+            WorkspaceConfig::default().views[0].settings.gallery_size,
+            "medium"
+        );
+
+        let mut config = WorkspaceConfig::default();
+        let settings = &mut config.views[0].settings;
+
+        settings.gallery_size = "small".to_owned();
+        config.normalize();
+        assert_eq!(config.views[0].settings.gallery_size, "small");
+
+        config.views[0].settings.gallery_size = " large ".to_owned();
+        config.normalize();
+        assert_eq!(config.views[0].settings.gallery_size, "large");
+
+        config.views[0].settings.gallery_size = "huge".to_owned();
+        config.normalize();
+        assert_eq!(config.views[0].settings.gallery_size, "medium");
     }
 
     #[test]

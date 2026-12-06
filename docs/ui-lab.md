@@ -201,6 +201,23 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/frozen-columns.txt --out target/ui-lab/frozen-columns
 ```
 
+[`gallery.txt`](ui-lab/gallery.txt) creates a Gallery view and captures its
+Medium and Large card sizes:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/gallery.txt --out target/ui-lab/gallery
+```
+
+[`gallery-empty.txt`](ui-lab/gallery-empty.txt) opens the same view in a scratch
+workspace with no tasks to capture the empty state. Create the folder first:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/gallery-empty-workspace \
+    --script docs/ui-lab/gallery-empty.txt --out target/ui-lab/gallery
+```
+
 [`app-lock.txt`](ui-lab/app-lock.txt) sets a local passcode in Settings → App
 lock, captures the settings section, locks the window, shows the wrong-passcode
 error, and unlocks with Enter:

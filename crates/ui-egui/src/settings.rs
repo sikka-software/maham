@@ -154,6 +154,9 @@ pub struct Preferences {
     /// Open the workspace in the activity view.
     #[serde(default)]
     pub activity_view: bool,
+    /// Open the workspace in the gallery view.
+    #[serde(default)]
+    pub gallery_view: bool,
     /// Id of the saved view tab the user last selected.
     pub active_view: String,
     /// Show completed tasks under their own heading.
@@ -169,6 +172,9 @@ pub struct Preferences {
     /// Board card density: compact, medium, or large.
     #[serde(default = "default_board_card_size")]
     pub board_card_size: String,
+    /// Gallery card size: small, medium, or large.
+    #[serde(default = "default_gallery_size")]
+    pub gallery_size: String,
     /// Strengthen text, borders, and selection outlines in either theme.
     #[serde(default)]
     pub high_contrast: bool,
@@ -324,6 +330,10 @@ fn default_board_card_size() -> String {
     "medium".to_owned()
 }
 
+fn default_gallery_size() -> String {
+    "medium".to_owned()
+}
+
 fn default_week_start() -> String {
     WeekStart::Sunday.preference().to_owned()
 }
@@ -455,6 +465,7 @@ impl Default for Preferences {
             gantt_view: false,
             timeline_view: false,
             activity_view: false,
+            gallery_view: false,
             active_view: String::new(),
             group_completed: true,
             group_by: "status".to_owned(),
@@ -462,6 +473,7 @@ impl Default for Preferences {
             show_empty_groups: false,
             row_height: "medium".to_owned(),
             board_card_size: default_board_card_size(),
+            gallery_size: default_gallery_size(),
             high_contrast: false,
             show_subtasks: true,
             new_tasks_in_current_list: true,
@@ -613,6 +625,11 @@ impl Preferences {
         };
         self.board_card_size = match self.board_card_size.trim() {
             "compact" => "compact".to_owned(),
+            "large" => "large".to_owned(),
+            _ => "medium".to_owned(),
+        };
+        self.gallery_size = match self.gallery_size.trim() {
+            "small" => "small".to_owned(),
             "large" => "large".to_owned(),
             _ => "medium".to_owned(),
         };
@@ -5024,6 +5041,7 @@ mod tests {
             gantt_view: false,
             timeline_view: false,
             activity_view: false,
+            gallery_view: true,
             active_view: "view-list".to_owned(),
             group_completed: false,
             group_by: "priority".to_owned(),
@@ -5031,6 +5049,7 @@ mod tests {
             show_empty_groups: true,
             row_height: "compact".to_owned(),
             board_card_size: "large".to_owned(),
+            gallery_size: "small".to_owned(),
             high_contrast: true,
             show_subtasks: false,
             new_tasks_in_current_list: false,
@@ -5172,6 +5191,7 @@ mod tests {
         assert!(prefs.group_completed);
         assert_eq!(prefs.row_height, "medium");
         assert_eq!(prefs.board_card_size, "medium");
+        assert_eq!(prefs.gallery_size, "medium");
         assert!(!prefs.high_contrast);
         assert!(prefs.recent_searches.is_empty());
         assert!(prefs.saved_searches.is_empty());
@@ -5236,6 +5256,17 @@ mod tests {
         let prefs = Preferences::from_json(r#"{"board_card_size": " compact "}"#)
             .expect("preferences load");
         assert_eq!(prefs.board_card_size, "compact");
+    }
+
+    #[test]
+    fn preferences_normalize_gallery_size() {
+        let prefs =
+            Preferences::from_json(r#"{"gallery_size": " Huge "}"#).expect("preferences load");
+        assert_eq!(prefs.gallery_size, "medium");
+
+        let prefs =
+            Preferences::from_json(r#"{"gallery_size": " large "}"#).expect("preferences load");
+        assert_eq!(prefs.gallery_size, "large");
     }
 
     #[test]

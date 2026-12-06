@@ -302,8 +302,9 @@ still TODO.
   and a 690 px three-column grid of view tiles (List, Gantt, Calendar / Board,
   Dashboard, Table / Timeline, Activity, Workload / Mind Map, Team, Map /
   Gallery) plus Files (Doc, Whiteboard, Sheet / Form, Embed, Collection).
-  Unsupported kinds stay visible but disabled. The sheet starts 52 px below the
-  tab rule; the section label sits 38 px below the bar; tiles are 30 px rows on
+  Dashboard, Mind Map, Team, Map, Sheet, Form, Embed, and Collection stay
+  visible but disabled. The sheet starts 52 px below the tab rule; the section
+  label sits 38 px below the bar; tiles are 30 px rows on
   a 32 px pitch with 230 px columns. Private and pinned views persist in the
   workspace config, and search filters both sections. Reference:
   `target/ui-lab/view-picker/view-picker.png`,
@@ -369,6 +370,22 @@ still TODO.
   `target/ui-lab/board-cards-density/board-cards-large.png`,
   `target/ui-lab/board-empty-column/board-empty.png`, and
   `target/ui-lab/board-empty-column/board-empty-created.png`.
+- The **Gallery** view is a saved view kind available from `+ View` and the
+  View menu. It renders a responsive card grid with Small, Medium, and Large
+  sizes persisted per view in `gallery_size`. Cards have a cover, title,
+  status pill, due date, up to three tags with a `+N` overflow pill, assignee
+  initials, and a subtask count. A cover uses the task's local asset cover, a
+  Markdown image in the description, or a bare http(s) image URL; other tasks
+  get a status-tinted theme-aware cover with the task-type glyph and list
+  name. The local-first build decodes workspace images but never downloads a
+  remote cover: a remote URL instead contributes a deterministic tint and an
+  external-link badge. Hover actions open, complete, or show a more menu for
+  the card; click, double-click, and Enter all open the task panel. Gallery
+  supports status section headers when `Group` is Status and a flat grid for
+  every other group field, because cards have no column axis. Reference:
+  `target/ui-lab/gallery/gallery-medium.png`,
+  `target/ui-lab/gallery/gallery-large.png`, and
+  `target/ui-lab/gallery/gallery-empty.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its
   own tab, active underline, and window title. A 36 px gutter before the

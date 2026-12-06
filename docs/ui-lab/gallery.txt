@@ -1,0 +1,9 @@
+# Create a Gallery view and capture its Medium and Large card sizes.
+click "All Tasks"
+click "+ View"
+click "Gallery"
+shot gallery-medium
+click "Customize"
+click "Large"
+click "Close customize"
+shot gallery-large

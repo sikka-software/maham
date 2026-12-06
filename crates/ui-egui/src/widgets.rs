@@ -1021,19 +1021,23 @@ pub fn board_add_card(ui: &mut Ui, tokens: &Tokens, highlight: bool) -> Response
 
 fn board_person_avatar(ui: &mut Ui, tokens: &Tokens, name: &str, size: f32) {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    ui.painter()
-        .circle_filled(rect.center(), size / 2.0, board_person_color(name));
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        board_person_initials(name),
-        fonts::medium(size * 0.4),
-        Color32::WHITE,
-    );
+    paint_person_avatar(ui.painter(), rect, name);
     response
         .on_hover_text(name)
         .on_hover_cursor(CursorIcon::PointingHand);
     let _ = tokens;
+}
+
+/// Paints a round initial avatar at `rect` without allocating a widget.
+pub fn paint_person_avatar(painter: &Painter, rect: Rect, name: &str) {
+    painter.circle_filled(rect.center(), rect.width() / 2.0, board_person_color(name));
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        board_person_initials(name),
+        fonts::medium(rect.width() * 0.4),
+        Color32::WHITE,
+    );
 }
 
 fn board_person_initials(name: &str) -> String {

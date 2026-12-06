@@ -1,0 +1,5 @@
+# Open a Gallery view in a workspace with no tasks.
+click "All Tasks"
+click "+ View"
+click "Gallery"
+shot gallery-empty
