@@ -1150,8 +1150,8 @@ Implement every non-AI ClickUp field type:
       shows a clickable parent breadcrumb. Doc row favorite stars toggle and
       persist, pages carry emoji icons plus gradient, colour, or workspace-
       image covers, and every content save keeps the previous page in a local
-      history capped at 20 versions. Comments, permissions, exports, favorite
-      filtering, drag reorder, and wiki features remain.
+      history capped at 20 versions. Permissions, exports, favorite filtering,
+      drag reorder, and wiki features remain.
 - [ ] Docs Hub: browse, search, sort, filter, favourite, create, duplicate,
       archive, delete, and bulk actions.
 - [x] **Partial:** the nested page tree covers indentation, expand/collapse,
@@ -1172,7 +1172,9 @@ Implement every non-AI ClickUp field type:
       with a safe local fallback, and pasted workspace asset paths become
       relative references. Rich metadata previews (titles/thumbnails) remain
       intentionally unfetched.
-- [ ] Comments on pages and inline text comments.
+- [x] **Partial:** page comments with author avatars, relative time, Markdown
+      bodies, mention highlights/picker, compose, inline edit, and delete.
+      Inline text comments anchored to selections remain.
 - [x] Page history, versions, compare, and restore. Each successful title/body
       save snapshots the previous page under
       `tasks/.maham-docs/.history/<doc-id>/`, newest first, capped at 20. The
