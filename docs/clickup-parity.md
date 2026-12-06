@@ -664,6 +664,14 @@ still TODO.
   states plainly that this is a local screen, not file encryption; recovery
   uses the shown preferences path after quitting. Reference:
   `target/ui-lab/app-lock/`.
+- Mutating commands append to a bounded JSONL audit log at
+  `tasks/.maham-audit.jsonl` with UTC time, command, summary, task key, and
+  actor; no-ops and reads are skipped and audit failures never fail a command.
+  Settings → **Audit log** browses it newest-first with filter, Load more,
+  Clear, and native export; the CLI adds `audit list` and `audit clear --yes`.
+  The **API and webhooks** section states there is no hosted API and points to
+  the CLI `--json` mode instead of fake tokens. Reference:
+  `target/ui-lab/audit-log/audit-log.png`.
 - List keyboard navigation: arrow keys move the selected row, Shift+arrow
   extends the bulk selection, and editors/menus keep their own keys.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column

@@ -1513,7 +1513,10 @@ Implement every non-AI ClickUp card:
       metadata-only retention and no automatic expiry. Timestamped backups
       capped at 10 and CSV/JSON task export on native. Automatic/scheduled
       backups and import remain.
-- [ ] API tokens, webhooks, audit log.
+- [x] **Partial:** local JSONL audit log (5000-line bound, actor, command,
+      task key, filter, export, clear) with CLI `audit list/clear`. API tokens
+      and webhook delivery do not apply to a local workspace and are documented
+      as such; the CLI `--json` mode is the local API.
 - [x] **Partial:** personal settings profile (name, title, email, colour),
       theme, accent, scale, start of week, date/time formats, time zones,
       currency, and in-app notifications. Density, high contrast, language,
