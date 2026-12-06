@@ -654,6 +654,12 @@ still TODO.
   Docs/Sheets/Slides, Loom, Miro, Airtable) that never load remote embeds.
   Reference: `target/ui-lab/docs-media/docs-media-preview.png` and
   `docs-media-image-picker.png`.
+- The Docs hub sorts by Updated, Created, or Title, filters favorites (flat,
+  with starred children promoted), and has an Archived mode with muted rows and
+  Restore. Row actions add Duplicate (fresh id, “copy” suffix, body/icon/cover/
+  parent kept, comments and history cleared) and Archive/Unarchive. Reference:
+  `target/ui-lab/docs-management/docs-favorites-sorted.png`,
+  `docs-archived.png`, and `docs-duplicate.png`.
 - Docs has a floating slash menu at the start of a line or after whitespace.
   Typing filters the sixteen block and inline commands, arrow keys navigate,
   Enter or a click inserts, and Esc closes. The menu never opens inside a code

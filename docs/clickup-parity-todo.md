@@ -1150,10 +1150,11 @@ Implement every non-AI ClickUp field type:
       shows a clickable parent breadcrumb. Doc row favorite stars toggle and
       persist, pages carry emoji icons plus gradient, colour, or workspace-
       image covers, and every content save keeps the previous page in a local
-      history capped at 20 versions. Permissions, exports, favorite filtering,
+      history capped at 20 versions. The hub sorts by Updated/Created/Title,
+      filters favorites, and archives/restores pages. Permissions, exports,
       drag reorder, and wiki features remain.
-- [ ] Docs Hub: browse, search, sort, filter, favourite, create, duplicate,
-      archive, delete, and bulk actions.
+- [x] **Partial:** Docs Hub browse, search, sort, favorites filter, create,
+      duplicate, archive/restore, and delete. Bulk actions remain.
 - [x] **Partial:** the nested page tree covers indentation, expand/collapse,
       child-page creation, parent breadcrumbs, emoji page icons, and covers;
       drag reorder and icon/cover history remain.
