@@ -1,0 +1,26 @@
+# Docs page comments: open the Comments drawer, post two comments through the
+# compose box, leave a draft in the composer, and show the mention picker.
+#
+# The scratch workspace needs one page at
+# tasks/.maham-docs/product-handbook.md with a title "Product handbook" and a
+# short Markdown body. Use a fresh workspace so the thread starts empty.
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-comments-workspace \
+#       --script docs/ui-lab/docs-comments.txt --out target/ui-lab/docs-comments
+resize 1440x900
+click "Docs"
+click "Product handbook"
+click "Comments"
+click "Comment"
+type "Looks good. Thanks @You for the review."
+click "Send"
+click "Comment"
+type "I will add the launch checklist tomorrow."
+click "Send"
+click "Comment"
+type "Adding the checklist now."
+shot docs-comments-thread
+click "Mention"
+shot docs-comments-mention-picker
+key Escape

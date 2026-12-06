@@ -20,6 +20,7 @@ use maham_engine::{
 use crate::app_lock::AppLock;
 use crate::automations::AutomationsPage;
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
+use crate::doc_comments::{DocCommentAction, DocCommentsState};
 use crate::doc_covers::{self, CoverPickerAction, CoverSpec};
 use crate::doc_history::{DocHistoryAction, DocHistoryState};
 use crate::doc_icons::{self, IconPickerAction};
@@ -408,6 +409,7 @@ pub struct MahamApp {
     doc_mention_rows: Vec<(Rect, String)>,
     doc_caret_anchor: Option<egui::Pos2>,
     doc_last_edit: Option<Instant>,
+    doc_comments: DocCommentsState,
     doc_history: DocHistoryState,
     last_reminder_check: Option<Instant>,
     comment_page: Option<CommentPage>,
@@ -913,6 +915,7 @@ impl MahamApp {
             doc_mention_rows: Vec::new(),
             doc_caret_anchor: None,
             doc_last_edit: None,
+            doc_comments: DocCommentsState::default(),
             doc_history: DocHistoryState::default(),
             last_reminder_check: None,
             comment_page: None,
@@ -7045,6 +7048,7 @@ impl MahamApp {
         self.doc_cover_assets_open = false;
         self.doc_media_picker_open = false;
         self.doc_icon_custom.clear();
+        self.doc_comments.close();
         self.doc_history.close();
     }
 
@@ -7148,6 +7152,85 @@ impl MahamApp {
         }
     }
 
+    fn open_doc_comments(&mut self) {
+        if self.selected_doc.is_none() {
+            self.toast.info("Open a Doc to see its comments");
+            return;
+        }
+        self.doc_history.close();
+        self.doc_comments.open();
+    }
+
+    fn show_doc_comments(&mut self, ctx: &egui::Context) {
+        if !self.doc_comments.is_open() {
+            return;
+        }
+        if !self.docs_view {
+            self.doc_comments.close();
+            return;
+        }
+        let Some(id) = self.selected_doc.clone() else {
+            self.doc_comments.close();
+            return;
+        };
+        let Some(doc) = self.engine.doc(&id).cloned() else {
+            self.doc_comments.close();
+            return;
+        };
+        let people: Vec<docs_slash::Mention> = self
+            .engine
+            .people()
+            .iter()
+            .filter(|person| person.is_active())
+            .map(|person| docs_slash::Mention {
+                name: person.name.clone(),
+                color: person.color.clone(),
+            })
+            .collect();
+        let author = self
+            .engine
+            .current_person()
+            .map(|person| person.name.clone())
+            .unwrap_or_else(|| "You".to_owned());
+        let Some(action) = self
+            .doc_comments
+            .show(ctx, &self.tokens, &doc, &people, &author)
+        else {
+            return;
+        };
+        match action {
+            DocCommentAction::Close => self.doc_comments.close(),
+            DocCommentAction::Add(body) => {
+                if let Err(err) = self.engine.execute(Command::AddDocComment {
+                    doc_id: id.clone(),
+                    body,
+                }) {
+                    self.toast
+                        .error(format!("Could not add the comment: {err}"));
+                }
+            }
+            DocCommentAction::Update { comment_id, body } => {
+                if let Err(err) = self.engine.execute(Command::UpdateDocComment {
+                    doc_id: id.clone(),
+                    comment_id,
+                    body,
+                }) {
+                    self.toast
+                        .error(format!("Could not update the comment: {err}"));
+                }
+            }
+            DocCommentAction::Delete { comment_id } => {
+                if let Err(err) = self.engine.execute(Command::DeleteDocComment {
+                    doc_id: id.clone(),
+                    comment_id,
+                }) {
+                    self.toast
+                        .error(format!("Could not delete the comment: {err}"));
+                }
+            }
+        }
+    }
+
     fn open_doc_history(&mut self) {
         let Some(id) = self.selected_doc.clone() else {
             self.toast.info("Open a Doc to see its history");
@@ -7156,6 +7239,7 @@ impl MahamApp {
         // Save the page first so the list and comparisons match the file on
         // disk, and so the new save is the starting point for the next version.
         self.save_doc();
+        self.doc_comments.close();
         match self
             .engine
             .execute(Command::ListDocVersions { doc_id: id.clone() })
@@ -8050,6 +8134,11 @@ impl MahamApp {
                 icon: doc.icon.clone(),
             })
             .collect();
+        let doc_comment_count = self
+            .selected_doc
+            .as_deref()
+            .and_then(|id| self.engine.doc(id))
+            .map_or(0, |doc| doc.comments.len());
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -8072,6 +8161,9 @@ impl MahamApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::button(ui, tokens, "New Doc", ButtonStyle::Primary, false).clicked() {
                     self.create_doc_page(None);
+                }
+                if crate::doc_comments::comments_button(ui, tokens, doc_comment_count).clicked() {
+                    self.open_doc_comments();
                 }
                 let history = widgets::button_icon(
                     ui,
@@ -22619,6 +22711,7 @@ impl MahamApp {
     }
 
     fn show_modals(&mut self, ctx: &egui::Context) {
+        self.show_doc_comments(ctx);
         self.show_doc_history(ctx);
         self.show_mind_map_dialogs(ctx);
         self.show_team_more(ctx);

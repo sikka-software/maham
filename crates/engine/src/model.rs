@@ -1632,6 +1632,9 @@ pub struct Doc {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub body: String,
+    /// Local comments, stored in the page's YAML frontmatter.
+    #[serde(default)]
+    pub comments: Vec<Comment>,
 }
 
 impl Doc {
@@ -1647,6 +1650,7 @@ impl Doc {
             created_at: now,
             updated_at: now,
             body: String::new(),
+            comments: Vec::new(),
         }
     }
 }

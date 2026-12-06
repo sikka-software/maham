@@ -54,6 +54,22 @@ pub enum Command {
     ClearDocHistory {
         doc_id: String,
     },
+    /// Appends a local comment to a Doc page.
+    AddDocComment {
+        doc_id: String,
+        body: String,
+    },
+    /// Edits the body of an existing Doc comment.
+    UpdateDocComment {
+        doc_id: String,
+        comment_id: String,
+        body: String,
+    },
+    /// Removes one comment from a Doc page.
+    DeleteDocComment {
+        doc_id: String,
+        comment_id: String,
+    },
     CreateGoal {
         name: String,
     },

@@ -167,6 +167,31 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 The scratch workspace folder must exist first. A fresh workspace ships with one
 person (You), so `click "Mention You"` resolves without extra setup.
 
+[`docs-comments.txt`](ui-lab/docs-comments.txt) opens the Docs header Comments
+drawer, posts two comments through the compose box, leaves a draft in the
+composer, and opens the mention picker:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/docs-comments-workspace \
+    --script docs/ui-lab/docs-comments.txt --out target/ui-lab/docs-comments
+```
+
+Seed `tasks/.maham-docs/product-handbook.md` with a title and a short body in a
+fresh workspace first; the script creates the comments itself.
+
+[`docs-comments-empty.txt`](ui-lab/docs-comments-empty.txt) opens the same drawer
+for a page with no comments to capture the empty state and compose box. Use a
+separate workspace so comments from the previous script are not reused:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/docs-comments-empty-workspace \
+    --script docs/ui-lab/docs-comments-empty.txt --out target/ui-lab/docs-comments
+```
+
+Both workspaces must exist before the run.
+
 [`workspace-personal-profiles.txt`](ui-lab/workspace-personal-profiles.txt) opens
 Settings and saves a workspace display name, description, slug, and colour, then
 saves the current person's local profile. It captures the saved sections and the

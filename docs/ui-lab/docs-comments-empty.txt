@@ -1,0 +1,15 @@
+# Docs comments empty state: open a page with no comments and show the drawer's
+# invite to start the conversation plus the compose box.
+#
+# The scratch workspace needs one page at
+# tasks/.maham-docs/product-handbook.md with a title "Product handbook"; do not
+# add comments before running this script.
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-comments-empty-workspace \
+#       --script docs/ui-lab/docs-comments-empty.txt --out target/ui-lab/docs-comments
+resize 1440x900
+click "Docs"
+click "Product handbook"
+click "Comments"
+shot docs-comments-empty

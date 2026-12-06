@@ -28,7 +28,7 @@ use crate::model::Attachment;
 use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
     slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Automation,
-    AutomationAction, AutomationRun, AutomationTrigger, Doc, DocPatch, DocVersion,
+    AutomationAction, AutomationRun, AutomationTrigger, Comment, Doc, DocPatch, DocVersion,
     DocVersionContent, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person,
     Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
 };
@@ -1084,6 +1084,15 @@ impl Engine {
                 self.restore_doc_version(&doc_id, &version_id)
             }
             Command::ClearDocHistory { doc_id } => self.clear_doc_history(&doc_id),
+            Command::AddDocComment { doc_id, body } => self.add_doc_comment(&doc_id, &body),
+            Command::UpdateDocComment {
+                doc_id,
+                comment_id,
+                body,
+            } => self.update_doc_comment(&doc_id, &comment_id, &body),
+            Command::DeleteDocComment { doc_id, comment_id } => {
+                self.delete_doc_comment(&doc_id, &comment_id)
+            }
             Command::CreateGoal { name } => self.create_goal(name),
             Command::UpdateGoal { id, patch } => self.update_goal(&id, patch),
             Command::DeleteGoal { id } => self.delete_goal(&id),
@@ -2657,6 +2666,97 @@ impl Engine {
         self.docs
             .sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
         Ok(Outcome::doc(id.to_owned()))
+    }
+
+    fn add_doc_comment(&mut self, doc_id: &str, body: &str) -> Result<Outcome, EngineError> {
+        let body = body.trim();
+        if body.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A comment cannot be empty".to_owned(),
+            ));
+        }
+        let index = self.doc_index(doc_id)?;
+        let mut doc = self.docs[index].clone();
+        let author = self.comment_author();
+        let mut comment = Comment::new(body);
+        comment.author = author;
+        doc.comments.push(comment);
+        doc.updated_at = Utc::now();
+        self.write_doc(&doc)?;
+        self.replace_doc(index, doc);
+        Ok(Outcome::doc(doc_id.to_owned()))
+    }
+
+    fn update_doc_comment(
+        &mut self,
+        doc_id: &str,
+        comment_id: &str,
+        body: &str,
+    ) -> Result<Outcome, EngineError> {
+        let body = body.trim();
+        if body.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A comment cannot be empty".to_owned(),
+            ));
+        }
+        let index = self.doc_index(doc_id)?;
+        let mut doc = self.docs[index].clone();
+        let Some(comment) = doc
+            .comments
+            .iter_mut()
+            .find(|comment| comment.id == comment_id)
+        else {
+            return Err(EngineError::InvalidTask(
+                "That comment no longer exists".to_owned(),
+            ));
+        };
+        comment.body = body.to_owned();
+        comment.edited_at = Some(Utc::now());
+        doc.updated_at = Utc::now();
+        self.write_doc(&doc)?;
+        self.replace_doc(index, doc);
+        Ok(Outcome::doc(doc_id.to_owned()))
+    }
+
+    fn delete_doc_comment(
+        &mut self,
+        doc_id: &str,
+        comment_id: &str,
+    ) -> Result<Outcome, EngineError> {
+        let index = self.doc_index(doc_id)?;
+        let mut doc = self.docs[index].clone();
+        let before = doc.comments.len();
+        doc.comments.retain(|comment| comment.id != comment_id);
+        if doc.comments.len() == before {
+            return Err(EngineError::InvalidTask(
+                "That comment no longer exists".to_owned(),
+            ));
+        }
+        doc.updated_at = Utc::now();
+        self.write_doc(&doc)?;
+        self.replace_doc(index, doc);
+        Ok(Outcome::doc(doc_id.to_owned()))
+    }
+
+    fn doc_index(&self, doc_id: &str) -> Result<usize, EngineError> {
+        self.docs
+            .iter()
+            .position(|doc| doc.id == doc_id)
+            .ok_or_else(|| EngineError::TaskNotFound(doc_id.to_owned()))
+    }
+
+    /// Saves a changed Doc and keeps the docs list ordered by recent activity.
+    /// Comment commands use this directly so they never snapshot page history.
+    fn replace_doc(&mut self, index: usize, doc: Doc) {
+        self.docs[index] = doc;
+        self.docs
+            .sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
+    }
+
+    fn comment_author(&self) -> String {
+        self.current_person()
+            .map(|person| person.name.clone())
+            .unwrap_or_else(|| "You".to_owned())
     }
 
     /// Saves the previous page content before replacing it. History is
@@ -10375,6 +10475,173 @@ mod tests {
         let reopened_doc = reopened.doc(&id).unwrap();
         assert_eq!(reopened_doc.body, before.body);
         assert_eq!(reopened_doc.updated_at, before.updated_at);
+    }
+
+    #[test]
+    fn doc_comments_add_edit_delete_and_keep_page_content() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Commented page");
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    body: Some("Page body.\n".to_owned()),
+                    icon: Some(Some("📝".to_owned())),
+                    cover: Some(Some("preset:ocean".to_owned())),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let person = engine.current_person().unwrap().clone();
+        engine
+            .execute(Command::UpdatePerson {
+                id: person.id,
+                name: "Layla Haddad".to_owned(),
+                email: person.email,
+                title: person.title,
+                color: person.color,
+            })
+            .unwrap();
+        let before = engine.doc(&id).unwrap().clone();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+
+        engine
+            .execute(Command::AddDocComment {
+                doc_id: id.clone(),
+                body: "  First comment on the page.  ".to_owned(),
+            })
+            .unwrap();
+        let added = engine.doc(&id).unwrap().clone();
+        assert_eq!(added.comments.len(), 1);
+        assert_eq!(added.comments[0].author, "Layla Haddad");
+        assert_eq!(added.comments[0].body, "First comment on the page.");
+        assert!(!added.comments[0].id.is_empty());
+        assert!(added.comments[0].created_at >= before.updated_at);
+        assert!(added.updated_at > before.updated_at);
+        assert_eq!(added.title, before.title);
+        assert_eq!(added.body, before.body);
+        assert_eq!(added.icon, before.icon);
+        assert_eq!(added.cover, before.cover);
+
+        let comment_id = added.comments[0].id.clone();
+        let created_at = added.comments[0].created_at;
+        let raw = std::fs::read_to_string(
+            dir.path()
+                .join("tasks/.maham-docs")
+                .join(format!("{id}.md")),
+        )
+        .unwrap();
+        assert!(raw.contains("comments:\n"));
+        assert!(raw.contains("body: \"First comment on the page.\""));
+        assert!(raw.contains("Page body."));
+
+        engine
+            .execute(Command::UpdateDocComment {
+                doc_id: id.clone(),
+                comment_id: comment_id.clone(),
+                body: "  Edited comment.  ".to_owned(),
+            })
+            .unwrap();
+        let edited = engine.doc(&id).unwrap().clone();
+        assert_eq!(edited.comments[0].body, "Edited comment.");
+        assert_eq!(edited.comments[0].created_at, created_at);
+        assert!(edited.comments[0].edited_at.is_some());
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let reloaded = reopened.doc(&id).unwrap().clone();
+        assert_eq!(reloaded.comments, edited.comments);
+        assert_eq!(reloaded.body, before.body);
+        assert_eq!(reloaded.icon, before.icon);
+        assert_eq!(reloaded.cover, before.cover);
+
+        reopened
+            .execute(Command::DeleteDocComment {
+                doc_id: id.clone(),
+                comment_id,
+            })
+            .unwrap();
+        assert!(reopened.doc(&id).unwrap().comments.is_empty());
+        let mut reopened_again = Engine::new();
+        reopened_again
+            .open_workspace(dir.path().to_path_buf())
+            .unwrap();
+        assert!(reopened_again.doc(&id).unwrap().comments.is_empty());
+    }
+
+    #[test]
+    fn doc_comments_reject_empty_bodies_and_missing_comments() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Commented page");
+
+        let empty = engine.execute(Command::AddDocComment {
+            doc_id: id.clone(),
+            body: "   \n ".to_owned(),
+        });
+        assert!(empty.is_err());
+        assert!(engine.doc(&id).unwrap().comments.is_empty());
+
+        let comment_id = engine
+            .execute(Command::AddDocComment {
+                doc_id: id.clone(),
+                body: "Keep this".to_owned(),
+            })
+            .map(|_| engine.doc(&id).unwrap().comments[0].id.clone())
+            .unwrap();
+
+        assert!(engine
+            .execute(Command::UpdateDocComment {
+                doc_id: id.clone(),
+                comment_id: comment_id.clone(),
+                body: String::new(),
+            })
+            .is_err());
+        assert_eq!(engine.doc(&id).unwrap().comments[0].body, "Keep this");
+
+        assert!(engine
+            .execute(Command::DeleteDocComment {
+                doc_id: id.clone(),
+                comment_id: "missing".to_owned(),
+            })
+            .is_err());
+        assert_eq!(engine.doc(&id).unwrap().comments.len(), 1);
+    }
+
+    #[test]
+    fn doc_comment_changes_do_not_create_history_versions() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Commented page");
+        update_test_doc_body(&mut engine, &id, "Body\n");
+        assert_eq!(engine.doc_versions(&id).len(), 1);
+
+        engine
+            .execute(Command::AddDocComment {
+                doc_id: id.clone(),
+                body: "A note".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(engine.doc_versions(&id).len(), 1);
+        let comment_id = engine.doc(&id).unwrap().comments[0].id.clone();
+
+        engine
+            .execute(Command::UpdateDocComment {
+                doc_id: id.clone(),
+                comment_id: comment_id.clone(),
+                body: "An edited note".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(engine.doc_versions(&id).len(), 1);
+
+        engine
+            .execute(Command::DeleteDocComment {
+                doc_id: id.clone(),
+                comment_id,
+            })
+            .unwrap();
+        assert_eq!(engine.doc_versions(&id).len(), 1);
+
+        update_test_doc_body(&mut engine, &id, "Updated body\n");
+        assert_eq!(engine.doc_versions(&id).len(), 2);
     }
 
     fn create_test_doc(engine: &mut Engine, title: &str) -> String {

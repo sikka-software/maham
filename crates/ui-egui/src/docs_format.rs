@@ -206,6 +206,17 @@ pub fn render(ui: &mut Ui, tokens: &Tokens, body: &str) {
     render_with_media(ui, tokens, body, &mut host, &mut actions, &[]);
 }
 
+/// Renders a short comment body as inline Markdown, keeping known `@Full Name`
+/// mentions in their person colour.
+pub fn render_inline(ui: &mut Ui, tokens: &Tokens, body: &str, mentions: &[Mention]) {
+    for (index, line) in body.lines().enumerate() {
+        if index > 0 {
+            ui.add_space(1.0);
+        }
+        inline_label(ui, tokens, line, 12.5, tokens.text_muted, false, mentions);
+    }
+}
+
 /// Renders the preview with workspace asset and media support.
 ///
 /// Mentions carry the local People registry so a known `@Full Name` can be

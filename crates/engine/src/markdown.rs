@@ -12,8 +12,8 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Deserializer};
 
 use crate::model::{
-    default_status_id, is_valid_task_id, normalize_assignees, normalize_tags, title_from_id, Doc,
-    FieldValue, Priority, Recurrence, Reminder, Status, Task,
+    default_status_id, is_valid_task_id, normalize_assignees, normalize_tags, title_from_id,
+    Comment, Doc, FieldValue, Priority, Recurrence, Reminder, Status, Task,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -145,6 +145,8 @@ struct DocFrontmatter {
     created_at: Option<DateTime<Utc>>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
     updated_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    comments: Vec<Comment>,
 }
 
 fn normalize_doc_value(value: Option<String>) -> Option<String> {
@@ -193,6 +195,7 @@ pub fn parse_doc(source: &str, fallback_id: &str) -> Result<Doc, MarkdownError> 
             .or(frontmatter.created_at)
             .unwrap_or_else(Utc::now),
         body: body.to_owned(),
+        comments: frontmatter.comments,
     })
 }
 
@@ -228,9 +231,55 @@ pub fn serialize_doc(doc: &Doc) -> String {
         "updated_at: {}",
         yaml_string(&doc.updated_at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
     );
+    write_comments(&mut out, &doc.comments);
     out.push_str("---\n");
     out.push_str(&doc.body);
     out
+}
+
+/// Writes the shared task/Doc comment block into YAML frontmatter.
+fn write_comments(out: &mut String, comments: &[Comment]) {
+    if comments.is_empty() {
+        return;
+    }
+    out.push_str("comments:\n");
+    for comment in comments {
+        let _ = writeln!(out, "  - id: {}", yaml_string(&comment.id));
+        if let Some(parent) = &comment.parent {
+            let _ = writeln!(out, "    parent: {}", yaml_string(parent));
+        }
+        let _ = writeln!(out, "    author: {}", yaml_string(&comment.author));
+        let _ = writeln!(
+            out,
+            "    created_at: {}",
+            yaml_string(
+                &comment
+                    .created_at
+                    .to_rfc3339_opts(SecondsFormat::AutoSi, true)
+            )
+        );
+        if let Some(edited) = &comment.edited_at {
+            let _ = writeln!(
+                out,
+                "    edited_at: {}",
+                yaml_string(&edited.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+            );
+        }
+        if !comment.reactions.is_empty() {
+            out.push_str("    reactions:\n");
+            for reaction in &comment.reactions {
+                let _ = writeln!(out, "      - emoji: {}", yaml_string(&reaction.emoji));
+                let _ = writeln!(out, "        author: {}", yaml_string(&reaction.author));
+            }
+        }
+        if let Some(assignee) = &comment.assigned_to {
+            let _ = writeln!(out, "    assigned_to: {}", yaml_string(assignee));
+        }
+        if comment.resolved {
+            out.push_str("    resolved: true\n");
+        }
+        let _ = writeln!(out, "    body: {}", yaml_string(&comment.body));
+    }
 }
 
 /// Map legacy or hand-written status values to the built-in canonical ids.
@@ -488,44 +537,7 @@ pub fn serialize_task(task: &Task) -> String {
         }
     }
     if !task.comments.is_empty() {
-        out.push_str("comments:\n");
-        for comment in &task.comments {
-            let _ = writeln!(out, "  - id: {}", yaml_string(&comment.id));
-            if let Some(parent) = &comment.parent {
-                let _ = writeln!(out, "    parent: {}", yaml_string(parent));
-            }
-            let _ = writeln!(out, "    author: {}", yaml_string(&comment.author));
-            let _ = writeln!(
-                out,
-                "    created_at: {}",
-                yaml_string(
-                    &comment
-                        .created_at
-                        .to_rfc3339_opts(SecondsFormat::AutoSi, true)
-                )
-            );
-            if let Some(edited) = &comment.edited_at {
-                let _ = writeln!(
-                    out,
-                    "    edited_at: {}",
-                    yaml_string(&edited.to_rfc3339_opts(SecondsFormat::AutoSi, true))
-                );
-            }
-            if !comment.reactions.is_empty() {
-                out.push_str("    reactions:\n");
-                for reaction in &comment.reactions {
-                    let _ = writeln!(out, "      - emoji: {}", yaml_string(&reaction.emoji));
-                    let _ = writeln!(out, "        author: {}", yaml_string(&reaction.author));
-                }
-            }
-            if let Some(assignee) = &comment.assigned_to {
-                let _ = writeln!(out, "    assigned_to: {}", yaml_string(assignee));
-            }
-            if comment.resolved {
-                out.push_str("    resolved: true\n");
-            }
-            let _ = writeln!(out, "    body: {}", yaml_string(&comment.body));
-        }
+        write_comments(&mut out, &task.comments);
     }
     if !task.checklists.is_empty() {
         out.push_str("checklists:\n");
@@ -794,6 +806,44 @@ mod tests {
         assert_eq!(parsed.cover, None);
         assert!(!serialize_doc(&parsed).contains("icon:"));
         assert!(!serialize_doc(&parsed).contains("cover:"));
+    }
+
+    #[test]
+    fn round_trips_doc_comments() {
+        let mut doc = crate::model::Doc::new("d-comments", "Commented page");
+        doc.created_at = parse_timestamp("2026-12-06T09:00:00Z").unwrap();
+        doc.updated_at = parse_timestamp("2026-12-06T10:00:00Z").unwrap();
+        doc.body = "Page body.\n".to_owned();
+        let mut comment = crate::model::Comment::new("Looks good @Layla.");
+        comment.id = "c-1".to_owned();
+        comment.author = "Layla".to_owned();
+        comment.created_at = parse_timestamp("2026-12-06T11:00:00Z").unwrap();
+        doc.comments.push(comment);
+        let mut edited = crate::model::Comment::new("Edited note.");
+        edited.id = "c-2".to_owned();
+        edited.created_at = parse_timestamp("2026-12-06T12:00:00Z").unwrap();
+        edited.edited_at = Some(parse_timestamp("2026-12-06T12:30:00Z").unwrap());
+        doc.comments.push(edited);
+
+        let text = serialize_doc(&doc);
+        assert!(text.contains("comments:\n"));
+        assert!(text.contains("body: \"Looks good @Layla.\""));
+        let parsed = parse_doc(&text, "fallback-id").unwrap();
+        assert_eq!(parsed.comments.len(), 2);
+        assert_eq!(parsed.comments[0].author, "Layla");
+        assert_eq!(parsed.comments[1].edited_at, doc.comments[1].edited_at);
+        assert_eq!(parsed, doc);
+    }
+
+    #[test]
+    fn legacy_docs_default_comments_to_empty() {
+        let parsed = parse_doc(
+            "---\nid: \"legacy\"\ntitle: \"Legacy page\"\n---\nOld notes.\n",
+            "fallback-id",
+        )
+        .unwrap();
+        assert!(parsed.comments.is_empty());
+        assert!(!serialize_doc(&parsed).contains("comments:"));
     }
 
     #[test]

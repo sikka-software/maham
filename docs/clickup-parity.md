@@ -672,6 +672,17 @@ still TODO.
   Reference: `target/ui-lab/docs-slash/docs-slash-filtered.png`,
   `docs-slash-block-menu.png`, `docs-slash-mention.png`, and
   `docs-slash-preview.png`.
+- Docs pages carry local comments in the same `comments:` frontmatter block as
+  tasks. The header **Comments** button shows a count pill and opens a right-side
+  drawer with an oldest-first thread, person-coloured initials, relative times,
+  inline Markdown links and `@Full Name` highlights, hover Edit/Delete for the
+  current person, an inline edit field, and a delete confirmation. The compose
+  box sends with its button or Ctrl/Cmd+Enter, cancels cleanly, and has a people
+  picker that inserts a mention at the caret. Comment-only changes refresh the
+  page's `updated_at` but never create history versions, and opening Comments
+  closes History. Reference:
+  `target/ui-lab/docs-comments/docs-comments-thread.png`,
+  `docs-comments-mention-picker.png`, and `docs-comments-empty.png`.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
   workload, recent activity, and a Goals card. **Manage cards** adds, removes,
