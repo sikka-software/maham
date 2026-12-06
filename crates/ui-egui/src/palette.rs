@@ -137,6 +137,7 @@ pub enum PaletteAction {
     ToggleTheme,
     OpenSettings,
     ManageStatuses,
+    ManageTaskTypes,
     Search,
     People,
     Whiteboards,
@@ -274,10 +275,11 @@ enum PaletteCommand {
     OpenWorkspace,
     Refresh,
     ManageStatuses,
+    ManageTaskTypes,
 }
 
 impl PaletteCommand {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 24] = [
         Self::NewTask,
         Self::NewList,
         Self::NewDoc,
@@ -301,6 +303,7 @@ impl PaletteCommand {
         Self::OpenWorkspace,
         Self::Refresh,
         Self::ManageStatuses,
+        Self::ManageTaskTypes,
     ];
 
     /// The short set shown before the user types. Keeping it to four rows makes
@@ -332,6 +335,7 @@ impl PaletteCommand {
             Self::OpenWorkspace => "Open workspace folder",
             Self::Refresh => "Refresh from disk",
             Self::ManageStatuses => "Manage statuses",
+            Self::ManageTaskTypes => "Manage task types",
         }
     }
 
@@ -361,6 +365,7 @@ impl PaletteCommand {
             Self::OpenWorkspace => "Ctrl/Cmd O",
             Self::Refresh => "Reload",
             Self::ManageStatuses => "Statuses",
+            Self::ManageTaskTypes => "Task types",
         }
     }
 
@@ -383,6 +388,7 @@ impl PaletteCommand {
             Self::SyncGit | Self::Refresh => Icon::Repeat,
             Self::OpenWorkspace => Icon::Folder,
             Self::ManageStatuses => Icon::Sliders,
+            Self::ManageTaskTypes => Icon::Tag,
         }
     }
 
@@ -411,6 +417,7 @@ impl PaletteCommand {
             Self::OpenWorkspace => PaletteAction::OpenWorkspace,
             Self::Refresh => PaletteAction::Refresh,
             Self::ManageStatuses => PaletteAction::ManageStatuses,
+            Self::ManageTaskTypes => PaletteAction::ManageTaskTypes,
         }
     }
 
@@ -453,6 +460,7 @@ impl PaletteCommand {
             Self::NewGoal => "create add goal",
             Self::NewPerson => "create add teammate",
             Self::NewAutomation => "create add rule",
+            Self::ManageTaskTypes => "task types type manager catalogue",
             _ => "",
         }
     }

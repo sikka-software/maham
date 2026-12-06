@@ -1497,6 +1497,18 @@ pub fn task_type_icon(icon: &str) -> Icon {
         "bug" => Icon::Bug,
         "sparkles" => Icon::Sparkles,
         "lightbulb" => Icon::Lightbulb,
+        "flag" => Icon::Flag,
+        "star" => Icon::Star,
+        "check-circle" => Icon::CheckCircle,
+        "flask" => Icon::Flask,
+        "trophy" => Icon::Trophy,
+        "calendar" => Icon::Calendar,
+        "clock" => Icon::Clock,
+        "tag" => Icon::Tag,
+        "folder" => Icon::Folder,
+        "doc" => Icon::Doc,
+        "chart" => Icon::Chart,
+        "users" => Icon::Users,
         _ => Icon::List,
     }
 }

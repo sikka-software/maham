@@ -116,8 +116,42 @@ pub struct TaskTypeDef {
     pub icon: String,
 }
 
-fn default_task_type_color() -> String {
+pub fn default_task_type_color() -> String {
     "#7B68EE".to_owned()
+}
+
+/// Icon ids a task type may use. They name the built-in Lucide glyphs that the
+/// task type picker, table column, board cards, and manager can paint.
+pub const TASK_TYPE_ICONS: [&str; 16] = [
+    "list",
+    "bug",
+    "sparkles",
+    "lightbulb",
+    "flag",
+    "star",
+    "check-circle",
+    "flask",
+    "trophy",
+    "calendar",
+    "clock",
+    "tag",
+    "folder",
+    "doc",
+    "chart",
+    "users",
+];
+
+/// True when `icon` names a built-in task type icon.
+pub fn is_task_type_icon(icon: &str) -> bool {
+    TASK_TYPE_ICONS.contains(&icon)
+}
+
+/// True for a six-digit `#RRGGBB` colour.
+pub fn is_hex_color(raw: &str) -> bool {
+    let color = raw.trim();
+    color.len() == 7
+        && color.starts_with('#')
+        && color[1..].chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
 impl StatusDef {

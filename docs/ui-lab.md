@@ -110,6 +110,16 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --out target/ui-lab/workspace-profiles
 ```
 
+[`task-type-manager.txt`](ui-lab/task-type-manager.txt) opens the workspace task
+type manager, adds a Research type with a custom colour and icon, and captures
+the catalogue, add form, edit form, and delete confirmation:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/task-type-manager.txt \
+    --out target/ui-lab/task-type-manager
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

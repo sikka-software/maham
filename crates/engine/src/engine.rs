@@ -27,7 +27,7 @@ use crate::model::{
     slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Automation,
     AutomationAction, AutomationRun, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch,
     GoalTarget, GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch,
-    TaskTemplate, Whiteboard,
+    TaskTemplate, TaskTypeDef, Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -1017,6 +1017,15 @@ impl Engine {
             Command::ReorderStatus { space, id, offset } => self.reorder_status(space, &id, offset),
             Command::SetDefaultStatus { space, id } => self.set_default_status(space, &id),
             Command::ResetStatuses { space } => self.reset_statuses(&space),
+            Command::AddTaskType { name, color, icon } => self.add_task_type(name, color, icon),
+            Command::UpdateTaskType {
+                id,
+                name,
+                color,
+                icon,
+            } => self.update_task_type(&id, name, color, icon),
+            Command::DeleteTaskType { id } => self.delete_task_type(&id),
+            Command::ReorderTaskType { id, offset } => self.reorder_task_type(&id, offset),
             Command::AddPerson {
                 name,
                 email,
@@ -3751,6 +3760,188 @@ impl Engine {
         )))
     }
 
+    fn add_task_type(
+        &mut self,
+        name: String,
+        color: String,
+        icon: String,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_task_type_name(name)?;
+        let color = validate_task_type_color(color)?;
+        let icon = validate_task_type_icon(icon)?;
+        let mut next = self.config.clone();
+        if next
+            .task_types
+            .iter()
+            .any(|task_type| task_type.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(EngineError::InvalidTaskType(format!(
+                "A task type named '{name}' already exists"
+            )));
+        }
+        let mut id = slugify(&name);
+        if next.task_types.iter().any(|task_type| task_type.id == id) {
+            let base = id.clone();
+            let mut suffix = 2;
+            while next.task_types.iter().any(|task_type| task_type.id == id) {
+                id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+        }
+        next.task_types.push(TaskTypeDef {
+            id,
+            name: name.clone(),
+            color,
+            icon,
+        });
+        self.replace_config(next)?;
+        Ok(Outcome::notice(format!("Task type '{name}' added")))
+    }
+
+    fn update_task_type(
+        &mut self,
+        id: &str,
+        name: String,
+        color: String,
+        icon: String,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_task_type_name(name)?;
+        let color = validate_task_type_color(color)?;
+        let icon = validate_task_type_icon(icon)?;
+        let mut next = self.config.clone();
+        if next
+            .task_types
+            .iter()
+            .any(|task_type| task_type.id != id && task_type.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(EngineError::InvalidTaskType(format!(
+                "A task type named '{name}' already exists"
+            )));
+        }
+        let task_type = next
+            .task_types
+            .iter_mut()
+            .find(|task_type| task_type.id == id)
+            .ok_or_else(|| {
+                EngineError::InvalidTaskType(format!("Task type '{id}' was not found"))
+            })?;
+        task_type.name = name;
+        task_type.color = color;
+        task_type.icon = icon;
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Task type updated"))
+    }
+
+    fn delete_task_type(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let position = next
+            .task_types
+            .iter()
+            .position(|task_type| task_type.id == id)
+            .ok_or_else(|| {
+                EngineError::InvalidTaskType(format!("Task type '{id}' was not found"))
+            })?;
+        if id.eq_ignore_ascii_case(&crate::model::default_task_type()) {
+            return Err(EngineError::InvalidTaskType(
+                "The default task type cannot be deleted".to_owned(),
+            ));
+        }
+        next.task_types.remove(position);
+        let fallback = crate::model::default_task_type();
+        if !next
+            .task_types
+            .iter()
+            .any(|task_type| task_type.id == fallback)
+        {
+            next.task_types.insert(
+                0,
+                TaskTypeDef {
+                    id: fallback.clone(),
+                    name: "Task".to_owned(),
+                    color: crate::model::default_task_type_color(),
+                    icon: "list".to_owned(),
+                },
+            );
+        }
+        if self
+            .task_type_filter
+            .as_deref()
+            .is_some_and(|current| current.eq_ignore_ascii_case(id))
+        {
+            self.task_type_filter = None;
+        }
+        for saved in &mut next.saved_filters {
+            if saved
+                .task_type_filter
+                .as_deref()
+                .is_some_and(|current| current.eq_ignore_ascii_case(id))
+            {
+                saved.task_type_filter = None;
+            }
+        }
+        for view in &mut next.views {
+            if view
+                .settings
+                .task_type_filter
+                .as_deref()
+                .is_some_and(|current| current.eq_ignore_ascii_case(id))
+            {
+                view.settings.task_type_filter = None;
+            }
+        }
+
+        let updates: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| task.task_type.eq_ignore_ascii_case(id))
+            .map(|task| {
+                let mut task = task.clone();
+                task.task_type = fallback.clone();
+                task.activity
+                    .push(ActivityEntry::new("task_type", "changed the task type"));
+                task
+            })
+            .collect();
+        for task in &mut self.tasks {
+            if task.task_type.eq_ignore_ascii_case(id) {
+                task.task_type = fallback.clone();
+                task.activity
+                    .push(ActivityEntry::new("task_type", "changed the task type"));
+            }
+        }
+        self.replace_config(next)?;
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        for task in &updates {
+            store.write_task(task)?;
+        }
+        Ok(Outcome::notice("Task type deleted"))
+    }
+
+    fn reorder_task_type(&mut self, id: &str, offset: isize) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let index = next
+            .task_types
+            .iter()
+            .position(|task_type| task_type.id == id)
+            .ok_or_else(|| {
+                EngineError::InvalidTaskType(format!("Task type '{id}' was not found"))
+            })?;
+        let target = (index as isize + offset)
+            .clamp(0, next.task_types.len().saturating_sub(1) as isize)
+            as usize;
+        if target != index {
+            let task_type = next.task_types.remove(index);
+            next.task_types.insert(target, task_type);
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Task type order updated"))
+    }
+
     fn add_person(
         &mut self,
         name: String,
@@ -4582,6 +4773,41 @@ fn validate_status_name(name: String) -> Result<String, EngineError> {
         ));
     }
     Ok(name)
+}
+
+fn validate_task_type_name(name: String) -> Result<String, EngineError> {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err(EngineError::InvalidTaskType(
+            "A task type needs a name".to_owned(),
+        ));
+    }
+    if name.chars().count() > 40 {
+        return Err(EngineError::InvalidTaskType(
+            "Task type names are limited to 40 characters".to_owned(),
+        ));
+    }
+    Ok(name)
+}
+
+fn validate_task_type_color(color: String) -> Result<String, EngineError> {
+    let color = color.trim().to_owned();
+    if !crate::model::is_hex_color(&color) {
+        return Err(EngineError::InvalidTaskType(
+            "Task type colours need a six-digit hex value like #7B68EE".to_owned(),
+        ));
+    }
+    Ok(color.to_uppercase())
+}
+
+fn validate_task_type_icon(icon: String) -> Result<String, EngineError> {
+    let icon = icon.trim().to_lowercase();
+    if !crate::model::is_task_type_icon(&icon) {
+        return Err(EngineError::InvalidTaskType(format!(
+            "Unknown task type icon '{icon}'"
+        )));
+    }
+    Ok(icon)
 }
 
 fn validate_whiteboard_name(name: String) -> Result<String, EngineError> {
@@ -7579,6 +7805,301 @@ mod tests {
             })
             .unwrap_err();
         assert!(error.to_string().contains("Unknown task type"));
+    }
+
+    #[test]
+    fn task_types_can_be_added_and_updated() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddTaskType {
+                name: "Research".to_owned(),
+                color: "#00c2a8".to_owned(),
+                icon: "flask".to_owned(),
+            })
+            .unwrap();
+        let research = engine
+            .config()
+            .task_type("research")
+            .cloned()
+            .expect("the generated slug is the stable id");
+        assert_eq!(research.name, "Research");
+        assert_eq!(research.color, "#00C2A8");
+        assert_eq!(research.icon, "flask");
+
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Interview customers".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    task_type: Some("research".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::UpdateTaskType {
+                id: "research".to_owned(),
+                name: "Discovery".to_owned(),
+                color: "#b36bff".to_owned(),
+                icon: "sparkles".to_owned(),
+            })
+            .unwrap();
+        let discovery = engine
+            .config()
+            .task_type("research")
+            .cloned()
+            .expect("the id stays stable across renames");
+        assert_eq!(discovery.name, "Discovery");
+        assert_eq!(discovery.color, "#B36BFF");
+        assert_eq!(discovery.icon, "sparkles");
+        assert_eq!(engine.task(&key).unwrap().task_type, "research");
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let reopened_type = reopened
+            .config()
+            .task_type("research")
+            .expect("the updated type survives a reload");
+        assert_eq!(reopened_type.name, "Discovery");
+        assert_eq!(reopened_type.icon, "sparkles");
+    }
+
+    #[test]
+    fn deleting_a_task_type_reassigns_tasks_and_reloads() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddTaskType {
+                name: "Research".to_owned(),
+                color: "#00C2A8".to_owned(),
+                icon: "flask".to_owned(),
+            })
+            .unwrap();
+        let research = engine
+            .execute(Command::CreateTask {
+                title: "Interview customers".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let bug = engine
+            .execute(Command::CreateTask {
+                title: "Crashing on launch".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        for (key, task_type) in [(&research, "research"), (&bug, "bug")] {
+            engine
+                .execute(Command::UpdateTask {
+                    key: key.clone(),
+                    patch: TaskPatch {
+                        task_type: Some(task_type.to_owned()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::SetTaskTypeFilter {
+                task_type: Some("research".to_owned()),
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::DeleteTaskType {
+                id: "research".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.config().task_type("research").is_none());
+        assert_eq!(engine.task(&research).unwrap().task_type, "task");
+        assert_eq!(engine.task(&bug).unwrap().task_type, "bug");
+        assert_eq!(engine.task_type_filter(), None);
+        assert!(engine
+            .task(&research)
+            .unwrap()
+            .activity
+            .iter()
+            .any(|entry| entry.kind == "task_type"));
+
+        let raw = std::fs::read_to_string(dir.path().join("tasks").join(format!("{research}.md")))
+            .unwrap();
+        assert!(!raw.contains("task_type: \"research\""));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.config().task_type("research").is_none());
+        assert_eq!(reopened.task(&research).unwrap().task_type, "task");
+
+        let error = engine
+            .execute(Command::DeleteTaskType {
+                id: "task".to_owned(),
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("default task type"));
+    }
+
+    #[test]
+    fn task_type_validation_rejects_duplicates_colors_and_icons() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let duplicate = engine
+            .execute(Command::AddTaskType {
+                name: "bug".to_owned(),
+                color: "#E93D82".to_owned(),
+                icon: "bug".to_owned(),
+            })
+            .unwrap_err();
+        assert!(duplicate.to_string().contains("already exists"));
+
+        let color = engine
+            .execute(Command::AddTaskType {
+                name: "Research".to_owned(),
+                color: "teal".to_owned(),
+                icon: "flask".to_owned(),
+            })
+            .unwrap_err();
+        assert!(color.to_string().contains("six-digit hex"));
+
+        let icon = engine
+            .execute(Command::AddTaskType {
+                name: "Research".to_owned(),
+                color: "#00C2A8".to_owned(),
+                icon: "rocket".to_owned(),
+            })
+            .unwrap_err();
+        assert!(icon.to_string().contains("Unknown task type icon"));
+
+        let empty = engine
+            .execute(Command::AddTaskType {
+                name: "   ".to_owned(),
+                color: "#00C2A8".to_owned(),
+                icon: "flask".to_owned(),
+            })
+            .unwrap_err();
+        assert!(empty.to_string().contains("needs a name"));
+        assert_eq!(
+            engine.config().task_types,
+            crate::view::default_task_types()
+        );
+    }
+
+    #[test]
+    fn task_types_reorder_in_the_catalogue() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddTaskType {
+                name: "Research".to_owned(),
+                color: "#00C2A8".to_owned(),
+                icon: "flask".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::ReorderTaskType {
+                id: "research".to_owned(),
+                offset: -1,
+            })
+            .unwrap();
+        let ids: Vec<&str> = engine
+            .config()
+            .task_types
+            .iter()
+            .map(|task_type| task_type.id.as_str())
+            .collect();
+        assert_eq!(ids, ["task", "bug", "feature", "research", "idea"]);
+
+        engine
+            .execute(Command::ReorderTaskType {
+                id: "research".to_owned(),
+                offset: 1,
+            })
+            .unwrap();
+        let ids: Vec<&str> = engine
+            .config()
+            .task_types
+            .iter()
+            .map(|task_type| task_type.id.as_str())
+            .collect();
+        assert_eq!(ids, ["task", "bug", "feature", "idea", "research"]);
+    }
+
+    #[test]
+    fn task_type_config_normalization_repairs_hand_edits() {
+        let dir = crate::test_support::tempdir();
+        std::fs::create_dir_all(dir.path().join("tasks")).unwrap();
+        std::fs::write(
+            dir.path().join("tasks/.maham.yaml"),
+            "version: 1\n\
+             task_types:\n\
+             \x20 - id: \" Bug \"\n\
+             \x20   name: \" Bug \"\n\
+             \x20   color: \"#12abef\"\n\
+             \x20   icon: \"rocket\"\n\
+             \x20 - id: \"\"\n\
+             \x20   name: \"Missing id\"\n\
+             \x20 - id: \"bug\"\n\
+             \x20   name: \"Duplicate bug\"\n",
+        )
+        .unwrap();
+
+        let mut engine = Engine::new();
+        engine.open_workspace(dir.path().to_path_buf()).unwrap();
+        let types: Vec<(String, String, String, String)> = engine
+            .config()
+            .task_types
+            .iter()
+            .map(|task_type| {
+                (
+                    task_type.id.clone(),
+                    task_type.name.clone(),
+                    task_type.color.clone(),
+                    task_type.icon.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            types,
+            [
+                (
+                    "task".to_owned(),
+                    "Task".to_owned(),
+                    "#7B68EE".to_owned(),
+                    "list".to_owned()
+                ),
+                (
+                    "bug".to_owned(),
+                    "Bug".to_owned(),
+                    "#12ABEF".to_owned(),
+                    "list".to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn empty_task_type_config_falls_back_to_defaults() {
+        let dir = crate::test_support::tempdir();
+        std::fs::create_dir_all(dir.path().join("tasks")).unwrap();
+        std::fs::write(
+            dir.path().join("tasks/.maham.yaml"),
+            "version: 1\ntask_types: []\n",
+        )
+        .unwrap();
+
+        let mut engine = Engine::new();
+        engine.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            engine.config().task_types,
+            crate::view::default_task_types()
+        );
     }
 
     #[test]

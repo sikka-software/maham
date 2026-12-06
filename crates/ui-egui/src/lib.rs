@@ -17,6 +17,7 @@ mod platform;
 mod settings;
 mod statuses;
 mod table;
+mod task_types;
 mod theme;
 mod whiteboards;
 mod widgets;

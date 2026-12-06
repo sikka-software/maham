@@ -1,0 +1,34 @@
+# Task type manager: open the workspace catalogue, add a Research type with a
+# custom colour and Lucide icon, then capture the edit and delete states. Run
+# from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/task-type-manager.txt \
+#       --out target/ui-lab/task-type-manager
+resize 1440x1000
+hotkey ctrl+k
+type "manage task types"
+key Enter
+
+# The catalogue starts with Task, Bug, Feature, and Idea. Counts come from the
+# demo tasks, and the default Task type cannot be deleted.
+shot task-types-manager
+
+# Adding a type uses the same inline form for name, colour swatches or hex, and
+# the built-in icon presets.
+click "Add task type"
+type "Research"
+click "Task type colour #00C2A8"
+click "Task type icon flask"
+shot task-types-add-form
+click "Save task type"
+shot task-types-five-types
+
+# Editing keeps the stable id, so tasks assigned to Bug stay assigned.
+click "Edit Bug"
+shot task-types-edit
+click "Cancel"
+
+# Deleting asks first and states where the tasks will move.
+click "Delete Idea"
+shot task-types-delete

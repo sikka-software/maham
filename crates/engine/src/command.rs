@@ -327,6 +327,29 @@ pub enum Command {
     ResetStatuses {
         space: String,
     },
+    /// Adds a workspace task type with a generated stable id.
+    AddTaskType {
+        name: String,
+        color: String,
+        icon: String,
+    },
+    /// Renames or restyles a task type. Its id never changes.
+    UpdateTaskType {
+        id: String,
+        name: String,
+        color: String,
+        icon: String,
+    },
+    /// Removes a task type and reassigns its tasks to the built-in `task`
+    /// type. The built-in type itself cannot be deleted.
+    DeleteTaskType {
+        id: String,
+    },
+    /// Moves a task type earlier or later in the catalogue.
+    ReorderTaskType {
+        id: String,
+        offset: isize,
+    },
     /// Adds a person to the local workspace registry.
     AddPerson {
         name: String,

@@ -15,6 +15,8 @@ pub enum EngineError {
     #[error("{0}")]
     InvalidStatus(String),
     #[error("{0}")]
+    InvalidTaskType(String),
+    #[error("{0}")]
     InvalidView(String),
     #[error("List '{0}' was not found")]
     ListNotFound(String),

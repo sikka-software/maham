@@ -555,6 +555,8 @@ pub enum SettingsAction {
     SyncGit,
     ResetDefaults,
     DeleteTaskTemplate(String),
+    /// Opens the dedicated task type manager.
+    OpenTaskTypeManager,
     /// Saves the current person's profile to the local people registry.
     UpdatePerson {
         id: String,
@@ -735,6 +737,7 @@ impl SettingsPage {
                             appearance(ui, tokens, prefs);
                             date_time(ui, tokens, prefs);
                             tasks(ui, tokens, prefs);
+                            task_types(ui, tokens, engine, &mut action);
                             task_templates(ui, tokens, engine, &mut action);
                             workspace(ui, tokens, engine, can_pick_folder, &mut action);
                             about(ui, tokens, &mut action);
@@ -1475,6 +1478,84 @@ fn tasks(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
                 "New tasks go into the list you are viewing instead of the inbox.",
                 &mut prefs.new_tasks_in_current_list,
             );
+        },
+    );
+}
+
+fn task_types(ui: &mut Ui, tokens: &Tokens, engine: &Engine, action: &mut Option<SettingsAction>) {
+    section(
+        ui,
+        tokens,
+        "Task types",
+        "Group work as tasks, bugs, features, ideas, or types of your own.",
+        |ui| {
+            if !engine.has_workspace() {
+                ui.label(
+                    RichText::new("Open a workspace to manage task types.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+                return;
+            }
+            for task_type in &engine.config().task_types {
+                let count = engine
+                    .tasks()
+                    .iter()
+                    .filter(|task| task.task_type.eq_ignore_ascii_case(&task_type.id))
+                    .count();
+                let color = crate::theme::parse_color(&task_type.color).unwrap_or(tokens.accent);
+                ui.horizontal(|ui| {
+                    let (icon_rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                    ui.painter().rect_filled(
+                        icon_rect,
+                        CornerRadius::same(5),
+                        Tokens::with_alpha(color, 34),
+                    );
+                    widgets::paint_icon(
+                        ui.painter(),
+                        icon_rect.shrink(4.0),
+                        widgets::task_type_icon(&task_type.icon),
+                        color,
+                        tokens.panel_alt,
+                    );
+                    ui.label(
+                        RichText::new(&task_type.name)
+                            .font(fonts::medium(12.5))
+                            .color(tokens.text),
+                    );
+                    if task_type.id == "task" {
+                        ui.label(
+                            RichText::new("Default")
+                                .font(fonts::medium(9.5))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(match count {
+                                0 => "No tasks".to_owned(),
+                                1 => "1 task".to_owned(),
+                                count => format!("{count} tasks"),
+                            })
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                        );
+                    });
+                });
+                ui.add_space(SPACE_2);
+            }
+            ui.add_space(SPACE_1);
+            if widgets::button(
+                ui,
+                tokens,
+                "Manage task types",
+                ButtonStyle::Secondary,
+                false,
+            )
+            .clicked()
+            {
+                *action = Some(SettingsAction::OpenTaskTypeManager);
+            }
         },
     );
 }

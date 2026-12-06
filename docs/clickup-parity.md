@@ -407,6 +407,16 @@ still TODO.
   `target/ui-lab/task-type-column/03-list-task-type.png`,
   `target/ui-lab/task-type-column/04-task-type-picker.png`, and
   `target/ui-lab/task-type-column/05-list-task-types.png`.
+- The Task type manager keeps the workspace catalogue: icon, name, colour, and
+  task count per type, with up/down reorder, an inline add/edit form (name,
+  twelve swatches or a hex field, and sixteen built-in Lucide icons), and a
+  delete confirmation. The built-in `task` type stays available and cannot be
+  deleted; deleting another type reassigns its tasks to `task` in the same
+  command, clears matching filters, and refreshes every picker, column, board,
+  grouping, and modal immediately. Reference:
+  `target/ui-lab/task-type-manager/task-types-manager.png`,
+  `task-types-add-form.png`, `task-types-edit.png`, and
+  `task-types-delete.png`.
 - Grouping works by Status, Assignee, Priority, Due date (Overdue / Today /
   Tomorrow / This week / Next week / Later / No due date), Tags, and custom
   fields. Status groups use filled status-coloured pills; assignee groups use

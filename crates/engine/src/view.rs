@@ -465,12 +465,10 @@ impl WorkspaceConfig {
         if self.statuses.is_empty() {
             self.statuses = default_statuses();
         }
-        if self.task_types.is_empty() {
-            self.task_types = default_task_types();
-        }
         self.saved_filters
             .retain(|saved| !saved.name.trim().is_empty());
         normalize_status_list(&mut self.statuses);
+        normalize_task_types(&mut self.task_types);
         if self.statuses.is_empty() {
             self.statuses = default_statuses();
         }
@@ -1263,6 +1261,40 @@ pub fn default_task_types() -> Vec<TaskTypeDef> {
     ]
 }
 
+/// Repairs hand-edited task type catalogues: trims entries, normalizes colours
+/// and icons, drops duplicates, and keeps the built-in `task` type available.
+fn normalize_task_types(task_types: &mut Vec<TaskTypeDef>) {
+    let mut seen = std::collections::BTreeSet::new();
+    task_types.retain_mut(|task_type| {
+        task_type.id = task_type.id.trim().to_lowercase();
+        task_type.name = task_type.name.trim().to_owned();
+        task_type.color = if crate::model::is_hex_color(&task_type.color) {
+            task_type.color.trim().to_uppercase()
+        } else {
+            crate::model::default_task_type_color()
+        };
+        task_type.icon = task_type.icon.trim().to_lowercase();
+        if !crate::model::is_task_type_icon(&task_type.icon) {
+            task_type.icon = "list".to_owned();
+        }
+        !task_type.id.is_empty() && !task_type.name.is_empty() && seen.insert(task_type.id.clone())
+    });
+    if task_types.is_empty() {
+        *task_types = default_task_types();
+    }
+    if !task_types.iter().any(|task_type| task_type.id == "task") {
+        task_types.insert(
+            0,
+            TaskTypeDef {
+                id: "task".to_owned(),
+                name: "Task".to_owned(),
+                color: crate::model::default_task_type_color(),
+                icon: "list".to_owned(),
+            },
+        );
+    }
+}
+
 fn default_statuses() -> Vec<StatusDef> {
     Status::ALL
         .into_iter()
@@ -1311,12 +1343,8 @@ fn normalize_status_list(statuses: &mut Vec<StatusDef>) {
 }
 
 fn normalize_hex_color(raw: &str) -> String {
-    let color = raw.trim();
-    if color.len() == 7
-        && color.starts_with('#')
-        && color[1..].chars().all(|ch| ch.is_ascii_hexdigit())
-    {
-        color.to_uppercase()
+    if crate::model::is_hex_color(raw) {
+        raw.trim().to_uppercase()
     } else {
         "#87909E".to_owned()
     }

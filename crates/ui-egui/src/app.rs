@@ -31,6 +31,7 @@ use crate::platform::{Platform, WebPlatform};
 use crate::settings::{Preferences, SettingsAction, SettingsPage, WeekStart};
 use crate::statuses::StatusManager;
 use crate::table;
+use crate::task_types::TaskTypeManager;
 use crate::theme::{
     self, AccentScheme, Tokens, CONTROL_HEIGHT, INSPECTOR_WIDTH, MENU_BAR_HEIGHT, RADIUS_LG,
     RADIUS_MD, RADIUS_SM, RADIUS_XL, RAIL_WIDTH, RECENT_STRIP_HEIGHT, SIDEBAR_ROW_HEIGHT,
@@ -213,6 +214,7 @@ pub struct MahamApp {
     list_editor: ListEditorState,
     settings: SettingsPage,
     status_manager: StatusManager,
+    task_type_manager: TaskTypeManager,
     column_manager: ColumnManagerState,
     cell_editor: Option<CellEditorState>,
     prefs: Preferences,
@@ -610,6 +612,7 @@ impl MahamApp {
             list_editor: ListEditorState::default(),
             settings: SettingsPage::default(),
             status_manager: StatusManager::new(),
+            task_type_manager: TaskTypeManager::new(),
             column_manager: ColumnManagerState::default(),
             cell_editor: None,
             prefs,
@@ -1130,6 +1133,12 @@ impl MahamApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        // The task type manager owns Escape and blocks app shortcuts while its
+        // modal is open.
+        if self.task_type_manager.is_open() {
+            return;
+        }
+
         if self.settings.is_open()
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -1326,6 +1335,7 @@ impl MahamApp {
                 let space = self.status_scope_space();
                 self.status_manager.open_for(space);
             }
+            PaletteAction::ManageTaskTypes => self.task_type_manager.open(),
             PaletteAction::Search => {
                 self.open_search(None);
             }
@@ -18968,6 +18978,7 @@ impl MahamApp {
                         .error(format!("Could not delete template: {err}")),
                 }
             }
+            SettingsAction::OpenTaskTypeManager => self.task_type_manager.open(),
             SettingsAction::UpdatePerson {
                 id,
                 name,
@@ -19288,6 +19299,8 @@ impl eframe::App for MahamApp {
 
         self.show_modals(&ctx);
         self.status_manager
+            .show(&ctx, &self.tokens, &mut self.engine);
+        self.task_type_manager
             .show(&ctx, &self.tokens, &mut self.engine);
         let tokens = self.tokens;
         self.show_search_overlay(&ctx, &tokens);
