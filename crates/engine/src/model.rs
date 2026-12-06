@@ -614,6 +614,11 @@ pub struct ChecklistItem {
     pub text: String,
     #[serde(default)]
     pub done: bool,
+    /// Assignee name kept as plain text, matching task assignees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<NaiveDate>,
 }
 
 impl ChecklistItem {
@@ -629,6 +634,8 @@ impl ChecklistItem {
             ),
             text: text.into().trim().to_owned(),
             done: false,
+            assignee: None,
+            due_date: None,
         }
     }
 }
@@ -1505,6 +1512,11 @@ impl Task {
                     normalized.name = name.to_owned();
                     normalized.items.retain_mut(|item| {
                         item.text = item.text.trim().to_owned();
+                        item.assignee = item
+                            .assignee
+                            .as_ref()
+                            .map(|name| name.trim().trim_start_matches('@').trim().to_owned())
+                            .filter(|name| !name.is_empty());
                         !item.text.is_empty()
                     });
                     Some(normalized)

@@ -947,8 +947,20 @@ still TODO.
   in a child UI that cannot advance the row cursor, so row height and text
   position stay fixed entering and leaving edit mode.
 - Checklists are stored in frontmatter (`checklists:`), shown in the task panel
-  with per-item checkboxes, add/delete item actions, and done/total progress.
-  Rename, reorder, item assignees/dates, and templates are still open.
+  with collapse/expand, inline checklist and item rename, done/total progress,
+  up/down reordering, delete confirmation, and per-item checkboxes. Item rows
+  also carry an assignee menu (active people), a compact ISO due-date popover,
+  and a More menu with reorder and delete actions. Items convert to subtasks
+  (assignee, due date, and completion move across) and direct subtasks convert
+  back into checklist items after an inline confirmation; created subtasks
+  report their key in a toast, and reverse conversions move the child to the
+  trash. Checklist editing in the template manager is still open; saving and
+  applying template checklists already works. Reference:
+  `target/ui-lab/checklists/checklist-rename.png`,
+  `target/ui-lab/checklists/checklist-assignee-due.png`,
+  `target/ui-lab/checklists/checklist-item-menu.png`,
+  `target/ui-lab/checklists/checklist-convert-confirm.png`, and
+  `target/ui-lab/checklists/subtask-to-checklist-confirm.png`.
 - Subtasks are real child tasks in the same list (`parent:` in frontmatter).
   The list nests them recursively with 22 px per level, expand/collapse
   chevrons, a direct-subtask progress bar with a done/total label, and a

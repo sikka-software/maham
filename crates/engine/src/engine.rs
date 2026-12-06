@@ -28,10 +28,10 @@ use crate::model::Attachment;
 use crate::model::{
     doc_copy_title, doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name,
     list_space, slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry,
-    Automation, AutomationAction, AutomationRun, AutomationTrigger, Comment, CompletionWarnings,
-    Doc, DocPatch, DocVersion, DocVersionContent, FieldValue, Goal, GoalPatch, GoalTarget,
-    GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate,
-    TaskTypeDef, TrashEntry, Whiteboard,
+    Automation, AutomationAction, AutomationRun, AutomationTrigger, Checklist, ChecklistItem,
+    Comment, CompletionWarnings, Doc, DocPatch, DocVersion, DocVersionContent, FieldValue, Goal,
+    GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey,
+    TaskPatch, TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
 };
 use crate::rollup::{
     direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, ParentBreadcrumb,
@@ -1169,6 +1169,70 @@ impl Engine {
             } => self.update_time_entry(&key, &entry, start, duration, description, billable, tags),
             Command::DeleteTimeEntry { key, entry } => self.delete_time_entry(&key, &entry),
             Command::UpdateTask { key, patch } => self.update_task(&key, patch),
+            Command::RenameChecklist {
+                key,
+                checklist_id,
+                name,
+            } => self.rename_checklist(&key, &checklist_id, name),
+            Command::AddChecklist { key, name } => self.add_checklist(&key, name),
+            Command::DeleteChecklist { key, checklist_id } => {
+                self.delete_checklist(&key, &checklist_id)
+            }
+            Command::ReorderChecklist {
+                key,
+                checklist_id,
+                offset,
+            } => self.reorder_checklist(&key, &checklist_id, offset),
+            Command::AddChecklistItem {
+                key,
+                checklist_id,
+                text,
+            } => self.add_checklist_item(&key, &checklist_id, text),
+            Command::RenameChecklistItem {
+                key,
+                checklist_id,
+                item_id,
+                text,
+            } => self.rename_checklist_item(&key, &checklist_id, &item_id, text),
+            Command::SetChecklistItemDone {
+                key,
+                checklist_id,
+                item_id,
+                done,
+            } => self.set_checklist_item_done(&key, &checklist_id, &item_id, done),
+            Command::SetChecklistItemAssignee {
+                key,
+                checklist_id,
+                item_id,
+                assignee,
+            } => self.set_checklist_item_assignee(&key, &checklist_id, &item_id, assignee),
+            Command::SetChecklistItemDue {
+                key,
+                checklist_id,
+                item_id,
+                due,
+            } => self.set_checklist_item_due(&key, &checklist_id, &item_id, due),
+            Command::DeleteChecklistItem {
+                key,
+                checklist_id,
+                item_id,
+            } => self.delete_checklist_item(&key, &checklist_id, &item_id),
+            Command::ReorderChecklistItem {
+                key,
+                checklist_id,
+                item_id,
+                offset,
+            } => self.reorder_checklist_item(&key, &checklist_id, &item_id, offset),
+            Command::ConvertChecklistItemToSubtask {
+                key,
+                checklist_id,
+                item_id,
+            } => self.convert_checklist_item_to_subtask(&key, &checklist_id, &item_id),
+            Command::ConvertSubtaskToChecklistItem {
+                parent,
+                child,
+                checklist_id,
+            } => self.convert_subtask_to_checklist_item(&parent, &child, checklist_id),
             Command::ToggleStatus { key } => self.toggle_status(&key),
             Command::DeleteTask { key } => self.delete_task(&key),
             Command::ListTrash => self.list_trash(),
@@ -1471,6 +1535,27 @@ impl Engine {
                 .unwrap_or_else(|| key.to_owned())
         };
         let list_label = |list: Option<&str>| list.map(list_name).unwrap_or("Inbox").to_owned();
+        let checklist_name = |key: &str, checklist_id: &str| {
+            self.task(key)
+                .and_then(|task| {
+                    task.checklists
+                        .iter()
+                        .find(|checklist| checklist.id == checklist_id)
+                })
+                .map(|checklist| checklist.name.clone())
+                .unwrap_or_else(|| checklist_id.to_owned())
+        };
+        let checklist_item_text = |key: &str, checklist_id: &str, item_id: &str| {
+            self.task(key)
+                .and_then(|task| {
+                    task.checklists
+                        .iter()
+                        .find(|checklist| checklist.id == checklist_id)
+                })
+                .and_then(|checklist| checklist.items.iter().find(|item| item.id == item_id))
+                .map(|item| item.text.clone())
+                .unwrap_or_else(|| item_id.to_owned())
+        };
 
         match command {
             Command::CreateTask { title, list } => {
@@ -1667,6 +1752,205 @@ impl Engine {
                 self.update_audit_summary(key, patch),
                 Some(key.clone()),
                 AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::RenameChecklist {
+                key,
+                checklist_id,
+                name,
+            } => Some(make(
+                "RenameChecklist",
+                format!(
+                    "Renamed checklist \"{}\" to \"{}\" on \"{}\"",
+                    checklist_name(key, checklist_id),
+                    name.trim(),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::AddChecklist { key, name } => Some(make(
+                "AddChecklist",
+                format!("Added checklist \"{}\" to \"{}\"", name.trim(), title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::DeleteChecklist { key, checklist_id } => Some(make(
+                "DeleteChecklist",
+                format!(
+                    "Deleted checklist \"{}\" from \"{}\"",
+                    checklist_name(key, checklist_id),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::ReorderChecklist {
+                key, checklist_id, ..
+            } => Some(make(
+                "ReorderChecklist",
+                format!(
+                    "Reordered checklist \"{}\" on \"{}\"",
+                    checklist_name(key, checklist_id),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::AddChecklistItem {
+                key,
+                checklist_id,
+                text,
+            } => Some(make(
+                "AddChecklistItem",
+                format!(
+                    "Added checklist item \"{}\" to \"{}\" on \"{}\"",
+                    text.trim(),
+                    checklist_name(key, checklist_id),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::RenameChecklistItem {
+                key,
+                checklist_id,
+                item_id,
+                text,
+            } => Some(make(
+                "RenameChecklistItem",
+                format!(
+                    "Renamed checklist item \"{}\" to \"{}\" on \"{}\"",
+                    checklist_item_text(key, checklist_id, item_id),
+                    text.trim(),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::SetChecklistItemDone {
+                key,
+                checklist_id,
+                item_id,
+                done,
+            } => Some(make(
+                "SetChecklistItemDone",
+                format!(
+                    "{} checklist item \"{}\" on \"{}\"",
+                    if *done { "Completed" } else { "Reopened" },
+                    checklist_item_text(key, checklist_id, item_id),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::SetChecklistItemAssignee {
+                key,
+                checklist_id,
+                item_id,
+                assignee,
+            } => Some(make(
+                "SetChecklistItemAssignee",
+                match assignee {
+                    Some(name) => format!(
+                        "Assigned checklist item \"{}\" to {} on \"{}\"",
+                        checklist_item_text(key, checklist_id, item_id),
+                        name.trim(),
+                        title(key)
+                    ),
+                    None => format!(
+                        "Cleared the assignee of checklist item \"{}\" on \"{}\"",
+                        checklist_item_text(key, checklist_id, item_id),
+                        title(key)
+                    ),
+                },
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::SetChecklistItemDue {
+                key,
+                checklist_id,
+                item_id,
+                due,
+            } => Some(make(
+                "SetChecklistItemDue",
+                match due {
+                    Some(date) if !date.trim().is_empty() => format!(
+                        "Set checklist item \"{}\" due on \"{}\"",
+                        checklist_item_text(key, checklist_id, item_id),
+                        title(key)
+                    ),
+                    _ => format!(
+                        "Cleared the due date of checklist item \"{}\" on \"{}\"",
+                        checklist_item_text(key, checklist_id, item_id),
+                        title(key)
+                    ),
+                },
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::DeleteChecklistItem {
+                key,
+                checklist_id,
+                item_id,
+            } => Some(make(
+                "DeleteChecklistItem",
+                format!(
+                    "Deleted checklist item \"{}\" from \"{}\"",
+                    checklist_item_text(key, checklist_id, item_id),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::ReorderChecklistItem {
+                key,
+                checklist_id,
+                item_id,
+                ..
+            } => Some(make(
+                "ReorderChecklistItem",
+                format!(
+                    "Reordered checklist item \"{}\" on \"{}\"",
+                    checklist_item_text(key, checklist_id, item_id),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::ConvertChecklistItemToSubtask {
+                key,
+                checklist_id,
+                item_id,
+            } => Some(PendingAudit {
+                use_outcome_task: true,
+                ..make(
+                    "ConvertChecklistItemToSubtask",
+                    format!(
+                        "Converted checklist item \"{}\" to a subtask under \"{}\"",
+                        checklist_item_text(key, checklist_id, item_id),
+                        title(key)
+                    ),
+                    None,
+                    AuditSnapshot::tasks(self.tasks.clone()),
+                )
+            }),
+            Command::ConvertSubtaskToChecklistItem {
+                parent,
+                child,
+                checklist_id,
+            } => Some(make(
+                "ConvertSubtaskToChecklistItem",
+                format!(
+                    "Moved subtask \"{}\" into {}\"{}\"",
+                    title(child),
+                    checklist_id
+                        .as_deref()
+                        .map(|id| format!("checklist \"{}\" on ", checklist_name(parent, id)))
+                        .unwrap_or_else(|| "a checklist on ".to_owned()),
+                    title(parent)
+                ),
+                Some(parent.clone()),
+                AuditSnapshot::tasks(self.tasks.clone()),
             )),
             Command::ToggleStatus { key } => Some(make(
                 "ToggleStatus",
@@ -4056,6 +4340,407 @@ impl Engine {
             self.spawn_recurring_occurrence(&source)?;
         }
         Ok(Outcome::updated(key))
+    }
+
+    fn task_index(&self, key: &str) -> Result<usize, EngineError> {
+        self.tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))
+    }
+
+    /// Applies one edit to a checklist and writes the task back. Closures only
+    /// touch the checklist they receive, so no caller can forget validation or
+    /// the store write.
+    fn edit_checklist<F>(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        edit: F,
+    ) -> Result<Outcome, EngineError>
+    where
+        F: FnOnce(&mut Checklist) -> Result<(), EngineError>,
+    {
+        self.require_store()?;
+        let index = self.task_index(key)?;
+        let mut task = self.tasks[index].clone();
+        let checklist = task
+            .checklists
+            .iter_mut()
+            .find(|checklist| checklist.id == checklist_id)
+            .ok_or_else(|| EngineError::ChecklistNotFound(checklist_id.to_owned()))?;
+        edit(checklist)?;
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
+    }
+
+    /// Applies one edit to a checklist item and writes the task back.
+    fn edit_checklist_item<F>(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        item_id: &str,
+        edit: F,
+    ) -> Result<Outcome, EngineError>
+    where
+        F: FnOnce(&mut ChecklistItem) -> Result<(), EngineError>,
+    {
+        self.edit_checklist(key, checklist_id, |checklist| {
+            let item = checklist
+                .items
+                .iter_mut()
+                .find(|item| item.id == item_id)
+                .ok_or_else(|| EngineError::ChecklistItemNotFound(item_id.to_owned()))?;
+            edit(item)
+        })
+    }
+
+    fn rename_checklist(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        name: String,
+    ) -> Result<Outcome, EngineError> {
+        let name = validate_checklist_name(name)?;
+        self.edit_checklist(key, checklist_id, |checklist| {
+            checklist.name = name;
+            Ok(())
+        })
+    }
+
+    fn add_checklist(&mut self, key: &str, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_checklist_name(name)?;
+        let index = self.task_index(key)?;
+        let mut task = self.tasks[index].clone();
+        task.checklists.push(Checklist::new(name));
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
+    }
+
+    fn delete_checklist(&mut self, key: &str, checklist_id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self.task_index(key)?;
+        let mut task = self.tasks[index].clone();
+        let before = task.checklists.len();
+        task.checklists
+            .retain(|checklist| checklist.id != checklist_id);
+        if task.checklists.len() == before {
+            return Err(EngineError::ChecklistNotFound(checklist_id.to_owned()));
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
+    }
+
+    fn reorder_checklist(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        offset: isize,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self.task_index(key)?;
+        let mut task = self.tasks[index].clone();
+        let from = task
+            .checklists
+            .iter()
+            .position(|checklist| checklist.id == checklist_id)
+            .ok_or_else(|| EngineError::ChecklistNotFound(checklist_id.to_owned()))?;
+        let to = (from as isize + offset).clamp(0, task.checklists.len() as isize - 1) as usize;
+        if from == to {
+            return Ok(Outcome::updated(key.to_owned()));
+        }
+        task.checklists.swap(from, to);
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
+    }
+
+    fn add_checklist_item(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        text: String,
+    ) -> Result<Outcome, EngineError> {
+        let text = validate_checklist_text(text)?;
+        self.edit_checklist(key, checklist_id, |checklist| {
+            checklist.items.push(ChecklistItem::new(text));
+            Ok(())
+        })
+    }
+
+    fn rename_checklist_item(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        item_id: &str,
+        text: String,
+    ) -> Result<Outcome, EngineError> {
+        let text = validate_checklist_text(text)?;
+        self.edit_checklist_item(key, checklist_id, item_id, |item| {
+            item.text = text;
+            Ok(())
+        })
+    }
+
+    fn set_checklist_item_done(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        item_id: &str,
+        done: bool,
+    ) -> Result<Outcome, EngineError> {
+        self.edit_checklist_item(key, checklist_id, item_id, |item| {
+            item.done = done;
+            Ok(())
+        })
+    }
+
+    fn set_checklist_item_assignee(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        item_id: &str,
+        assignee: Option<String>,
+    ) -> Result<Outcome, EngineError> {
+        let assignee = normalize_checklist_assignee(assignee);
+        self.edit_checklist_item(key, checklist_id, item_id, |item| {
+            item.assignee = assignee;
+            Ok(())
+        })
+    }
+
+    fn set_checklist_item_due(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        item_id: &str,
+        due: Option<String>,
+    ) -> Result<Outcome, EngineError> {
+        let due = parse_checklist_due(due)?;
+        self.edit_checklist_item(key, checklist_id, item_id, |item| {
+            item.due_date = due;
+            Ok(())
+        })
+    }
+
+    fn delete_checklist_item(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        item_id: &str,
+    ) -> Result<Outcome, EngineError> {
+        self.edit_checklist(key, checklist_id, |checklist| {
+            let index = checklist
+                .items
+                .iter()
+                .position(|item| item.id == item_id)
+                .ok_or_else(|| EngineError::ChecklistItemNotFound(item_id.to_owned()))?;
+            checklist.items.remove(index);
+            Ok(())
+        })
+    }
+
+    fn reorder_checklist_item(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        item_id: &str,
+        offset: isize,
+    ) -> Result<Outcome, EngineError> {
+        self.edit_checklist(key, checklist_id, |checklist| {
+            let from = checklist
+                .items
+                .iter()
+                .position(|item| item.id == item_id)
+                .ok_or_else(|| EngineError::ChecklistItemNotFound(item_id.to_owned()))?;
+            let to = (from as isize + offset).clamp(0, checklist.items.len() as isize - 1) as usize;
+            if from != to {
+                checklist.items.swap(from, to);
+            }
+            Ok(())
+        })
+    }
+
+    /// Removes one checklist item and creates a child task in the same list.
+    /// The child gets the item text as its title plus the item's assignee and
+    /// due date. The child is written before the parent so a failed parent
+    /// write leaves the item in place instead of losing work.
+    fn convert_checklist_item_to_subtask(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        item_id: &str,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let parent_index = self.task_index(key)?;
+        let parent = self.tasks[parent_index].clone();
+        let item = parent
+            .checklists
+            .iter()
+            .find(|checklist| checklist.id == checklist_id)
+            .ok_or_else(|| EngineError::ChecklistNotFound(checklist_id.to_owned()))?
+            .items
+            .iter()
+            .find(|item| item.id == item_id)
+            .cloned()
+            .ok_or_else(|| EngineError::ChecklistItemNotFound(item_id.to_owned()))?;
+        let title = item.text.trim().to_owned();
+        validate_title(&title)?;
+
+        let today = self.today();
+        let base = task_id_for(&title, today);
+        let mut id = base.clone();
+        let mut suffix = 2;
+        while self
+            .tasks
+            .iter()
+            .any(|task| task.list == parent.list && task.id == id)
+        {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+
+        let mut child = Task::new(id, title.clone(), Utc::now());
+        child.status = parent.status.clone();
+        child.status_kind = parent.status_kind;
+        child.status_name = parent.status_name.clone();
+        child.status_color = parent.status_color.clone();
+        if item.done {
+            if let Some(done) = self
+                .config
+                .statuses_for_list(parent.list.as_deref())
+                .iter()
+                .find(|status| status.kind == Status::Done)
+            {
+                child.status = done.id.clone();
+                child.status_kind = done.kind;
+                child.status_name = done.name.clone();
+                child.status_color = done.color.clone();
+            }
+        }
+        child.list = parent.list.clone();
+        child.parent = Some(parent.key());
+        child.due_date = item.due_date;
+        if let Some(assignee) = normalize_checklist_assignee(item.assignee.clone()) {
+            child.assignees.push(assignee.clone());
+            child.watchers.push(assignee);
+        }
+        apply_field_defaults(&self.config.fields, &mut child);
+        child
+            .activity
+            .push(ActivityEntry::new("created", "created this subtask"));
+        let child_key = child.key();
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&child)?;
+        self.tasks.push(child);
+        self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
+
+        let parent_index = self.task_index(key)?;
+        let mut updated_parent = self.tasks[parent_index].clone();
+        if let Some(checklist) = updated_parent
+            .checklists
+            .iter_mut()
+            .find(|checklist| checklist.id == checklist_id)
+        {
+            if let Some(index) = checklist.items.iter().position(|item| item.id == item_id) {
+                checklist.items.remove(index);
+            }
+        }
+        updated_parent.activity.push(ActivityEntry::new(
+            "checklist",
+            format!("converted checklist item \"{title}\" to a subtask"),
+        ));
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&updated_parent)?;
+        self.tasks[parent_index] = updated_parent;
+        Ok(Outcome::created(child_key))
+    }
+
+    /// Moves a subtask into one of its parent's checklists and then trashes the
+    /// child, matching the app's normal delete behaviour. Nested subtasks are
+    /// refused so the conversion never silently discards descendants.
+    fn convert_subtask_to_checklist_item(
+        &mut self,
+        parent_key: &str,
+        child_key: &str,
+        checklist_id: Option<String>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let parent_index = self.task_index(parent_key)?;
+        let child = self
+            .tasks
+            .iter()
+            .find(|task| task.key() == child_key)
+            .cloned()
+            .ok_or_else(|| EngineError::TaskNotFound(child_key.to_owned()))?;
+        if child.parent.as_deref() != Some(parent_key) {
+            return Err(EngineError::InvalidTask(
+                "Only a direct subtask can become a checklist item".to_owned(),
+            ));
+        }
+        if self
+            .tasks
+            .iter()
+            .any(|task| task.parent.as_deref() == Some(child_key))
+        {
+            return Err(EngineError::InvalidTask(
+                "Move or delete this subtask's children first".to_owned(),
+            ));
+        }
+
+        let mut parent = self.tasks[parent_index].clone();
+        let checklist_index = match checklist_id {
+            Some(id) => parent
+                .checklists
+                .iter()
+                .position(|checklist| checklist.id == id)
+                .ok_or(EngineError::ChecklistNotFound(id))?,
+            None => match parent.checklists.len() {
+                0 => {
+                    parent.checklists.push(Checklist::new("Checklist"));
+                    0
+                }
+                1 => 0,
+                _ => {
+                    return Err(EngineError::InvalidTask(
+                        "Choose which checklist should receive this item".to_owned(),
+                    ))
+                }
+            },
+        };
+
+        let title = child.title.trim().to_owned();
+        validate_checklist_text(title.clone())?;
+        let checklist = parent
+            .checklists
+            .get_mut(checklist_index)
+            .ok_or_else(|| EngineError::ChecklistNotFound("Checklist".to_owned()))?;
+        let mut item = ChecklistItem::new(title.clone());
+        item.assignee = normalize_checklist_assignee(child.assignees.first().cloned());
+        item.due_date = child.due_date;
+        item.done = child.is_done();
+        checklist.items.push(item);
+        let checklist_name = checklist.name.clone();
+        parent.activity.push(ActivityEntry::new(
+            "checklist",
+            format!("moved subtask \"{title}\" into checklist \"{checklist_name}\""),
+        ));
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&parent)?;
+        self.tasks[parent_index] = parent;
+        self.delete_task(child_key)?;
+        Ok(Outcome::updated(parent_key.to_owned()))
     }
 
     fn add_comment(&mut self, key: &str, body: &str) -> Result<Outcome, EngineError> {
@@ -6806,6 +7491,48 @@ fn validate_title(title: &str) -> Result<(), EngineError> {
     Ok(())
 }
 
+fn validate_checklist_name(name: String) -> Result<String, EngineError> {
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err(EngineError::InvalidTask(
+            "A checklist needs a name".to_owned(),
+        ));
+    }
+    Ok(name)
+}
+
+fn validate_checklist_text(text: String) -> Result<String, EngineError> {
+    let text = text.trim().to_owned();
+    if text.is_empty() {
+        return Err(EngineError::InvalidTask(
+            "A checklist item needs text".to_owned(),
+        ));
+    }
+    Ok(text)
+}
+
+fn normalize_checklist_assignee(assignee: Option<String>) -> Option<String> {
+    assignee
+        .map(|name| name.trim().trim_start_matches('@').trim().to_owned())
+        .filter(|name| !name.is_empty())
+}
+
+/// Parses an ISO `YYYY-MM-DD` date. `None` or an empty string clears it.
+fn parse_checklist_due(due: Option<String>) -> Result<Option<NaiveDate>, EngineError> {
+    let Some(raw) = due else {
+        return Ok(None);
+    };
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map(Some)
+        .map_err(|_| {
+            EngineError::InvalidTask(format!("\"{raw}\" is not an ISO date; use YYYY-MM-DD"))
+        })
+}
+
 fn status_catalogue_mut<'a>(
     config: &'a mut WorkspaceConfig,
     space: Option<&str>,
@@ -7520,6 +8247,29 @@ mod tests {
         (engine, dir)
     }
 
+    fn task_with_checklist(
+        engine: &mut Engine,
+        title: &str,
+        checklist_name: &str,
+    ) -> (String, String) {
+        let key = engine
+            .execute(Command::CreateTask {
+                title: title.to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::AddChecklist {
+                key: key.clone(),
+                name: checklist_name.to_owned(),
+            })
+            .unwrap();
+        let checklist_id = engine.task(&key).unwrap().checklists[0].id.clone();
+        (key, checklist_id)
+    }
+
     #[test]
     fn mounts_a_preloaded_store() {
         let mut store = MemoryTaskStore::new();
@@ -8098,6 +8848,467 @@ mod tests {
             .execute(Command::DeleteTask { key: key.clone() })
             .unwrap();
         assert!(engine.task(&key).is_none());
+    }
+
+    #[test]
+    fn checklist_names_items_and_order_can_be_edited() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let (key, first_id) = task_with_checklist(&mut engine, "Launch", "First");
+        engine
+            .execute(Command::AddChecklist {
+                key: key.clone(),
+                name: "Second".to_owned(),
+            })
+            .unwrap();
+        let second_id = engine.task(&key).unwrap().checklists[1].id.clone();
+
+        engine
+            .execute(Command::RenameChecklist {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                name: "  Prepare  ".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().checklists[0].name, "Prepare");
+        let empty_name = engine.execute(Command::RenameChecklist {
+            key: key.clone(),
+            checklist_id: first_id.clone(),
+            name: "   ".to_owned(),
+        });
+        assert!(matches!(empty_name, Err(EngineError::InvalidTask(_))));
+
+        for text in ["Write copy", "Take screenshots", "Publish"] {
+            engine
+                .execute(Command::AddChecklistItem {
+                    key: key.clone(),
+                    checklist_id: first_id.clone(),
+                    text: text.to_owned(),
+                })
+                .unwrap();
+        }
+        let items = engine.task(&key).unwrap().checklists[0]
+            .items
+            .iter()
+            .map(|item| item.text.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(items, ["Write copy", "Take screenshots", "Publish"]);
+        let item_id = engine.task(&key).unwrap().checklists[0].items[0].id.clone();
+
+        engine
+            .execute(Command::RenameChecklistItem {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: item_id.clone(),
+                text: "  Write the copy  ".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().checklists[0].items[0].text,
+            "Write the copy"
+        );
+        assert!(matches!(
+            engine.execute(Command::RenameChecklistItem {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: item_id.clone(),
+                text: String::new(),
+            }),
+            Err(EngineError::InvalidTask(_))
+        ));
+
+        engine
+            .execute(Command::SetChecklistItemDone {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: item_id.clone(),
+                done: true,
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetChecklistItemAssignee {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: item_id.clone(),
+                assignee: Some("@Layla".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetChecklistItemDue {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: item_id.clone(),
+                due: Some("2026-12-15".to_owned()),
+            })
+            .unwrap();
+        let item = &engine.task(&key).unwrap().checklists[0].items[0];
+        assert!(item.done);
+        assert_eq!(item.assignee.as_deref(), Some("Layla"));
+        assert_eq!(
+            item.due_date,
+            Some(NaiveDate::from_ymd_opt(2026, 12, 15).unwrap())
+        );
+        assert!(matches!(
+            engine.execute(Command::SetChecklistItemDue {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: item_id.clone(),
+                due: Some("tomorrow".to_owned()),
+            }),
+            Err(EngineError::InvalidTask(_))
+        ));
+
+        // Reordering clamps at both boundaries.
+        engine
+            .execute(Command::ReorderChecklistItem {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: item_id.clone(),
+                offset: 1,
+            })
+            .unwrap();
+        let order = |engine: &Engine| {
+            engine
+                .task(&key)
+                .unwrap()
+                .checklists
+                .iter()
+                .find(|checklist| checklist.id == first_id)
+                .unwrap()
+                .items
+                .iter()
+                .map(|item| item.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            order(&engine),
+            ["Take screenshots", "Write the copy", "Publish"]
+        );
+        engine
+            .execute(Command::ReorderChecklistItem {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: item_id.clone(),
+                offset: -1,
+            })
+            .unwrap();
+        assert_eq!(
+            order(&engine),
+            ["Write the copy", "Take screenshots", "Publish"]
+        );
+        engine
+            .execute(Command::ReorderChecklistItem {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: item_id.clone(),
+                offset: -1,
+            })
+            .unwrap();
+        assert_eq!(
+            order(&engine),
+            ["Write the copy", "Take screenshots", "Publish"]
+        );
+        let last_id = engine.task(&key).unwrap().checklists[0].items[2].id.clone();
+        engine
+            .execute(Command::ReorderChecklistItem {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: last_id,
+                offset: 1,
+            })
+            .unwrap();
+        assert_eq!(
+            order(&engine),
+            ["Write the copy", "Take screenshots", "Publish"]
+        );
+
+        engine
+            .execute(Command::ReorderChecklist {
+                key: key.clone(),
+                checklist_id: second_id.clone(),
+                offset: -1,
+            })
+            .unwrap();
+        let names = |engine: &Engine| {
+            engine
+                .task(&key)
+                .unwrap()
+                .checklists
+                .iter()
+                .map(|checklist| checklist.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&engine), ["Second", "Prepare"]);
+        engine
+            .execute(Command::ReorderChecklist {
+                key: key.clone(),
+                checklist_id: second_id,
+                offset: -1,
+            })
+            .unwrap();
+        assert_eq!(names(&engine), ["Second", "Prepare"]);
+
+        engine
+            .execute(Command::DeleteChecklistItem {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: item_id.clone(),
+            })
+            .unwrap();
+        assert_eq!(order(&engine), ["Take screenshots", "Publish"]);
+
+        assert!(matches!(
+            engine.execute(Command::RenameChecklistItem {
+                key: key.clone(),
+                checklist_id: first_id.clone(),
+                item_id: "missing".to_owned(),
+                text: "Nope".to_owned(),
+            }),
+            Err(EngineError::ChecklistItemNotFound(_))
+        ));
+        assert!(matches!(
+            engine.execute(Command::DeleteChecklist {
+                key: key.clone(),
+                checklist_id: "missing".to_owned(),
+            }),
+            Err(EngineError::ChecklistNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn converting_a_checklist_item_creates_a_subtask_with_its_details() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Team".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Launch".to_owned(),
+                list: Some("Team/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::AddChecklist {
+                key: key.clone(),
+                name: "Steps".to_owned(),
+            })
+            .unwrap();
+        let checklist_id = engine.task(&key).unwrap().checklists[0].id.clone();
+        engine
+            .execute(Command::AddChecklistItem {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                text: "Write the copy".to_owned(),
+            })
+            .unwrap();
+        let item_id = engine.task(&key).unwrap().checklists[0].items[0].id.clone();
+        engine
+            .execute(Command::SetChecklistItemAssignee {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id: item_id.clone(),
+                assignee: Some("Layla".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetChecklistItemDue {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id: item_id.clone(),
+                due: Some("2026-12-15".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetChecklistItemDone {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id: item_id.clone(),
+                done: true,
+            })
+            .unwrap();
+
+        let outcome = engine
+            .execute(Command::ConvertChecklistItemToSubtask {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id,
+            })
+            .unwrap();
+        let child_key = outcome.created.clone().unwrap();
+        assert_eq!(outcome.task.as_deref(), Some(child_key.as_str()));
+        let parent = engine.task(&key).unwrap();
+        assert!(parent.checklists[0].items.is_empty());
+        let child = engine.task(&child_key).unwrap();
+        assert_eq!(child.title, "Write the copy");
+        assert_eq!(child.list.as_deref(), Some("Team/Work"));
+        assert_eq!(child.parent.as_deref(), Some(key.as_str()));
+        assert_eq!(child.assignees, ["Layla"]);
+        assert_eq!(
+            child.due_date,
+            Some(NaiveDate::from_ymd_opt(2026, 12, 15).unwrap())
+        );
+        assert!(child.is_done());
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened
+            .task(&key)
+            .unwrap()
+            .checklists
+            .iter()
+            .all(|checklist| checklist.items.is_empty()));
+        let reloaded = reopened.task(&child_key).unwrap();
+        assert_eq!(reloaded.assignees, ["Layla"]);
+        assert_eq!(
+            reloaded.due_date,
+            Some(NaiveDate::from_ymd_opt(2026, 12, 15).unwrap())
+        );
+    }
+
+    #[test]
+    fn converting_a_subtask_moves_it_into_a_checklist() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Launch".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::AddChecklist {
+                key: key.clone(),
+                name: "Steps".to_owned(),
+            })
+            .unwrap();
+        let checklist_id = engine.task(&key).unwrap().checklists[0].id.clone();
+        let child_key = engine
+            .execute(Command::CreateSubtask {
+                parent: key.clone(),
+                title: "Write the copy".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: child_key.clone(),
+                patch: TaskPatch {
+                    assignees: Some(vec!["Layla".to_owned()]),
+                    due_date: Some(Some(NaiveDate::from_ymd_opt(2026, 12, 15).unwrap())),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::ConvertSubtaskToChecklistItem {
+                parent: key.clone(),
+                child: child_key.clone(),
+                checklist_id: Some(checklist_id),
+            })
+            .unwrap();
+        assert!(engine.task(&child_key).is_none());
+        assert_eq!(engine.trash_entries().len(), 1);
+        let parent = engine.task(&key).unwrap();
+        let item = &parent.checklists[0].items[0];
+        assert_eq!(item.text, "Write the copy");
+        assert_eq!(item.assignee.as_deref(), Some("Layla"));
+        assert_eq!(
+            item.due_date,
+            Some(NaiveDate::from_ymd_opt(2026, 12, 15).unwrap())
+        );
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.task(&child_key).is_none());
+        let parent = reopened.task(&key).unwrap();
+        assert_eq!(parent.checklists[0].items[0].text, "Write the copy");
+        assert_eq!(
+            parent.checklists[0].items[0].assignee.as_deref(),
+            Some("Layla")
+        );
+        assert_eq!(reopened.trash_entries().len(), 1);
+    }
+
+    #[test]
+    fn subtask_conversion_requires_a_choice_when_checklists_are_ambiguous() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Launch".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        for name in ["First", "Second"] {
+            engine
+                .execute(Command::AddChecklist {
+                    key: key.clone(),
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        let child_key = engine
+            .execute(Command::CreateSubtask {
+                parent: key.clone(),
+                title: "Write the copy".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(matches!(
+            engine.execute(Command::ConvertSubtaskToChecklistItem {
+                parent: key.clone(),
+                child: child_key.clone(),
+                checklist_id: None,
+            }),
+            Err(EngineError::InvalidTask(_))
+        ));
+        assert!(engine.task(&child_key).is_some());
+
+        // A task with no checklists gets a default one, and the child still
+        // exists until the conversion succeeds.
+        let bare = engine
+            .execute(Command::CreateTask {
+                title: "Bare".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let bare_child = engine
+            .execute(Command::CreateSubtask {
+                parent: bare.clone(),
+                title: "Child work".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::ConvertSubtaskToChecklistItem {
+                parent: bare.clone(),
+                child: bare_child.clone(),
+                checklist_id: None,
+            })
+            .unwrap();
+        let bare_task = engine.task(&bare).unwrap();
+        assert_eq!(bare_task.checklists.len(), 1);
+        assert_eq!(bare_task.checklists[0].name, "Checklist");
+        assert_eq!(bare_task.checklists[0].items[0].text, "Child work");
+        assert!(engine.task(&bare_child).is_none());
     }
 
     #[test]

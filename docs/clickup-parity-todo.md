@@ -596,11 +596,15 @@ building more screens.
       Board, Gallery, and the task panel, including archived/cycle handling;
       time rolled up separately already.
 - [ ] Subtasks in multiple Lists.
-- [ ] **Partial:** multiple checklists with add/delete items, checkboxes, and
-      progress are stored in frontmatter and shown in the task panel. Still
-      missing: rename checklist, reorder items, item assignee/due date,
-      templates, and convert item to subtask.
-- [ ] Convert checklist item to subtask and subtask to checklist item.
+- [x] **Partial:** multiple checklists are stored in frontmatter and shown in
+      the task panel with collapse/expand, inline rename, done/total progress,
+      checklist reordering, add/delete items, item reordering, checkboxes,
+      assignee menus, and ISO due dates. Task templates still need a checklist
+      editor; saving and applying checklists already works.
+- [x] Convert a checklist item to a subtask (assignee and due date move with
+      it) and convert a direct subtask back into a checklist item. Both are
+      confirmed inline, audited as one command, and the reverse conversion moves
+      the child task to the trash.
 - [x] **Partial:** waiting-on links are stored in frontmatter, blocking is
       derived, cycles and self-links are rejected, dangling ids are counted, and
       the panel adds/removes dependencies. Calendar/bulk rescheduling prompts

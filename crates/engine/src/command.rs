@@ -191,6 +191,92 @@ pub enum Command {
         key: TaskKey,
         patch: TaskPatch,
     },
+    /// Renames one checklist. Names are trimmed and must not be empty.
+    RenameChecklist {
+        key: TaskKey,
+        checklist_id: String,
+        name: String,
+    },
+    /// Appends a checklist with a generated id to a task.
+    AddChecklist {
+        key: TaskKey,
+        name: String,
+    },
+    /// Removes a checklist and every item it contains.
+    DeleteChecklist {
+        key: TaskKey,
+        checklist_id: String,
+    },
+    /// Moves a checklist earlier or later; `offset` is normally -1 or 1.
+    ReorderChecklist {
+        key: TaskKey,
+        checklist_id: String,
+        offset: isize,
+    },
+    /// Appends an item with a generated id to one checklist.
+    AddChecklistItem {
+        key: TaskKey,
+        checklist_id: String,
+        text: String,
+    },
+    /// Renames one checklist item. Text is trimmed and must not be empty.
+    RenameChecklistItem {
+        key: TaskKey,
+        checklist_id: String,
+        item_id: String,
+        text: String,
+    },
+    SetChecklistItemDone {
+        key: TaskKey,
+        checklist_id: String,
+        item_id: String,
+        done: bool,
+    },
+    /// Assigns or clears one item's assignee. Names are kept as plain text.
+    SetChecklistItemAssignee {
+        key: TaskKey,
+        checklist_id: String,
+        item_id: String,
+        assignee: Option<String>,
+    },
+    /// Sets or clears one item's due date. `Some` values must be ISO
+    /// `YYYY-MM-DD`; an empty string clears the date.
+    SetChecklistItemDue {
+        key: TaskKey,
+        checklist_id: String,
+        item_id: String,
+        due: Option<String>,
+    },
+    DeleteChecklistItem {
+        key: TaskKey,
+        checklist_id: String,
+        item_id: String,
+    },
+    /// Moves an item earlier or later inside its checklist.
+    ReorderChecklistItem {
+        key: TaskKey,
+        checklist_id: String,
+        item_id: String,
+        offset: isize,
+    },
+    /// Moves one checklist item into the same list as a child task and
+    /// removes it from the checklist. Assignee and due date move with it.
+    /// Returns the new subtask key in [`Outcome::created`].
+    ConvertChecklistItemToSubtask {
+        key: TaskKey,
+        checklist_id: String,
+        item_id: String,
+    },
+    /// Appends a checklist item using a child task's title, assignee, and due
+    /// date, then moves the child to the trash. The parent is unchanged when
+    /// `checklist_id` is `None` and it owns exactly one checklist; a task with
+    /// no checklists gets a new "Checklist". Tasks with several checklists
+    /// must name one.
+    ConvertSubtaskToChecklistItem {
+        parent: TaskKey,
+        child: TaskKey,
+        checklist_id: Option<String>,
+    },
     ToggleStatus {
         key: TaskKey,
     },

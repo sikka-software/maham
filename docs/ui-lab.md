@@ -366,6 +366,17 @@ Seed that workspace with one list (`Work/Projects`) containing:
 
 The script creates no task files itself.
 
+[`checklists.txt`](ui-lab/checklists.txt) builds a structured checklist on the
+demo task "Draft the Q4 roadmap", then captures inline rename, an assignee and
+ISO due date, the item More menu, reordering, both conversion confirmations, and
+the checklist delete confirmation. It needs no seeded workspace because the new
+checklist items are created through the UI:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/checklists.txt --out target/ui-lab/checklists
+```
+
 [`mind-map.txt`](ui-lab/mind-map.txt) opens a Mind Map view in a workspace with
 nested tasks, captures the expanded tree, then collapses a branch to show its
 hidden-descendant count:

@@ -556,6 +556,12 @@ pub fn serialize_task(task: &Task) -> String {
                     let _ = writeln!(out, "      - id: {}", yaml_string(&item.id));
                     let _ = writeln!(out, "        text: {}", yaml_string(&item.text));
                     let _ = writeln!(out, "        done: {}", item.done);
+                    if let Some(assignee) = &item.assignee {
+                        let _ = writeln!(out, "        assignee: {}", yaml_string(assignee));
+                    }
+                    if let Some(due) = item.due_date {
+                        let _ = writeln!(out, "        due_date: \"{}\"", due.format("%Y-%m-%d"));
+                    }
                 }
             }
         }
@@ -726,9 +732,10 @@ mod tests {
         task.assignees = vec!["Zakher".to_owned(), "Layla".to_owned()];
         task.watchers = vec!["Zakher".to_owned(), "Layla".to_owned()];
         let mut checklist = crate::model::Checklist::new("Launch");
-        checklist
-            .items
-            .push(crate::model::ChecklistItem::new("Ship the build"));
+        let mut item = crate::model::ChecklistItem::new("Ship the build");
+        item.assignee = Some("Layla".to_owned());
+        item.due_date = Some(NaiveDate::from_ymd_opt(2026, 11, 30).unwrap());
+        checklist.items.push(item);
         task.checklists.push(checklist);
         task.due_date = Some(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
         task.body = "Pick up milk.\n\n- [ ] eggs\n- [x] bread".to_owned();
@@ -748,6 +755,8 @@ mod tests {
         assert!(text.contains("watchers: [\"Zakher\", \"Layla\"]"));
         assert!(text.contains("checklists:\n"));
         assert!(text.contains("text: \"Ship the build\""));
+        assert!(text.contains("assignee: \"Layla\""));
+        assert!(text.contains("due_date: \"2026-11-30\""));
         assert!(text.contains("due_date: \"2026-12-01\""));
         assert!(text.contains("created_at: \"2026-11-27T16:00:00Z\""));
         assert!(text.ends_with("---\nPick up milk.\n\n- [ ] eggs\n- [x] bread\n"));
@@ -860,6 +869,22 @@ mod tests {
         let original = sample();
         let parsed = parse_task(&serialize_task(&original), &original.id).unwrap();
         assert_eq!(parsed, original);
+    }
+
+    #[test]
+    fn legacy_checklist_items_default_assignee_and_due() {
+        let parsed = parse_task(
+            "---\nid: \"legacy-checklist\"\ntitle: \"Legacy checklist\"\nchecklists:\n  - id: \"c1\"\n    name: \"Steps\"\n    items:\n      - id: \"i1\"\n        text: \"Old item\"\n        done: true\n---\n",
+            "fallback",
+        )
+        .unwrap();
+        let item = &parsed.checklists[0].items[0];
+        assert_eq!(item.assignee, None);
+        assert_eq!(item.due_date, None);
+        assert!(item.done);
+        let text = serialize_task(&parsed);
+        assert!(!text.contains("assignee:"));
+        assert!(!text.contains("due_date: \"2026"));
     }
 
     #[test]

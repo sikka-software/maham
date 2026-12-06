@@ -1,0 +1,64 @@
+# Checklist depth: inline rename, assignee and due date, item reordering, and
+# both conversion directions. The demo workspace has no structured checklist,
+# so the script creates one on "Draft the Q4 roadmap".
+resize 1440x1000
+click "All Tasks"
+click "List"
+click "Draft the Q4 roadmap"
+
+# A new checklist opens in rename mode so its default name can be replaced.
+click "Create checklist"
+click "Rename checklist Checklist"
+hotkey ctrl+a
+type "Launch steps"
+key Enter
+
+# Add three items. Enter adds and clears each time.
+click "Add item to Launch steps"
+type "Write the brief"
+key Enter
+click "Add item to Launch steps"
+type "Review with leads"
+key Enter
+click "Add item to Launch steps"
+type "Publish the draft"
+key Enter
+
+# Inline rename is a text field in the header; Escape leaves the old name.
+click "Launch steps"
+shot checklist-rename
+key Escape
+
+# Assign the first item to the active person and give it an ISO due date.
+click "Assignee for Write the brief"
+click "Assign to me"
+click "Due date for Write the brief"
+click "Checklist item due date Write the brief"
+type "2026-12-12"
+key Enter
+shot checklist-assignee-due
+
+# Item actions live in a More menu; reordering happens in place.
+click "More actions for Write the brief"
+shot checklist-item-menu
+click "Move item down"
+shot checklist-reordered
+
+# Creating a subtask asks for confirmation first.
+click "More actions for Write the brief"
+click "Convert to subtask"
+shot checklist-convert-confirm
+click "Create subtask"
+shot checklist-converted
+
+# The reverse conversion names the checklist when only one exists.
+click "More actions for subtask Write the brief"
+click "Convert to checklist item"
+shot subtask-to-checklist-confirm
+click "Move to checklist"
+shot subtask-converted
+
+# Deleting a checklist asks inline and leaves its items intact until confirmed.
+click "Delete checklist"
+shot checklist-delete-confirm
+click "Cancel"

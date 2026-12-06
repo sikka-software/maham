@@ -11,9 +11,9 @@ use egui::{
     Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
 };
 use maham_engine::{
-    format_duration, list_name, list_space, parse_duration, Checklist, ChecklistItem, Command,
-    Comment, Engine, FieldDef, FieldKind, FieldValue, LocationValue, Priority, Recurrence,
-    RecurrenceFrequency, Status, Task, TaskPatch, TimeEntry,
+    format_duration, list_name, list_space, parse_duration, Checklist, Command, Comment, Engine,
+    FieldDef, FieldKind, FieldValue, LocationValue, Priority, Recurrence, RecurrenceFrequency,
+    Status, Task, TaskPatch, TimeEntry,
 };
 
 use crate::fonts;
@@ -70,6 +70,14 @@ pub struct EditorState {
     assignee_menu: bool,
     subtask_input: String,
     checklist_inputs: BTreeMap<String, String>,
+    checklist_name_edit: Option<String>,
+    checklist_name_draft: String,
+    checklist_item_edit: Option<(String, String)>,
+    checklist_item_draft: String,
+    checklist_focus: Option<String>,
+    collapsed_checklists: BTreeSet<String>,
+    checklist_confirm: Option<ChecklistConfirm>,
+    checklist_due_draft: String,
     attach_requested: bool,
     expand_requested: bool,
     open_window_requested: bool,
@@ -190,6 +198,27 @@ enum CommentAction {
 
 const COMMENT_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "🎉", "🚀", "👀"];
 
+/// Inline confirmation for checklist actions that create or delete tasks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ChecklistConfirm {
+    DeleteChecklist {
+        checklist_id: String,
+        name: String,
+        items: usize,
+    },
+    ItemToSubtask {
+        checklist_id: String,
+        item_id: String,
+        text: String,
+    },
+    SubtaskToItem {
+        parent: String,
+        child: String,
+        title: String,
+        checklist_id: Option<String>,
+    },
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum EditorTab {
     #[default]
@@ -247,6 +276,13 @@ impl EditorState {
         self.open_window_requested = false;
         self.subtask_input.clear();
         self.checklist_inputs.clear();
+        self.checklist_name_edit = None;
+        self.checklist_name_draft.clear();
+        self.checklist_item_edit = None;
+        self.checklist_item_draft.clear();
+        self.checklist_focus = None;
+        self.checklist_confirm = None;
+        self.checklist_due_draft.clear();
         self.dirty = false;
         self.last_edit = None;
         self.confirm_delete = false;
@@ -437,6 +473,18 @@ impl EditorState {
                 toast.error(format!("Could not update task: {err}"));
                 false
             }
+        }
+    }
+
+    /// Pulls checklist state back after a dedicated checklist command. Title,
+    /// body, and other drafts stay untouched so an in-flight autosave is safe.
+    fn sync_checklists(&mut self, engine: &Engine) {
+        let Some(key) = self.task_key.as_deref() else {
+            return;
+        };
+        if let Some(task) = engine.task(key) {
+            self.base = Some(task.clone());
+            self.checklists = task.checklists.clone();
         }
     }
 
@@ -4268,6 +4316,7 @@ impl EditorState {
         ui.add_space(SPACE_1);
 
         let mut action: Option<Action> = None;
+        let mut ask_convert: Option<(String, String)> = None;
         for (key, title, done, depth) in &subtasks {
             ui.horizontal(|ui| {
                 ui.add_space(14.0 + *depth as f32 * 16.0);
@@ -4285,6 +4334,45 @@ impl EditorState {
                 if response.clicked() {
                     action = Some(Action::Select(key.clone()));
                 }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let more = widgets::icon_button_sized(
+                        ui,
+                        tokens,
+                        Icon::Ellipsis,
+                        &format!("More actions for subtask {title}"),
+                        false,
+                        22.0,
+                    );
+                    egui::Popup::menu(&more)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            widgets::menu_ui(ui, tokens);
+                            if widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::ArrowRight,
+                                "Convert to checklist item",
+                                tokens.text,
+                            )
+                            .clicked()
+                            {
+                                ask_convert = Some((key.clone(), title.clone()));
+                                ui.close();
+                            }
+                        });
+                });
+            });
+        }
+
+        if let Some((child, title)) = ask_convert {
+            let checklist_id = engine.task(&parent).and_then(|task| {
+                (task.checklists.len() == 1).then(|| task.checklists[0].id.clone())
+            });
+            self.checklist_confirm = Some(ChecklistConfirm::SubtaskToItem {
+                parent: parent.clone(),
+                child,
+                title,
+                checklist_id,
             });
         }
 
@@ -4310,6 +4398,120 @@ impl EditorState {
             }
         });
         ui.add_space(SPACE_2);
+
+        let checklists = engine
+            .task(&parent)
+            .map(|task| task.checklists.clone())
+            .unwrap_or_default();
+        let mut cancel_convert = false;
+        let mut confirm_convert = false;
+        let mut selected_checklist: Option<String> = None;
+        if let Some(ChecklistConfirm::SubtaskToItem {
+            parent: confirm_parent,
+            child,
+            title,
+            checklist_id,
+        }) = self.checklist_confirm.clone()
+        {
+            if confirm_parent == parent {
+                selected_checklist = checklist_id.clone();
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    ui.label(
+                        RichText::new(format!("Move \"{title}\" into a checklist?"))
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    if checklists.len() > 1 {
+                        egui::ComboBox::from_id_salt("subtask-checklist-choice")
+                            .selected_text(
+                                selected_checklist
+                                    .as_deref()
+                                    .and_then(|id| {
+                                        checklists.iter().find(|checklist| checklist.id == id)
+                                    })
+                                    .map(|checklist| checklist.name.clone())
+                                    .unwrap_or_else(|| "Choose checklist".to_owned()),
+                            )
+                            .show_ui(ui, |ui| {
+                                for checklist in &checklists {
+                                    ui.selectable_value(
+                                        &mut selected_checklist,
+                                        Some(checklist.id.clone()),
+                                        &checklist.name,
+                                    );
+                                }
+                            });
+                    } else if let Some(checklist) = checklists.first() {
+                        ui.label(
+                            RichText::new(format!("Into \"{}\"", checklist.name))
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    } else {
+                        ui.label(
+                            RichText::new("A new checklist will be created")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    let ready = checklists.len() <= 1 || selected_checklist.is_some();
+                    if ui
+                        .add_enabled_ui(ready, |ui| {
+                            widgets::button(
+                                ui,
+                                tokens,
+                                "Move to checklist",
+                                ButtonStyle::Secondary,
+                                false,
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        confirm_convert = true;
+                    }
+                    if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        cancel_convert = true;
+                    }
+                });
+                ui.add_space(SPACE_2);
+                if !confirm_convert && selected_checklist != checklist_id {
+                    self.checklist_confirm = Some(ChecklistConfirm::SubtaskToItem {
+                        parent: confirm_parent,
+                        child,
+                        title,
+                        checklist_id: selected_checklist.clone(),
+                    });
+                }
+            }
+        }
+        if cancel_convert {
+            self.checklist_confirm = None;
+        }
+        if confirm_convert {
+            let child = match &self.checklist_confirm {
+                Some(ChecklistConfirm::SubtaskToItem { child, .. }) => child.clone(),
+                _ => String::new(),
+            };
+            if !child.is_empty() {
+                match engine.execute(Command::ConvertSubtaskToChecklistItem {
+                    parent: parent.clone(),
+                    child,
+                    checklist_id: selected_checklist,
+                }) {
+                    Ok(_) => {
+                        self.checklist_confirm = None;
+                        self.sync_checklists(engine);
+                        toast.success("Moved the subtask into the checklist");
+                    }
+                    Err(err) => toast.error(format!("Could not convert subtask: {err}")),
+                }
+            }
+        }
 
         match action {
             Some(Action::Select(key)) => {
@@ -4363,12 +4565,60 @@ impl EditorState {
     ) {
         #[derive(Clone)]
         enum Action {
-            Add,
-            AddItem(usize, String),
-            Toggle(usize, usize, bool),
-            RemoveItem(usize, usize),
-            Remove(usize),
+            AddChecklist,
+            RenameChecklist {
+                checklist_id: String,
+                name: String,
+            },
+            DeleteChecklist {
+                checklist_id: String,
+            },
+            ReorderChecklist {
+                checklist_id: String,
+                offset: isize,
+            },
+            AddItem {
+                checklist_id: String,
+                text: String,
+            },
+            RenameItem {
+                checklist_id: String,
+                item_id: String,
+                text: String,
+            },
+            ToggleItem {
+                checklist_id: String,
+                item_id: String,
+                done: bool,
+            },
+            SetAssignee {
+                checklist_id: String,
+                item_id: String,
+                assignee: Option<String>,
+            },
+            SetDue {
+                checklist_id: String,
+                item_id: String,
+                due: Option<String>,
+            },
+            DeleteItem {
+                checklist_id: String,
+                item_id: String,
+            },
+            ReorderItem {
+                checklist_id: String,
+                item_id: String,
+                offset: isize,
+            },
+            ConvertItem {
+                checklist_id: String,
+                item_id: String,
+            },
         }
+
+        let Some(key) = self.task_key.clone() else {
+            return;
+        };
 
         ui.add_space(SPACE_4);
         ui.horizontal(|ui| {
@@ -4397,19 +4647,90 @@ impl EditorState {
                 if widgets::button(ui, tokens, "Create checklist", ButtonStyle::Ghost, false)
                     .clicked()
                 {
-                    action = Some(Action::Add);
+                    action = Some(Action::AddChecklist);
                 }
             });
         }
 
         for (checklist_index, checklist) in checklists.iter().enumerate() {
+            let collapsed = self.collapsed_checklists.contains(&checklist.id);
+            let editing_name = self.checklist_name_edit.as_deref() == Some(checklist.id.as_str());
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.label(
-                    RichText::new(&checklist.name)
-                        .font(fonts::medium(12.5))
-                        .color(tokens.text),
+                let chevron = if collapsed {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                };
+                let toggle = widgets::icon_button_sized(
+                    ui,
+                    tokens,
+                    chevron,
+                    if collapsed {
+                        "Expand checklist"
+                    } else {
+                        "Collapse checklist"
+                    },
+                    false,
+                    20.0,
                 );
+                if toggle.clicked() {
+                    if collapsed {
+                        self.collapsed_checklists.remove(&checklist.id);
+                    } else {
+                        self.collapsed_checklists.insert(checklist.id.clone());
+                    }
+                }
+                if editing_name {
+                    let field = egui::Frame::NONE
+                        .fill(tokens.panel_alt)
+                        .corner_radius(CornerRadius::same(RADIUS_SM))
+                        .inner_margin(Margin::symmetric(4, 1))
+                        .show(ui, |ui| {
+                            ui.add(
+                                TextEdit::singleline(&mut self.checklist_name_draft)
+                                    .font(fonts::medium(12.5))
+                                    .text_color(tokens.text)
+                                    .frame(Frame::NONE)
+                                    .margin(Margin::ZERO)
+                                    .desired_width(146.0)
+                                    .id_salt(("checklist-name", &checklist.id)),
+                            )
+                            .accessible_name(format!("Rename checklist {}", checklist.name))
+                        })
+                        .inner;
+                    if self.checklist_focus.as_deref() == Some(checklist.id.as_str()) {
+                        field.request_focus();
+                        self.checklist_focus = None;
+                    }
+                    let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+                    if escape {
+                        self.checklist_name_edit = None;
+                        self.checklist_name_draft.clear();
+                    } else if enter || field.lost_focus() {
+                        action = Some(Action::RenameChecklist {
+                            checklist_id: checklist.id.clone(),
+                            name: self.checklist_name_draft.clone(),
+                        });
+                    }
+                } else {
+                    let response = ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(&checklist.name)
+                                    .font(fonts::medium(12.5))
+                                    .color(tokens.text),
+                            )
+                            .sense(Sense::click()),
+                        )
+                        .on_hover_text("Click to rename");
+                    if response.clicked() {
+                        self.checklist_name_edit = Some(checklist.id.clone());
+                        self.checklist_name_draft = checklist.name.clone();
+                        self.checklist_focus = Some(checklist.id.clone());
+                    }
+                }
                 ui.add_space(6.0);
                 let done = checklist.items.iter().filter(|item| item.done).count();
                 ui.label(
@@ -4421,41 +4742,453 @@ impl EditorState {
                     if widgets::icon_button(ui, tokens, Icon::Trash, "Delete checklist", false)
                         .clicked()
                     {
-                        action = Some(Action::Remove(checklist_index));
+                        self.checklist_confirm = Some(ChecklistConfirm::DeleteChecklist {
+                            checklist_id: checklist.id.clone(),
+                            name: checklist.name.clone(),
+                            items: checklist.items.len(),
+                        });
+                    }
+                    let down = ui
+                        .add_enabled_ui(checklist_index + 1 < checklists.len(), |ui| {
+                            widgets::icon_button_sized(
+                                ui,
+                                tokens,
+                                Icon::ChevronDown,
+                                "Move checklist down",
+                                false,
+                                22.0,
+                            )
+                        })
+                        .inner;
+                    if down.clicked() {
+                        action = Some(Action::ReorderChecklist {
+                            checklist_id: checklist.id.clone(),
+                            offset: 1,
+                        });
+                    }
+                    let up = ui
+                        .add_enabled_ui(checklist_index > 0, |ui| {
+                            widgets::icon_button_sized(
+                                ui,
+                                tokens,
+                                Icon::ChevronUp,
+                                "Move checklist up",
+                                false,
+                                22.0,
+                            )
+                        })
+                        .inner;
+                    if up.clicked() {
+                        action = Some(Action::ReorderChecklist {
+                            checklist_id: checklist.id.clone(),
+                            offset: -1,
+                        });
                     }
                 });
             });
 
-            for (item_index, item) in checklist.items.iter().enumerate() {
+            let delete_confirm = match &self.checklist_confirm {
+                Some(ChecklistConfirm::DeleteChecklist {
+                    checklist_id,
+                    name,
+                    items,
+                }) if checklist_id == &checklist.id => Some((name.clone(), *items)),
+                _ => None,
+            };
+            if let Some((name, items)) = delete_confirm {
                 ui.horizontal(|ui| {
-                    ui.add_space(14.0);
+                    ui.add_space(28.0);
+                    ui.label(
+                        RichText::new(if items == 1 {
+                            format!("Delete \"{name}\" and its 1 item?")
+                        } else {
+                            format!("Delete \"{name}\" and its {items} items?")
+                        })
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                    );
+                    if widgets::button(ui, tokens, "Delete checklist", ButtonStyle::Danger, false)
+                        .clicked()
+                    {
+                        action = Some(Action::DeleteChecklist {
+                            checklist_id: checklist.id.clone(),
+                        });
+                    }
+                    if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        self.checklist_confirm = None;
+                    }
+                });
+                ui.add_space(SPACE_1);
+            }
+
+            if collapsed {
+                ui.add_space(SPACE_1);
+                continue;
+            }
+
+            for item in &checklist.items {
+                let editing_item = self
+                    .checklist_item_edit
+                    .as_ref()
+                    .is_some_and(|(cid, iid)| cid == &checklist.id && iid == &item.id);
+                ui.horizontal(|ui| {
+                    ui.add_space(22.0);
                     let mut done = item.done;
                     let response = ui.checkbox(&mut done, "");
                     response.widget_info(|| {
                         egui::WidgetInfo::selected(egui::Role::CheckBox, true, done, &item.text)
                     });
                     if response.changed() {
-                        action = Some(Action::Toggle(checklist_index, item_index, done));
+                        action = Some(Action::ToggleItem {
+                            checklist_id: checklist.id.clone(),
+                            item_id: item.id.clone(),
+                            done,
+                        });
                     }
-                    let text =
-                        RichText::new(&item.text)
-                            .font(fonts::regular(12.5))
-                            .color(if item.done {
+                    if editing_item {
+                        let field = egui::Frame::NONE
+                            .fill(tokens.panel_alt)
+                            .corner_radius(CornerRadius::same(RADIUS_SM))
+                            .inner_margin(Margin::symmetric(4, 1))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    TextEdit::singleline(&mut self.checklist_item_draft)
+                                        .font(fonts::regular(12.5))
+                                        .text_color(tokens.text)
+                                        .frame(Frame::NONE)
+                                        .margin(Margin::ZERO)
+                                        .desired_width(146.0)
+                                        .id_salt(("checklist-item-name", &item.id)),
+                                )
+                                .accessible_name(format!("Rename checklist item {}", item.text))
+                            })
+                            .inner;
+                        if self.checklist_focus.as_deref() == Some(item.id.as_str()) {
+                            field.request_focus();
+                            self.checklist_focus = None;
+                        }
+                        let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                        let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
+                        if escape {
+                            self.checklist_item_edit = None;
+                            self.checklist_item_draft.clear();
+                        } else if enter || field.lost_focus() {
+                            action = Some(Action::RenameItem {
+                                checklist_id: checklist.id.clone(),
+                                item_id: item.id.clone(),
+                                text: self.checklist_item_draft.clone(),
+                            });
+                        }
+                    } else {
+                        let text = RichText::new(&item.text).font(fonts::regular(12.5)).color(
+                            if item.done {
                                 tokens.text_muted
                             } else {
                                 tokens.text
+                            },
+                        );
+                        let response = ui
+                            .add(egui::Label::new(text).sense(Sense::click()))
+                            .on_hover_text("Click to rename");
+                        if response.clicked() {
+                            self.checklist_item_edit =
+                                Some((checklist.id.clone(), item.id.clone()));
+                            self.checklist_item_draft = item.text.clone();
+                            self.checklist_focus = Some(item.id.clone());
+                        }
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::icon_button_sized(
+                            ui,
+                            tokens,
+                            Icon::Close,
+                            &format!("Delete checklist item {}", item.text),
+                            false,
+                            20.0,
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::DeleteItem {
+                                checklist_id: checklist.id.clone(),
+                                item_id: item.id.clone(),
                             });
-                    if ui.label(text).clicked() {
-                        action = Some(Action::Toggle(checklist_index, item_index, !item.done));
-                    }
-                    if ui.small_button("x").on_hover_text("Remove item").clicked() {
-                        action = Some(Action::RemoveItem(checklist_index, item_index));
-                    }
+                        }
+                        let more = widgets::icon_button_sized(
+                            ui,
+                            tokens,
+                            Icon::Ellipsis,
+                            &format!("More actions for {}", item.text),
+                            false,
+                            20.0,
+                        );
+                        egui::Popup::menu(&more)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                if widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::ArrowRight,
+                                    "Convert to subtask",
+                                    tokens.text,
+                                )
+                                .clicked()
+                                {
+                                    self.checklist_confirm =
+                                        Some(ChecklistConfirm::ItemToSubtask {
+                                            checklist_id: checklist.id.clone(),
+                                            item_id: item.id.clone(),
+                                            text: item.text.clone(),
+                                        });
+                                    ui.close();
+                                }
+                                if checklist.items.len() > 1 {
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::ChevronUp,
+                                        "Move item up",
+                                        tokens.text_muted,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(Action::ReorderItem {
+                                            checklist_id: checklist.id.clone(),
+                                            item_id: item.id.clone(),
+                                            offset: -1,
+                                        });
+                                        ui.close();
+                                    }
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::ChevronDown,
+                                        "Move item down",
+                                        tokens.text_muted,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(Action::ReorderItem {
+                                            checklist_id: checklist.id.clone(),
+                                            item_id: item.id.clone(),
+                                            offset: 1,
+                                        });
+                                        ui.close();
+                                    }
+                                }
+                                widgets::menu_separator(ui, tokens);
+                                if widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::Trash,
+                                    "Delete item",
+                                    tokens.danger,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(Action::DeleteItem {
+                                        checklist_id: checklist.id.clone(),
+                                        item_id: item.id.clone(),
+                                    });
+                                    ui.close();
+                                }
+                            });
+
+                        let due = checklist_due_button(
+                            ui,
+                            tokens,
+                            item.due_date,
+                            &format!("Due date for {}", item.text),
+                        );
+                        if due.clicked() {
+                            self.checklist_due_draft = item
+                                .due_date
+                                .map(|date| date.format("%Y-%m-%d").to_string())
+                                .unwrap_or_default();
+                        }
+                        let mut apply_due = false;
+                        let mut clear_due = false;
+                        egui::Popup::menu(&due)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                ui.set_min_width(190.0);
+                                ui.label(
+                                    RichText::new("Due date")
+                                        .font(fonts::medium(12.0))
+                                        .color(tokens.text_muted),
+                                );
+                                ui.add_space(4.0);
+                                let field = ui
+                                    .add(
+                                        TextEdit::singleline(&mut self.checklist_due_draft)
+                                            .font(fonts::regular(12.5))
+                                            .hint_text("YYYY-MM-DD")
+                                            .desired_width(170.0)
+                                            .id_salt(("checklist-due", &item.id)),
+                                    )
+                                    .accessible_name(format!(
+                                        "Checklist item due date {}",
+                                        item.text
+                                    ));
+                                field.request_focus();
+                                if field.lost_focus()
+                                    || ui.input(|input| input.key_pressed(egui::Key::Enter))
+                                {
+                                    apply_due = true;
+                                    ui.close();
+                                }
+                                ui.horizontal(|ui| {
+                                    if ui.button("Apply").clicked() {
+                                        apply_due = true;
+                                        ui.close();
+                                    }
+                                    if item.due_date.is_some() && ui.button("Clear").clicked() {
+                                        clear_due = true;
+                                        ui.close();
+                                    }
+                                });
+                            });
+                        if clear_due {
+                            action = Some(Action::SetDue {
+                                checklist_id: checklist.id.clone(),
+                                item_id: item.id.clone(),
+                                due: None,
+                            });
+                        } else if apply_due {
+                            action = Some(Action::SetDue {
+                                checklist_id: checklist.id.clone(),
+                                item_id: item.id.clone(),
+                                due: Some(self.checklist_due_draft.trim().to_owned()),
+                            });
+                        }
+
+                        let assignee = checklist_assignee_button(
+                            ui,
+                            tokens,
+                            item.assignee.as_deref(),
+                            &format!("Assignee for {}", item.text),
+                        );
+                        egui::Popup::menu(&assignee)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                if item.assignee.is_some()
+                                    && widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::Close,
+                                        "Clear assignee",
+                                        tokens.text_muted,
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some(Action::SetAssignee {
+                                        checklist_id: checklist.id.clone(),
+                                        item_id: item.id.clone(),
+                                        assignee: None,
+                                    });
+                                    ui.close();
+                                }
+                                if let Some(me) = engine
+                                    .active_current_person()
+                                    .map(|person| person.name.clone())
+                                {
+                                    let assigned = item
+                                        .assignee
+                                        .as_deref()
+                                        .is_some_and(|name| name.eq_ignore_ascii_case(&me));
+                                    if !assigned
+                                        && widgets::menu_item(
+                                            ui,
+                                            tokens,
+                                            Icon::UserCheck,
+                                            "Assign to me",
+                                            tokens.text,
+                                        )
+                                        .clicked()
+                                    {
+                                        action = Some(Action::SetAssignee {
+                                            checklist_id: checklist.id.clone(),
+                                            item_id: item.id.clone(),
+                                            assignee: Some(me.clone()),
+                                        });
+                                        ui.close();
+                                    }
+                                }
+                                for person in engine.assignees() {
+                                    if item
+                                        .assignee
+                                        .as_deref()
+                                        .is_some_and(|name| name.eq_ignore_ascii_case(&person))
+                                    {
+                                        continue;
+                                    }
+                                    let color = engine
+                                        .person(&person)
+                                        .and_then(|profile| {
+                                            crate::theme::parse_color(&profile.color)
+                                        })
+                                        .unwrap_or_else(|| assignee_color(&person));
+                                    if widgets::menu_item(ui, tokens, Icon::Users, &person, color)
+                                        .clicked()
+                                    {
+                                        action = Some(Action::SetAssignee {
+                                            checklist_id: checklist.id.clone(),
+                                            item_id: item.id.clone(),
+                                            assignee: Some(person.clone()),
+                                        });
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    });
                 });
+
+                let convert_confirm = match &self.checklist_confirm {
+                    Some(ChecklistConfirm::ItemToSubtask {
+                        checklist_id,
+                        item_id,
+                        text,
+                    }) if checklist_id == &checklist.id && item_id == &item.id => {
+                        Some(text.clone())
+                    }
+                    _ => None,
+                };
+                if let Some(text) = convert_confirm {
+                    ui.horizontal(|ui| {
+                        ui.add_space(40.0);
+                        ui.label(
+                            RichText::new(format!("Convert \"{text}\" to a subtask?"))
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_muted),
+                        );
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Create subtask",
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::ConvertItem {
+                                checklist_id: checklist.id.clone(),
+                                item_id: item.id.clone(),
+                            });
+                        }
+                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                            .clicked()
+                        {
+                            self.checklist_confirm = None;
+                        }
+                    });
+                    ui.add_space(SPACE_1);
+                }
             }
 
             ui.horizontal(|ui| {
-                ui.add_space(14.0);
+                ui.add_space(22.0);
                 let input = self
                     .checklist_inputs
                     .entry(checklist.id.clone())
@@ -4475,55 +5208,187 @@ impl EditorState {
                 if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                     let text = input.trim().to_owned();
                     if !text.is_empty() {
-                        action = Some(Action::AddItem(checklist_index, text));
+                        action = Some(Action::AddItem {
+                            checklist_id: checklist.id.clone(),
+                            text,
+                        });
                     }
                 }
             });
-            ui.add_space(SPACE_2);
+            ui.add_space(SPACE_1);
         }
 
-        if let Some(action) = action {
-            let mut next = self.checklists.clone();
-            match action {
-                Action::Add => next.push(Checklist::new("Checklist")),
-                Action::AddItem(checklist, text) => {
-                    if let Some(checklist) = next.get_mut(checklist) {
-                        checklist.items.push(ChecklistItem::new(text));
-                        self.checklist_inputs
-                            .insert(checklist.id.clone(), String::new());
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            if widgets::button(ui, tokens, "Add checklist", ButtonStyle::Ghost, false).clicked() {
+                action = Some(Action::AddChecklist);
+            }
+        });
+        ui.add_space(SPACE_2);
+
+        let Some(action) = action else {
+            return;
+        };
+        let result = match &action {
+            Action::AddChecklist => engine.execute(Command::AddChecklist {
+                key: key.clone(),
+                name: "Checklist".to_owned(),
+            }),
+            Action::RenameChecklist { checklist_id, name } => {
+                engine.execute(Command::RenameChecklist {
+                    key: key.clone(),
+                    checklist_id: checklist_id.clone(),
+                    name: name.clone(),
+                })
+            }
+            Action::DeleteChecklist { checklist_id } => engine.execute(Command::DeleteChecklist {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+            }),
+            Action::ReorderChecklist {
+                checklist_id,
+                offset,
+            } => engine.execute(Command::ReorderChecklist {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                offset: *offset,
+            }),
+            Action::AddItem { checklist_id, text } => engine.execute(Command::AddChecklistItem {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                text: text.clone(),
+            }),
+            Action::RenameItem {
+                checklist_id,
+                item_id,
+                text,
+            } => engine.execute(Command::RenameChecklistItem {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id: item_id.clone(),
+                text: text.clone(),
+            }),
+            Action::ToggleItem {
+                checklist_id,
+                item_id,
+                done,
+            } => engine.execute(Command::SetChecklistItemDone {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id: item_id.clone(),
+                done: *done,
+            }),
+            Action::SetAssignee {
+                checklist_id,
+                item_id,
+                assignee,
+            } => engine.execute(Command::SetChecklistItemAssignee {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id: item_id.clone(),
+                assignee: assignee.clone(),
+            }),
+            Action::SetDue {
+                checklist_id,
+                item_id,
+                due,
+            } => engine.execute(Command::SetChecklistItemDue {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id: item_id.clone(),
+                due: due.clone(),
+            }),
+            Action::DeleteItem {
+                checklist_id,
+                item_id,
+            } => engine.execute(Command::DeleteChecklistItem {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id: item_id.clone(),
+            }),
+            Action::ReorderItem {
+                checklist_id,
+                item_id,
+                offset,
+            } => engine.execute(Command::ReorderChecklistItem {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id: item_id.clone(),
+                offset: *offset,
+            }),
+            Action::ConvertItem {
+                checklist_id,
+                item_id,
+            } => engine.execute(Command::ConvertChecklistItemToSubtask {
+                key: key.clone(),
+                checklist_id: checklist_id.clone(),
+                item_id: item_id.clone(),
+            }),
+        };
+
+        match result {
+            Ok(outcome) => {
+                self.sync_checklists(engine);
+                match action {
+                    Action::AddChecklist => {
+                        if let Some(checklist) = self.checklists.last() {
+                            self.checklist_name_edit = Some(checklist.id.clone());
+                            self.checklist_name_draft = checklist.name.clone();
+                            self.checklist_focus = Some(checklist.id.clone());
+                        }
                     }
-                }
-                Action::Toggle(checklist, item, done) => {
-                    if let Some(item) = next
-                        .get_mut(checklist)
-                        .and_then(|checklist| checklist.items.get_mut(item))
-                    {
-                        item.done = done;
+                    Action::RenameChecklist { checklist_id, .. } => {
+                        if self.checklist_name_edit.as_deref() == Some(checklist_id.as_str()) {
+                            self.checklist_name_edit = None;
+                            self.checklist_name_draft.clear();
+                        }
                     }
-                }
-                Action::RemoveItem(checklist, item) => {
-                    if let Some(checklist) = next.get_mut(checklist) {
-                        if item < checklist.items.len() {
-                            checklist.items.remove(item);
+                    Action::DeleteChecklist { checklist_id } => {
+                        self.checklist_confirm = None;
+                        self.collapsed_checklists.remove(&checklist_id);
+                        if self.checklist_name_edit.as_deref() == Some(checklist_id.as_str()) {
+                            self.checklist_name_edit = None;
+                        }
+                        toast.success("Checklist deleted");
+                    }
+                    Action::ReorderChecklist { .. } => {}
+                    Action::AddItem { checklist_id, .. } => {
+                        self.checklist_inputs.insert(checklist_id, String::new());
+                    }
+                    Action::RenameItem {
+                        checklist_id,
+                        item_id,
+                        ..
+                    } => {
+                        if self
+                            .checklist_item_edit
+                            .as_ref()
+                            .is_some_and(|(cid, iid)| cid == &checklist_id && iid == &item_id)
+                        {
+                            self.checklist_item_edit = None;
+                            self.checklist_item_draft.clear();
+                        }
+                    }
+                    Action::ToggleItem { .. } => {}
+                    Action::SetAssignee { .. } => {}
+                    Action::SetDue { .. } => {}
+                    Action::DeleteItem { .. } => {
+                        toast.success("Checklist item deleted");
+                    }
+                    Action::ReorderItem { .. } => {}
+                    Action::ConvertItem { .. } => {
+                        self.checklist_confirm = None;
+                        self.checklist_item_edit = None;
+                        self.checklist_item_draft.clear();
+                        if let Some(child) = outcome.created {
+                            toast.success(format!("Created subtask {child}"));
+                        } else {
+                            toast.success("Converted the item to a subtask");
                         }
                     }
                 }
-                Action::Remove(checklist) => {
-                    if checklist < next.len() {
-                        next.remove(checklist);
-                    }
-                }
             }
-            if self.dispatch_meta_patch(
-                engine,
-                toast,
-                TaskPatch {
-                    checklists: Some(next),
-                    ..Default::default()
-                },
-            ) {
-                self.dirty = false;
-            }
+            Err(err) => toast.error(format!("Could not update checklist: {err}")),
         }
     }
 
@@ -5722,6 +6587,115 @@ fn gif_button(ui: &mut Ui, tokens: &Tokens, center: egui::Pos2) -> egui::Respons
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Add a GIF")
+}
+
+/// A compact checklist-item due control: a calendar glyph and, when set, a
+/// short date. The popover behind it accepts ISO `YYYY-MM-DD` input.
+fn checklist_due_button(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    due: Option<NaiveDate>,
+    accessible: &str,
+) -> egui::Response {
+    let label = due.map(|date| date.format("%b %-d").to_string());
+    let width = label
+        .as_ref()
+        .map(|label| {
+            ui.painter()
+                .layout_no_wrap(label.clone(), fonts::medium(10.5), tokens.text)
+                .size()
+                .x
+                + 28.0
+        })
+        .unwrap_or(22.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, accessible));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_hover);
+    }
+    let color = if due.is_some() {
+        tokens.text_muted
+    } else {
+        tokens.text_faint
+    };
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 9.0, rect.center().y), vec2(12.0, 12.0)),
+        Icon::Calendar,
+        color,
+        Color32::TRANSPARENT,
+    );
+    if let Some(label) = label {
+        ui.painter().text(
+            pos2(rect.left() + 18.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            fonts::medium(10.5),
+            color,
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(accessible)
+}
+
+/// A compact checklist-item assignee control: an initials avatar plus the
+/// assignee name, or a quiet plus glyph when nobody is assigned.
+fn checklist_assignee_button(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    assignee: Option<&str>,
+    accessible: &str,
+) -> egui::Response {
+    let width = assignee
+        .map(|name| {
+            ui.painter()
+                .layout_no_wrap(name.to_owned(), fonts::medium(10.5), tokens.text)
+                .size()
+                .x
+                + 32.0
+        })
+        .unwrap_or(22.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 20.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, accessible));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(RADIUS_SM), tokens.panel_hover);
+    }
+    match assignee {
+        Some(name) => {
+            let avatar = pos2(rect.left() + 8.0, rect.center().y);
+            ui.painter()
+                .circle_filled(avatar, 7.0, assignee_color(name));
+            ui.painter().text(
+                avatar,
+                Align2::CENTER_CENTER,
+                assignee_initials(name),
+                fonts::semibold(7.5),
+                Color32::WHITE,
+            );
+            ui.painter().text(
+                pos2(rect.left() + 19.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                name,
+                fonts::medium(10.5),
+                tokens.text_muted,
+            );
+        }
+        None => {
+            widgets::paint_icon(
+                ui.painter(),
+                Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(12.0, 12.0)),
+                Icon::UserPlus,
+                tokens.text_faint,
+                Color32::TRANSPARENT,
+            );
+        }
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(accessible)
 }
 
 /// A ClickUp-style inline property value: icon and text with a hover pill,
