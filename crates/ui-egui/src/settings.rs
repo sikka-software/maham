@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use chrono::{Datelike, NaiveDate};
 use egui::{
     vec2, Align, CentralPanel, Color32, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea,
     Stroke, Ui,
@@ -37,6 +38,56 @@ pub struct DashboardBookmark {
     pub title: String,
     /// Absolute http or https URL.
     pub url: String,
+}
+
+/// Which day a calendar week begins on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WeekStart {
+    #[default]
+    Sunday,
+    Monday,
+}
+
+impl WeekStart {
+    pub const ALL: [Self; 2] = [Self::Sunday, Self::Monday];
+
+    /// Reads the stored preference. Anything but `"monday"` starts on Sunday.
+    pub fn from_preference(value: &str) -> Self {
+        if value.trim().eq_ignore_ascii_case("monday") {
+            Self::Monday
+        } else {
+            Self::Sunday
+        }
+    }
+
+    /// The stable value stored in [`Preferences::week_start`].
+    pub fn preference(self) -> &'static str {
+        match self {
+            Self::Sunday => "sunday",
+            Self::Monday => "monday",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Sunday => "Sunday",
+            Self::Monday => "Monday",
+        }
+    }
+
+    /// First day of the week that contains `date`.
+    pub fn start_of_week(self, date: NaiveDate) -> NaiveDate {
+        let leading = match self {
+            Self::Sunday => date.weekday().num_days_from_sunday(),
+            Self::Monday => date.weekday().num_days_from_monday(),
+        };
+        date - chrono::Duration::days(leading as i64)
+    }
+
+    /// Last day (inclusive) of the week that contains `date`.
+    pub fn end_of_week(self, date: NaiveDate) -> NaiveDate {
+        self.start_of_week(date) + chrono::Duration::days(6)
+    }
 }
 
 /// A named query pinned in the global search overlay.
@@ -97,6 +148,9 @@ pub struct Preferences {
     /// Show absolute due dates instead of Today, Tomorrow, and weekdays.
     #[serde(default)]
     pub absolute_dates: bool,
+    /// First day of the week: `"sunday"` or `"monday"`.
+    #[serde(default = "default_week_start")]
+    pub week_start: String,
     /// Spaces the user has collapsed in the sidebar.
     pub collapsed_spaces: Vec<String>,
     /// Folders the user has collapsed in the sidebar.
@@ -140,6 +194,10 @@ fn default_board_card_size() -> String {
     "medium".to_owned()
 }
 
+fn default_week_start() -> String {
+    WeekStart::Sunday.preference().to_owned()
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
@@ -162,6 +220,7 @@ impl Default for Preferences {
             show_subtasks: true,
             new_tasks_in_current_list: true,
             absolute_dates: false,
+            week_start: default_week_start(),
             collapsed_spaces: Vec::new(),
             collapsed_folders: Vec::new(),
             spaces_sidebar: false,
@@ -191,6 +250,11 @@ impl Preferences {
         serde_json::to_string(self).ok()
     }
 
+    /// The first day of the week chosen in Settings.
+    pub fn week_start_day(&self) -> WeekStart {
+        WeekStart::from_preference(&self.week_start)
+    }
+
     fn sanitized(mut self) -> Self {
         if !self.scale.is_finite() {
             self.scale = 1.0;
@@ -201,6 +265,9 @@ impl Preferences {
             "large" => "large".to_owned(),
             _ => "medium".to_owned(),
         };
+        self.week_start = WeekStart::from_preference(&self.week_start)
+            .preference()
+            .to_owned();
         let mut seen = std::collections::BTreeSet::new();
         self.home_cards = self
             .home_cards
@@ -541,6 +608,38 @@ fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
             );
 
             ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Week starts on",
+                "Used by the calendar, dashboard, and weekly time totals.",
+            );
+            ui.add_space(SPACE_2);
+            let week_start = prefs.week_start_day();
+            let week_start_selected = WeekStart::ALL
+                .iter()
+                .position(|option| *option == week_start);
+            let week_start_options: Vec<(&str, Option<Color32>)> = WeekStart::ALL
+                .iter()
+                .map(|day| (day.label(), None))
+                .collect();
+            ui.allocate_ui_with_layout(
+                vec2(220.0, CONTROL_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    if let Some(index) = widgets::segmented(
+                        ui,
+                        tokens,
+                        "settings-week-start",
+                        &week_start_options,
+                        week_start_selected,
+                    ) {
+                        prefs.week_start = WeekStart::ALL[index].preference().to_owned();
+                    }
+                },
+            );
+
+            ui.add_space(SPACE_4);
             toggle_row(
                 ui,
                 tokens,
@@ -870,6 +969,10 @@ fn toggle_row(ui: &mut Ui, tokens: &Tokens, title: &str, description: &str, valu
 mod tests {
     use super::*;
 
+    fn date(year: i32, month: u32, day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(year, month, day).expect("valid date")
+    }
+
     #[test]
     fn preferences_round_trip_through_json() {
         let prefs = Preferences {
@@ -892,6 +995,7 @@ mod tests {
             show_subtasks: false,
             new_tasks_in_current_list: false,
             absolute_dates: true,
+            week_start: "monday".to_owned(),
             collapsed_spaces: vec!["Work".to_owned()],
             collapsed_folders: vec!["Work/Website".to_owned()],
             spaces_sidebar: true,
@@ -928,6 +1032,7 @@ mod tests {
         assert!(prefs.dashboard_note.is_empty());
         assert_eq!(prefs.dashboard_bookmark, DashboardBookmark::default());
         assert!(!prefs.absolute_dates);
+        assert_eq!(prefs.week_start, "sunday");
     }
 
     #[test]
@@ -939,6 +1044,41 @@ mod tests {
         let prefs = Preferences::from_json(r#"{"board_card_size": " compact "}"#)
             .expect("preferences load");
         assert_eq!(prefs.board_card_size, "compact");
+    }
+
+    #[test]
+    fn week_start_normalizes_to_sunday_or_monday() {
+        let prefs =
+            Preferences::from_json(r#"{"week_start": " Monday "}"#).expect("preferences load");
+        assert_eq!(prefs.week_start, "monday");
+        assert_eq!(prefs.week_start_day(), WeekStart::Monday);
+
+        let prefs =
+            Preferences::from_json(r#"{"week_start": "Tuesday"}"#).expect("preferences load");
+        assert_eq!(prefs.week_start, "sunday");
+        assert_eq!(prefs.week_start_day(), WeekStart::Sunday);
+
+        let prefs = Preferences::from_json("{}").expect("preferences load");
+        assert_eq!(prefs.week_start_day(), WeekStart::Sunday);
+    }
+
+    #[test]
+    fn week_start_finds_the_same_week_from_sunday_and_monday_dates() {
+        let sunday = date(2026, 12, 6);
+        let monday = date(2026, 12, 7);
+
+        assert_eq!(WeekStart::Sunday.start_of_week(sunday), date(2026, 12, 6));
+        assert_eq!(WeekStart::Sunday.start_of_week(monday), date(2026, 12, 6));
+        assert_eq!(WeekStart::Monday.start_of_week(sunday), date(2026, 11, 30));
+        assert_eq!(WeekStart::Monday.start_of_week(monday), date(2026, 12, 7));
+
+        assert_eq!(WeekStart::Sunday.end_of_week(sunday), date(2026, 12, 12));
+        assert_eq!(WeekStart::Monday.end_of_week(sunday), date(2026, 12, 6));
+
+        assert_eq!(WeekStart::Sunday.label(), "Sunday");
+        assert_eq!(WeekStart::Monday.label(), "Monday");
+        assert_eq!(WeekStart::Sunday.preference(), "sunday");
+        assert_eq!(WeekStart::Monday.preference(), "monday");
     }
 
     #[test]

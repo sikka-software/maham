@@ -1,0 +1,18 @@
+# Week start preference: switch Settings to Monday, then show a Monday-first
+# calendar week. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/week-start.txt --out target/ui-lab/week-start
+resize 1440x900
+hotkey ctrl+k
+type "settings"
+key Enter
+shot week-start-setting-sunday
+click "Monday"
+shot week-start-setting-monday
+click "Done"
+click "View"
+click "Calendar"
+click "Month"
+click "Week"
+shot calendar-week-monday

@@ -828,6 +828,12 @@ still TODO.
   launches a second native Maham process with `--workspace` and `--task`, which
   opens the task expanded in its own 1000×860 window. The web build shows an
   explanatory toast because it cannot spawn windows.
+- Settings → Appearance adds a persisted **Week starts on** choice (Sunday or
+  Monday). One shared helper drives the Calendar week grid and range label, the
+  Dashboard “Completed this week” window, Workload and Timeline weeks, and the
+  Time tab “This week” total. Reference:
+  `target/ui-lab/week-start/week-start-setting-monday.png` and
+  `target/ui-lab/week-start/calendar-week-monday.png`.
 
 ## Data and state parity
 

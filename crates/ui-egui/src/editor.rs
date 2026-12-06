@@ -18,6 +18,7 @@ use maham_engine::{
 
 use crate::fonts;
 use crate::markdown_format::{number_markdown_lines, prefix_markdown_lines, wrap_markdown};
+use crate::settings::WeekStart;
 use crate::theme::{Tokens, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 
@@ -383,6 +384,7 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
         absolute_dates: bool,
+        week_start: WeekStart,
     ) {
         let Some(task) = engine.selected_task().cloned() else {
             widgets::empty_inspector(ui, tokens);
@@ -441,7 +443,7 @@ impl EditorState {
                     EditorTab::Activity => self.show_activity_tab(ui, tokens, &task),
                     EditorTab::Comments => self.show_comments_tab(ui, tokens, engine, toast, &task),
                     EditorTab::Files => self.show_files_tab(ui, tokens, engine, toast),
-                    EditorTab::Time => self.show_time_tab(ui, tokens, engine, toast),
+                    EditorTab::Time => self.show_time_tab(ui, tokens, engine, toast, week_start),
                 },
             );
             ui.add_space(rail_gap);
@@ -1635,6 +1637,7 @@ impl EditorState {
         tokens: &Tokens,
         engine: &mut Engine,
         toast: &mut ToastState,
+        week_start: WeekStart,
     ) {
         egui::ScrollArea::vertical()
             .id_salt("time-scroll")
@@ -1643,7 +1646,7 @@ impl EditorState {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.add_space(18.0);
                 self.show_time_estimate(ui, tokens, engine, toast);
-                self.show_time_tracking(ui, tokens, engine, toast);
+                self.show_time_tracking(ui, tokens, engine, toast, week_start);
                 ui.add_space(SPACE_3);
             });
     }
@@ -4479,6 +4482,7 @@ impl EditorState {
         tokens: &Tokens,
         engine: &mut Engine,
         toast: &mut ToastState,
+        week_start: WeekStart,
     ) {
         let Some(key) = self.task_key.clone() else {
             return;
@@ -4643,7 +4647,7 @@ impl EditorState {
             &task.time_entries,
             now,
             today,
-            timesheet_week_start(today),
+            week_start.start_of_week(today),
             |utc| utc.with_timezone(&Local).date_naive(),
         );
 
@@ -5178,11 +5182,6 @@ fn time_sheet<'a>(
     }
     sheet.days = days.into_values().rev().collect();
     sheet
-}
-
-/// Sunday starts the week, matching the calendar and dashboard.
-fn timesheet_week_start(date: NaiveDate) -> NaiveDate {
-    date - chrono::Duration::days(date.weekday().num_days_from_sunday() as i64)
 }
 
 /// "Today" and "Yesterday" for the two most recent days; otherwise the weekday
@@ -6345,7 +6344,7 @@ mod tests {
     #[test]
     fn timesheet_groups_by_start_day_and_sums_billable_flags() {
         let today = date(2026, 12, 2);
-        let week_start = timesheet_week_start(today);
+        let week_start = WeekStart::Sunday.start_of_week(today);
         assert_eq!(week_start, date(2026, 11, 29));
 
         let entries = vec![
@@ -6391,6 +6390,37 @@ mod tests {
     }
 
     #[test]
+    fn timesheet_totals_follow_a_monday_week_start() {
+        let today = date(2026, 12, 2);
+        let week_start = WeekStart::Monday.start_of_week(today);
+        assert_eq!(week_start, date(2026, 11, 30));
+
+        let entries = vec![
+            entry(at(2026, 11, 29, 9, 0), 15 * 60, "Sunday", true),
+            entry(at(2026, 11, 30, 9, 0), 30 * 60, "Monday", true),
+            entry(at(2026, 12, 2, 9, 0), 45 * 60, "Wednesday", true),
+        ];
+
+        let sunday = time_sheet(
+            &entries,
+            at(2026, 12, 2, 18, 0),
+            today,
+            WeekStart::Sunday.start_of_week(today),
+            utc_date,
+        );
+        let monday = time_sheet(
+            &entries,
+            at(2026, 12, 2, 18, 0),
+            today,
+            week_start,
+            utc_date,
+        );
+
+        assert_eq!(sunday.this_week, 15 * 60 + 30 * 60 + 45 * 60);
+        assert_eq!(monday.this_week, 30 * 60 + 45 * 60);
+    }
+
+    #[test]
     fn timesheet_keeps_a_midnight_segment_on_its_start_day() {
         let today = date(2026, 12, 2);
         let entries = vec![entry(at(2026, 12, 1, 23, 30), 40 * 60, "Late", true)];
@@ -6398,7 +6428,7 @@ mod tests {
             &entries,
             at(2026, 12, 2, 9, 0),
             today,
-            timesheet_week_start(today),
+            WeekStart::Sunday.start_of_week(today),
             utc_date,
         );
 
@@ -6419,7 +6449,7 @@ mod tests {
             &entries,
             at(2026, 12, 2, 10, 30),
             today,
-            timesheet_week_start(today),
+            WeekStart::Sunday.start_of_week(today),
             utc_date,
         );
 
@@ -6459,7 +6489,7 @@ mod tests {
             &[],
             at(2026, 12, 2, 18, 0),
             today,
-            timesheet_week_start(today),
+            WeekStart::Sunday.start_of_week(today),
             utc_date,
         );
 

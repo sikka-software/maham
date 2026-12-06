@@ -228,8 +228,10 @@ building more screens.
 - [x] **Partial:** list favourites with a header star and sidebar rows.
       Remaining favourites, pins/tray, and custom sections are still open.
 - [ ] Add trash/archive metadata and retention for every entity.
-- [ ] Add workspace settings: timezone, week start, date/time formats, working
-      days/hours, holidays, capacity defaults, ClickApps, default privacy.
+- [x] **Partial:** week start (Sunday/Monday) in Settings → Appearance, shared
+      by the Calendar, Dashboard, Workload, Timeline, and Time tab. Timezone,
+      date/time formats, working days/hours, holidays, capacity defaults,
+      ClickApps, and default privacy remain.
 
 ### 1.2 Storage and migration
 

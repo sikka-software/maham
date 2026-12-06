@@ -28,7 +28,7 @@ use crate::palette::{
 };
 use crate::people::{PeoplePage, PeoplePageAction};
 use crate::platform::{Platform, WebPlatform};
-use crate::settings::{Preferences, SettingsAction, SettingsPage};
+use crate::settings::{Preferences, SettingsAction, SettingsPage, WeekStart};
 use crate::statuses::StatusManager;
 use crate::table;
 use crate::theme::{
@@ -432,7 +432,7 @@ enum DashboardDrillKind {
 }
 
 impl DashboardDrillKind {
-    fn matches(&self, task: &Task, today: chrono::NaiveDate) -> bool {
+    fn matches(&self, task: &Task, today: chrono::NaiveDate, week_start: WeekStart) -> bool {
         match self {
             DashboardDrillKind::All => true,
             DashboardDrillKind::Open => !task.is_done(),
@@ -452,7 +452,7 @@ impl DashboardDrillKind {
                 .iter()
                 .any(|candidate| candidate.eq_ignore_ascii_case(tag)),
             DashboardDrillKind::CompletedThisWeek => {
-                task_completed_in_week(task, week_start(today))
+                task_completed_in_week(task, week_start.start_of_week(today))
             }
         }
     }
@@ -7889,13 +7889,16 @@ impl MahamApp {
             return;
         };
         let today = self.engine.today();
+        let week_start = self.prefs.week_start_day();
         let filters = self.dashboard_filters.clone();
         let mut tasks: Vec<Task> = self
             .engine
             .tasks()
             .iter()
             .filter(|task| {
-                !task.archived && filters.matches(task) && drill.kind.matches(task, today)
+                !task.archived
+                    && filters.matches(task)
+                    && drill.kind.matches(task, today, week_start)
             })
             .cloned()
             .collect();
@@ -8667,7 +8670,10 @@ impl MahamApp {
         tasks: &[Task],
         drill: &mut Option<DashboardDrill>,
     ) {
-        let start = week_start(self.engine.today());
+        let start = self
+            .prefs
+            .week_start_day()
+            .start_of_week(self.engine.today());
         let completed = tasks
             .iter()
             .filter(|task| task_completed_in_week(task, start))
@@ -16634,7 +16640,9 @@ impl MahamApp {
                 ui.label(
                     RichText::new(match self.calendar_mode {
                         CalendarMode::Day => calendar_day_label(self.calendar_anchor),
-                        CalendarMode::Week => calendar_week_label(self.calendar_anchor),
+                        CalendarMode::Week => {
+                            calendar_week_label(self.calendar_anchor, self.prefs.week_start_day())
+                        }
                         CalendarMode::Month => format!(
                             "{} {}",
                             month_name(self.calendar_month.month()),
@@ -16692,16 +16700,17 @@ impl MahamApp {
 
     fn show_calendar_week(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
         let today = chrono::Local::now().date_naive();
-        let start = week_start(self.calendar_anchor);
-        let days: Vec<NaiveDate> = if self.calendar_show_weekends {
-            (0..7)
-                .map(|offset| start + chrono::Duration::days(offset))
-                .collect()
-        } else {
-            (1..6)
-                .map(|offset| start + chrono::Duration::days(offset))
-                .collect()
-        };
+        let start = self
+            .prefs
+            .week_start_day()
+            .start_of_week(self.calendar_anchor);
+        let days: Vec<NaiveDate> = (0..7)
+            .map(|offset| start + chrono::Duration::days(offset))
+            .filter(|date| {
+                self.calendar_show_weekends
+                    || !matches!(date.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun)
+            })
+            .collect();
         let width = ui.available_width();
         let height = ui.available_height().max(200.0);
         let header_h = 44.0;
@@ -17370,9 +17379,12 @@ impl MahamApp {
                     self.calendar_anchor += chrono::Duration::days(7);
                 }
                 ui.label(
-                    RichText::new(calendar_week_label(self.calendar_anchor))
-                        .font(fonts::semibold(13.0))
-                        .color(tokens.text),
+                    RichText::new(calendar_week_label(
+                        self.calendar_anchor,
+                        self.prefs.week_start_day(),
+                    ))
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
@@ -17386,7 +17398,10 @@ impl MahamApp {
     }
 
     fn show_workload(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
-        let start = week_start(self.calendar_anchor);
+        let start = self
+            .prefs
+            .week_start_day()
+            .start_of_week(self.calendar_anchor);
         let days: Vec<NaiveDate> = (0..7)
             .map(|offset| start + chrono::Duration::days(offset))
             .collect();
@@ -17623,7 +17638,10 @@ impl MahamApp {
                 {
                     self.calendar_anchor += chrono::Duration::days(14);
                 }
-                let start = week_start(self.calendar_anchor);
+                let start = self
+                    .prefs
+                    .week_start_day()
+                    .start_of_week(self.calendar_anchor);
                 let end = start + chrono::Duration::days(13);
                 ui.label(
                     RichText::new(format!(
@@ -17665,7 +17683,10 @@ impl MahamApp {
             .id_salt("timeline-scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let first = week_start(self.calendar_anchor);
+                let first = self
+                    .prefs
+                    .week_start_day()
+                    .start_of_week(self.calendar_anchor);
                 self.paint_timeline_grid(ui, tokens, visible, first, 14);
             });
     }
@@ -18619,6 +18640,7 @@ impl MahamApp {
                                 &mut self.engine,
                                 &mut self.toast,
                                 self.prefs.absolute_dates,
+                                self.prefs.week_start_day(),
                             );
                         },
                     );
@@ -18704,6 +18726,7 @@ impl MahamApp {
                     &mut self.engine,
                     &mut self.toast,
                     self.prefs.absolute_dates,
+                    self.prefs.week_start_day(),
                 );
                 self.handle_editor_attach_request();
                 self.handle_editor_open_window();
@@ -19351,10 +19374,6 @@ fn html_escape(value: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn week_start(date: NaiveDate) -> NaiveDate {
-    date - chrono::Duration::days(date.weekday().num_days_from_sunday() as i64)
-}
-
 /// Which bar edge the pointer is over, if it is within `zone` of one and that
 /// edge is not clipped by the visible date range.
 fn gantt_edge_at(
@@ -19536,8 +19555,8 @@ fn weekday_name(weekday: chrono::Weekday) -> &'static str {
     }
 }
 
-fn calendar_week_label(anchor: NaiveDate) -> String {
-    let start = week_start(anchor);
+fn calendar_week_label(anchor: NaiveDate, week_start: WeekStart) -> String {
+    let start = week_start.start_of_week(anchor);
     calendar_range_label(start, start + chrono::Duration::days(6))
 }
 
@@ -22745,7 +22764,7 @@ mod tests {
 
     #[test]
     fn completed_this_week_accepts_due_created_or_closed_dates() {
-        let week = week_start(date(2026, 12, 5));
+        let week = WeekStart::Sunday.start_of_week(date(2026, 12, 5));
 
         let mut due = task(&[], date(2025, 1, 1));
         due.status = "done".to_owned();
@@ -22773,7 +22792,7 @@ mod tests {
 
     #[test]
     fn completed_this_week_ignores_open_and_older_tasks() {
-        let week = week_start(date(2026, 12, 5));
+        let week = WeekStart::Sunday.start_of_week(date(2026, 12, 5));
 
         let mut open = task(&[], date(2026, 12, 3));
         open.due_date = Some(date(2026, 12, 2));
@@ -22783,6 +22802,48 @@ mod tests {
         stale.status = "done".to_owned();
         stale.status_kind = Status::Done;
         assert!(!task_completed_in_week(&stale, week));
+    }
+
+    #[test]
+    fn completed_this_week_totals_follow_the_week_start_preference() {
+        let sunday = date(2026, 12, 6);
+        let sunday_start = WeekStart::Sunday.start_of_week(sunday);
+        let monday_start = WeekStart::Monday.start_of_week(sunday);
+        assert_eq!(sunday_start, date(2026, 12, 6));
+        assert_eq!(monday_start, date(2026, 11, 30));
+
+        let mut sunday_task = task(&[], date(2026, 12, 6));
+        sunday_task.status = "done".to_owned();
+        sunday_task.status_kind = Status::Done;
+
+        let mut monday_task = task(&[], date(2026, 12, 7));
+        monday_task.status = "done".to_owned();
+        monday_task.status_kind = Status::Done;
+
+        assert!(task_completed_in_week(&sunday_task, sunday_start));
+        assert!(task_completed_in_week(&sunday_task, monday_start));
+        assert!(task_completed_in_week(&monday_task, sunday_start));
+        assert!(!task_completed_in_week(&monday_task, monday_start));
+    }
+
+    #[test]
+    fn calendar_week_label_uses_the_week_start_preference() {
+        assert_eq!(
+            calendar_week_label(date(2026, 12, 5), WeekStart::Sunday),
+            "Nov 29 – Dec 5, 2026"
+        );
+        assert_eq!(
+            calendar_week_label(date(2026, 12, 6), WeekStart::Sunday),
+            "Dec 6 – 12, 2026"
+        );
+        assert_eq!(
+            calendar_week_label(date(2026, 12, 6), WeekStart::Monday),
+            "Nov 30 – Dec 6, 2026"
+        );
+        assert_eq!(
+            calendar_week_label(date(2026, 12, 7), WeekStart::Monday),
+            "Dec 7 – 13, 2026"
+        );
     }
 
     #[test]
