@@ -4,6 +4,7 @@
 //! and background Git sync. It deliberately has **no UI dependencies**, so the
 //! exact same engine powers the desktop app and the browser build.
 
+pub mod backup;
 pub mod command;
 pub mod engine;
 pub mod error;
@@ -18,6 +19,7 @@ pub mod view;
 #[cfg(test)]
 mod test_support;
 
+pub use backup::{BackupInfo, ExportFormat};
 pub use command::{Command, Outcome};
 pub use engine::{Engine, Theme, WorkspaceInfo};
 pub use error::EngineError;

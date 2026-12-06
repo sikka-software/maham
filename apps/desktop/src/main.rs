@@ -30,6 +30,37 @@ impl Platform for DesktopPlatform {
             .unwrap_or_default()
     }
 
+    fn supports_file_export(&self) -> bool {
+        true
+    }
+
+    fn pick_export_folder(&mut self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("Choose a folder for the export")
+            .pick_folder()
+    }
+
+    fn reveal_in_file_manager(&mut self, path: &Path) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new("explorer")
+                .arg(path)
+                .spawn()
+                .is_ok()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open").arg(path).spawn().is_ok()
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(path)
+                .spawn()
+                .is_ok()
+        }
+    }
+
     fn last_workspace(&mut self) -> Option<PathBuf> {
         self.initial_workspace.take().or_else(read_last_workspace)
     }

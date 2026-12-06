@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use crate::backup::ExportFormat;
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
 use crate::model::{DocPatch, FieldValue, GoalPatch, TaskKey, TaskPatch};
@@ -514,6 +515,13 @@ pub enum Command {
     },
     OpenWorkspace {
         path: PathBuf,
+    },
+    /// Copies `tasks/` into a timestamped folder under `.maham-backups/`.
+    CreateBackup,
+    /// Writes every live task to `destination` as CSV or JSON.
+    ExportTasks {
+        destination: PathBuf,
+        format: ExportFormat,
     },
     Refresh,
     GitSync,

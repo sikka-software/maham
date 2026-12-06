@@ -46,6 +46,14 @@ impl Platform for LabPlatform {
         false
     }
 
+    fn supports_file_export(&self) -> bool {
+        true
+    }
+
+    fn pick_export_folder(&mut self) -> Option<PathBuf> {
+        Some(PathBuf::from("target/ui-lab/backups-export"))
+    }
+
     fn last_workspace(&mut self) -> Option<PathBuf> {
         self.workspace.take()
     }

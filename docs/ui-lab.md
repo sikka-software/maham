@@ -138,6 +138,16 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/trash.txt --out target/ui-lab/trash
 ```
 
+[`backups-and-export.txt`](ui-lab/backups-and-export.txt) opens Settings in a
+scratch workspace, creates a backup, and captures the recent backup list with the
+CSV/JSON export controls:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/backups-workspace \
+    --script docs/ui-lab/backups-and-export.txt --out target/ui-lab/backups-export
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

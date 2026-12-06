@@ -1,0 +1,20 @@
+# Backups and export: create a workspace backup from Settings, then capture the
+# recent backup list and the CSV/JSON export controls. Run from the repository
+# root with a scratch workspace:
+#
+#   mkdir target\ui-lab\backups-workspace
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/backups-workspace \
+#       --script docs/ui-lab/backups-and-export.txt \
+#       --out target/ui-lab/backups-export
+resize 1440x1100
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# Creating a backup copies tasks/, the workspace config, and Docs. The list
+# updates in place with the new folder's relative time and task count.
+click "Create backup now"
+click "JSON"
+scroll "Recent backups" 300
+shot backups-and-export

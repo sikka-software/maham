@@ -5,13 +5,14 @@
 //! [`crate::Platform`], so this module stays free of file I/O.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
 use egui::{
     vec2, Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, Frame, Layout, Margin,
     RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
 };
-use maham_engine::{Engine, Person, Theme};
+use maham_engine::{BackupInfo, Engine, ExportFormat, Person, Theme};
 use serde::{Deserialize, Serialize};
 
 use crate::fonts;
@@ -573,6 +574,12 @@ pub enum SettingsAction {
     PurgeTask(String),
     /// Permanently deletes everything in the trash.
     EmptyTrash,
+    /// Creates a timestamped copy of the workspace tasks.
+    CreateBackup,
+    /// Opens a completed backup in the operating system's file manager.
+    RevealBackup(PathBuf),
+    /// Picks a destination and exports tasks in the chosen format.
+    ExportTasks(ExportFormat),
     /// The workspace profile was written to preferences.
     WorkspaceProfileSaved,
 }
@@ -619,6 +626,15 @@ impl PersonProfileDraft {
     }
 }
 
+/// Cached backup list and the export controls' transient state.
+#[derive(Debug, Default)]
+struct BackupPanel {
+    backups: Vec<BackupInfo>,
+    loaded: bool,
+    error: Option<String>,
+    format: ExportFormat,
+}
+
 #[derive(Debug, Default)]
 pub struct SettingsPage {
     open: bool,
@@ -628,6 +644,8 @@ pub struct SettingsPage {
     trash_confirm: Option<String>,
     /// Whether the Empty trash action is awaiting confirmation.
     trash_confirm_empty: bool,
+    /// Completed backups and export choices shown in Settings.
+    backups: BackupPanel,
 }
 
 impl SettingsPage {
@@ -637,6 +655,7 @@ impl SettingsPage {
 
     pub fn open(&mut self) {
         self.open = true;
+        self.backups.loaded = false;
     }
 
     pub fn close(&mut self) {
@@ -648,7 +667,7 @@ impl SettingsPage {
         if self.open {
             self.close();
         } else {
-            self.open = true;
+            self.open();
         }
     }
 
@@ -659,6 +678,35 @@ impl SettingsPage {
         self.person_draft = None;
         self.trash_confirm = None;
         self.trash_confirm_empty = false;
+    }
+
+    /// Reloads the backup list from the workspace. Called after a backup is
+    /// created so the new folder appears without waiting for a reopen.
+    pub fn refresh_backups(&mut self, engine: &Engine) {
+        self.backups.loaded = false;
+        self.load_backups(engine);
+    }
+
+    fn load_backups(&mut self, engine: &Engine) {
+        if self.backups.loaded {
+            return;
+        }
+        self.backups.loaded = true;
+        if engine.default_backup_dir().is_none() {
+            self.backups.backups.clear();
+            self.backups.error = None;
+            return;
+        }
+        match engine.backups() {
+            Ok(backups) => {
+                self.backups.backups = backups;
+                self.backups.error = None;
+            }
+            Err(err) => {
+                self.backups.backups.clear();
+                self.backups.error = Some(err.to_string());
+            }
+        }
     }
 
     /// Keeps the drafts aligned with the saved workspace and current person.
@@ -687,8 +735,10 @@ impl SettingsPage {
         engine: &Engine,
         prefs: &mut Preferences,
         can_pick_folder: bool,
+        can_export: bool,
     ) -> Option<SettingsAction> {
         let mut action = None;
+        self.load_backups(engine);
         self.prepare_drafts(engine, prefs);
         let mut workspace_draft = self
             .workspace_draft
@@ -760,6 +810,14 @@ impl SettingsPage {
                                 engine,
                                 &mut self.trash_confirm,
                                 &mut self.trash_confirm_empty,
+                                &mut action,
+                            );
+                            backups_and_export(
+                                ui,
+                                tokens,
+                                engine,
+                                can_export,
+                                &mut self.backups,
                                 &mut action,
                             );
                             workspace(ui, tokens, engine, can_pick_folder, &mut action);
@@ -1779,7 +1837,7 @@ fn trash(
                         let deleted = format!(
                             "{} · deleted {}",
                             entry.list_label(),
-                            trash_relative_time(entry.deleted_at)
+                            relative_time(entry.deleted_at)
                         );
                         ui.label(
                             RichText::new(deleted)
@@ -1890,7 +1948,7 @@ fn trash(
     );
 }
 
-fn trash_relative_time(at: DateTime<Utc>) -> String {
+fn relative_time(at: DateTime<Utc>) -> String {
     let delta = Utc::now().signed_duration_since(at);
     if delta.num_seconds() < 60 {
         "just now".to_owned()
@@ -1902,6 +1960,200 @@ fn trash_relative_time(at: DateTime<Utc>) -> String {
         format!("{}d ago", delta.num_days())
     } else {
         at.with_timezone(&Local).format("%b %-d").to_string()
+    }
+}
+
+fn backups_and_export(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    can_export: bool,
+    panel: &mut BackupPanel,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Backups and export",
+        "Keep a dated copy of the workspace, or take your tasks to another tool.",
+        |ui| {
+            let local = engine.default_backup_dir().is_some();
+            setting_label(
+                ui,
+                tokens,
+                "Workspace backups",
+                "Each backup copies tasks/, tasks/.maham.yaml, and tasks/.maham-docs/. The trash is never copied, and the ten newest backups are kept.",
+            );
+            ui.add_space(SPACE_3);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(local, |ui| {
+                    if widgets::button(ui, tokens, "Create backup now", ButtonStyle::Primary, false)
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::CreateBackup);
+                    }
+                });
+                if !local {
+                    ui.label(
+                        RichText::new(
+                            "Backups are only available in the desktop app with a local workspace.",
+                        )
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                    );
+                }
+            });
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Recent backups",
+                "Newest first. Backups live in the hidden .maham-backups folder.",
+            );
+            ui.add_space(SPACE_2);
+            if let Some(error) = panel.error.as_deref() {
+                ui.label(
+                    RichText::new(format!("Could not read backups: {error}"))
+                        .font(fonts::regular(11.0))
+                        .color(tokens.danger),
+                );
+            } else if panel.backups.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "No backups yet. Create one before a big cleanup or a workspace move.",
+                    )
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+                );
+            } else {
+                for backup in &panel.backups {
+                    let relative = backup
+                        .created_at
+                        .map(relative_time)
+                        .unwrap_or_else(|| backup.name.clone());
+                    ui.horizontal(|ui| {
+                        let (icon_rect, _) =
+                            ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            icon_rect,
+                            CornerRadius::same(5),
+                            Tokens::with_alpha(tokens.accent, 30),
+                        );
+                        widgets::paint_icon(
+                            ui.painter(),
+                            icon_rect.shrink(4.0),
+                            Icon::Archive,
+                            tokens.accent,
+                            tokens.panel_alt,
+                        );
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(relative)
+                                    .font(fonts::medium(12.5))
+                                    .color(tokens.text),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {} · {}",
+                                    backup.name,
+                                    task_count_label(backup.task_count),
+                                    format_size(backup.size_bytes)
+                                ))
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                            )
+                            .on_hover_text(backup.path.display().to_string());
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::button(
+                                ui,
+                                tokens,
+                                "Reveal folder",
+                                ButtonStyle::Secondary,
+                                false,
+                            )
+                            .accessible_name(format!("Reveal folder {}", backup.name))
+                            .clicked()
+                            {
+                                *action = Some(SettingsAction::RevealBackup(backup.path.clone()));
+                            }
+                        });
+                    });
+                    ui.add_space(SPACE_2);
+                }
+            }
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Export tasks",
+                "A CSV or JSON snapshot of every task, including custom fields. Archived tasks are included; the trash is never exported.",
+            );
+            ui.add_space(SPACE_2);
+            let selected = ExportFormat::ALL
+                .iter()
+                .position(|format| *format == panel.format);
+            let options: Vec<(&str, Option<Color32>)> = ExportFormat::ALL
+                .iter()
+                .map(|format| (format.label(), None))
+                .collect();
+            ui.allocate_ui_with_layout(
+                vec2(220.0, CONTROL_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    if let Some(index) =
+                        widgets::segmented(ui, tokens, "settings-export-format", &options, selected)
+                    {
+                        panel.format = ExportFormat::ALL[index];
+                    }
+                },
+            );
+            ui.add_space(SPACE_3);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(can_export && local, |ui| {
+                    if widgets::button(ui, tokens, "Export now", ButtonStyle::Secondary, false)
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ExportTasks(panel.format));
+                    }
+                });
+                if !can_export {
+                    ui.label(
+                        RichText::new("Exporting to a file is only available in the desktop app.")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                } else if !local {
+                    ui.label(
+                        RichText::new("Open a local workspace folder to export tasks.")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+            });
+        },
+    );
+}
+
+fn task_count_label(count: usize) -> String {
+    match count {
+        1 => "1 task".to_owned(),
+        count => format!("{count} tasks"),
+    }
+}
+
+fn format_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    let bytes = bytes as f64;
+    if bytes >= MB {
+        format!("{:.1} MB", bytes / MB)
+    } else if bytes >= KB {
+        format!("{:.0} KB", bytes / KB)
+    } else {
+        format!("{} B", bytes as u64)
     }
 }
 

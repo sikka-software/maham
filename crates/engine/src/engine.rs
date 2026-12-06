@@ -13,6 +13,7 @@ use web_time::Instant;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::backup::{self, BackupInfo, ExportFormat};
 use crate::command::{Command, Outcome};
 use crate::error::EngineError;
 use crate::filter::{compare_tasks, Counts, Filter, ListFilter};
@@ -31,6 +32,8 @@ use crate::model::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::store::StoreError;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ColumnConfig, FieldDef,
@@ -1137,6 +1140,11 @@ impl Engine {
             Command::SetSort { column, descending } => self.set_sort(column, descending),
             Command::SetTaskOrder { keys } => self.set_task_order(keys),
             Command::OpenWorkspace { path } => self.open_workspace(path),
+            Command::CreateBackup => self.create_backup(),
+            Command::ExportTasks {
+                destination,
+                format,
+            } => self.export_tasks(destination, format),
             Command::Refresh => self.refresh(),
             Command::GitSync => self.git_sync(),
             Command::ToggleTheme => {
@@ -4922,6 +4930,79 @@ impl Engine {
     fn refresh(&mut self) -> Result<Outcome, EngineError> {
         self.reload_from_store(true)?;
         Ok(Outcome::notice("Refreshed from disk"))
+    }
+
+    /// The hidden backup folder for the open workspace, if it has one.
+    pub fn default_backup_dir(&self) -> Option<PathBuf> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.workspace
+                .as_ref()
+                .and_then(|workspace| workspace.root.as_deref())
+                .map(backup::default_backup_dir)
+        }
+    }
+
+    /// Completed workspace backups, newest first.
+    pub fn backups(&self) -> Result<Vec<BackupInfo>, EngineError> {
+        let root = self.local_workspace_root()?;
+        Ok(backup::list_backups(&root)?)
+    }
+
+    /// Resolves the folder that holds `tasks/`, rejecting stores that only
+    /// live in memory or in a browser repository.
+    fn local_workspace_root(&self) -> Result<PathBuf, EngineError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Err(EngineError::UnsupportedOnWeb)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.workspace
+                .as_ref()
+                .and_then(|workspace| workspace.root.clone())
+                .ok_or_else(|| {
+                    EngineError::Store(StoreError::Unsupported(
+                        "Backups need a local workspace folder".to_owned(),
+                    ))
+                })
+        }
+    }
+
+    fn create_backup(&mut self) -> Result<Outcome, EngineError> {
+        let root = self.local_workspace_root()?;
+        let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let backup = backup::create_backup(&root, &stamp)?;
+        Ok(Outcome::notice(format!("Backup {} created", backup.name)))
+    }
+
+    fn export_tasks(
+        &mut self,
+        destination: PathBuf,
+        format: ExportFormat,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        self.local_workspace_root()?;
+        let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let path = backup::export_tasks(
+            &self.tasks,
+            &self.config.fields,
+            &destination,
+            format,
+            &stamp,
+        )?;
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        Ok(Outcome::notice(format!(
+            "Exported {} tasks to {name}",
+            self.tasks.len()
+        )))
     }
 
     fn git_sync(&mut self) -> Result<Outcome, EngineError> {
@@ -9794,5 +9875,71 @@ mod tests {
         let task = engine.task(&key).unwrap();
         assert_eq!(task.status, "in_progress");
         assert_eq!(task.status_name, "In progress");
+    }
+
+    #[test]
+    fn creates_and_lists_backups_through_commands() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Back up this task".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+
+        let outcome = engine.execute(Command::CreateBackup).unwrap();
+        assert!(outcome
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("Backup ")));
+        let backups = engine.backups().unwrap();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].task_count, 1);
+        let id = key.rsplit('/').next().unwrap();
+        assert!(backups[0]
+            .path
+            .join("tasks")
+            .join(format!("{id}.md"))
+            .is_file());
+        assert_eq!(
+            engine.default_backup_dir().unwrap(),
+            std::fs::canonicalize(dir.path())
+                .unwrap()
+                .join(".maham-backups")
+        );
+    }
+
+    #[test]
+    fn exports_tasks_through_commands() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateTask {
+                title: "Quarterly, review".to_owned(),
+                list: None,
+            })
+            .unwrap();
+        let destination = dir.path().join("export");
+        let outcome = engine
+            .execute(Command::ExportTasks {
+                destination: destination.clone(),
+                format: ExportFormat::Json,
+            })
+            .unwrap();
+        assert!(outcome
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.starts_with("Exported 1 tasks to maham-tasks-")));
+        let files: Vec<_> = std::fs::read_dir(&destination)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        assert_eq!(files.len(), 1);
+        let raw = std::fs::read_to_string(&files[0]).unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["title"], "Quarterly, review");
     }
 }

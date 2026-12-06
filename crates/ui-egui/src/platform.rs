@@ -18,6 +18,22 @@ pub trait Platform: 'static {
         Vec::new()
     }
 
+    /// Whether this shell can write a task export to a local folder.
+    fn supports_file_export(&self) -> bool {
+        false
+    }
+
+    /// Picks the folder that receives a CSV or JSON task export.
+    fn pick_export_folder(&mut self) -> Option<PathBuf> {
+        None
+    }
+
+    /// Opens a folder in the operating system's file manager. Returns false
+    /// when the shell has no file manager or the folder is not local.
+    fn reveal_in_file_manager(&mut self, _path: &Path) -> bool {
+        false
+    }
+
     fn last_workspace(&mut self) -> Option<PathBuf> {
         None
     }

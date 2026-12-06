@@ -18956,6 +18956,7 @@ impl MahamApp {
             &self.engine,
             &mut self.prefs,
             self.platform.supports_folder_picking(),
+            self.platform.supports_file_export(),
         );
         if let Some(action) = action {
             self.handle_settings_action(action);
@@ -19018,6 +19019,42 @@ impl MahamApp {
                 }
                 Err(err) => self.toast.error(format!("Could not empty trash: {err}")),
             },
+            SettingsAction::CreateBackup => match self.engine.execute(Command::CreateBackup) {
+                Ok(outcome) => {
+                    self.settings.refresh_backups(&self.engine);
+                    if let Some(notice) = outcome.notice {
+                        self.toast.success(notice);
+                    }
+                }
+                Err(err) => self.toast.error(format!("Could not create backup: {err}")),
+            },
+            SettingsAction::RevealBackup(path) => {
+                if !self.platform.reveal_in_file_manager(&path) {
+                    self.toast
+                        .info("Revealing folders is only available in the desktop app");
+                }
+            }
+            SettingsAction::ExportTasks(format) => {
+                if !self.platform.supports_file_export() {
+                    self.toast
+                        .info("Exporting to a file is only available in the desktop app");
+                    return;
+                }
+                let Some(destination) = self.platform.pick_export_folder() else {
+                    return;
+                };
+                match self.engine.execute(Command::ExportTasks {
+                    destination,
+                    format,
+                }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not export tasks: {err}")),
+                }
+            }
             SettingsAction::UpdatePerson {
                 id,
                 name,

@@ -75,7 +75,6 @@ pub enum StoreError {
     Unsupported(String),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl StoreError {
     pub(crate) fn io(path: impl Into<String>, source: std::io::Error) -> Self {
         Self::Io {
