@@ -28,9 +28,9 @@ use crate::model::Attachment;
 use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
     slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Automation,
-    AutomationAction, AutomationRun, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch,
-    GoalTarget, GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch,
-    TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
+    AutomationAction, AutomationRun, AutomationTrigger, Doc, DocPatch, DocVersion,
+    DocVersionContent, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person,
+    Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -367,6 +367,52 @@ impl Engine {
 
     pub fn doc(&self, id: &str) -> Option<&Doc> {
         self.docs.iter().find(|doc| doc.id == id)
+    }
+
+    /// Saved versions of a Doc, newest first. History is local-only, so the
+    /// web build returns an empty list.
+    pub fn doc_versions(&self, doc_id: &str) -> Vec<DocVersion> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(dir) = self.docs_root() else {
+                return Vec::new();
+            };
+            crate::doc_history::list_versions(&dir, doc_id)
+                .into_iter()
+                .map(|snapshot| DocVersion {
+                    id: snapshot.id,
+                    doc_id: doc_id.to_owned(),
+                    created_at: snapshot.created_at,
+                    title: snapshot.title,
+                    size_bytes: snapshot.size_bytes,
+                    word_count: snapshot.word_count,
+                })
+                .collect()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = doc_id;
+            Vec::new()
+        }
+    }
+
+    /// The title and body of one saved version, for preview and compare.
+    pub fn doc_version_content(&self, doc_id: &str, version_id: &str) -> Option<DocVersionContent> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = self.docs_root()?;
+            crate::doc_history::read_version(&dir, doc_id, version_id)
+                .ok()
+                .map(|doc| DocVersionContent {
+                    title: doc.title,
+                    body: doc.body,
+                })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (doc_id, version_id);
+            None
+        }
     }
 
     /// All Goals, newest update first.
@@ -1033,6 +1079,11 @@ impl Engine {
             Command::CreateDoc { title, parent } => self.create_doc(title, parent),
             Command::UpdateDoc { id, patch } => self.update_doc(&id, patch),
             Command::DeleteDoc { id } => self.delete_doc(&id),
+            Command::ListDocVersions { doc_id } => self.list_doc_versions(&doc_id),
+            Command::RestoreDocVersion { doc_id, version_id } => {
+                self.restore_doc_version(&doc_id, &version_id)
+            }
+            Command::ClearDocHistory { doc_id } => self.clear_doc_history(&doc_id),
             Command::CreateGoal { name } => self.create_goal(name),
             Command::UpdateGoal { id, patch } => self.update_goal(&id, patch),
             Command::DeleteGoal { id } => self.delete_goal(&id),
@@ -2565,6 +2616,7 @@ impl Engine {
             .position(|doc| doc.id == id)
             .ok_or_else(|| EngineError::TaskNotFound(id.to_owned()))?;
         let mut doc = self.docs[index].clone();
+        let previous = doc.clone();
         let changes_content = patch.title.is_some()
             || patch.body.is_some()
             || patch.parent.is_some()
@@ -2596,11 +2648,97 @@ impl Engine {
         if changes_content {
             doc.updated_at = Utc::now();
         }
+        let content_changed = previous.title != doc.title || previous.body != doc.body;
         self.write_doc(&doc)?;
+        if content_changed {
+            self.snapshot_doc(&previous);
+        }
         self.docs[index] = doc;
         self.docs
             .sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
         Ok(Outcome::doc(id.to_owned()))
+    }
+
+    /// Saves the previous page content before replacing it. History is
+    /// best-effort: a failure is logged and never blocks the live save.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn snapshot_doc(&self, doc: &Doc) {
+        let Some(dir) = self.docs_root() else {
+            return;
+        };
+        if let Err(err) = crate::doc_history::snapshot(&dir, doc) {
+            eprintln!("maham: could not save history for Doc {}: {err}", doc.id);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn snapshot_doc(&self, _doc: &Doc) {}
+
+    fn list_doc_versions(&self, doc_id: &str) -> Result<Outcome, EngineError> {
+        Ok(Outcome {
+            doc_versions: Some(self.doc_versions(doc_id)),
+            ..Default::default()
+        })
+    }
+
+    fn restore_doc_version(
+        &mut self,
+        doc_id: &str,
+        version_id: &str,
+    ) -> Result<Outcome, EngineError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (doc_id, version_id);
+            return Err(EngineError::UnsupportedOnWeb);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let index = self
+                .docs
+                .iter()
+                .position(|doc| doc.id == doc_id)
+                .ok_or_else(|| EngineError::TaskNotFound(doc_id.to_owned()))?;
+            let dir = self.docs_root().ok_or(EngineError::NoWorkspace)?;
+            let saved = crate::doc_history::read_version(&dir, doc_id, version_id)
+                .map_err(EngineError::InvalidTask)?;
+            let current = self.docs[index].clone();
+            // The pre-restore page becomes a version first, so restoring is
+            // itself undoable from the same history drawer.
+            crate::doc_history::snapshot(&dir, &current).map_err(|err| {
+                EngineError::InvalidTask(format!("Could not save the current Doc version: {err}"))
+            })?;
+            let mut doc = current;
+            if !saved.title.trim().is_empty() {
+                doc.title = saved.title.trim().to_owned();
+            }
+            doc.body = saved.body;
+            doc.updated_at = Utc::now();
+            self.write_doc(&doc)?;
+            self.docs[index] = doc;
+            self.docs
+                .sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
+            Ok(Outcome {
+                doc: Some(doc_id.to_owned()),
+                notice: Some("Doc version restored".to_owned()),
+                ..Default::default()
+            })
+        }
+    }
+
+    fn clear_doc_history(&self, doc_id: &str) -> Result<Outcome, EngineError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = doc_id;
+            return Err(EngineError::UnsupportedOnWeb);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let dir = self.docs_root().ok_or(EngineError::NoWorkspace)?;
+            crate::doc_history::clear(&dir, doc_id).map_err(EngineError::InvalidTask)?;
+            Ok(Outcome::notice("Doc history cleared"))
+        }
     }
 
     fn delete_doc(&mut self, id: &str) -> Result<Outcome, EngineError> {
@@ -2624,6 +2762,11 @@ impl Engine {
             let _ = self.write_doc(&doc);
         }
         self.delete_doc_file(id)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(dir) = self.docs_root() {
+            // The page is gone, so its snapshots have nothing left to restore.
+            let _ = crate::doc_history::clear(&dir, id);
+        }
         Ok(Outcome::notice("Doc deleted"))
     }
 
@@ -2635,19 +2778,22 @@ impl Engine {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let root = self
-                .workspace
-                .as_ref()
-                .and_then(|workspace| workspace.root.as_deref())
-                .ok_or(EngineError::NoWorkspace)?;
-            let dir = root.join("tasks").join(".maham-docs");
+            let dir = self.docs_root().ok_or(EngineError::NoWorkspace)?;
             std::fs::create_dir_all(&dir).map_err(|err| {
                 EngineError::InvalidTask(format!("Could not create Docs folder: {err}"))
             })?;
             let path = dir.join(format!("{}.md", doc.id));
-            std::fs::write(path, serialize_doc(doc))
+            crate::doc_history::write_atomic(&path, &serialize_doc(doc))
                 .map_err(|err| EngineError::InvalidTask(format!("Could not write Doc: {err}")))
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn docs_root(&self) -> Option<PathBuf> {
+        self.workspace
+            .as_ref()
+            .and_then(|workspace| workspace.root.as_deref())
+            .map(|root| root.join("tasks").join(".maham-docs"))
     }
 
     fn delete_doc_file(&self, id: &str) -> Result<(), EngineError> {
@@ -7012,7 +7158,9 @@ fn load_docs(root: &std::path::Path) -> Vec<Doc> {
     let mut docs = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some("md") {
+        if !path.is_file()
+            || path.extension().and_then(|extension| extension.to_str()) != Some("md")
+        {
             continue;
         }
         let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
@@ -10220,6 +10368,267 @@ mod tests {
         let reopened_doc = reopened.doc(&id).unwrap();
         assert_eq!(reopened_doc.body, before.body);
         assert_eq!(reopened_doc.updated_at, before.updated_at);
+    }
+
+    fn create_test_doc(engine: &mut Engine, title: &str) -> String {
+        engine
+            .execute(Command::CreateDoc {
+                title: title.to_owned(),
+                parent: None,
+            })
+            .unwrap()
+            .doc
+            .unwrap()
+    }
+
+    fn update_test_doc_body(engine: &mut Engine, id: &str, body: &str) {
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.to_owned(),
+                patch: DocPatch {
+                    body: Some(body.to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+    }
+
+    fn version_bodies(engine: &Engine, id: &str) -> Vec<String> {
+        engine
+            .doc_versions(id)
+            .into_iter()
+            .filter_map(|version| engine.doc_version_content(id, &version.id))
+            .map(|content| content.body)
+            .collect()
+    }
+
+    #[test]
+    fn doc_history_snapshots_the_previous_saved_page() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Page");
+        assert!(engine.doc_versions(&id).is_empty());
+
+        update_test_doc_body(&mut engine, &id, "First draft\n");
+        let versions = engine.doc_versions(&id);
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0].title, "Page");
+        assert!(versions[0].word_count == 0);
+        assert!(versions[0].size_bytes > 0);
+        let previous = engine
+            .doc_version_content(&id, &versions[0].id)
+            .expect("previous version");
+        assert_eq!(previous.title, "Page");
+        assert_eq!(previous.body, "");
+
+        let raw = std::fs::read_to_string(
+            dir.path()
+                .join("tasks/.maham-docs/.history")
+                .join(&id)
+                .join(format!("{}.md", versions[0].id)),
+        )
+        .unwrap();
+        assert!(raw.contains("title: \"Page\""));
+        assert!(raw.contains("updated_at:"));
+        assert!(raw.contains("created_at:"));
+
+        update_test_doc_body(&mut engine, &id, "Second draft\n");
+        let versions = engine.doc_versions(&id);
+        assert_eq!(versions.len(), 2);
+        let newest = engine
+            .doc_version_content(&id, &versions[0].id)
+            .expect("newest version");
+        assert_eq!(newest.body, "First draft\n");
+    }
+
+    #[test]
+    fn doc_history_skips_no_op_and_style_only_updates() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Page");
+        update_test_doc_body(&mut engine, &id, "Body\n");
+        assert_eq!(engine.doc_versions(&id).len(), 1);
+
+        update_test_doc_body(&mut engine, &id, "Body\n");
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    title: Some("Page".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    icon: Some(Some("🚀".to_owned())),
+                    cover: Some(Some("preset:ocean".to_owned())),
+                    favorite: Some(true),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(engine.doc_versions(&id).len(), 1);
+
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    title: Some("Renamed".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let versions = engine.doc_versions(&id);
+        assert_eq!(versions.len(), 2);
+        let previous = engine
+            .doc_version_content(&id, &versions[0].id)
+            .expect("renamed version");
+        assert_eq!(previous.title, "Page");
+        assert_eq!(previous.body, "Body\n");
+    }
+
+    #[test]
+    fn doc_history_keeps_the_newest_twenty_versions() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Page");
+        for index in 0..25 {
+            update_test_doc_body(&mut engine, &id, &format!("Body {index}"));
+        }
+
+        let versions = engine.doc_versions(&id);
+        assert_eq!(versions.len(), 20);
+        let bodies = version_bodies(&engine, &id);
+        assert_eq!(bodies.len(), 20);
+        assert_eq!(bodies[0], "Body 23");
+        assert_eq!(bodies[19], "Body 4");
+    }
+
+    #[test]
+    fn restoring_a_doc_version_updates_content_and_snapshots_the_restore() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Page");
+        update_test_doc_body(&mut engine, &id, "First");
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    title: Some("Renamed".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        let target = engine.doc_versions(&id)[0].clone();
+        let before = engine.doc(&id).unwrap().clone();
+        assert_eq!(before.title, "Renamed");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let outcome = engine
+            .execute(Command::RestoreDocVersion {
+                doc_id: id.clone(),
+                version_id: target.id.clone(),
+            })
+            .unwrap();
+        assert_eq!(outcome.doc.as_deref(), Some(id.as_str()));
+        assert!(outcome.notice.is_some());
+
+        let restored = engine.doc(&id).unwrap();
+        assert_eq!(restored.title, "Page");
+        assert_eq!(restored.body, "First");
+        assert!(restored.updated_at > before.updated_at);
+        assert_eq!(restored.icon, before.icon);
+        assert_eq!(restored.cover, before.cover);
+        assert_eq!(restored.favorite, before.favorite);
+        assert_eq!(restored.parent, before.parent);
+
+        let versions = engine.doc_versions(&id);
+        assert_eq!(versions.len(), 3);
+        let pre_restore = engine
+            .doc_version_content(&id, &versions[0].id)
+            .expect("pre-restore version");
+        assert_eq!(pre_restore.title, "Renamed");
+        assert_eq!(pre_restore.body, "First");
+    }
+
+    #[test]
+    fn doc_versions_survive_a_workspace_reload() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Page");
+        update_test_doc_body(&mut engine, &id, "First");
+        update_test_doc_body(&mut engine, &id, "Second");
+        let versions = engine.doc_versions(&id);
+        assert_eq!(versions.len(), 2);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.docs().len(), 1);
+        assert_eq!(reopened.doc_versions(&id), versions);
+        let newest = reopened.doc_version_content(&id, &versions[0].id).unwrap();
+        assert_eq!(newest.body, "First");
+        assert_eq!(reopened.doc(&id).unwrap().body, "Second");
+    }
+
+    #[test]
+    fn clearing_doc_history_keeps_the_page() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Page");
+        update_test_doc_body(&mut engine, &id, "First");
+        update_test_doc_body(&mut engine, &id, "Second");
+        assert!(!engine.doc_versions(&id).is_empty());
+
+        engine
+            .execute(Command::ClearDocHistory { doc_id: id.clone() })
+            .unwrap();
+        assert!(engine.doc_versions(&id).is_empty());
+        assert_eq!(engine.doc(&id).unwrap().body, "Second");
+        assert!(!dir
+            .path()
+            .join("tasks/.maham-docs/.history")
+            .join(&id)
+            .exists());
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.doc_versions(&id).is_empty());
+        assert_eq!(reopened.doc(&id).unwrap().body, "Second");
+    }
+
+    #[test]
+    fn deleting_a_doc_removes_its_history() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Page");
+        update_test_doc_body(&mut engine, &id, "First");
+        update_test_doc_body(&mut engine, &id, "Second");
+        assert!(!engine.doc_versions(&id).is_empty());
+
+        engine
+            .execute(Command::DeleteDoc { id: id.clone() })
+            .unwrap();
+        assert!(engine.doc(&id).is_none());
+        assert!(!dir
+            .path()
+            .join("tasks/.maham-docs/.history")
+            .join(&id)
+            .exists());
+    }
+
+    #[test]
+    fn doc_history_failures_do_not_block_saving() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let docs = dir.path().join("tasks/.maham-docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        let id = create_test_doc(&mut engine, "Page");
+        std::fs::write(docs.join(".history"), "not a folder").unwrap();
+
+        update_test_doc_body(&mut engine, &id, "First");
+        assert_eq!(engine.doc(&id).unwrap().body, "First");
+        assert!(engine.doc_versions(&id).is_empty());
+
+        std::fs::remove_file(docs.join(".history")).unwrap();
+        update_test_doc_body(&mut engine, &id, "Second");
+        let versions = engine.doc_versions(&id);
+        assert_eq!(versions.len(), 1);
+        assert_eq!(version_bodies(&engine, &id), ["First"]);
     }
 
     #[test]

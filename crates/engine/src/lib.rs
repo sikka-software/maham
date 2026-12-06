@@ -7,6 +7,8 @@
 pub mod audit;
 pub mod backup;
 pub mod command;
+#[cfg(not(target_arch = "wasm32"))]
+mod doc_history;
 pub mod engine;
 pub mod error;
 pub mod filter;
@@ -36,10 +38,11 @@ pub use model::{
     list_space, normalize_assignees, normalize_tags, parse_duration, slugify, split_list_key,
     split_task_key, task_id_for, task_key, title_from_id, ActivityEntry, Attachment, Automation,
     AutomationAction, AutomationRun, AutomationTrigger, Checklist, ChecklistItem, Comment, Doc,
-    DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person,
-    Priority, Reaction, Recurrence, RecurrenceFrequency, Reminder, Status, StatusDef, Task, TaskId,
-    TaskKey, TaskPatch, TaskTemplate, TaskTypeDef, TimeEntry, TrashEntry, Whiteboard,
-    WhiteboardEdge, WhiteboardNode, WhiteboardNodeKind, TASK_TYPE_ICONS,
+    DocPatch, DocVersion, DocVersionContent, FieldValue, Goal, GoalPatch, GoalTarget,
+    GoalTargetKind, GoalUpdate, Person, Priority, Reaction, Recurrence, RecurrenceFrequency,
+    Reminder, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef,
+    TimeEntry, TrashEntry, Whiteboard, WhiteboardEdge, WhiteboardNode, WhiteboardNodeKind,
+    TASK_TYPE_ICONS,
 };
 pub use search::{search_workspace, SearchFilters, SearchHit, SearchKind, SearchResults};
 #[cfg(not(target_arch = "wasm32"))]

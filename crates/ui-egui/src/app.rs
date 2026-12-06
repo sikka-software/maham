@@ -21,6 +21,7 @@ use crate::app_lock::AppLock;
 use crate::automations::AutomationsPage;
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
 use crate::doc_covers::{self, CoverPickerAction, CoverSpec};
+use crate::doc_history::{DocHistoryAction, DocHistoryState};
 use crate::doc_icons::{self, IconPickerAction};
 use crate::docs_format::FormatAction;
 use crate::editor::{EditorOptions, EditorState};
@@ -383,6 +384,7 @@ pub struct MahamApp {
     collapsed_docs: HashSet<String>,
     doc_selection: Option<(usize, usize)>,
     doc_last_edit: Option<Instant>,
+    doc_history: DocHistoryState,
     last_reminder_check: Option<Instant>,
     comment_page: Option<CommentPage>,
     goals_view: bool,
@@ -819,6 +821,7 @@ impl MahamApp {
             collapsed_docs: HashSet::new(),
             doc_selection: None,
             doc_last_edit: None,
+            doc_history: DocHistoryState::default(),
             last_reminder_check: None,
             comment_page: None,
             goals_view: false,
@@ -6937,6 +6940,7 @@ impl MahamApp {
         self.doc_cover_picker_open = false;
         self.doc_cover_assets_open = false;
         self.doc_icon_custom.clear();
+        self.doc_history.close();
     }
 
     /// Expands the collapsed ancestors of a Doc so selecting it makes the row
@@ -7036,6 +7040,131 @@ impl MahamApp {
                 self.doc_last_edit = None;
             }
             Err(err) => self.toast.error(format!("Could not save Doc: {err}")),
+        }
+    }
+
+    fn open_doc_history(&mut self) {
+        let Some(id) = self.selected_doc.clone() else {
+            self.toast.info("Open a Doc to see its history");
+            return;
+        };
+        // Save the page first so the list and comparisons match the file on
+        // disk, and so the new save is the starting point for the next version.
+        self.save_doc();
+        match self
+            .engine
+            .execute(Command::ListDocVersions { doc_id: id.clone() })
+        {
+            Ok(outcome) => self
+                .doc_history
+                .open(outcome.doc_versions.unwrap_or_default()),
+            Err(err) => self
+                .toast
+                .error(format!("Could not load Doc history: {err}")),
+        }
+    }
+
+    fn refresh_doc_history(&mut self) {
+        let Some(id) = self.selected_doc.clone() else {
+            return;
+        };
+        match self.engine.execute(Command::ListDocVersions { doc_id: id }) {
+            Ok(outcome) => self
+                .doc_history
+                .set_versions(outcome.doc_versions.unwrap_or_default()),
+            Err(err) => self
+                .toast
+                .error(format!("Could not load Doc history: {err}")),
+        }
+    }
+
+    fn show_doc_history(&mut self, ctx: &egui::Context) {
+        if !self.doc_history.is_open() {
+            return;
+        }
+        if !self.docs_view {
+            self.doc_history.close();
+            return;
+        }
+        let Some(id) = self.selected_doc.clone() else {
+            self.doc_history.close();
+            return;
+        };
+        if self.engine.doc(&id).is_none() {
+            self.doc_history.close();
+            return;
+        }
+        let title = self.doc_title.clone();
+        let body = self.doc_body.clone();
+        let Some(action) = self.doc_history.show(ctx, &self.tokens, &title, &body) else {
+            return;
+        };
+        match action {
+            DocHistoryAction::Close => self.doc_history.close(),
+            DocHistoryAction::Back => self.doc_history.back(),
+            DocHistoryAction::Preview(version_id) => {
+                self.load_doc_history_version(&id, version_id, false)
+            }
+            DocHistoryAction::Compare(version_id) => {
+                self.load_doc_history_version(&id, version_id, true)
+            }
+            DocHistoryAction::Restore(version_id) => {
+                if self.doc_dirty {
+                    self.save_doc();
+                    if self.doc_dirty {
+                        self.toast.error("Save the page before restoring a version");
+                        return;
+                    }
+                }
+                match self.engine.execute(Command::RestoreDocVersion {
+                    doc_id: id.clone(),
+                    version_id,
+                }) {
+                    Ok(outcome) => {
+                        self.doc_history.close();
+                        self.select_doc(&id);
+                        self.toast.success(
+                            outcome
+                                .notice
+                                .unwrap_or_else(|| "Doc version restored".to_owned()),
+                        );
+                    }
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not restore Doc version: {err}")),
+                }
+            }
+            DocHistoryAction::ClearHistory => {
+                match self
+                    .engine
+                    .execute(Command::ClearDocHistory { doc_id: id.clone() })
+                {
+                    Ok(_) => {
+                        self.refresh_doc_history();
+                        self.doc_history.clear_confirmations();
+                        self.toast.success("Doc history cleared");
+                    }
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not clear Doc history: {err}")),
+                }
+            }
+        }
+    }
+
+    fn load_doc_history_version(&mut self, doc_id: &str, version_id: String, compare: bool) {
+        let Some(version) = self.doc_history.version(&version_id).cloned() else {
+            self.toast.error("Could not open that Doc version");
+            return;
+        };
+        let Some(content) = self.engine.doc_version_content(doc_id, &version_id) else {
+            self.toast.error("Could not open that Doc version");
+            return;
+        };
+        if compare {
+            self.doc_history.compare(version, content);
+        } else {
+            self.doc_history.preview(version, content);
         }
     }
 
@@ -7284,6 +7413,20 @@ impl MahamApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::button(ui, tokens, "New Doc", ButtonStyle::Primary, false).clicked() {
                     self.create_doc_page(None);
+                }
+                let history = widgets::button_icon(
+                    ui,
+                    tokens,
+                    Icon::Clock,
+                    "History",
+                    ButtonStyle::Ghost,
+                    false,
+                );
+                // The menu bar also has a History item; name the button
+                // "Page history" for the lab and screen readers.
+                history.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Page history"));
+                if history.clicked() {
+                    self.open_doc_history();
                 }
             });
         });
@@ -21671,6 +21814,7 @@ impl MahamApp {
     }
 
     fn show_modals(&mut self, ctx: &egui::Context) {
+        self.show_doc_history(ctx);
         self.show_mind_map_dialogs(ctx);
         self.show_team_more(ctx);
         self.show_map_unlocated(ctx);

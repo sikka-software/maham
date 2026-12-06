@@ -112,6 +112,32 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 The workspace folder must exist first. Put any reference images in
 `tasks/.maham/assets/` to see them listed under "Use workspace image…".
 
+[`docs-history.txt`](ui-lab/docs-history.txt) saves three edits to a page, then
+opens the Docs header History drawer to capture the version list, rendered
+version preview, line-by-line compare, and inline restore confirmation:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/docs-history-workspace \
+    --script docs/ui-lab/docs-history.txt --out target/ui-lab/docs-history
+```
+
+Seed the scratch workspace with one page at
+`tasks/.maham-docs/product-handbook.md` (title "Product handbook" and a short
+Markdown body) first; the script creates the versions itself.
+
+[`docs-history-empty.txt`](ui-lab/docs-history-empty.txt) opens the same drawer
+for a page with no saved versions to capture the empty state. Use a separate
+workspace so history from the previous script is not reused:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/docs-history-empty-workspace \
+    --script docs/ui-lab/docs-history-empty.txt --out target/ui-lab/docs-history
+```
+
+Both workspaces must exist before the run.
+
 [`workspace-personal-profiles.txt`](ui-lab/workspace-personal-profiles.txt) opens
 Settings and saves a workspace display name, description, slug, and colour, then
 saves the current person's local profile. It captures the saved sections and the

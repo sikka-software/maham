@@ -1,0 +1,36 @@
+# Docs page history: save three edits, open the History drawer, preview the
+# previous version, compare it with the current page, and show the inline
+# restore confirmation.
+#
+# The scratch workspace needs one page at
+# tasks/.maham-docs/product-handbook.md with a title "Product handbook" and a
+# short Markdown body; the script creates the history itself.
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-history-workspace \
+#       --script docs/ui-lab/docs-history.txt --out target/ui-lab/docs-history
+resize 1440x900
+click "Docs"
+click "Product handbook"
+click "Doc body"
+hotkey ctrl+a
+type "# Launch plan\n\nShip the local Docs hub with a searchable page tree.\n\n- Research\n- Draft\n- Review"
+hotkey ctrl+s
+click "Doc body"
+hotkey ctrl+a
+type "# Launch plan\n\nShip local Docs history with preview and compare.\n\n- Research\n- Draft\n- Review\n- Ship"
+hotkey ctrl+s
+click "Doc body"
+hotkey ctrl+a
+type "# Launch plan\n\nShip local Docs history with preview, compare, and restore.\n\n- Research\n- Draft\n- Review\n- Ship\n- Celebrate"
+hotkey ctrl+s
+click "Page history"
+shot docs-history-versions
+click_nth "Preview version" 0
+shot docs-history-preview
+click "Back to versions"
+click_nth "Compare version" 0
+shot docs-history-compare
+click "Back to versions"
+click_nth "Restore version" 0
+shot docs-history-restore-confirm

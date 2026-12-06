@@ -1651,6 +1651,25 @@ impl Doc {
     }
 }
 
+/// Metadata for one saved version of a Docs page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocVersion {
+    /// File stem, `<UTC timestamp>-<short hash>`, used to restore the version.
+    pub id: String,
+    pub doc_id: String,
+    pub created_at: DateTime<Utc>,
+    pub title: String,
+    pub size_bytes: u64,
+    pub word_count: usize,
+}
+
+/// The restoreable content of one saved Docs page version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocVersionContent {
+    pub title: String,
+    pub body: String,
+}
+
 /// Partial update to a Doc.
 #[derive(Debug, Clone, Default)]
 pub struct DocPatch {

@@ -10,6 +10,7 @@ mod changelog;
 mod columns;
 mod dashboard;
 mod doc_covers;
+mod doc_history;
 mod doc_icons;
 mod docs_format;
 mod editor;

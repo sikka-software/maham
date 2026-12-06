@@ -625,15 +625,26 @@ still TODO.
   favorite star that toggles in place. Pages carry emoji icons from a searchable
   60-emoji picker (shown in the tree, breadcrumb, and Home rows) and covers from
   8 gradients, 6 solids, or existing `.maham/assets` images, rendered as a
-  140 px scroll-with-page banner. Reference:
+  140 px scroll-with-page banner. Every successful title or body save keeps the
+  previous page in `tasks/.maham-docs/.history/<doc-id>/`, newest first and
+  capped at 20. The header **History** button opens a right-side drawer with
+  relative timestamps, titles, word counts, rendered version preview, a
+  line-by-line compare against the current page with added/removed colours, and
+  an inline restore confirmation that explains the current page becomes a new
+  version first. History is local Markdown (frontmatter included), hidden from
+  the task scanner and Docs listing, and can be cleared after confirmation.
+  Reference:
   `target/ui-lab/docs-empty.png`, `docs-editor.png`, `docs-saved.png`,
   `target/ui-lab/docs-format/docs-preview.png`,
   `target/ui-lab/docs-format5/docs-select-all-preview.png`,
   `target/ui-lab/docs-nested/docs-tree.png`,
   `target/ui-lab/docs-nested/docs-child-created.png`,
   `target/ui-lab/docs-nested/docs-collapsed.png`,
-  `target/ui-lab/docs-icons-covers/docs-icon-cover.png`, and
-  `docs-icon-picker.png`.
+  `target/ui-lab/docs-icons-covers/docs-icon-cover.png`,
+  `docs-icon-picker.png`,
+  `target/ui-lab/docs-history/docs-history-versions.png`,
+  `docs-history-preview.png`, `docs-history-compare.png`, and
+  `docs-history-empty.png`.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
   workload, recent activity, and a Goals card. **Manage cards** adds, removes,

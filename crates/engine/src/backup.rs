@@ -4,7 +4,8 @@
 //! workspace folder. Copies are staged in a hidden temporary folder and only
 //! renamed into place once every file has been written, so an interrupted copy
 //! never looks like a usable backup. The trash and the local audit log are not
-//! copied.
+//! copied; Docs page history lives under `tasks/.maham-docs/.history` and is
+//! included with the rest of the Docs folder.
 //!
 //! Exports flatten live tasks into a CSV or JSON file. Archived tasks are
 //! included (flagged in the `Archived` column) because they are still part of
@@ -437,7 +438,8 @@ fn stage_backup(
 }
 
 /// Recursively copies `tasks/`, skipping the trash and the local audit log.
-/// Config, Docs, and assets are ordinary files and are kept.
+/// Config, Docs (including page history), and assets are ordinary files and are
+/// kept.
 fn copy_tasks_tree(source: &Path, destination: &Path) -> Result<(), StoreError> {
     fs::create_dir_all(destination)
         .map_err(|err| StoreError::io(destination.display().to_string(), err))?;
@@ -640,6 +642,10 @@ mod tests {
         let tasks = dir.path().join("tasks");
         write(&tasks.join(".maham.yaml"), "version: 1\n");
         write(&tasks.join(".maham-docs/page.md"), "# Page\n");
+        write(
+            &tasks.join(".maham-docs/.history/page/20261206T101500000000000Z-abc12345.md"),
+            "# Older page\n",
+        );
         write(&tasks.join("Work/Projects/plan.md"), "# Plan\n");
         write(&tasks.join(".maham-trash/deleted.md"), "# Deleted\n");
         write(&tasks.join(".maham-trash/deleted.json"), "{}");
@@ -650,6 +656,10 @@ mod tests {
         assert!(backup.size_bytes > 0);
         assert!(backup.path.join("tasks/.maham.yaml").is_file());
         assert!(backup.path.join("tasks/.maham-docs/page.md").is_file());
+        assert!(backup
+            .path
+            .join("tasks/.maham-docs/.history/page/20261206T101500000000000Z-abc12345.md")
+            .is_file());
         assert!(backup.path.join("tasks/Work/Projects/plan.md").is_file());
         assert!(!backup.path.join("tasks").join(TRASH_DIR).exists());
         assert!(!dir

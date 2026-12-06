@@ -1,0 +1,15 @@
+# Docs history empty state: open a page that has never been changed since it
+# was created and show the History drawer's empty message.
+#
+# The scratch workspace needs one page at
+# tasks/.maham-docs/product-handbook.md with a title "Product handbook"; do not
+# edit it before running this script.
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-history-empty-workspace \
+#       --script docs/ui-lab/docs-history-empty.txt --out target/ui-lab/docs-history
+resize 1440x900
+click "Docs"
+click "Product handbook"
+click "Page history"
+shot docs-history-empty

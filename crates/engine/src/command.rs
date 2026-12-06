@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use crate::backup::ExportFormat;
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
-use crate::model::{DocPatch, FieldValue, GoalPatch, TaskKey, TaskPatch};
+use crate::model::{DocPatch, DocVersion, FieldValue, GoalPatch, TaskKey, TaskPatch};
 use crate::view::{ColumnConfig, ViewKind};
 
 #[derive(Debug, Clone)]
@@ -40,6 +40,19 @@ pub enum Command {
     },
     DeleteDoc {
         id: String,
+    },
+    /// Reads the saved versions of a Doc for the history drawer.
+    ListDocVersions {
+        doc_id: String,
+    },
+    /// Replaces a Doc's title and body with a saved version.
+    RestoreDocVersion {
+        doc_id: String,
+        version_id: String,
+    },
+    /// Deletes every saved version of a Doc.
+    ClearDocHistory {
+        doc_id: String,
     },
     CreateGoal {
         name: String,
@@ -549,6 +562,8 @@ pub struct Outcome {
     pub view: Option<String>,
     /// Id of the Doc created or updated by this command, if any.
     pub doc: Option<String>,
+    /// Saved versions returned by `ListDocVersions`.
+    pub doc_versions: Option<Vec<DocVersion>>,
     /// Id of the Goal created or updated by this command, if any.
     pub goal: Option<String>,
     /// Id of the whiteboard created or updated by this command, if any.
@@ -569,6 +584,7 @@ impl Outcome {
             task: Some(key),
             view: None,
             doc: None,
+            doc_versions: None,
             goal: None,
             whiteboard: None,
             automation: None,
@@ -582,6 +598,7 @@ impl Outcome {
             task: Some(key),
             view: None,
             doc: None,
+            doc_versions: None,
             goal: None,
             whiteboard: None,
             automation: None,
@@ -595,6 +612,7 @@ impl Outcome {
             task: Some(key),
             view: None,
             doc: None,
+            doc_versions: None,
             goal: None,
             whiteboard: None,
             automation: None,
@@ -636,6 +654,7 @@ impl Outcome {
             task: None,
             view: None,
             doc: None,
+            doc_versions: None,
             goal: None,
             whiteboard: None,
             automation: None,
