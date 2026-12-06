@@ -4,6 +4,7 @@
 //! It never performs file or Git I/O itself.
 
 mod app;
+mod app_lock;
 mod automations;
 mod changelog;
 mod columns;

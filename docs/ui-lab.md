@@ -169,6 +169,19 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/keyboard-shortcuts.txt --out target/ui-lab/keyboard-shortcuts
 ```
 
+[`app-lock.txt`](ui-lab/app-lock.txt) sets a local passcode in Settings → App
+lock, captures the settings section, locks the window, shows the wrong-passcode
+error, and unlocks with Enter:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/app-lock.txt --out target/ui-lab/app-lock
+```
+
+The reviewed result is checked in as
+[`screenshot-app-lock.png`](screenshot-app-lock.png) and
+[`screenshot-app-lock-settings.png`](screenshot-app-lock-settings.png).
+
 [`about-and-whats-new.txt`](ui-lab/about-and-whats-new.txt) opens Settings →
 About in a scratch workspace, captures the build facts and local-first statement,
 then opens the What's new window from About:

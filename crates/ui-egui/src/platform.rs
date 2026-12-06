@@ -73,6 +73,12 @@ pub trait Platform: 'static {
         None
     }
 
+    /// The desktop preferences file, shown in Settings for recovery and
+    /// diagnostics. Browser shells have no file and keep the default.
+    fn preferences_path(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// Called whenever preferences change.
     fn save_preferences(&mut self, _json: &str) {}
 }

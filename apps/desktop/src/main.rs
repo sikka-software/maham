@@ -141,6 +141,10 @@ impl Platform for DesktopPlatform {
         std::fs::read_to_string(preferences_file()?).ok()
     }
 
+    fn preferences_path(&self) -> Option<PathBuf> {
+        preferences_file()
+    }
+
     fn save_preferences(&mut self, json: &str) {
         if let Some(file) = preferences_file() {
             if let Some(parent) = file.parent() {

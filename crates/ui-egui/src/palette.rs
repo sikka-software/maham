@@ -139,6 +139,7 @@ pub enum PaletteAction {
     SyncGit,
     ToggleTheme,
     OpenSettings,
+    LockNow,
     ManageStatuses,
     ManageTaskTypes,
     Search,
@@ -272,6 +273,7 @@ enum PaletteCommand {
     People,
     Automations,
     Settings,
+    LockNow,
     Search,
     ToggleTheme,
     SyncGit,
@@ -282,7 +284,7 @@ enum PaletteCommand {
 }
 
 impl PaletteCommand {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::NewTask,
         Self::NewList,
         Self::NewDoc,
@@ -300,6 +302,7 @@ impl PaletteCommand {
         Self::People,
         Self::Automations,
         Self::Settings,
+        Self::LockNow,
         Self::Search,
         Self::ToggleTheme,
         Self::SyncGit,
@@ -332,6 +335,7 @@ impl PaletteCommand {
             Self::People => "Open People",
             Self::Automations => "Open Automations",
             Self::Settings => "Open Settings",
+            Self::LockNow => "Lock now",
             Self::Search => "Search workspace",
             Self::ToggleTheme => "Toggle theme",
             Self::SyncGit => "Sync Git",
@@ -386,6 +390,7 @@ impl PaletteCommand {
             Self::People => "Directory",
             Self::Automations => "Rules",
             Self::Settings => "Workspace",
+            Self::LockNow => "Security",
             Self::Search => "Tasks",
             Self::ToggleTheme => "Theme",
             Self::SyncGit => "Git",
@@ -410,6 +415,7 @@ impl PaletteCommand {
             Self::Home => Icon::Home,
             Self::Inbox => Icon::Inbox,
             Self::Settings => Icon::Settings,
+            Self::LockNow => Icon::Lock,
             Self::Search => Icon::Search,
             Self::ToggleTheme => Icon::Lightbulb,
             Self::SyncGit | Self::Refresh => Icon::Repeat,
@@ -438,6 +444,7 @@ impl PaletteCommand {
             Self::People => PaletteAction::People,
             Self::Automations => PaletteAction::Automations,
             Self::Settings => PaletteAction::OpenSettings,
+            Self::LockNow => PaletteAction::LockNow,
             Self::Search => PaletteAction::Search,
             Self::ToggleTheme => PaletteAction::ToggleTheme,
             Self::SyncGit => PaletteAction::SyncGit,
@@ -448,10 +455,11 @@ impl PaletteCommand {
         }
     }
 
-    fn enabled(self, engine: &Engine, can_pick_folder: bool) -> bool {
+    fn enabled(self, engine: &Engine, can_pick_folder: bool, app_lock_active: bool) -> bool {
         match self {
             Self::SyncGit => engine.can_sync_git() && !engine.git_status().is_syncing(),
             Self::OpenWorkspace => can_pick_folder,
+            Self::LockNow => app_lock_active,
             Self::Settings | Self::ToggleTheme => true,
             _ => engine.has_workspace(),
         }
@@ -478,6 +486,7 @@ impl PaletteCommand {
             Self::People => "people directory teammates go to people",
             Self::Automations => "automations rules go to automations",
             Self::Settings => "settings preferences go to settings",
+            Self::LockNow => "lock screen passcode privacy security",
             Self::Search => "search find everything",
             Self::NewTask => "create add task",
             Self::NewList => "create add list",
@@ -525,6 +534,7 @@ impl PaletteState {
         tokens: &Tokens,
         engine: &Engine,
         can_pick_folder: bool,
+        app_lock_active: bool,
         shortcuts: &BTreeMap<String, String>,
     ) -> Option<PaletteAction> {
         if !self.open {
@@ -582,7 +592,15 @@ impl PaletteState {
 
             ui.add_space(SPACE_4);
             let query = self.query.trim().to_lowercase();
-            let items = build_items(engine, &query, can_pick_folder, tokens, shortcuts, ctx.os());
+            let items = build_items(
+                engine,
+                &query,
+                can_pick_folder,
+                app_lock_active,
+                tokens,
+                shortcuts,
+                ctx.os(),
+            );
             let count = items.len();
 
             if count == 0 {
@@ -708,6 +726,7 @@ fn command_item(
     command: PaletteCommand,
     engine: &Engine,
     can_pick_folder: bool,
+    app_lock_active: bool,
     shortcuts: &BTreeMap<String, String>,
     os: OperatingSystem,
 ) -> Item {
@@ -716,7 +735,7 @@ fn command_item(
         label: command.label().to_owned(),
         hint: command.hint(shortcuts, os),
         action: command.action(),
-        enabled: command.enabled(engine, can_pick_folder),
+        enabled: command.enabled(engine, can_pick_folder, app_lock_active),
         leading: Some(PaletteLeading::Icon(command.icon())),
     }
 }
@@ -752,6 +771,7 @@ fn build_items(
     engine: &Engine,
     query: &str,
     can_pick_folder: bool,
+    app_lock_active: bool,
     tokens: &Tokens,
     shortcuts: &BTreeMap<String, String>,
     os: OperatingSystem,
@@ -766,6 +786,7 @@ fn build_items(
                 command,
                 engine,
                 can_pick_folder,
+                app_lock_active,
                 shortcuts,
                 os,
             ));
@@ -780,6 +801,7 @@ fn build_items(
                 command,
                 engine,
                 can_pick_folder,
+                app_lock_active,
                 shortcuts,
                 os,
             ));
@@ -2019,6 +2041,7 @@ mod tests {
             "Open People",
             "Open Automations",
             "Open Settings",
+            "Lock now",
             "Toggle theme",
             "Sync Git",
             "Search workspace",
@@ -2043,6 +2066,40 @@ mod tests {
     }
 
     #[test]
+    fn lock_now_needs_a_configured_lock() {
+        let engine = Engine::sample();
+        let locked_items = build_items(
+            &engine,
+            "lock now",
+            false,
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+        );
+        let item = locked_items
+            .iter()
+            .find(|item| item.label == "Lock now")
+            .expect("lock command");
+        assert!(!item.enabled);
+
+        let available_items = build_items(
+            &engine,
+            "lock now",
+            false,
+            true,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+        );
+        let item = available_items
+            .iter()
+            .find(|item| item.label == "Lock now")
+            .expect("lock command");
+        assert!(item.enabled);
+    }
+
+    #[test]
     fn empty_query_shows_only_the_curated_commands() {
         let mut engine = Engine::sample();
         engine
@@ -2051,6 +2108,7 @@ mod tests {
         let items = build_items(
             &engine,
             "",
+            false,
             false,
             &palette_tokens(),
             &BTreeMap::new(),
@@ -2080,6 +2138,7 @@ mod tests {
                 &engine,
                 query,
                 false,
+                false,
                 &palette_tokens(),
                 &BTreeMap::new(),
                 OperatingSystem::from_target_os(),
@@ -2098,6 +2157,7 @@ mod tests {
         let items = build_items(
             &engine,
             "",
+            false,
             false,
             &palette_tokens(),
             &BTreeMap::new(),
@@ -2149,6 +2209,7 @@ mod tests {
             &engine,
             "status",
             false,
+            false,
             &palette_tokens(),
             &BTreeMap::new(),
             OperatingSystem::from_target_os(),
@@ -2164,6 +2225,7 @@ mod tests {
         let done_items = build_items(
             &engine,
             "status",
+            false,
             false,
             &palette_tokens(),
             &BTreeMap::new(),
@@ -2181,6 +2243,7 @@ mod tests {
         let items = build_items(
             &engine,
             "due",
+            false,
             false,
             &palette_tokens(),
             &BTreeMap::new(),
@@ -2201,6 +2264,7 @@ mod tests {
         let items = build_items(
             &engine,
             "task",
+            false,
             false,
             &palette_tokens(),
             &BTreeMap::new(),

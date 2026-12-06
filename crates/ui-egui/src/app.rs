@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, NaiveDate, Timelike};
 
 use egui::{
-    Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, CursorIcon, Frame, Key, Layout,
-    Margin, Modifiers, Panel, Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit,
-    Ui, UiBuilder, WidgetInfo,
+    vec2, Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, CursorIcon, Event, Frame,
+    Key, Label, Layout, Margin, Modifiers, Panel, Rect, Response, RichText, Role, Sense, Stroke,
+    StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo,
 };
 use maham_engine::{
     list_folder, list_name, list_space, ColumnConfig, Command, DueFilter, Engine, FieldValue,
@@ -17,6 +17,7 @@ use maham_engine::{
     StatusDef, Task, TaskPatch, TaskTypeDef, Theme, ViewKind, ViewSettings, COL_TITLE,
 };
 
+use crate::app_lock::AppLock;
 use crate::automations::AutomationsPage;
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
 use crate::docs_format::FormatAction;
@@ -29,8 +30,8 @@ use crate::palette::{
 use crate::people::{PeoplePage, PeoplePageAction};
 use crate::platform::{Platform, WebPlatform};
 use crate::settings::{
-    Preferences, SettingsAction, SettingsCapabilities, SettingsPage, WeekStart, WhatsNewDialog,
-    RELEASE_NOTES_URL, USER_GUIDE_URL,
+    display_local_path, Preferences, SettingsAction, SettingsCapabilities, SettingsPage, WeekStart,
+    WhatsNewDialog, RELEASE_NOTES_URL, USER_GUIDE_URL,
 };
 use crate::shortcuts::{self, ShortcutAction};
 use crate::statuses::StatusManager;
@@ -219,6 +220,7 @@ pub struct MahamApp {
     list_editor: ListEditorState,
     settings: SettingsPage,
     whats_new: WhatsNewDialog,
+    app_lock: AppLock,
     status_manager: StatusManager,
     task_type_manager: TaskTypeManager,
     tag_manager: TagManager,
@@ -606,6 +608,7 @@ impl MahamApp {
         let tokens = Tokens::for_theme(prefs.theme, prefs.accent);
         let last_git_status = engine.git_status().clone();
         let search_draft = engine.query().to_owned();
+        let app_lock = AppLock::new(&prefs, Instant::now());
         let saved_prefs = prefs.clone();
         let collapsed_spaces: HashSet<String> = prefs.collapsed_spaces.iter().cloned().collect();
         let collapsed_folders: HashSet<String> = prefs.collapsed_folders.iter().cloned().collect();
@@ -621,6 +624,7 @@ impl MahamApp {
             // The UI lab must not open the window on its own; a scenario can
             // click What's new when it wants the screenshot.
             whats_new: WhatsNewDialog::new(&prefs, !cfg!(feature = "ui-lab")),
+            app_lock,
             status_manager: StatusManager::new(),
             task_type_manager: TaskTypeManager::new(),
             tag_manager: TagManager::new(),
@@ -1378,6 +1382,7 @@ impl MahamApp {
             PaletteAction::OpenSettings => {
                 self.settings.open();
             }
+            PaletteAction::LockNow => self.lock_now(),
             PaletteAction::ManageStatuses => {
                 let space = self.status_scope_space();
                 self.status_manager.open_for(space);
@@ -19100,6 +19105,7 @@ impl MahamApp {
             &self.tokens,
             &self.engine,
             can_pick_folder,
+            self.prefs.app_lock_active(),
             &self.prefs.shortcuts,
         ) {
             self.handle_palette_action(ctx, action);
@@ -19116,11 +19122,253 @@ impl MahamApp {
                 can_pick_folder: self.platform.supports_folder_picking(),
                 can_export: self.platform.supports_file_export(),
                 can_save_text: self.platform.supports_text_save(),
+                preferences_path: self.platform.preferences_path(),
             },
         );
         if let Some(action) = action {
             self.handle_settings_action(action);
         }
+    }
+
+    /// Covers the whole window with the local lock screen. Task data, dialogs,
+    /// toasts, and Settings are all skipped while this is showing.
+    fn show_lock_screen(&mut self, ui: &mut Ui) {
+        let tokens = self.tokens;
+        Panel::top("lock-titlebar")
+            .exact_size(TITLE_BAR_HEIGHT)
+            .show_separator_line(false)
+            .frame(Frame::NONE.fill(tokens.chrome_title))
+            .show(ui, |ui| {
+                let rect = ui.max_rect();
+                let controls_width = if cfg!(target_arch = "wasm32") {
+                    0.0
+                } else {
+                    138.0
+                };
+                let drag_rect = Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(rect.right() - controls_width, rect.bottom()),
+                );
+                let drag = ui.interact(
+                    drag_rect,
+                    ui.scope_id().with("lock-titlebar-drag"),
+                    Sense::click_and_drag(),
+                );
+                if drag.drag_started() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if drag.double_clicked() {
+                    let maximized = ui
+                        .ctx()
+                        .input(|input| input.viewport().maximized.unwrap_or(false));
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                }
+
+                let icon_rect = Rect::from_center_size(
+                    egui::pos2(rect.left() + 10.0, rect.center().y),
+                    egui::vec2(14.0, 14.0),
+                );
+                ui.painter()
+                    .rect_filled(icon_rect, CornerRadius::same(3), tokens.accent);
+                ui.painter().text(
+                    icon_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "M",
+                    fonts::semibold(9.0),
+                    tokens.on_accent,
+                );
+                ui.painter().text(
+                    egui::pos2(rect.left() + 23.0, rect.center().y - 1.0),
+                    Align2::LEFT_CENTER,
+                    "Maham · Locked",
+                    fonts::semibold(12.0),
+                    tokens.text,
+                );
+
+                #[cfg(not(target_arch = "wasm32"))]
+                self.window_controls(ui, rect);
+            });
+
+        let now = Instant::now();
+        let shaking = self.app_lock.is_shaking(now);
+        if shaking {
+            ui.ctx().request_repaint();
+        }
+        let offset = self.app_lock.shake_offset(now);
+        let error = self.app_lock.error().map(str::to_owned);
+        let preferences_path = self.platform.preferences_path();
+
+        CentralPanel::default()
+            .frame(Frame::NONE.fill(tokens.bg))
+            .show(ui, |ui| {
+                let top = ((ui.available_height() - 400.0) * 0.3).max(24.0);
+                ui.add_space(top);
+                let card_width = 400.0;
+                let left = ((ui.available_width() - card_width) * 0.5 + offset).max(12.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(left);
+                    ui.allocate_ui_with_layout(
+                        vec2(card_width, 0.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(card_width);
+                            Frame::NONE
+                                .fill(tokens.card)
+                                .stroke(Stroke::new(1.0, tokens.border))
+                                .corner_radius(CornerRadius::same(RADIUS_LG))
+                                .inner_margin(Margin::same(28))
+                                .show(ui, |ui| {
+                                    ui.set_width(card_width - 56.0);
+                                    ui.vertical_centered(|ui| {
+                                        let (badge, _) = ui.allocate_exact_size(
+                                            vec2(56.0, 56.0),
+                                            Sense::hover(),
+                                        );
+                                        ui.painter().circle_filled(
+                                            badge.center(),
+                                            28.0,
+                                            tokens.panel_alt,
+                                        );
+                                        widgets::paint_icon(
+                                            ui.painter(),
+                                            Rect::from_center_size(
+                                                badge.center(),
+                                                vec2(24.0, 24.0),
+                                            ),
+                                            Icon::Lock,
+                                            tokens.accent,
+                                            Color32::TRANSPARENT,
+                                        );
+                                        ui.add_space(SPACE_3);
+                                        ui.label(
+                                            RichText::new("Maham is locked")
+                                                .font(fonts::semibold(24.0))
+                                                .color(tokens.text),
+                                        );
+                                        ui.add_space(SPACE_1);
+                                        ui.label(
+                                            RichText::new(
+                                                "Enter your passcode to open your workspace.",
+                                            )
+                                            .font(fonts::regular(12.5))
+                                            .color(tokens.text_muted),
+                                        );
+                                        ui.add_space(SPACE_5);
+
+                                        let response = ui
+                                            .add(
+                                                TextEdit::singleline(
+                                                    self.app_lock.passcode_mut(),
+                                                )
+                                                .password(true)
+                                                .font(fonts::regular(14.0))
+                                                .hint_text("Passcode")
+                                                .margin(Margin::symmetric(12, 9))
+                                                .desired_width(f32::INFINITY)
+                                                .id_salt("lock-passcode"),
+                                            )
+                                            .accessible_name("Passcode");
+                                        if self.app_lock.wants_focus() {
+                                            response.request_focus();
+                                            self.app_lock.focus_consumed();
+                                        }
+                                        if response.changed() {
+                                            self.app_lock.clear_error();
+                                        }
+
+                                        ui.add_space(SPACE_2);
+                                        let message = match error.as_deref() {
+                                            Some(error) => {
+                                                RichText::new(error)
+                                                    .font(fonts::regular(11.0))
+                                                    .color(tokens.danger)
+                                            }
+                                            None => RichText::new(
+                                                "The passcode is case-sensitive.",
+                                            )
+                                            .font(fonts::regular(10.5))
+                                            .color(tokens.text_faint),
+                                        };
+                                        ui.label(message);
+                                        ui.add_space(SPACE_3);
+
+                                        let enter = ui
+                                            .input(|input| input.key_pressed(Key::Enter));
+                                        let mut submit = enter
+                                            && (response.has_focus() || response.lost_focus());
+                                        if widgets::button(
+                                            ui,
+                                            &tokens,
+                                            "Unlock",
+                                            ButtonStyle::Primary,
+                                            true,
+                                        )
+                                        .clicked()
+                                        {
+                                            submit = true;
+                                        }
+                                        if submit && !self.app_lock.unlock(&self.prefs, now) {
+                                            response.request_focus();
+                                            ui.ctx().request_repaint();
+                                        }
+
+                                        ui.add_space(SPACE_4);
+                                        ui.label(
+                                            RichText::new(
+                                                "This is a local screen, not file encryption. The task files in your workspace stay readable on disk.",
+                                            )
+                                            .font(fonts::regular(10.5))
+                                            .color(tokens.text_faint),
+                                        );
+                                        ui.add_space(SPACE_1);
+                                        ui.label(
+                                            RichText::new(
+                                                "Forgot the passcode? Quit Maham and remove the app_lock keys from the preferences file:",
+                                            )
+                                            .font(fonts::regular(10.5))
+                                            .color(tokens.text_faint),
+                                        );
+                                        match preferences_path.as_deref() {
+                                            Some(path) => {
+                                                ui.add_space(2.0);
+                                                ui.add(
+                                                    Label::new(
+                                                        RichText::new(display_local_path(path))
+                                                            .font(fonts::mono(9.5))
+                                                            .color(tokens.text_faint),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            }
+                                            None => {
+                                                ui.label(
+                                                    RichText::new(
+                                                        "This build keeps no preferences file, so closing the app clears the lock.",
+                                                    )
+                                                    .font(fonts::regular(10.5))
+                                                    .color(tokens.text_faint),
+                                                );
+                                            }
+                                        }
+                                    });
+                                });
+                        },
+                    );
+                });
+            });
+    }
+
+    /// Locks on demand from Settings or the command palette.
+    fn lock_now(&mut self) {
+        if !self.prefs.app_lock_active() {
+            self.toast
+                .info("Set a passcode in Settings > App lock first");
+            return;
+        }
+        self.settings.close();
+        self.palette.close();
+        self.app_lock.lock(Instant::now());
     }
 
     fn handle_settings_action(&mut self, action: SettingsAction) {
@@ -19134,6 +19382,7 @@ impl MahamApp {
                 self.settings.reset_profile_drafts();
                 self.toast.info("Settings reset to defaults");
             }
+            SettingsAction::LockNow => self.lock_now(),
             SettingsAction::DeleteTaskTemplate(id) => {
                 match self.engine.execute(Command::DeleteTaskTemplate { id }) {
                     Ok(_) => self.toast.success("Template deleted"),
@@ -19486,6 +19735,27 @@ impl eframe::App for MahamApp {
         self.check_reminders(&ctx);
         self.handle_git_transition();
         self.sync_preferences(&ctx);
+
+        // Idle protection runs before input is treated as activity. If the
+        // window was unfocused past the timeout, the keypress that brings it
+        // back must still show the lock instead of resetting the timer.
+        let now = Instant::now();
+        self.app_lock.sync_preferences(&self.prefs, now);
+        if !self.app_lock.is_locked() {
+            self.app_lock.maybe_lock_idle(&self.prefs, now);
+            if !self.app_lock.is_locked() && user_input_this_frame(&ctx) {
+                self.app_lock.note_activity(now);
+            }
+        }
+        if self.app_lock.is_locked() {
+            self.show_lock_screen(ui);
+            // Keep a pending editor save moving while the workspace is hidden.
+            self.editor
+                .maybe_autosave(&mut self.engine, &mut self.toast);
+            self.sync_preferences(&ctx);
+            self.schedule_repaint(&ctx);
+            return;
+        }
 
         if self.search_draft != self.engine.query() {
             self.search_draft = self.engine.query().to_owned();
@@ -22895,6 +23165,35 @@ fn welcome_card(ui: &mut Ui, tokens: &Tokens, width: f32, title: &str, body: &st
                 );
             });
         });
+}
+
+/// Whether this frame contains real keyboard, pointer, wheel, or touch input.
+///
+/// The idle timer must not reset just because egui repaints for a clock, a
+/// background sync, or a toast animation.
+fn user_input_this_frame(ctx: &egui::Context) -> bool {
+    ctx.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                Event::PointerMoved(_)
+                    | Event::MouseMoved(_)
+                    | Event::PointerButton { .. }
+                    | Event::PointerGone
+                    | Event::MouseWheel { .. }
+                    | Event::Zoom(_)
+                    | Event::Rotate(_)
+                    | Event::Touch { .. }
+                    | Event::Key { pressed: true, .. }
+                    | Event::Text(_)
+                    | Event::Paste(_)
+                    | Event::MiddleClickPaste { .. }
+                    | Event::Copy
+                    | Event::Cut
+                    | Event::Ime(_)
+            )
+        })
+    })
 }
 
 #[cfg(test)]

@@ -1,0 +1,42 @@
+# App lock: set a local passcode, capture the Settings section, then lock the
+# window and unlock it through the passcode screen.
+# Run from the repository root (demo data, no workspace folder):
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/app-lock.txt --out target/ui-lab/app-lock
+resize 1440x1100
+
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# The section sits below Appearance. Clicking its title scrolls it into view.
+click "App lock"
+scroll "App lock" -120
+shot app-lock-settings
+
+# A passcode enables the lock immediately. Preferences keep only its salt and
+# hash, so the passcode does not appear in the saved JSON.
+click "New app lock passcode"
+type "local-lock-42"
+click "Confirm app lock passcode"
+type "local-lock-42"
+click "Set passcode"
+scroll "App lock" -120
+shot app-lock-enabled
+
+# Lock now covers the whole window: no tasks, sidebar, toasts, or dialogs.
+click "Lock now"
+shot lock-screen
+
+# A wrong passcode keeps the screen up and reports the error.
+click "Passcode"
+type "not-the-passcode"
+key Enter
+shot lock-screen-error
+
+# Enter submits the correct passcode and returns to the app.
+focus "Passcode"
+type "local-lock-42"
+key Enter
+shot app-unlocked

@@ -267,6 +267,21 @@ pub struct Preferences {
     /// user has never dismissed one, so the current release notes are shown.
     #[serde(default)]
     pub whats_new_seen_version: String,
+    /// Whether the local lock screen is enabled. A stored passcode is required.
+    #[serde(default)]
+    pub app_lock_enabled: bool,
+    /// Lowercase hex SHA-256 hash of the passcode and salt. Never the passcode.
+    #[serde(default)]
+    pub app_lock_hash: String,
+    /// Lowercase hex random salt used with `app_lock_hash`.
+    #[serde(default)]
+    pub app_lock_salt: String,
+    /// Minutes without input before the lock screen appears. Zero is off.
+    #[serde(default = "default_app_lock_idle_minutes")]
+    pub app_lock_idle_minutes: u32,
+    /// Show the lock screen when Maham starts.
+    #[serde(default)]
+    pub app_lock_on_startup: bool,
 }
 
 fn default_dashboard_cards() -> Vec<String> {
@@ -310,6 +325,10 @@ fn default_currency() -> String {
     Currency::Usd.preference().to_owned()
 }
 
+fn default_app_lock_idle_minutes() -> u32 {
+    15
+}
+
 /// Trims text into a workspace slug of lowercase letters, numbers, and
 /// single hyphens. Empty input stays empty, meaning "no identifier".
 fn normalize_workspace_slug(raw: &str) -> String {
@@ -345,7 +364,7 @@ fn is_valid_workspace_slug(raw: &str) -> bool {
 
 /// A workspace path without Windows' verbatim prefix, which is an internal
 /// detail and makes diagnostics harder to read.
-fn display_local_path(path: &Path) -> String {
+pub(crate) fn display_local_path(path: &Path) -> String {
     let text = path.display().to_string();
     match text.strip_prefix(r"\\?\") {
         Some(stripped) => stripped.to_owned(),
@@ -468,6 +487,11 @@ impl Default for Preferences {
             workspace_color: String::new(),
             shortcuts: BTreeMap::new(),
             whats_new_seen_version: String::new(),
+            app_lock_enabled: false,
+            app_lock_hash: String::new(),
+            app_lock_salt: String::new(),
+            app_lock_idle_minutes: default_app_lock_idle_minutes(),
+            app_lock_on_startup: false,
         }
     }
 }
@@ -616,6 +640,27 @@ impl Preferences {
             .collect();
         self.recent_searches = normalize_recent_searches(self.recent_searches);
         self.saved_searches = normalize_saved_searches(self.saved_searches);
+
+        // A lock needs both a valid salt and hash. Corrupt or missing
+        // credentials disable the lock instead of trapping the user behind a
+        // screen that can never accept any passcode.
+        let hash = self.app_lock_hash.trim().to_ascii_lowercase();
+        let salt = self.app_lock_salt.trim().to_ascii_lowercase();
+        if !self.app_lock_enabled
+            || !crate::app_lock::is_valid_hash(&hash)
+            || !crate::app_lock::is_valid_salt(&salt)
+        {
+            self.app_lock_enabled = false;
+            self.app_lock_hash.clear();
+            self.app_lock_salt.clear();
+            self.app_lock_on_startup = false;
+        } else {
+            self.app_lock_hash = hash;
+            self.app_lock_salt = salt;
+        }
+        self.app_lock_idle_minutes = self
+            .app_lock_idle_minutes
+            .min(crate::app_lock::MAX_IDLE_MINUTES);
         self
     }
 
@@ -665,6 +710,50 @@ impl Preferences {
     /// Removes a pinned query by id.
     pub fn remove_saved_search(&mut self, id: &str) {
         self.saved_searches.retain(|saved| saved.id != id);
+    }
+
+    /// Whether a stored salt and hash have the expected shape.
+    ///
+    /// This does not prove the passcode is known; it only means the lock is
+    /// configured and can be verified.
+    pub fn has_app_lock_passcode(&self) -> bool {
+        crate::app_lock::is_valid_salt(&self.app_lock_salt)
+            && crate::app_lock::is_valid_hash(&self.app_lock_hash)
+    }
+
+    /// Whether the enabled lock screen has credentials to check.
+    pub fn app_lock_active(&self) -> bool {
+        self.app_lock_enabled && self.has_app_lock_passcode()
+    }
+
+    /// Verifies a passcode against the saved salt and hash.
+    pub fn verify_app_lock_passcode(&self, passcode: &str) -> bool {
+        self.app_lock_active()
+            && crate::app_lock::verify_passcode(&self.app_lock_salt, &self.app_lock_hash, passcode)
+    }
+
+    /// Stores a new random salt and hash, enabling the lock.
+    ///
+    /// Returns false for a passcode shorter than four characters. The passcode
+    /// itself is never written to preferences.
+    pub fn set_app_lock_passcode(&mut self, passcode: &str) -> bool {
+        if passcode.chars().count() < crate::app_lock::MIN_PASSCODE_CHARS {
+            return false;
+        }
+        let salt = crate::app_lock::generate_salt();
+        let hash = crate::app_lock::hash_passcode(&salt, passcode);
+        self.app_lock_salt = salt;
+        self.app_lock_hash = hash;
+        self.app_lock_enabled = true;
+        true
+    }
+
+    /// Turns the lock off and removes the stored salt and hash.
+    pub fn clear_app_lock(&mut self) {
+        self.app_lock_enabled = false;
+        self.app_lock_hash.clear();
+        self.app_lock_salt.clear();
+        self.app_lock_on_startup = false;
     }
 }
 
@@ -737,7 +826,7 @@ fn normalize_recent_searches(searches: Vec<String>) -> Vec<String> {
 }
 
 /// Host-shell abilities the settings page can offer.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettingsCapabilities {
     /// A native folder picker is available.
     pub can_pick_folder: bool,
@@ -745,6 +834,8 @@ pub struct SettingsCapabilities {
     pub can_export: bool,
     /// Generated text can be saved to a local file.
     pub can_save_text: bool,
+    /// Where the shell stores `preferences.json`, when it has a file.
+    pub preferences_path: Option<PathBuf>,
 }
 
 /// Actions the settings page asks the app to perform.
@@ -790,6 +881,8 @@ pub enum SettingsAction {
     OpenWhatsNew,
     /// Saves a generated diagnostic report through the host shell.
     SaveDiagnostics(String),
+    /// Covers the window with the local lock screen.
+    LockNow,
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -978,6 +1071,17 @@ struct BugReportDraft {
     copied: bool,
 }
 
+/// Unsaved app-lock controls: passcode entry and confirmation state.
+#[derive(Debug, Default)]
+struct AppLockDraft {
+    passcode: String,
+    confirm: String,
+    editing: bool,
+    notice: Option<String>,
+    error: Option<String>,
+    disable_confirm: bool,
+}
+
 /// One-time release notes window. It is non-blocking: the rest of the app
 /// stays usable while it is open.
 #[derive(Debug, Default)]
@@ -1139,6 +1243,8 @@ pub struct SettingsPage {
     bug_report: BugReportDraft,
     /// Whether the About diagnostics copy button was pressed this session.
     about_copied: bool,
+    /// Unsaved passcode fields for the local app lock.
+    app_lock: AppLockDraft,
 }
 
 impl SettingsPage {
@@ -1179,6 +1285,7 @@ impl SettingsPage {
         self.scroll_to_shortcuts = false;
         self.bug_report = BugReportDraft::default();
         self.about_copied = false;
+        self.app_lock = AppLockDraft::default();
     }
 
     /// Whether a shortcut row is listening for keys. The app skips global
@@ -1247,6 +1354,7 @@ impl SettingsPage {
             can_pick_folder,
             can_export,
             can_save_text,
+            preferences_path,
         } = capabilities;
         let mut action = None;
         self.load_backups(engine);
@@ -1313,6 +1421,14 @@ impl SettingsPage {
                             workspace_profile(ui, tokens, prefs, &mut workspace_draft, &mut action);
                             personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
                             appearance(ui, tokens, prefs);
+                            app_lock(
+                                ui,
+                                tokens,
+                                prefs,
+                                &mut self.app_lock,
+                                preferences_path.as_deref(),
+                                &mut action,
+                            );
                             let shortcuts_response = keyboard_shortcuts(
                                 ui,
                                 tokens,
@@ -1369,6 +1485,7 @@ impl SettingsPage {
                                 ui,
                                 tokens,
                                 workspace_root.as_deref(),
+                                preferences_path.as_deref(),
                                 &mut self.about_copied,
                                 &mut action,
                             );
@@ -1922,6 +2039,397 @@ fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
             );
         },
     );
+}
+
+fn app_lock(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    prefs: &mut Preferences,
+    draft: &mut AppLockDraft,
+    preferences_path: Option<&Path>,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "App lock",
+        "Deter casual access with a passcode that stays on this device.",
+        |ui| {
+            let configured = prefs.has_app_lock_passcode();
+            let active = prefs.app_lock_active();
+
+            // Turning the lock off removes the passcode, so it always asks
+            // first. Turning it on is immediate once a passcode exists.
+            let mut switch_on = active;
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width((ui.available_width() - 60.0).max(160.0));
+                    ui.label(
+                        RichText::new("Enable app lock")
+                            .font(fonts::medium(12.5))
+                            .color(tokens.text),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(
+                            "Cover the workspace with a passcode screen on startup or after idle time.",
+                        )
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_enabled_ui(configured, |ui| {
+                        let response =
+                            widgets::switch(ui, tokens, "Turn on app lock", &mut switch_on);
+                        if response.clicked() {
+                            if switch_on {
+                                prefs.app_lock_enabled = true;
+                                draft.disable_confirm = false;
+                                draft.notice = None;
+                            } else {
+                                draft.disable_confirm = true;
+                            }
+                        }
+                    });
+                });
+            });
+            if !configured {
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new("Set a passcode below to turn on the lock.")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            }
+
+            ui.add_space(SPACE_4);
+            if configured && !draft.editing {
+                ui.horizontal(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), 3.5, tokens.success);
+                    ui.label(
+                        RichText::new("Passcode set")
+                            .font(fonts::medium(12.0))
+                            .color(tokens.text),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Change passcode",
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            draft.editing = true;
+                            draft.error = None;
+                            draft.notice = None;
+                            draft.disable_confirm = false;
+                        }
+                    });
+                });
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(
+                        "The passcode itself is never stored. Preferences keep a random salt and a SHA-256 hash.",
+                    )
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+                );
+            }
+
+            if !configured || draft.editing {
+                setting_label(
+                    ui,
+                    tokens,
+                    "New passcode",
+                    "Use at least 4 characters. Spaces count and are case-sensitive.",
+                );
+                ui.add_space(SPACE_2);
+                let passcode_response = ui
+                    .add(
+                        TextEdit::singleline(&mut draft.passcode)
+                            .password(true)
+                            .font(fonts::regular(13.0))
+                            .hint_text("At least 4 characters")
+                            .margin(Margin::symmetric(10, 8))
+                            .desired_width(260.0)
+                            .id_salt("app-lock-passcode"),
+                    )
+                    .accessible_name("New app lock passcode");
+                ui.add_space(SPACE_3);
+                setting_label(ui, tokens, "Confirm passcode", "");
+                ui.add_space(SPACE_2);
+                let confirm_response = ui
+                    .add(
+                        TextEdit::singleline(&mut draft.confirm)
+                            .password(true)
+                            .font(fonts::regular(13.0))
+                            .hint_text("Type it again")
+                            .margin(Margin::symmetric(10, 8))
+                            .desired_width(260.0)
+                            .id_salt("app-lock-confirm"),
+                    )
+                    .accessible_name("Confirm app lock passcode");
+                if passcode_response.changed() || confirm_response.changed() {
+                    draft.error = None;
+                    draft.notice = None;
+                }
+
+                let too_short = !draft.passcode.is_empty()
+                    && draft.passcode.chars().count() < crate::app_lock::MIN_PASSCODE_CHARS;
+                let mismatch = !draft.confirm.is_empty() && draft.passcode != draft.confirm;
+                if too_short {
+                    ui.add_space(SPACE_1);
+                    ui.label(
+                        RichText::new("Use at least 4 characters.")
+                            .font(fonts::regular(10.5))
+                            .color(tokens.danger),
+                    );
+                } else if mismatch {
+                    ui.add_space(SPACE_1);
+                    ui.label(
+                        RichText::new("The two passcodes don't match.")
+                            .font(fonts::regular(10.5))
+                            .color(tokens.danger),
+                    );
+                } else if let Some(error) = draft.error.as_deref() {
+                    ui.add_space(SPACE_1);
+                    ui.label(
+                        RichText::new(error)
+                            .font(fonts::regular(10.5))
+                            .color(tokens.danger),
+                    );
+                }
+
+                ui.add_space(SPACE_3);
+                ui.horizontal(|ui| {
+                    let label = if configured {
+                        "Change passcode"
+                    } else {
+                        "Set passcode"
+                    };
+                    if widgets::button(ui, tokens, label, ButtonStyle::Primary, false).clicked() {
+                        if draft.passcode.chars().count() < crate::app_lock::MIN_PASSCODE_CHARS {
+                            draft.error = Some("Use at least 4 characters.".to_owned());
+                        } else if draft.passcode != draft.confirm {
+                            draft.error = Some("The two passcodes don't match.".to_owned());
+                        } else if prefs.set_app_lock_passcode(&draft.passcode) {
+                            draft.passcode.clear();
+                            draft.confirm.clear();
+                            draft.editing = false;
+                            draft.error = None;
+                            draft.disable_confirm = false;
+                            draft.notice = Some(
+                                "Passcode set. The app lock is on and can be used now.".to_owned(),
+                            );
+                        }
+                    }
+                    if configured
+                        && widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                            .clicked()
+                    {
+                        draft.editing = false;
+                        draft.passcode.clear();
+                        draft.confirm.clear();
+                        draft.error = None;
+                    }
+                });
+            }
+
+            if let Some(notice) = draft.notice.as_deref() {
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new(notice)
+                        .font(fonts::regular(11.0))
+                        .color(tokens.success),
+                );
+            }
+
+            ui.add_space(SPACE_4);
+            ui.add_enabled_ui(active, |ui| {
+                toggle_row(
+                    ui,
+                    tokens,
+                    "Lock on startup",
+                    "Show the lock screen whenever Maham opens.",
+                    &mut prefs.app_lock_on_startup,
+                );
+                ui.add_space(SPACE_3);
+                setting_label(
+                    ui,
+                    tokens,
+                    "Lock after inactivity",
+                    "Show the lock screen after this long without keyboard or pointer input. Open dialogs are covered too, so they cannot postpone the lock.",
+                );
+                ui.add_space(SPACE_2);
+                let combo = ComboBox::from_id_salt("settings-app-lock-idle")
+                    .selected_text(idle_minutes_label(prefs.app_lock_idle_minutes))
+                    .width(180.0)
+                    .show_ui(ui, |ui| {
+                        for minutes in APP_LOCK_IDLE_OPTIONS {
+                            if ui
+                                .selectable_label(
+                                    prefs.app_lock_idle_minutes == minutes,
+                                    idle_minutes_label(minutes),
+                                )
+                                .clicked()
+                            {
+                                prefs.app_lock_idle_minutes = minutes;
+                            }
+                        }
+                    });
+                combo.response.accessible_name("Lock after inactivity");
+            });
+            if !active {
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new("Turn on the app lock to use startup and inactivity options.")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            }
+
+            ui.add_space(SPACE_4);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(active, |ui| {
+                    if widgets::button(ui, tokens, "Lock now", ButtonStyle::Secondary, false)
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::LockNow);
+                    }
+                });
+            });
+
+            if configured {
+                ui.add_space(SPACE_3);
+                if draft.disable_confirm {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Turn off the app lock and remove the saved passcode?")
+                                .font(fonts::regular(11.5))
+                                .color(tokens.danger),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::button(
+                                ui,
+                                tokens,
+                                "Turn off app lock",
+                                ButtonStyle::Danger,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                prefs.clear_app_lock();
+                                draft.disable_confirm = false;
+                                draft.editing = false;
+                                draft.passcode.clear();
+                                draft.confirm.clear();
+                                draft.error = None;
+                                draft.notice = Some(
+                                    "App lock turned off. The passcode was removed.".to_owned(),
+                                );
+                            }
+                            if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                                .clicked()
+                            {
+                                draft.disable_confirm = false;
+                            }
+                        });
+                    });
+                } else if widgets::button(
+                    ui,
+                    tokens,
+                    "Turn off app lock",
+                    ButtonStyle::Ghost,
+                    false,
+                )
+                .clicked()
+                {
+                    draft.disable_confirm = true;
+                    draft.notice = None;
+                }
+            }
+
+            ui.add_space(SPACE_4);
+            Frame::NONE
+                .fill(tokens.panel_alt)
+                .corner_radius(CornerRadius::same(RADIUS_SM))
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new("A local screen, not file encryption")
+                            .font(fonts::medium(12.0))
+                            .color(tokens.text),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(
+                            "The app lock hides the workspace until the passcode is entered. It does not encrypt your Markdown files, so anyone with access to the workspace folder can still read them.",
+                        )
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_muted),
+                    );
+                    ui.add_space(SPACE_3);
+                    ui.label(
+                        RichText::new("Forgot your passcode?")
+                            .font(fonts::medium(11.5))
+                            .color(tokens.text),
+                    );
+                    ui.add_space(2.0);
+                    match preferences_path {
+                        Some(path) => {
+                            ui.label(
+                                RichText::new(
+                                    "Quit Maham, then remove app_lock_enabled, app_lock_hash, app_lock_salt, app_lock_idle_minutes, and app_lock_on_startup from this file:",
+                                )
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_muted),
+                            );
+                            ui.add_space(2.0);
+                            ui.add(
+                                Label::new(
+                                    RichText::new(display_local_path(path))
+                                        .font(fonts::mono(10.5))
+                                        .color(tokens.text),
+                                )
+                                .wrap(),
+                            );
+                            ui.add_space(2.0);
+                            ui.label(
+                                RichText::new(
+                                    "The app deliberately has no passcode reset or bypass screen.",
+                                )
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                            );
+                        }
+                        None => {
+                            ui.label(
+                                RichText::new(
+                                    "This build does not keep a preferences file, so closing the app clears the lock. The desktop app stores preferences in preferences.json next to workspace.txt; remove the app_lock keys there if a passcode is lost.",
+                                )
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_muted),
+                            );
+                        }
+                    }
+                });
+        },
+    );
+}
+
+const APP_LOCK_IDLE_OPTIONS: [u32; 5] = [0, 5, 15, 30, 60];
+
+fn idle_minutes_label(minutes: u32) -> String {
+    match minutes {
+        0 => "Off".to_owned(),
+        1 => "1 minute".to_owned(),
+        _ => format!("{minutes} minutes"),
+    }
 }
 
 fn keyboard_shortcuts(
@@ -3605,6 +4113,7 @@ fn about(
     ui: &mut Ui,
     tokens: &Tokens,
     workspace: Option<&Path>,
+    preferences_path: Option<&Path>,
     copied: &mut bool,
     action: &mut Option<SettingsAction>,
 ) {
@@ -3638,6 +4147,10 @@ fn about(
                 match workspace {
                     Some(path) => about_fact(ui, tokens, "Workspace", &display_local_path(path)),
                     None => about_fact(ui, tokens, "Workspace", "No workspace open"),
+                }
+                match preferences_path {
+                    Some(path) => about_fact(ui, tokens, "Preferences", &display_local_path(path)),
+                    None => about_fact(ui, tokens, "Preferences", "Not stored as a file"),
                 }
             });
         ui.add_space(SPACE_4);
@@ -3825,6 +4338,8 @@ mod tests {
 
     #[test]
     fn preferences_round_trip_through_json() {
+        let app_lock_salt = crate::app_lock::generate_salt();
+        let app_lock_hash = crate::app_lock::hash_passcode(&app_lock_salt, "lock-me");
         let prefs = Preferences {
             theme: Theme::Light,
             accent: AccentScheme::Teal,
@@ -3887,6 +4402,11 @@ mod tests {
                 ("toggle_theme".to_owned(), "Ctrl+Shift+T".to_owned()),
             ]),
             whats_new_seen_version: "0.5.0".to_owned(),
+            app_lock_enabled: true,
+            app_lock_hash,
+            app_lock_salt,
+            app_lock_idle_minutes: 30,
+            app_lock_on_startup: true,
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));

@@ -74,6 +74,21 @@ impl Platform for LabPlatform {
     fn load_preferences(&mut self) -> Option<String> {
         self.preferences.clone()
     }
+
+    fn preferences_path(&self) -> Option<PathBuf> {
+        // A neutral demo path keeps a developer's username out of checked-in
+        // UI-lab screenshots. The desktop platform reports the real file.
+        #[cfg(target_os = "windows")]
+        {
+            Some(PathBuf::from(
+                r"C:\Users\Alex\AppData\Roaming\Maham\preferences.json",
+            ))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Some(PathBuf::from("/home/alex/.config/maham/preferences.json"))
+        }
+    }
 }
 
 struct Args {
