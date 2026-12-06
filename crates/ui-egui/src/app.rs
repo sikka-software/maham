@@ -20,6 +20,8 @@ use maham_engine::{
 use crate::app_lock::AppLock;
 use crate::automations::AutomationsPage;
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
+use crate::doc_covers::{self, CoverPickerAction, CoverSpec};
+use crate::doc_icons::{self, IconPickerAction};
 use crate::docs_format::FormatAction;
 use crate::editor::{EditorOptions, EditorState};
 use crate::fonts;
@@ -367,6 +369,13 @@ pub struct MahamApp {
     doc_body: String,
     doc_dirty: bool,
     doc_search: String,
+    doc_icon_search: String,
+    doc_icon_custom: String,
+    doc_icon_picker_open: bool,
+    doc_cover_picker_open: bool,
+    doc_cover_assets_open: bool,
+    /// Decoded Docs cover images, keyed by asset path.
+    doc_textures: HashMap<String, Option<egui::TextureHandle>>,
     doc_preview: bool,
     doc_body_id: Option<egui::Id>,
     doc_body_focus: bool,
@@ -797,6 +806,12 @@ impl MahamApp {
             doc_body: String::new(),
             doc_dirty: false,
             doc_search: String::new(),
+            doc_icon_search: String::new(),
+            doc_icon_custom: String::new(),
+            doc_icon_picker_open: false,
+            doc_cover_picker_open: false,
+            doc_cover_assets_open: false,
+            doc_textures: HashMap::new(),
             doc_preview: false,
             doc_body_id: None,
             doc_body_focus: false,
@@ -6918,6 +6933,10 @@ impl MahamApp {
         self.doc_selection = None;
         self.doc_last_edit = None;
         self.doc_body_focus = false;
+        self.doc_icon_picker_open = false;
+        self.doc_cover_picker_open = false;
+        self.doc_cover_assets_open = false;
+        self.doc_icon_custom.clear();
     }
 
     /// Expands the collapsed ancestors of a Doc so selecting it makes the row
@@ -6961,7 +6980,7 @@ impl MahamApp {
     /// Root-to-leaf trail for the selected Doc, ignoring unknown or cyclic
     /// parents. The current title comes from the editor so the crumb follows
     /// unsaved typing.
-    fn doc_trail(&self) -> Vec<(String, String)> {
+    fn doc_trail(&self) -> Vec<(String, String, Option<String>)> {
         let Some(id) = self.selected_doc.as_deref() else {
             return Vec::new();
         };
@@ -6972,7 +6991,7 @@ impl MahamApp {
             let Some(doc) = self.engine.doc(&current) else {
                 break;
             };
-            trail.push((doc.id.clone(), doc.title.clone()));
+            trail.push((doc.id.clone(), doc.title.clone(), doc.icon.clone()));
             match doc
                 .parent
                 .clone()
@@ -6983,7 +7002,7 @@ impl MahamApp {
             }
         }
         trail.reverse();
-        if let Some((_, title)) = trail.last_mut() {
+        if let Some((_, title, _)) = trail.last_mut() {
             let edited = self.doc_title.trim();
             *title = if edited.is_empty() {
                 "Untitled Doc".to_owned()
@@ -7020,6 +7039,193 @@ impl MahamApp {
         }
     }
 
+    fn update_doc_icon(&mut self, icon: Option<String>) {
+        let Some(id) = self.selected_doc.clone() else {
+            return;
+        };
+        if let Err(err) = self.engine.execute(Command::UpdateDoc {
+            id,
+            patch: maham_engine::DocPatch {
+                icon: Some(icon),
+                ..Default::default()
+            },
+        }) {
+            self.toast
+                .error(format!("Could not update Doc icon: {err}"));
+        }
+    }
+
+    fn update_doc_cover(&mut self, cover: Option<String>) {
+        let Some(id) = self.selected_doc.clone() else {
+            return;
+        };
+        if let Err(err) = self.engine.execute(Command::UpdateDoc {
+            id,
+            patch: maham_engine::DocPatch {
+                cover: Some(cover),
+                ..Default::default()
+            },
+        }) {
+            self.toast
+                .error(format!("Could not update Doc cover: {err}"));
+        }
+    }
+
+    fn apply_doc_icon_action(&mut self, action: IconPickerAction) {
+        match action {
+            IconPickerAction::Set(icon) => {
+                self.update_doc_icon(Some(icon));
+                self.doc_icon_search.clear();
+                self.doc_icon_custom.clear();
+            }
+            IconPickerAction::Remove => self.update_doc_icon(None),
+        }
+    }
+
+    fn apply_doc_cover_action(&mut self, action: CoverPickerAction) {
+        match action {
+            CoverPickerAction::Set(cover) => self.update_doc_cover(Some(cover)),
+            CoverPickerAction::Remove => self.update_doc_cover(None),
+        }
+    }
+
+    fn show_doc_icon_picker(
+        &mut self,
+        tokens: &Tokens,
+        anchor: Option<Response>,
+        action: Option<IconPickerAction>,
+    ) {
+        if let Some(action) = action {
+            self.apply_doc_icon_action(action);
+            self.doc_icon_picker_open = false;
+        }
+        if !self.doc_icon_picker_open {
+            return;
+        }
+        let Some(anchor) = anchor else {
+            self.doc_icon_picker_open = false;
+            return;
+        };
+        let mut open = true;
+        let mut picked = None;
+        egui::Popup::from_response(&anchor)
+            .open_bool(&mut open)
+            .gap(6.0)
+            .frame(Frame::NONE)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(12))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 8],
+                        blur: 24,
+                        spread: 0,
+                        color: tokens.shadow,
+                    })
+                    .show(ui, |ui| {
+                        picked = doc_icons::icon_picker(
+                            ui,
+                            tokens,
+                            &mut self.doc_icon_search,
+                            &mut self.doc_icon_custom,
+                        );
+                    });
+            });
+        if let Some(action) = picked {
+            self.apply_doc_icon_action(action);
+            open = false;
+        }
+        self.doc_icon_picker_open = open;
+    }
+
+    fn show_doc_cover_picker(
+        &mut self,
+        tokens: &Tokens,
+        anchor: Option<Response>,
+        action: Option<CoverPickerAction>,
+    ) {
+        if let Some(action) = action {
+            self.apply_doc_cover_action(action);
+            self.doc_cover_picker_open = false;
+        }
+        if !self.doc_cover_picker_open {
+            return;
+        }
+        let Some(anchor) = anchor else {
+            self.doc_cover_picker_open = false;
+            return;
+        };
+        let assets: Vec<String> = if self.doc_cover_assets_open {
+            self.engine
+                .list_assets()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|path| doc_covers::is_cover_asset(path))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut open = true;
+        let mut picked = None;
+        egui::Popup::from_response(&anchor)
+            .open_bool(&mut open)
+            .gap(6.0)
+            .frame(Frame::NONE)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(12))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 8],
+                        blur: 24,
+                        spread: 0,
+                        color: tokens.shadow,
+                    })
+                    .show(ui, |ui| {
+                        picked = doc_covers::cover_picker(
+                            ui,
+                            tokens,
+                            &assets,
+                            &mut self.doc_cover_assets_open,
+                        );
+                    });
+            });
+        if let Some(action) = picked {
+            self.apply_doc_cover_action(action);
+            open = false;
+        }
+        self.doc_cover_picker_open = open;
+    }
+
+    fn doc_cover_texture(
+        &mut self,
+        ctx: &egui::Context,
+        path: &str,
+    ) -> Option<egui::TextureHandle> {
+        if let Some(cached) = self.doc_textures.get(path) {
+            return cached.clone();
+        }
+        let texture = self
+            .engine
+            .read_asset(path)
+            .ok()
+            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+            .map(|image| {
+                let rgba = image.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                ctx.load_texture(path.to_owned(), color, egui::TextureOptions::LINEAR)
+            });
+        self.doc_textures.insert(path.to_owned(), texture.clone());
+        texture
+    }
+
     fn apply_doc_format(&mut self, ctx: &egui::Context, action: FormatAction) {
         let Some(id) = self.doc_body_id else {
             return;
@@ -7044,17 +7250,16 @@ impl MahamApp {
 
     fn show_docs(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let mut doc_format_action: Option<FormatAction> = None;
-        let docs: Vec<(String, String, bool, Option<String>)> = self
+        let docs: Vec<DocTreeItem> = self
             .engine
             .docs()
             .iter()
-            .map(|doc| {
-                (
-                    doc.id.clone(),
-                    doc.title.clone(),
-                    doc.favorite,
-                    doc.parent.clone(),
-                )
+            .map(|doc| DocTreeItem {
+                id: doc.id.clone(),
+                title: doc.title.clone(),
+                favorite: doc.favorite,
+                parent: doc.parent.clone(),
+                icon: doc.icon.clone(),
             })
             .collect();
         ui.add_space(18.0);
@@ -7129,6 +7334,7 @@ impl MahamApp {
                                             id,
                                             title,
                                             favorite,
+                                            icon,
                                             depth,
                                             has_children,
                                         } = row;
@@ -7210,19 +7416,32 @@ impl MahamApp {
                                             );
                                             toggle = caret.on_hover_text(caret_label).clicked();
                                         }
-                                        widgets::paint_icon(
-                                            ui.painter(),
-                                            Rect::from_center_size(
+                                        if let Some(icon) = icon {
+                                            ui.painter().text(
                                                 egui::pos2(
                                                     rect.left() + indent + 22.0,
                                                     rect.center().y,
                                                 ),
-                                                egui::vec2(13.0, 13.0),
-                                            ),
-                                            Icon::Doc,
-                                            tokens.text_muted,
-                                            Color32::TRANSPARENT,
-                                        );
+                                                Align2::CENTER_CENTER,
+                                                icon,
+                                                fonts::regular(13.0),
+                                                tokens.text_muted,
+                                            );
+                                        } else {
+                                            widgets::paint_icon(
+                                                ui.painter(),
+                                                Rect::from_center_size(
+                                                    egui::pos2(
+                                                        rect.left() + indent + 22.0,
+                                                        rect.center().y,
+                                                    ),
+                                                    egui::vec2(13.0, 13.0),
+                                                ),
+                                                Icon::Doc,
+                                                tokens.text_muted,
+                                                Color32::TRANSPARENT,
+                                            );
+                                        }
                                         let text_left = rect.left() + indent + 32.0;
                                         let text_width = (rect.right() - text_left - 52.0).max(0.0);
                                         let galley = ui.painter().layout(
@@ -7424,197 +7643,374 @@ impl MahamApp {
                         .inner_margin(Margin::same(18))
                         .show(ui, |ui| {
                             ui.set_width((width - tree_width - 12.0) - 38.0);
-                            let trail = self.doc_trail();
-                            if trail.len() > 1 {
-                                let mut trail_target = None;
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    for (index, (id, title)) in trail.iter().enumerate() {
-                                        if index > 0 {
-                                            ui.label(
-                                                RichText::new("/")
-                                                    .font(fonts::regular(11.0))
-                                                    .color(tokens.text_faint),
-                                            );
-                                        }
-                                        if index + 1 == trail.len() {
-                                            ui.label(
-                                                RichText::new(title)
-                                                    .font(fonts::medium(11.5))
-                                                    .color(tokens.text_muted),
-                                            );
-                                        } else {
-                                            let response = ui
-                                                .add(
-                                                    egui::Label::new(
-                                                        RichText::new(title)
-                                                            .font(fonts::regular(11.5))
-                                                            .color(tokens.text_faint),
-                                                    )
-                                                    .sense(Sense::click()),
-                                                )
-                                                .on_hover_cursor(CursorIcon::PointingHand);
-                                            response.widget_info(|| {
-                                                egui::WidgetInfo::labeled(
-                                                    egui::Role::Link,
-                                                    true,
-                                                    format!("Open {title}"),
-                                                )
-                                            });
-                                            if response.clicked() {
-                                                trail_target = Some(id.clone());
-                                            }
-                                        }
-                                    }
-                                });
-                                if let Some(id) = trail_target {
-                                    self.select_doc(&id);
+                            let doc_icon = self
+                                .selected_doc
+                                .as_deref()
+                                .and_then(|id| self.engine.doc(id))
+                                .and_then(|doc| doc.icon.clone());
+                            let doc_cover = self
+                                .selected_doc
+                                .as_deref()
+                                .and_then(|id| self.engine.doc(id))
+                                .and_then(|doc| doc.cover.clone());
+                            let cover_spec = doc_covers::parse_cover(doc_cover.as_deref());
+                            let cover_texture = match cover_spec {
+                                Some(CoverSpec::Asset(path)) => {
+                                    self.doc_cover_texture(ui.ctx(), path)
                                 }
-                                ui.add_space(2.0);
-                            }
-                            ui.horizontal(|ui| {
-                                let title_response = ui
-                                    .add(
-                                        egui::TextEdit::singleline(&mut self.doc_title)
-                                            .font(fonts::semibold(22.0))
-                                            .text_color(tokens.text)
-                                            .frame(Frame::NONE)
-                                            .hint_text("Untitled Doc")
-                                            .desired_width(ui.available_width() - 130.0)
-                                            .id_salt("doc-title"),
-                                    )
-                                    .accessible_name("Doc title");
-                                if self.doc_title_focus {
-                                    title_response.request_focus();
-                                    self.doc_title_focus = false;
-                                }
-                                if title_response.changed() {
-                                    self.doc_dirty = true;
-                                    self.doc_last_edit = Some(Instant::now());
-                                }
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if widgets::button(
-                                        ui,
-                                        tokens,
-                                        if self.doc_dirty { "Save" } else { "Saved" },
-                                        if self.doc_dirty {
-                                            ButtonStyle::Primary
-                                        } else {
-                                            ButtonStyle::Ghost
-                                        },
-                                        self.doc_dirty,
-                                    )
-                                    .clicked()
-                                    {
-                                        self.save_doc();
-                                    }
-                                    if widgets::button(
-                                        ui,
-                                        tokens,
-                                        "Delete",
-                                        ButtonStyle::Ghost,
-                                        false,
-                                    )
-                                    .clicked()
-                                    {
-                                        if let Some(id) = self.selected_doc.clone() {
-                                            match self.engine.execute(Command::DeleteDoc { id }) {
-                                                Ok(_) => {
-                                                    self.selected_doc = None;
-                                                    self.doc_title.clear();
-                                                    self.doc_body.clear();
-                                                    self.doc_dirty = false;
-                                                    if let Some(doc) = self.engine.docs().first() {
-                                                        let id = doc.id.clone();
-                                                        self.select_doc(&id);
-                                                    }
-                                                }
-                                                Err(err) => self
-                                                    .toast
-                                                    .error(format!("Could not delete Doc: {err}")),
-                                            }
-                                        }
-                                    }
-                                });
-                            });
-                            ui.add_space(8.0);
-                            widgets::divider(ui, tokens);
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                if self.doc_preview {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} words",
-                                            self.doc_body.split_whitespace().count()
-                                        ))
-                                        .font(fonts::regular(10.5))
-                                        .color(tokens.text_faint),
-                                    );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if widgets::button(
-                                            ui,
-                                            tokens,
-                                            "Edit",
-                                            ButtonStyle::Ghost,
-                                            false,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.doc_preview = false;
-                                        }
-                                    });
-                                } else {
-                                    for (label, tooltip, action) in [
-                                        ("B", "Bold", FormatAction::Bold),
-                                        ("I", "Italic", FormatAction::Italic),
-                                        ("U", "Underline", FormatAction::Underline),
-                                        ("S", "Strikethrough", FormatAction::Strike),
-                                        ("`", "Inline code", FormatAction::InlineCode),
-                                        ("H1", "Heading 1", FormatAction::Heading(1)),
-                                        ("H2", "Heading 2", FormatAction::Heading(2)),
-                                        ("•", "Bulleted list", FormatAction::Bullet),
-                                        ("1.", "Numbered list", FormatAction::Numbered),
-                                        ("❝", "Quote", FormatAction::Quote),
-                                        ("{}", "Code block", FormatAction::CodeBlock),
-                                        ("☑", "Checklist", FormatAction::Checklist),
-                                        ("—", "Divider", FormatAction::Divider),
-                                        ("Link", "Link", FormatAction::Link),
-                                    ] {
-                                        if doc_tool(ui, tokens, label, tooltip).clicked() {
-                                            doc_format_action = Some(action);
-                                        }
-                                    }
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if widgets::button(
-                                            ui,
-                                            tokens,
-                                            "Preview",
-                                            ButtonStyle::Ghost,
-                                            false,
-                                        )
-                                        .clicked()
-                                        {
-                                            self.doc_preview = true;
-                                        }
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{} words",
-                                                self.doc_body.split_whitespace().count()
-                                            ))
-                                            .font(fonts::regular(10.5))
-                                            .color(tokens.text_faint),
-                                        );
-                                    });
-                                }
-                            });
-                            if let Some(action) = doc_format_action {
-                                self.apply_doc_format(ui.ctx(), action);
-                            }
-                            ui.add_space(6.0);
+                                _ => None,
+                            };
+                            let mut icon_anchor: Option<Response> = None;
+                            let mut cover_anchor: Option<Response> = None;
+                            let mut icon_action: Option<IconPickerAction> = None;
+                            let mut cover_action: Option<CoverPickerAction> = None;
                             egui::ScrollArea::vertical()
-                                .id_salt("doc-body-scroll")
+                                .id_salt("doc-page-scroll")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
+                                    ui.set_width((width - tree_width - 12.0) - 38.0);
+                                    let trail = self.doc_trail();
+                                    if trail.len() > 1 {
+                                        let mut trail_target = None;
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                            for (index, (id, title, icon)) in
+                                                trail.iter().enumerate()
+                                            {
+                                                if index > 0 {
+                                                    ui.label(
+                                                        RichText::new("/")
+                                                            .font(fonts::regular(11.0))
+                                                            .color(tokens.text_faint),
+                                                    );
+                                                }
+                                                let label = icon.as_ref().map_or_else(
+                                                    || title.clone(),
+                                                    |icon| format!("{icon} {title}"),
+                                                );
+                                                if index + 1 == trail.len() {
+                                                    ui.label(
+                                                        RichText::new(label)
+                                                            .font(fonts::medium(11.5))
+                                                            .color(tokens.text_muted),
+                                                    );
+                                                } else {
+                                                    let response = ui
+                                                        .add(
+                                                            egui::Label::new(
+                                                                RichText::new(label)
+                                                                    .font(fonts::regular(11.5))
+                                                                    .color(tokens.text_faint),
+                                                            )
+                                                            .sense(Sense::click()),
+                                                        )
+                                                        .on_hover_cursor(CursorIcon::PointingHand);
+                                                    response.widget_info(|| {
+                                                        egui::WidgetInfo::labeled(
+                                                            egui::Role::Link,
+                                                            true,
+                                                            format!("Open {title}"),
+                                                        )
+                                                    });
+                                                    if response.clicked() {
+                                                        trail_target = Some(id.clone());
+                                                    }
+                                                }
+                                            }
+                                        });
+                                        if let Some(id) = trail_target {
+                                            self.select_doc(&id);
+                                        }
+                                        ui.add_space(2.0);
+                                    }
+                                    if let Some(spec) = cover_spec {
+                                        let cover_width = ui.available_width();
+                                        let (rect, response) = ui.allocate_exact_size(
+                                            egui::vec2(cover_width, 140.0),
+                                            Sense::click(),
+                                        );
+                                        doc_covers::paint_cover(
+                                            ui.painter(),
+                                            rect,
+                                            spec,
+                                            cover_texture.as_ref(),
+                                            tokens,
+                                            6.0,
+                                        );
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            CornerRadius::same(6),
+                                            Color32::from_black_alpha(if tokens.dark {
+                                                18
+                                            } else {
+                                                8
+                                            }),
+                                        );
+                                        if response.hovered() || self.doc_cover_picker_open {
+                                            let change = Rect::from_min_size(
+                                                egui::pos2(rect.right() - 160.0, rect.top() + 10.0),
+                                                egui::vec2(74.0, 26.0),
+                                            );
+                                            if doc_cover_button(ui, tokens, change, "Change") {
+                                                self.doc_cover_picker_open = true;
+                                            }
+                                            let remove = Rect::from_min_size(
+                                                egui::pos2(rect.right() - 80.0, rect.top() + 10.0),
+                                                egui::vec2(70.0, 26.0),
+                                            );
+                                            if doc_cover_button(ui, tokens, remove, "Remove") {
+                                                cover_action = Some(CoverPickerAction::Remove);
+                                            }
+                                        }
+                                        cover_anchor = Some(response);
+                                        ui.add_space(10.0);
+                                    } else {
+                                        let response = widgets::button(
+                                            ui,
+                                            tokens,
+                                            "Add cover",
+                                            ButtonStyle::Ghost,
+                                            false,
+                                        );
+                                        if response.clicked() {
+                                            self.doc_cover_picker_open = true;
+                                        }
+                                        cover_anchor = Some(response);
+                                        ui.add_space(4.0);
+                                    }
+                                    if let Some(icon) = &doc_icon {
+                                        let (rect, response) = ui.allocate_exact_size(
+                                            egui::vec2(44.0, 44.0),
+                                            Sense::click(),
+                                        );
+                                        response.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::Role::Button,
+                                                true,
+                                                "Change Doc icon",
+                                            )
+                                        });
+                                        if response.hovered() {
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                CornerRadius::same(7),
+                                                tokens.panel_alt,
+                                            );
+                                        }
+                                        ui.painter().text(
+                                            rect.center(),
+                                            Align2::CENTER_CENTER,
+                                            icon,
+                                            fonts::regular(28.0),
+                                            tokens.text,
+                                        );
+                                        if response.hovered() || self.doc_icon_picker_open {
+                                            let remove_rect = Rect::from_center_size(
+                                                egui::pos2(rect.right() - 3.0, rect.top() + 3.0),
+                                                egui::vec2(18.0, 18.0),
+                                            );
+                                            let remove = ui.interact(
+                                                remove_rect,
+                                                ui.make_persistent_id("doc-icon-remove"),
+                                                Sense::click(),
+                                            );
+                                            remove.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    "Remove Doc icon",
+                                                )
+                                            });
+                                            ui.painter().circle_filled(
+                                                remove_rect.center(),
+                                                8.0,
+                                                tokens.panel_alt,
+                                            );
+                                            widgets::paint_icon(
+                                                ui.painter(),
+                                                remove_rect.shrink(4.0),
+                                                Icon::Close,
+                                                tokens.text_muted,
+                                                Color32::TRANSPARENT,
+                                            );
+                                            if remove.on_hover_text("Remove icon").clicked() {
+                                                icon_action = Some(IconPickerAction::Remove);
+                                            }
+                                        }
+                                        let response = response.on_hover_text("Change icon");
+                                        if response.clicked() {
+                                            self.doc_icon_picker_open = true;
+                                        }
+                                        icon_anchor = Some(response);
+                                    } else {
+                                        let response = widgets::button(
+                                            ui,
+                                            tokens,
+                                            "Add icon",
+                                            ButtonStyle::Ghost,
+                                            false,
+                                        );
+                                        if response.clicked() {
+                                            self.doc_icon_picker_open = true;
+                                        }
+                                        icon_anchor = Some(response);
+                                    }
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        let title_response = ui
+                                            .add(
+                                                egui::TextEdit::singleline(&mut self.doc_title)
+                                                    .font(fonts::semibold(22.0))
+                                                    .text_color(tokens.text)
+                                                    .frame(Frame::NONE)
+                                                    .hint_text("Untitled Doc")
+                                                    .desired_width(ui.available_width() - 130.0)
+                                                    .id_salt("doc-title"),
+                                            )
+                                            .accessible_name("Doc title");
+                                        if self.doc_title_focus {
+                                            title_response.request_focus();
+                                            self.doc_title_focus = false;
+                                        }
+                                        if title_response.changed() {
+                                            self.doc_dirty = true;
+                                            self.doc_last_edit = Some(Instant::now());
+                                        }
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                if widgets::button(
+                                                    ui,
+                                                    tokens,
+                                                    if self.doc_dirty { "Save" } else { "Saved" },
+                                                    if self.doc_dirty {
+                                                        ButtonStyle::Primary
+                                                    } else {
+                                                        ButtonStyle::Ghost
+                                                    },
+                                                    self.doc_dirty,
+                                                )
+                                                .clicked()
+                                                {
+                                                    self.save_doc();
+                                                }
+                                                if widgets::button(
+                                                    ui,
+                                                    tokens,
+                                                    "Delete",
+                                                    ButtonStyle::Ghost,
+                                                    false,
+                                                )
+                                                .clicked()
+                                                {
+                                                    if let Some(id) = self.selected_doc.clone() {
+                                                        match self
+                                                            .engine
+                                                            .execute(Command::DeleteDoc { id })
+                                                        {
+                                                            Ok(_) => {
+                                                                self.selected_doc = None;
+                                                                self.doc_title.clear();
+                                                                self.doc_body.clear();
+                                                                self.doc_dirty = false;
+                                                                if let Some(doc) =
+                                                                    self.engine.docs().first()
+                                                                {
+                                                                    let id = doc.id.clone();
+                                                                    self.select_doc(&id);
+                                                                }
+                                                            }
+                                                            Err(err) => self.toast.error(format!(
+                                                                "Could not delete Doc: {err}"
+                                                            )),
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(8.0);
+                                    widgets::divider(ui, tokens);
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        if self.doc_preview {
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} words",
+                                                    self.doc_body.split_whitespace().count()
+                                                ))
+                                                .font(fonts::regular(10.5))
+                                                .color(tokens.text_faint),
+                                            );
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if widgets::button(
+                                                        ui,
+                                                        tokens,
+                                                        "Edit",
+                                                        ButtonStyle::Ghost,
+                                                        false,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        self.doc_preview = false;
+                                                    }
+                                                },
+                                            );
+                                        } else {
+                                            for (label, tooltip, action) in [
+                                                ("B", "Bold", FormatAction::Bold),
+                                                ("I", "Italic", FormatAction::Italic),
+                                                ("U", "Underline", FormatAction::Underline),
+                                                ("S", "Strikethrough", FormatAction::Strike),
+                                                ("`", "Inline code", FormatAction::InlineCode),
+                                                ("H1", "Heading 1", FormatAction::Heading(1)),
+                                                ("H2", "Heading 2", FormatAction::Heading(2)),
+                                                ("•", "Bulleted list", FormatAction::Bullet),
+                                                ("1.", "Numbered list", FormatAction::Numbered),
+                                                ("❝", "Quote", FormatAction::Quote),
+                                                ("{}", "Code block", FormatAction::CodeBlock),
+                                                ("☑", "Checklist", FormatAction::Checklist),
+                                                ("—", "Divider", FormatAction::Divider),
+                                                ("Link", "Link", FormatAction::Link),
+                                            ] {
+                                                if doc_tool(ui, tokens, label, tooltip).clicked() {
+                                                    doc_format_action = Some(action);
+                                                }
+                                            }
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if widgets::button(
+                                                        ui,
+                                                        tokens,
+                                                        "Preview",
+                                                        ButtonStyle::Ghost,
+                                                        false,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        self.doc_preview = true;
+                                                    }
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "{} words",
+                                                            self.doc_body
+                                                                .split_whitespace()
+                                                                .count()
+                                                        ))
+                                                        .font(fonts::regular(10.5))
+                                                        .color(tokens.text_faint),
+                                                    );
+                                                },
+                                            );
+                                        }
+                                    });
+                                    if let Some(action) = doc_format_action {
+                                        self.apply_doc_format(ui.ctx(), action);
+                                    }
+                                    ui.add_space(6.0);
                                     if self.doc_preview {
                                         crate::docs_format::render(ui, tokens, &self.doc_body);
                                     } else {
@@ -7647,6 +8043,8 @@ impl MahamApp {
                                         }
                                     }
                                 });
+                            self.show_doc_icon_picker(tokens, icon_anchor, icon_action);
+                            self.show_doc_cover_picker(tokens, cover_anchor, cover_action);
                         });
                 },
             );
@@ -10327,7 +10725,7 @@ impl MahamApp {
                 )
             })
             .collect();
-        let docs: Vec<(String, String, String)> = self
+        let docs: Vec<(String, String, String, Option<String>)> = self
             .engine
             .docs()
             .iter()
@@ -10340,6 +10738,7 @@ impl MahamApp {
                         .with_timezone(&chrono::Local)
                         .format("%b %-d")
                         .to_string(),
+                    doc.icon.clone(),
                 )
             })
             .collect();
@@ -10531,15 +10930,9 @@ impl MahamApp {
                                                 "Docs you update will appear here.",
                                             );
                                         }
-                                        for (id, title, updated) in &docs {
-                                            if home_icon_row(
-                                                ui,
-                                                tokens,
-                                                title,
-                                                updated,
-                                                Icon::Doc,
-                                                tokens.accent,
-                                            ) {
+                                        for (id, title, updated, icon) in &docs {
+                                            if home_doc_row(ui, tokens, title, updated, icon.as_deref())
+                                            {
                                                 chosen_doc = Some(id.clone());
                                             }
                                         }
@@ -22786,19 +23179,25 @@ struct DocTreeRow {
     id: String,
     title: String,
     favorite: bool,
+    icon: Option<String>,
     depth: usize,
     has_children: bool,
+}
+
+struct DocTreeItem {
+    id: String,
+    title: String,
+    favorite: bool,
+    parent: Option<String>,
+    icon: Option<String>,
 }
 
 /// Flattens Docs into root-first tree order. Unknown parents and cycles fall
 /// back to roots so every page stays reachable, and pages under a collapsed
 /// parent are omitted from `out` while still counting as visited.
-fn doc_tree_rows(
-    docs: &[(String, String, bool, Option<String>)],
-    collapsed: &HashSet<String>,
-) -> Vec<DocTreeRow> {
+fn doc_tree_rows(docs: &[DocTreeItem], collapsed: &HashSet<String>) -> Vec<DocTreeRow> {
     fn walk(
-        docs: &[(String, String, bool, Option<String>)],
+        docs: &[DocTreeItem],
         parent: &str,
         depth: usize,
         collapsed: &HashSet<String>,
@@ -22806,91 +23205,89 @@ fn doc_tree_rows(
         visited: &mut HashSet<String>,
         out: &mut Vec<DocTreeRow>,
     ) {
-        let mut children: Vec<&(String, String, bool, Option<String>)> = docs
+        let mut children: Vec<&DocTreeItem> = docs
             .iter()
-            .filter(|(id, _, _, doc_parent)| {
-                !visited.contains(id) && doc_parent.as_deref() == Some(parent)
-            })
+            .filter(|doc| !visited.contains(&doc.id) && doc.parent.as_deref() == Some(parent))
             .collect();
-        children.sort_by_key(|(_, title, _, _)| title.to_lowercase());
-        for (id, title, favorite, _) in children {
-            if !visited.insert(id.clone()) {
+        children.sort_by_key(|doc| doc.title.to_lowercase());
+        for doc in children {
+            if !visited.insert(doc.id.clone()) {
                 continue;
             }
             let has_children = docs
                 .iter()
-                .any(|(_, _, _, doc_parent)| doc_parent.as_deref() == Some(id.as_str()));
+                .any(|child| child.parent.as_deref() == Some(doc.id.as_str()));
             if visible {
                 out.push(DocTreeRow {
-                    id: id.clone(),
-                    title: title.clone(),
-                    favorite: *favorite,
+                    id: doc.id.clone(),
+                    title: doc.title.clone(),
+                    favorite: doc.favorite,
+                    icon: doc.icon.clone(),
                     depth,
                     has_children,
                 });
             }
             walk(
                 docs,
-                id,
+                &doc.id,
                 depth + 1,
                 collapsed,
-                visible && !collapsed.contains(id),
+                visible && !collapsed.contains(&doc.id),
                 visited,
                 out,
             );
         }
     }
 
-    let known: HashSet<&str> = docs.iter().map(|(id, _, _, _)| id.as_str()).collect();
-    let mut roots: Vec<&(String, String, bool, Option<String>)> = docs
+    let known: HashSet<&str> = docs.iter().map(|doc| doc.id.as_str()).collect();
+    let mut roots: Vec<&DocTreeItem> = docs
         .iter()
-        .filter(|(id, _, _, parent)| {
-            parent
+        .filter(|doc| {
+            doc.parent
                 .as_deref()
-                .is_none_or(|parent| parent == id || !known.contains(parent))
+                .is_none_or(|parent| parent == doc.id || !known.contains(parent))
         })
         .collect();
-    roots.sort_by_key(|(_, title, _, _)| title.to_lowercase());
+    roots.sort_by_key(|doc| doc.title.to_lowercase());
 
     let mut out = Vec::new();
     let mut visited = HashSet::new();
-    let walk_root = |root: &(String, String, bool, Option<String>),
-                     visited: &mut HashSet<String>,
-                     out: &mut Vec<DocTreeRow>| {
-        let (id, title, favorite, _) = root;
-        if !visited.insert(id.clone()) {
-            return;
-        }
-        let has_children = docs
-            .iter()
-            .any(|(_, _, _, doc_parent)| doc_parent.as_deref() == Some(id.as_str()));
-        out.push(DocTreeRow {
-            id: id.clone(),
-            title: title.clone(),
-            favorite: *favorite,
-            depth: 0,
-            has_children,
-        });
-        walk(
-            docs,
-            id,
-            1,
-            collapsed,
-            !collapsed.contains(id),
-            visited,
-            out,
-        );
-    };
+    let walk_root =
+        |root: &DocTreeItem, visited: &mut HashSet<String>, out: &mut Vec<DocTreeRow>| {
+            if !visited.insert(root.id.clone()) {
+                return;
+            }
+            let has_children = docs
+                .iter()
+                .any(|child| child.parent.as_deref() == Some(root.id.as_str()));
+            out.push(DocTreeRow {
+                id: root.id.clone(),
+                title: root.title.clone(),
+                favorite: root.favorite,
+                icon: root.icon.clone(),
+                depth: 0,
+                has_children,
+            });
+            walk(
+                docs,
+                &root.id,
+                1,
+                collapsed,
+                !collapsed.contains(&root.id),
+                visited,
+                out,
+            );
+        };
     for root in roots {
         walk_root(root, &mut visited, &mut out);
     }
     // A page can be unreachable when its parent chain forms a cycle without a
     // root. Show it at the top level instead of dropping it.
-    let mut leftovers: Vec<&(String, String, bool, Option<String>)> = docs
+    let mut leftovers: Vec<&DocTreeItem> = docs
         .iter()
-        .filter(|(id, _, _, _)| !visited.contains(id))
+        .filter(|doc| !visited.contains(&doc.id))
         .collect();
-    leftovers.sort_by_key(|(_, title, _, _)| title.to_lowercase());
+    leftovers.sort_by_key(|doc| doc.title.to_lowercase());
     for root in leftovers {
         walk_root(root, &mut visited, &mut out);
     }
@@ -23496,6 +23893,54 @@ fn home_icon_row(
         .layout_no_wrap(title.to_owned(), fonts::regular(12.5), tokens.text);
     ui.painter().galley(
         egui::pos2(title_pos.x, row.center().y - galley.size().y / 2.0),
+        galley,
+        tokens.text,
+    );
+    if !meta.is_empty() {
+        ui.painter().text(
+            egui::pos2(row.right() - 4.0, row.center().y),
+            Align2::RIGHT_CENTER,
+            meta,
+            fonts::regular(10.5),
+            tokens.text_faint,
+        );
+    }
+    response.clicked()
+}
+
+fn home_doc_row(ui: &mut Ui, tokens: &Tokens, title: &str, meta: &str, icon: Option<&str>) -> bool {
+    let width = ui.available_width();
+    let (row, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(row, CornerRadius::same(5), tokens.panel_hover);
+    }
+    if let Some(icon) = icon {
+        ui.painter().text(
+            egui::pos2(row.left() + 10.0, row.center().y),
+            Align2::CENTER_CENTER,
+            icon,
+            fonts::regular(13.0),
+            tokens.text,
+        );
+    } else {
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                egui::pos2(row.left() + 10.0, row.center().y),
+                egui::vec2(14.0, 14.0),
+            ),
+            Icon::Doc,
+            tokens.accent,
+            Color32::TRANSPARENT,
+        );
+    }
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), fonts::regular(12.5), tokens.text);
+    ui.painter().galley(
+        egui::pos2(row.left() + 24.0, row.center().y - galley.size().y / 2.0),
         galley,
         tokens.text,
     );
@@ -25340,6 +25785,29 @@ fn toolbar_pill(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+fn doc_cover_button(ui: &mut Ui, tokens: &Tokens, rect: Rect, label: &str) -> bool {
+    let response = ui.interact(
+        rect,
+        ui.make_persistent_id(("doc-cover-action", label)),
+        Sense::click(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let fill = if response.hovered() {
+        tokens.overlay
+    } else {
+        Color32::from_black_alpha(90)
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        fonts::medium(10.5),
+        Color32::WHITE,
+    );
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+
 fn doc_tool(ui: &mut Ui, tokens: &Tokens, label: &str, tooltip: &str) -> egui::Response {
     let galley =
         ui.painter()
@@ -25677,18 +26145,14 @@ mod tests {
         Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(200.0, 50.0))
     }
 
-    fn doc_row(
-        id: &str,
-        title: &str,
-        parent: Option<&str>,
-        favorite: bool,
-    ) -> (String, String, bool, Option<String>) {
-        (
-            id.to_owned(),
-            title.to_owned(),
+    fn doc_row(id: &str, title: &str, parent: Option<&str>, favorite: bool) -> DocTreeItem {
+        DocTreeItem {
+            id: id.to_owned(),
+            title: title.to_owned(),
             favorite,
-            parent.map(str::to_owned),
-        )
+            parent: parent.map(str::to_owned),
+            icon: None,
+        }
     }
 
     #[test]
@@ -25722,6 +26186,21 @@ mod tests {
         let child = rows.iter().find(|row| row.id == "child-a").expect("child");
         assert!(child.has_children);
         assert!(child.favorite);
+    }
+
+    #[test]
+    fn doc_tree_carries_doc_icons() {
+        let mut docs = vec![
+            doc_row("root", "Handbook", None, false),
+            doc_row("child", "Child", Some("root"), false),
+        ];
+        docs[0].icon = Some("🚀".to_owned());
+
+        let rows = doc_tree_rows(&docs, &HashSet::new());
+        let root = rows.iter().find(|row| row.id == "root").expect("root");
+        assert_eq!(root.icon.as_deref(), Some("🚀"));
+        let child = rows.iter().find(|row| row.id == "child").expect("child");
+        assert_eq!(child.icon, None);
     }
 
     #[test]

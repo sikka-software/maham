@@ -572,6 +572,10 @@ impl TaskStore for MemoryTaskStore {
             .ok_or_else(|| StoreError::Unsupported(format!("Attachment '{path}' was not found")))
     }
 
+    fn list_assets(&self) -> Result<Vec<String>, StoreError> {
+        Ok(self.assets.keys().cloned().collect())
+    }
+
     fn delete_asset(&mut self, path: &str) -> Result<(), StoreError> {
         self.assets.remove(path);
         Ok(())

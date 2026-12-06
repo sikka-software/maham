@@ -99,6 +99,19 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 
 The workspace folder must exist first; the script creates the Doc inside it.
 
+[`docs-icons-covers.txt`](ui-lab/docs-icons-covers.txt) creates a Doc, opens the
+emoji picker, searches for an icon, chooses a gradient cover, and captures a
+second Doc that keeps the default page glyph:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/docs-icons-workspace \
+    --script docs/ui-lab/docs-icons-covers.txt --out target/ui-lab/docs-icons-covers
+```
+
+The workspace folder must exist first. Put any reference images in
+`tasks/.maham/assets/` to see them listed under "Use workspace image…".
+
 [`workspace-personal-profiles.txt`](ui-lab/workspace-personal-profiles.txt) opens
 Settings and saves a workspace display name, description, slug, and colour, then
 saves the current person's local profile. It captures the saved sections and the

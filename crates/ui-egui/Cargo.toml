@@ -18,6 +18,7 @@ lucide-icons = "1.84"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
+unicode-segmentation = "1"
 web-time = "1"
 # A salted hash keeps the passcode out of preferences. `wasm_js` lets the
 # browser build draw a salt from the Web Crypto API.

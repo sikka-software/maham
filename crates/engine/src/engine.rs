@@ -2565,6 +2565,10 @@ impl Engine {
             .position(|doc| doc.id == id)
             .ok_or_else(|| EngineError::TaskNotFound(id.to_owned()))?;
         let mut doc = self.docs[index].clone();
+        let changes_content = patch.title.is_some()
+            || patch.body.is_some()
+            || patch.parent.is_some()
+            || patch.favorite.is_some();
         if let Some(title) = patch.title {
             let title = title.trim().to_owned();
             if title.is_empty() {
@@ -2581,12 +2585,17 @@ impl Engine {
             doc.parent = parent.filter(|parent| !parent.trim().is_empty());
         }
         if let Some(icon) = patch.icon {
-            doc.icon = icon.filter(|icon| !icon.trim().is_empty());
+            doc.icon = normalize_doc_meta(icon);
+        }
+        if let Some(cover) = patch.cover {
+            doc.cover = normalize_doc_meta(cover);
         }
         if let Some(favorite) = patch.favorite {
             doc.favorite = favorite;
         }
-        doc.updated_at = Utc::now();
+        if changes_content {
+            doc.updated_at = Utc::now();
+        }
         self.write_doc(&doc)?;
         self.docs[index] = doc;
         self.docs
@@ -3257,6 +3266,12 @@ impl Engine {
     pub fn read_asset(&self, path: &str) -> Result<Vec<u8>, EngineError> {
         let store = self.store.as_ref().ok_or(EngineError::NoWorkspace)?;
         Ok(store.read_asset(path)?)
+    }
+
+    /// Paths of the files stored under `.maham/assets/`, sorted for display.
+    pub fn list_assets(&self) -> Result<Vec<String>, EngineError> {
+        let store = self.store.as_ref().ok_or(EngineError::NoWorkspace)?;
+        Ok(store.list_assets()?)
     }
 
     fn start_timer(&mut self, key: &str) -> Result<Outcome, EngineError> {
@@ -6389,6 +6404,12 @@ fn validate_task_type_icon(icon: String) -> Result<String, EngineError> {
     Ok(icon)
 }
 
+fn normalize_doc_meta(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
 fn validate_tag_name(name: &str) -> Result<String, EngineError> {
     let tag = name.trim().trim_start_matches('#').trim();
     if tag.is_empty() {
@@ -8213,6 +8234,10 @@ mod tests {
             engine.read_asset(&task.attachments[0].path).unwrap(),
             b"hello attachment"
         );
+        assert!(engine
+            .list_assets()
+            .unwrap()
+            .contains(&task.attachments[0].path));
         let attachment = task.attachments[0].id.clone();
         engine
             .execute(Command::RemoveAttachment {
@@ -10109,6 +10134,92 @@ mod tests {
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         assert_eq!(reopened.task(&key).unwrap().watchers, watchers);
+    }
+
+    #[test]
+    fn doc_icon_and_cover_updates_preserve_body_and_timestamps() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = engine
+            .execute(Command::CreateDoc {
+                title: "Page with style".to_owned(),
+                parent: None,
+            })
+            .unwrap()
+            .doc
+            .unwrap();
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    title: Some("Page with style".to_owned()),
+                    body: Some("Body stays put.\n".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        let before = engine.doc(&id).unwrap().clone();
+        let path = dir
+            .path()
+            .join("tasks")
+            .join(".maham-docs")
+            .join(format!("{id}.md"));
+
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    icon: Some(Some("🚀".to_owned())),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let after_icon = engine.doc(&id).unwrap().clone();
+        assert_eq!(after_icon.icon.as_deref(), Some("🚀"));
+        assert_eq!(after_icon.body, before.body);
+        assert_eq!(after_icon.created_at, before.created_at);
+        assert_eq!(after_icon.updated_at, before.updated_at);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("icon: \"🚀\""));
+        assert!(raw.contains("Body stays put."));
+
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    cover: Some(Some("preset:ocean".to_owned())),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let after_cover = engine.doc(&id).unwrap().clone();
+        assert_eq!(after_cover.cover.as_deref(), Some("preset:ocean"));
+        assert_eq!(after_cover.body, before.body);
+        assert_eq!(after_cover.updated_at, before.updated_at);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("cover: \"preset:ocean\""));
+        assert!(raw.contains("Body stays put."));
+
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    icon: Some(Some("   ".to_owned())),
+                    cover: Some(Some(String::new())),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let cleared = engine.doc(&id).unwrap();
+        assert_eq!(cleared.icon, None);
+        assert_eq!(cleared.cover, None);
+        assert_eq!(cleared.updated_at, before.updated_at);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let reopened_doc = reopened.doc(&id).unwrap();
+        assert_eq!(reopened_doc.body, before.body);
+        assert_eq!(reopened_doc.updated_at, before.updated_at);
     }
 
     #[test]

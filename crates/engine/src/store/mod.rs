@@ -182,6 +182,11 @@ pub trait TaskStore: Send {
         ))
     }
 
+    /// Paths of the files stored under `.maham/assets/`, sorted for display.
+    fn list_assets(&self) -> Result<Vec<String>, StoreError> {
+        Ok(Vec::new())
+    }
+
     fn delete_asset(&mut self, _path: &str) -> Result<(), StoreError> {
         Err(StoreError::Unsupported(
             "This store does not support attachments".to_owned(),

@@ -812,6 +812,26 @@ impl TaskStore for FsTaskStore {
         fs::read(&full).map_err(|err| StoreError::io(full.display().to_string(), err))
     }
 
+    fn list_assets(&self) -> Result<Vec<String>, StoreError> {
+        let dir = self.tasks_dir.join(".maham").join("assets");
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return Ok(Vec::new());
+        };
+        let mut assets = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            assets.push(format!(".maham/assets/{name}"));
+        }
+        assets.sort();
+        Ok(assets)
+    }
+
     fn delete_asset(&mut self, path: &str) -> Result<(), StoreError> {
         if !path.starts_with(".maham/assets/") || path.contains("..") {
             return Err(StoreError::Unsupported(

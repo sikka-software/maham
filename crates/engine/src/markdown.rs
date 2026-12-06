@@ -138,11 +138,19 @@ struct DocFrontmatter {
     #[serde(default)]
     icon: Option<String>,
     #[serde(default)]
+    cover: Option<String>,
+    #[serde(default)]
     favorite: bool,
     #[serde(default, deserialize_with = "deserialize_created_at")]
     created_at: Option<DateTime<Utc>>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
     updated_at: Option<DateTime<Utc>>,
+}
+
+fn normalize_doc_value(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 /// Parses a Docs-hub Markdown file.
@@ -176,7 +184,8 @@ pub fn parse_doc(source: &str, fallback_id: &str) -> Result<Doc, MarkdownError> 
         parent: frontmatter
             .parent
             .filter(|parent| !parent.trim().is_empty()),
-        icon: frontmatter.icon.filter(|icon| !icon.trim().is_empty()),
+        icon: normalize_doc_value(frontmatter.icon),
+        cover: normalize_doc_value(frontmatter.cover),
         favorite: frontmatter.favorite,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
         updated_at: frontmatter
@@ -196,8 +205,15 @@ pub fn serialize_doc(doc: &Doc) -> String {
     if let Some(parent) = &doc.parent {
         let _ = writeln!(out, "parent: {}", yaml_string(parent));
     }
-    if let Some(icon) = &doc.icon {
+    if let Some(icon) = doc.icon.as_deref().filter(|icon| !icon.trim().is_empty()) {
         let _ = writeln!(out, "icon: {}", yaml_string(icon));
+    }
+    if let Some(cover) = doc
+        .cover
+        .as_deref()
+        .filter(|cover| !cover.trim().is_empty())
+    {
+        let _ = writeln!(out, "cover: {}", yaml_string(cover));
     }
     if doc.favorite {
         out.push_str("favorite: true\n");
@@ -734,6 +750,50 @@ mod tests {
 
         let parsed = parse_doc(&text, "fallback-id").unwrap();
         assert_eq!(parsed, doc);
+    }
+
+    #[test]
+    fn round_trips_doc_icon_and_cover() {
+        let mut doc = crate::model::Doc::new("d-cover", "Covered page");
+        doc.icon = Some("🚀".to_owned());
+        doc.cover = Some("preset:ocean".to_owned());
+        doc.created_at = parse_timestamp("2026-12-06T09:00:00Z").unwrap();
+        doc.updated_at = parse_timestamp("2026-12-06T10:00:00Z").unwrap();
+        doc.body = "Body stays untouched.\n".to_owned();
+
+        let text = serialize_doc(&doc);
+        assert!(text.contains("icon: \"🚀\""));
+        assert!(text.contains("cover: \"preset:ocean\""));
+
+        let parsed = parse_doc(&text, "fallback-id").unwrap();
+        assert_eq!(parsed, doc);
+    }
+
+    #[test]
+    fn legacy_docs_default_icon_and_cover_to_none() {
+        let parsed = parse_doc(
+            "---\nid: \"legacy\"\ntitle: \"Legacy page\"\ncreated_at: \"2026-12-06T09:00:00Z\"\nupdated_at: \"2026-12-06T10:00:00Z\"\n---\nOld notes.\n",
+            "fallback-id",
+        )
+        .unwrap();
+
+        assert_eq!(parsed.icon, None);
+        assert_eq!(parsed.cover, None);
+        assert_eq!(parsed.body, "Old notes.\n");
+    }
+
+    #[test]
+    fn empty_doc_icon_and_cover_normalize_to_none() {
+        let parsed = parse_doc(
+            "---\nid: \"empty\"\ntitle: \"Empty metadata\"\nicon: \"  \"\ncover: \"\"\n---\n",
+            "fallback-id",
+        )
+        .unwrap();
+
+        assert_eq!(parsed.icon, None);
+        assert_eq!(parsed.cover, None);
+        assert!(!serialize_doc(&parsed).contains("icon:"));
+        assert!(!serialize_doc(&parsed).contains("cover:"));
     }
 
     #[test]

@@ -1623,8 +1623,10 @@ pub struct Doc {
     pub title: String,
     #[serde(default)]
     pub parent: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
     #[serde(default)]
     pub favorite: bool,
     pub created_at: DateTime<Utc>,
@@ -1640,6 +1642,7 @@ impl Doc {
             title: title.into().trim().to_owned(),
             parent: None,
             icon: None,
+            cover: None,
             favorite: false,
             created_at: now,
             updated_at: now,
@@ -1655,6 +1658,7 @@ pub struct DocPatch {
     pub body: Option<String>,
     pub parent: Option<Option<String>>,
     pub icon: Option<Option<String>>,
+    pub cover: Option<Option<String>>,
     pub favorite: Option<bool>,
 }
 

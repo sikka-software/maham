@@ -1,0 +1,34 @@
+# Docs icons and covers: create a Doc, pick an emoji, choose a gradient cover,
+# then open a second Doc that keeps the default page glyph.
+# Run from the repository root with a scratch workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-icons-workspace \
+#       --script docs/ui-lab/docs-icons-covers.txt --out target/ui-lab/docs-icons-covers
+resize 1440x900
+click "Docs"
+click "New Doc"
+click "Doc title"
+hotkey ctrl+a
+type "Product handbook"
+click "Doc body"
+type "Maham keeps every task in a Markdown file.\n\n## Documents\n\nDocs are Markdown too. Give each page an icon and a cover so the hub is easy to scan.\n\n- One page per idea\n- Links stay portable"
+hotkey ctrl+s
+click "Add icon"
+shot docs-icon-picker
+click "Search Doc icons"
+type "rocket"
+click "Rocket emoji"
+click "Add cover"
+click "Use workspace image…"
+shot docs-cover-picker
+click "Sunset gradient"
+shot docs-icon-cover
+click "New Doc"
+click "Doc title"
+hotkey ctrl+a
+type "Meeting notes"
+click "Doc body"
+type "No icon and no cover keeps the plain page glyph."
+hotkey ctrl+s
+shot docs-no-icon
