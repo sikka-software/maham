@@ -810,29 +810,33 @@ pub fn paint_focus_ring(ui: &Ui, tokens: &Tokens, rect: Rect) {
 /// A small on/off switch used by the settings page.
 pub fn switch(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
+    let enabled = ui.is_enabled();
     let checked = *value;
-    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, checked, label));
-    let hovered = response.hovered();
-    if response.clicked() {
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, checked, label));
+    let hovered = enabled && response.hovered();
+    if response.clicked() && enabled {
         *value = !*value;
     }
 
-    let track = if *value {
-        if hovered {
+    let (track, border, knob) = if !enabled {
+        (tokens.panel_alt, tokens.border, tokens.text_faint)
+    } else if *value {
+        let track = if hovered {
             tokens.accent_hover
         } else {
             tokens.accent
-        }
+        };
+        (track, track, tokens.on_accent)
     } else if hovered {
-        tokens.panel_hover
+        (tokens.panel_hover, tokens.border_strong, tokens.text_faint)
     } else {
-        tokens.panel_alt
+        (tokens.panel_alt, tokens.border_strong, tokens.text_faint)
     };
     ui.painter().rect(
         rect,
         CornerRadius::same(11),
         track,
-        Stroke::new(1.0, if *value { track } else { tokens.border_strong }),
+        Stroke::new(1.0, border),
         StrokeKind::Inside,
     );
     let knob_x = if *value {
@@ -840,15 +844,8 @@ pub fn switch(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> Re
     } else {
         rect.left() + 11.0
     };
-    ui.painter().circle_filled(
-        pos2(knob_x, rect.center().y),
-        7.0,
-        if *value {
-            tokens.on_accent
-        } else {
-            tokens.text_faint
-        },
-    );
+    ui.painter()
+        .circle_filled(pos2(knob_x, rect.center().y), 7.0, knob);
 
     if hovered {
         response.on_hover_cursor(CursorIcon::PointingHand)

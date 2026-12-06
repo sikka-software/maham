@@ -3565,7 +3565,7 @@ impl MahamApp {
                             &tokens,
                             Icon::Inbox,
                             "Inbox",
-                            self.unread_inbox_count(),
+                            self.inbox_badge_count(),
                             inbox_selected,
                             None,
                         )
@@ -9258,14 +9258,32 @@ impl MahamApp {
         }
     }
 
+    fn inbox_items(&self) -> Vec<InboxItem> {
+        let person = self
+            .engine
+            .current_person()
+            .map(|person| person.name.as_str());
+        collect_inbox_items(self.engine.tasks(), person, &self.prefs)
+    }
+
     fn unread_inbox_count(&self) -> usize {
+        if !self.prefs.notify_inapp {
+            return 0;
+        }
         let since = self.prefs.last_inbox_seen;
-        self.engine
-            .tasks()
+        self.inbox_items()
             .iter()
-            .flat_map(|task| task.activity.iter())
-            .filter(|entry| entry.created_at.timestamp_millis() > since)
+            .filter(|item| item.entry.created_at.timestamp_millis() > since)
             .count()
+    }
+
+    /// Unread badge value. Quiet hours hide the badge without hiding items.
+    fn inbox_badge_count(&self) -> usize {
+        if self.prefs.quiet_hours_active_now() {
+            0
+        } else {
+            self.unread_inbox_count()
+        }
     }
 
     fn open_home(&mut self) {
@@ -9324,27 +9342,21 @@ impl MahamApp {
     }
 
     fn show_inbox(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        let mut items: Vec<InboxItem> = self
+        let items = self.inbox_items();
+        let enabled = self.prefs.notify_inapp;
+        let quiet = enabled && self.prefs.quiet_hours_active_now();
+        let unread = self.unread_inbox_count();
+        let marked = self.prefs.last_inbox_seen;
+        let hidden_by_settings = !self.prefs.notify_assignments
+            || !self.prefs.notify_comments
+            || !self.prefs.notify_status_changes
+            || !self.prefs.notify_due_soon
+            || self.prefs.notify_only_mentions;
+        let has_activity = self
             .engine
             .tasks()
             .iter()
-            .flat_map(|task| {
-                task.activity.iter().map(move |entry| InboxItem {
-                    key: task.key(),
-                    title: task.title.clone(),
-                    list: task
-                        .list
-                        .as_deref()
-                        .map(maham_engine::list_name)
-                        .unwrap_or("Inbox")
-                        .to_owned(),
-                    entry: entry.clone(),
-                })
-            })
-            .collect();
-        items.sort_by_key(|item| std::cmp::Reverse(item.entry.created_at));
-        let unread = self.unread_inbox_count();
-        let marked = self.prefs.last_inbox_seen;
+            .any(|task| !task.activity.is_empty());
 
         ui.add_space(18.0);
         ui.horizontal(|ui| {
@@ -9355,27 +9367,74 @@ impl MahamApp {
                         .color(tokens.text),
                 );
                 ui.add_space(2.0);
-                ui.label(
-                    RichText::new(if unread == 0 {
-                        "You're all caught up".to_owned()
+                let noun = if unread == 1 { "update" } else { "updates" };
+                let summary = if !enabled {
+                    "In-app notifications are off".to_owned()
+                } else if unread == 0 {
+                    if quiet {
+                        format!("Quiet hours until {}", self.prefs.quiet_end)
                     } else {
-                        format!(
-                            "{unread} unread update{}",
-                            if unread == 1 { "" } else { "s" }
-                        )
-                    })
-                    .font(fonts::regular(12.0))
-                    .color(tokens.text_muted),
+                        "You're all caught up".to_owned()
+                    }
+                } else if quiet {
+                    format!(
+                        "{unread} {noun} during quiet hours · until {}",
+                        self.prefs.quiet_end
+                    )
+                } else {
+                    format!("{unread} unread {noun}")
+                };
+                ui.label(
+                    RichText::new(summary)
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_muted),
                 );
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::button(ui, tokens, "Mark all read", ButtonStyle::Ghost, false).clicked()
-                {
-                    self.prefs.last_inbox_seen = chrono::Utc::now().timestamp_millis();
-                }
-            });
+            if enabled {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button(ui, tokens, "Mark all read", ButtonStyle::Ghost, false)
+                        .clicked()
+                    {
+                        self.prefs.last_inbox_seen = chrono::Utc::now().timestamp_millis();
+                    }
+                });
+            }
         });
         ui.add_space(14.0);
+
+        if !enabled {
+            inbox_notifications_off(ui, tokens, &mut self.settings);
+            return;
+        }
+
+        if quiet {
+            Frame::NONE
+                .fill(tokens.panel_alt)
+                .stroke(Stroke::new(1.0, tokens.border))
+                .corner_radius(CornerRadius::same(RADIUS_SM))
+                .inner_margin(Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (icon, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+                        widgets::paint_icon(
+                            ui.painter(),
+                            icon,
+                            Icon::Bell,
+                            tokens.text_faint,
+                            tokens.panel_alt,
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "Quiet hours are on until {}. Updates are collected without unread emphasis.",
+                                self.prefs.quiet_end
+                            ))
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                        );
+                    });
+                });
+            ui.add_space(10.0);
+        }
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
@@ -9450,6 +9509,7 @@ impl MahamApp {
         );
         ui.add_space(2.0);
 
+        let visible_total = items.len();
         let filtered: Vec<InboxItem> = items
             .into_iter()
             .filter(|item| match self.inbox_filter {
@@ -9480,32 +9540,78 @@ impl MahamApp {
                             Color32::TRANSPARENT,
                         );
                         ui.add_space(10.0);
-                        ui.label(
-                            RichText::new("Nothing here yet")
-                                .font(fonts::regular(13.0))
-                                .color(tokens.text_muted),
-                        );
-                        ui.label(
-                            RichText::new("Task changes and comments will appear in your Inbox.")
+                        if visible_total == 0 && has_activity && hidden_by_settings {
+                            ui.label(
+                                RichText::new("No updates match your notification settings")
+                                    .font(fonts::regular(13.0))
+                                    .color(tokens.text_muted),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Turn event categories back on in Settings → Notifications.",
+                                )
                                 .font(fonts::regular(11.5))
                                 .color(tokens.text_faint),
-                        );
+                            );
+                            ui.add_space(10.0);
+                            if widgets::button(
+                                ui,
+                                tokens,
+                                "Open notification settings",
+                                ButtonStyle::Secondary,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                self.settings.open();
+                            }
+                        } else if visible_total == 0 {
+                            ui.label(
+                                RichText::new("Nothing here yet")
+                                    .font(fonts::regular(13.0))
+                                    .color(tokens.text_muted),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Task changes and comments will appear in your Inbox.",
+                                )
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_faint),
+                            );
+                        } else {
+                            ui.label(
+                                RichText::new("Nothing in this tab yet")
+                                    .font(fonts::regular(13.0))
+                                    .color(tokens.text_muted),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "Other events are waiting under All, Assigned, or Updates.",
+                                )
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_faint),
+                            );
+                        }
                     });
                     return;
                 }
                 let mut chosen: Option<String> = None;
                 for item in filtered {
-                    let unread = item.entry.created_at.timestamp_millis() > marked;
+                    let unread = !quiet && item.entry.created_at.timestamp_millis() > marked;
                     let (rect, response) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width(), 58.0),
                         Sense::click(),
                     );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::Role::Button,
-                            true,
-                            format!("{} {}", item.entry.author, item.entry.message),
+                    let accessible = if item.mentions_me {
+                        format!(
+                            "{} {} (mentions you)",
+                            item.entry.author, item.entry.message
                         )
+                    } else {
+                        format!("{} {}", item.entry.author, item.entry.message)
+                    };
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, accessible.clone())
                     });
                     if response.hovered() {
                         ui.painter().rect_filled(
@@ -20238,6 +20344,130 @@ struct InboxItem {
     title: String,
     list: String,
     entry: maham_engine::ActivityEntry,
+    /// Whether the comment behind this entry mentions the current person.
+    mentions_me: bool,
+}
+
+/// Empty state shown when the master in-app notification switch is off.
+fn inbox_notifications_off(ui: &mut Ui, tokens: &Tokens, settings: &mut SettingsPage) {
+    ui.add_space(60.0);
+    ui.vertical_centered(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(46.0, 46.0), Sense::hover());
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(12), tokens.panel_alt);
+        widgets::paint_icon(
+            ui.painter(),
+            rect.shrink(12.0),
+            Icon::Bell,
+            tokens.text_faint,
+            tokens.panel_alt,
+        );
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new("In-app notifications are off")
+                .font(fonts::regular(13.0))
+                .color(tokens.text_muted),
+        );
+        ui.label(
+            RichText::new("Turn them on to collect task changes and comments in the Inbox.")
+                .font(fonts::regular(11.5))
+                .color(tokens.text_faint),
+        );
+        ui.add_space(12.0);
+        if widgets::button(
+            ui,
+            tokens,
+            "Open notification settings",
+            ButtonStyle::Secondary,
+            false,
+        )
+        .clicked()
+        {
+            settings.open();
+        }
+    });
+}
+
+/// Builds the Inbox feed that the notification preferences currently allow.
+fn collect_inbox_items(
+    tasks: &[Task],
+    person: Option<&str>,
+    prefs: &Preferences,
+) -> Vec<InboxItem> {
+    if !prefs.notify_inapp {
+        return Vec::new();
+    }
+    let mut items = Vec::new();
+    for task in tasks {
+        // Activity entries record root comments only. Pair the newest entries
+        // with the newest root comments so deleted or hand-written comments do
+        // not shift a mention onto the wrong row.
+        let root_comments: Vec<_> = task
+            .comments
+            .iter()
+            .filter(|comment| comment.parent.is_none())
+            .collect();
+        let comment_entries: Vec<usize> = task
+            .activity
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.kind == "comment")
+            .map(|(index, _)| index)
+            .collect();
+        let paired = comment_entries.len().min(root_comments.len());
+        let mut mentions_by_activity = vec![false; task.activity.len()];
+        for (entry_index, comment) in comment_entries[comment_entries.len() - paired..]
+            .iter()
+            .zip(&root_comments[root_comments.len() - paired..])
+        {
+            mentions_by_activity[*entry_index] =
+                person.is_some_and(|person| mentions_person(&comment.body, person));
+        }
+
+        for (index, entry) in task.activity.iter().enumerate() {
+            let mentions_me = mentions_by_activity[index];
+            if prefs.inbox_event_visible(&entry.kind, mentions_me) {
+                items.push(InboxItem {
+                    key: task.key(),
+                    title: task.title.clone(),
+                    list: task
+                        .list
+                        .as_deref()
+                        .map(maham_engine::list_name)
+                        .unwrap_or("Inbox")
+                        .to_owned(),
+                    entry: entry.clone(),
+                    mentions_me,
+                });
+            }
+        }
+    }
+    items.sort_by_key(|item| std::cmp::Reverse(item.entry.created_at));
+    items
+}
+
+/// Case-insensitive `@` mention check for a person's full name or first name.
+fn mentions_person(body: &str, person: &str) -> bool {
+    let name = person.trim().to_lowercase();
+    if name.is_empty() {
+        return false;
+    }
+    let body = body.to_lowercase();
+    let mut names = vec![name.clone()];
+    if let Some(first) = name.split_whitespace().next() {
+        if first != name && first.chars().count() >= 2 {
+            names.push(first.to_owned());
+        }
+    }
+    names.iter().any(|name| {
+        let needle = format!("@{name}");
+        body.match_indices(&needle).any(|(index, _)| {
+            body[index + needle.len()..]
+                .chars()
+                .next()
+                .is_none_or(|next| !next.is_alphanumeric() && next != '_')
+        })
+    })
 }
 
 fn due_date_for_bucket(label: &str, today: NaiveDate) -> Option<NaiveDate> {
@@ -23219,5 +23449,125 @@ mod tests {
         );
         assert_eq!(moved.start_date, Some(Some(date(2026, 12, 4))));
         assert_eq!(moved.due_date, None);
+    }
+
+    fn inbox_task(id: &str, kind: &str, created: chrono::DateTime<chrono::Utc>) -> Task {
+        let mut task = task(&[], date(2026, 12, 1));
+        task.id = id.to_owned();
+        task.title = id.to_owned();
+        let mut entry = maham_engine::ActivityEntry::new(kind, kind);
+        entry.created_at = created;
+        task.activity.push(entry);
+        task
+    }
+
+    #[test]
+    fn inbox_filters_events_and_comment_mentions() {
+        let at = date(2026, 12, 1)
+            .and_hms_opt(9, 0, 0)
+            .expect("valid time")
+            .and_utc();
+
+        let assignment = inbox_task("assignment", "assignees", at);
+        let status = inbox_task("status", "status", at);
+        let due = inbox_task("due", "due", at);
+        let other = inbox_task("other", "title", at);
+
+        let mut mentioned = inbox_task("mentioned", "comment", at);
+        let mut comment = maham_engine::Comment::new("Please review this, @You.");
+        comment.created_at = at;
+        mentioned.comments.push(comment);
+
+        let mut plain = inbox_task("plain", "comment", at);
+        let mut comment = maham_engine::Comment::new("Looks good to me.");
+        comment.created_at = at;
+        plain.comments.push(comment);
+
+        let tasks = vec![assignment, status, due, other, mentioned, plain];
+        let mut prefs = Preferences::default();
+
+        let items = collect_inbox_items(&tasks, Some("You"), &prefs);
+        assert_eq!(items.len(), 6);
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item.entry.kind == "comment")
+                .count(),
+            2
+        );
+        assert_eq!(items.iter().filter(|item| item.mentions_me).count(), 1);
+
+        prefs.notify_comments = false;
+        let items = collect_inbox_items(&tasks, Some("You"), &prefs);
+        assert_eq!(items.len(), 4);
+        assert!(!items.iter().any(|item| item.entry.kind == "comment"));
+
+        prefs.notify_comments = true;
+        prefs.notify_only_mentions = true;
+        let items = collect_inbox_items(&tasks, Some("You"), &prefs);
+        let comments: Vec<&InboxItem> = items
+            .iter()
+            .filter(|item| item.entry.kind == "comment")
+            .collect();
+        assert_eq!(comments.len(), 1);
+        assert!(comments[0].mentions_me);
+        assert_eq!(comments[0].title, "mentioned");
+
+        prefs.notify_only_mentions = false;
+        prefs.notify_assignments = false;
+        prefs.notify_status_changes = false;
+        prefs.notify_due_soon = false;
+        let items = collect_inbox_items(&tasks, Some("You"), &prefs);
+        assert!(items
+            .iter()
+            .all(|item| matches!(item.entry.kind.as_str(), "comment" | "title")));
+
+        prefs.notify_inapp = false;
+        assert!(collect_inbox_items(&tasks, Some("You"), &prefs).is_empty());
+    }
+
+    #[test]
+    fn mentions_match_full_names_and_reject_longer_words() {
+        assert!(mentions_person("Ping @You about this", "You"));
+        assert!(mentions_person("ping @you.", "You"));
+        assert!(!mentions_person("ping @Younes", "You"));
+        assert!(mentions_person(
+            "@Zakher Sikka can you review?",
+            "Zakher Sikka"
+        ));
+        assert!(mentions_person("@Zakher please review", "Zakher Sikka"));
+        assert!(!mentions_person("no mention here", "You"));
+        assert!(!mentions_person("@You", ""));
+    }
+
+    #[test]
+    fn inbox_pairs_each_comment_with_its_own_activity_entry() {
+        let at = date(2026, 12, 1)
+            .and_hms_opt(9, 0, 0)
+            .expect("valid time")
+            .and_utc();
+        let mut task = inbox_task("thread", "comment", at);
+        let mut second_entry =
+            maham_engine::ActivityEntry::new("comment", "commented on this task");
+        second_entry.created_at = at;
+        task.activity.push(second_entry);
+
+        let mut first = maham_engine::Comment::new("Looks good to me.");
+        first.created_at = at;
+        task.comments.push(first);
+        let mut second = maham_engine::Comment::new("@You please take a look.");
+        second.created_at = at;
+        task.comments.push(second);
+
+        let mut prefs = Preferences::default();
+        assert_eq!(
+            collect_inbox_items(std::slice::from_ref(&task), Some("You"), &prefs).len(),
+            2
+        );
+
+        prefs.notify_only_mentions = true;
+        let items = collect_inbox_items(std::slice::from_ref(&task), Some("You"), &prefs);
+        assert_eq!(items.len(), 1);
+        assert!(items[0].mentions_me);
     }
 }

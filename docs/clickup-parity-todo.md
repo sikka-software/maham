@@ -1071,8 +1071,8 @@ Implement every non-AI ClickUp field type:
 - [ ] **Partial:** Mark all read is implemented. Clear/unclear, per-item read,
       snooze, and bulk actions remain.
 - [ ] Follow/unfollow tasks and Docs; manage followers.
-- [ ] Notification settings per event and per channel: in-app, desktop,
-      browser, email.
+- [x] In-app notification settings per event with mentions and quiet hours.
+- [ ] Desktop, browser, and email notification channels.
 - [ ] Focus mode / mute status with expiry; urgent-DM exceptions.
 - [ ] Desktop and browser push notifications.
 - [ ] Email notifications and reply-by-email.
@@ -1513,10 +1513,11 @@ Implement every non-AI ClickUp card:
       backups and import remain.
 - [ ] API tokens, webhooks, audit log.
 - [x] **Partial:** personal settings profile (name, title, email, colour),
-      theme, accent, scale, and start of week. Timezone, language, date/time
-      formats, density, high contrast, notifications, shortcuts, Labs, and bug
-      report remain.
-- [ ] Notification settings per channel and event.
+      theme, accent, scale, start of week, date/time formats, time zones,
+      currency, and in-app notifications. Density, high contrast, language,
+      shortcuts, Labs, and bug report remain.
+- [x] **Partial:** in-app notification settings per event, mentions, and quiet
+      hours. Desktop, browser, and email channels remain.
 - [ ] Keyboard shortcut editor with reset.
 - [ ] Labs/beta feature toggles.
 - [ ] "What's new" and help center.

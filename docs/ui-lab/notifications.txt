@@ -1,0 +1,76 @@
+# Notification settings: generate a few local Inbox events, capture the new
+# Settings → Notifications section, then filter the Inbox by event and mention.
+# Run from the repository root (demo data, no workspace folder):
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/notifications.txt --out target/ui-lab/notifications
+resize 1440x1100
+
+# Two comments (one mentions You), an assignment, and a status change give the
+# Inbox one entry of each kind a preference toggle can hide.
+click "Draft the Q4 roadmap"
+click "Comments tab"
+click "Write a comment"
+type "Please review the brief, @You."
+click "Send comment"
+click "Write a comment"
+type "Looks good to me."
+click "Send comment"
+click "Properties tab"
+click "Assign a person"
+click "Assign to me"
+click "In progress"
+click "Done"
+click "Inbox"
+shot inbox-all
+
+# The section starts with every event on, desktop alerts unavailable, and
+# quiet hours off. Clicking the section title scrolls it into view; scrolling
+# a little further puts the whole card near the top.
+hotkey ctrl+k
+type "settings"
+key Enter
+click "In-app notifications"
+scroll "In-app notifications" -350
+shot notifications-default
+
+# Turn off status changes and keep only comments that mention You.
+click_nth "Status changes" 1
+click "Only comments that mention me"
+click_nth "Only comments that mention me" 1
+shot notifications-filtered
+click "Done"
+shot inbox-filtered
+
+# Quiet hours wrap across midnight (00:00–23:59 shows the window active now).
+hotkey ctrl+k
+type "settings"
+key Enter
+click_nth "Status changes" 1
+click_nth "Only comments that mention me" 1
+click "Quiet hours"
+click_nth "Quiet hours" 1
+click "Quiet hours start"
+hotkey ctrl+a
+type "00:00"
+click "Quiet hours end"
+hotkey ctrl+a
+type "23:59"
+click "Quiet hours"
+scroll "Quiet hours" 180
+shot notifications-quiet-hours
+click "Done"
+shot inbox-quiet-hours
+
+# With in-app notifications off, event toggles stay visible but disabled and
+# the Inbox shows where to turn them back on.
+hotkey ctrl+k
+type "settings"
+key Enter
+click_nth "Quiet hours" 1
+click "In-app notifications"
+click_nth "In-app notifications" 1
+scroll "In-app notifications" -350
+shot notifications-off
+click "Done"
+shot inbox-disabled

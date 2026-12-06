@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike, Utc};
 use egui::{
     vec2, Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, Frame, Layout, Margin,
     RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
@@ -41,6 +41,12 @@ const MAX_RECENT_SEARCHES: usize = 8;
 
 /// How many named searches the user can keep.
 const MAX_SAVED_SEARCHES: usize = 20;
+
+/// Default start of the optional local quiet window.
+const DEFAULT_QUIET_START: &str = "22:00";
+
+/// Default end of the optional local quiet window.
+const DEFAULT_QUIET_END: &str = "07:00";
 
 /// A saved link shown on the Dashboard.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,6 +189,37 @@ pub struct Preferences {
     pub spaces_sidebar: bool,
     /// Millisecond timestamp of the last time the Inbox was marked read.
     pub last_inbox_seen: i64,
+    /// Show task activity in the Inbox and count unread updates.
+    #[serde(default = "default_true")]
+    pub notify_inapp: bool,
+    /// Inbox entries for assignments and unassignments.
+    #[serde(default = "default_true")]
+    pub notify_assignments: bool,
+    /// Inbox entries for new comments.
+    #[serde(default = "default_true")]
+    pub notify_comments: bool,
+    /// Inbox entries for status changes.
+    #[serde(default = "default_true")]
+    pub notify_status_changes: bool,
+    /// Inbox entries for due dates and reminders.
+    #[serde(default = "default_true")]
+    pub notify_due_soon: bool,
+    /// Hide comments that do not mention the current person.
+    #[serde(default)]
+    pub notify_only_mentions: bool,
+    /// Reserved for native alerts. Normalization keeps this false because a
+    /// local build has no notification service to deliver them.
+    #[serde(default)]
+    pub notify_desktop: bool,
+    /// Pause unread emphasis during a daily local-time window.
+    #[serde(default)]
+    pub quiet_hours_enabled: bool,
+    /// Local-time start of the quiet window, normalized to `HH:MM`.
+    #[serde(default = "default_quiet_start")]
+    pub quiet_start: String,
+    /// Local-time end of the quiet window, normalized to `HH:MM`.
+    #[serde(default = "default_quiet_end")]
+    pub quiet_end: String,
     /// Enabled Home cards in display order.
     pub home_cards: Vec<String>,
     /// Enabled Dashboard cards in display order.
@@ -224,6 +261,18 @@ fn default_dashboard_cards() -> Vec<String> {
     .into_iter()
     .map(str::to_owned)
     .collect()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_quiet_start() -> String {
+    DEFAULT_QUIET_START.to_owned()
+}
+
+fn default_quiet_end() -> String {
+    DEFAULT_QUIET_END.to_owned()
 }
 
 fn default_board_card_size() -> String {
@@ -290,6 +339,51 @@ fn normalize_hex_color(raw: &str) -> Option<String> {
     ))
 }
 
+/// Reads `H`, `HH`, `H:MM`, `HH:MM`, `HMM`, or `HHMM` as a wall-clock time.
+///
+/// Values outside a day are rejected, so a stored `24:00` never becomes
+/// midnight by accident.
+fn parse_clock_time(raw: &str) -> Option<(u32, u32)> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let (hour, minute) = match raw.split_once(':') {
+        Some((hour, minute)) => (parse_clock_piece(hour)?, parse_clock_piece(minute)?),
+        None => {
+            if !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            match raw.len() {
+                1 | 2 => (parse_clock_piece(raw)?, 0),
+                3 | 4 => {
+                    let split = raw.len() - 2;
+                    let (hour, minute) = raw.split_at(split);
+                    (parse_clock_piece(hour)?, parse_clock_piece(minute)?)
+                }
+                _ => return None,
+            }
+        }
+    };
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some((hour, minute))
+}
+
+fn parse_clock_piece(raw: &str) -> Option<u32> {
+    let raw = raw.trim();
+    if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse().ok()
+}
+
+/// Canonical `HH:MM` form of a stored quiet-hours time, or `None` when invalid.
+fn normalize_clock_time(raw: &str) -> Option<String> {
+    parse_clock_time(raw).map(|(hour, minute)| format!("{hour:02}:{minute:02}"))
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
@@ -321,6 +415,16 @@ impl Default for Preferences {
             collapsed_folders: Vec::new(),
             spaces_sidebar: false,
             last_inbox_seen: 0,
+            notify_inapp: true,
+            notify_assignments: true,
+            notify_comments: true,
+            notify_status_changes: true,
+            notify_due_soon: true,
+            notify_only_mentions: false,
+            notify_desktop: false,
+            quiet_hours_enabled: false,
+            quiet_start: default_quiet_start(),
+            quiet_end: default_quiet_end(),
             home_cards: vec![
                 "recents".to_owned(),
                 "agenda".to_owned(),
@@ -366,6 +470,56 @@ impl Preferences {
         }
     }
 
+    /// Whether a wall-clock time falls inside the optional quiet window.
+    ///
+    /// Windows that start later than they end wrap across midnight. Equal
+    /// start and end times describe an empty window, not a full day.
+    pub fn quiet_hours_active_at(&self, hour: u32, minute: u32) -> bool {
+        if !self.quiet_hours_enabled || hour > 23 || minute > 59 {
+            return false;
+        }
+        let (Some((start_hour, start_minute)), Some((end_hour, end_minute))) = (
+            parse_clock_time(&self.quiet_start),
+            parse_clock_time(&self.quiet_end),
+        ) else {
+            return false;
+        };
+        let start = start_hour * 60 + start_minute;
+        let end = end_hour * 60 + end_minute;
+        if start == end {
+            return false;
+        }
+        let now = hour * 60 + minute;
+        if start < end {
+            now >= start && now < end
+        } else {
+            now >= start || now < end
+        }
+    }
+
+    /// Whether the local clock is currently inside the quiet window.
+    pub fn quiet_hours_active_now(&self) -> bool {
+        let now = Local::now();
+        self.quiet_hours_active_at(now.hour(), now.minute())
+    }
+
+    /// Whether one Inbox activity kind should be visible.
+    ///
+    /// Event toggles only cover the categories they name; every other activity
+    /// type stays in the Updates tab. Mentions refine comments only.
+    pub fn inbox_event_visible(&self, kind: &str, mentions_me: bool) -> bool {
+        if !self.notify_inapp {
+            return false;
+        }
+        match kind {
+            "assignees" => self.notify_assignments,
+            "comment" => self.notify_comments && (!self.notify_only_mentions || mentions_me),
+            "status" => self.notify_status_changes,
+            "due" | "reminder" => self.notify_due_soon,
+            _ => true,
+        }
+    }
+
     /// The workspace name shown in chrome: the saved display name when set,
     /// otherwise the label derived from the opened folder.
     pub fn workspace_name(&self, folder_label: &str) -> String {
@@ -402,6 +556,12 @@ impl Preferences {
         self.currency = Currency::from_preference(&self.currency)
             .preference()
             .to_owned();
+        self.quiet_start =
+            normalize_clock_time(&self.quiet_start).unwrap_or_else(default_quiet_start);
+        self.quiet_end = normalize_clock_time(&self.quiet_end).unwrap_or_else(default_quiet_end);
+        // There is no native or server delivery path in a local Maham build,
+        // so a stored "on" value must never imply alerts are being sent.
+        self.notify_desktop = false;
         self.workspace_display_name = self.workspace_display_name.trim().to_owned();
         self.workspace_description = self.workspace_description.trim().to_owned();
         if !self.workspace_slug.is_empty() && !is_valid_workspace_slug(&self.workspace_slug) {
@@ -640,6 +800,9 @@ pub struct SettingsPage {
     open: bool,
     workspace_draft: Option<WorkspaceProfileDraft>,
     person_draft: Option<PersonProfileDraft>,
+    /// Unsaved quiet-hours text, committed to preferences on blur.
+    quiet_start_draft: Option<String>,
+    quiet_end_draft: Option<String>,
     /// Trash entry awaiting a permanent-delete confirmation.
     trash_confirm: Option<String>,
     /// Whether the Empty trash action is awaiting confirmation.
@@ -676,6 +839,8 @@ impl SettingsPage {
     pub fn reset_profile_drafts(&mut self) {
         self.workspace_draft = None;
         self.person_draft = None;
+        self.quiet_start_draft = None;
+        self.quiet_end_draft = None;
         self.trash_confirm = None;
         self.trash_confirm_empty = false;
     }
@@ -801,6 +966,13 @@ impl SettingsPage {
                             appearance(ui, tokens, prefs);
                             date_time(ui, tokens, prefs);
                             tasks(ui, tokens, prefs);
+                            notifications(
+                                ui,
+                                tokens,
+                                prefs,
+                                &mut self.quiet_start_draft,
+                                &mut self.quiet_end_draft,
+                            );
                             task_types(ui, tokens, engine, &mut action);
                             tags(ui, tokens, engine, &mut action);
                             task_templates(ui, tokens, engine, &mut action);
@@ -1561,6 +1733,214 @@ fn tasks(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
             );
         },
     );
+}
+
+fn notifications(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    prefs: &mut Preferences,
+    quiet_start_draft: &mut Option<String>,
+    quiet_end_draft: &mut Option<String>,
+) {
+    section(
+        ui,
+        tokens,
+        "Notifications",
+        "Choose what appears in your Inbox. Maham is local, so nothing is sent by email, push, or the operating system.",
+        |ui| {
+            toggle_row(
+                ui,
+                tokens,
+                "In-app notifications",
+                "Show task activity in the Inbox and count unread updates.",
+                &mut prefs.notify_inapp,
+            );
+            ui.add_space(SPACE_3);
+            ui.add_enabled_ui(prefs.notify_inapp, |ui| {
+                toggle_row(
+                    ui,
+                    tokens,
+                    "Assignments",
+                    "When a task is assigned or unassigned.",
+                    &mut prefs.notify_assignments,
+                );
+                ui.add_space(SPACE_3);
+                toggle_row(
+                    ui,
+                    tokens,
+                    "Comments",
+                    "When someone comments on a task.",
+                    &mut prefs.notify_comments,
+                );
+                ui.add_space(SPACE_3);
+                toggle_row(
+                    ui,
+                    tokens,
+                    "Status changes",
+                    "When a task moves to another status.",
+                    &mut prefs.notify_status_changes,
+                );
+                ui.add_space(SPACE_3);
+                toggle_row(
+                    ui,
+                    tokens,
+                    "Due soon",
+                    "Due date and reminder changes.",
+                    &mut prefs.notify_due_soon,
+                );
+                ui.add_space(SPACE_3);
+                toggle_row(
+                    ui,
+                    tokens,
+                    "Only comments that mention me",
+                    "Hide comments unless they include @ followed by your profile name.",
+                    &mut prefs.notify_only_mentions,
+                );
+            });
+            if !prefs.notify_inapp {
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new(
+                        "Event filters stay visible but have no effect until in-app notifications are on.",
+                    )
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_faint),
+                );
+            }
+
+            ui.add_space(SPACE_4);
+            let mut desktop = prefs.notify_desktop;
+            ui.add_enabled_ui(false, |ui| {
+                toggle_row(
+                    ui,
+                    tokens,
+                    "Desktop alerts",
+                    "Unavailable in this local build. Maham has no notification service, so alerts never leave the app.",
+                    &mut desktop,
+                );
+            });
+            ui.add_space(SPACE_1);
+            ui.label(
+                RichText::new(
+                    "This switch stays off: native alerts need background delivery, which Maham does not include.",
+                )
+                .font(fonts::regular(11.0))
+                .color(tokens.text_faint),
+            );
+
+            ui.add_space(SPACE_4);
+            let quiet_was_enabled = prefs.quiet_hours_enabled;
+            toggle_row(
+                ui,
+                tokens,
+                "Quiet hours",
+                "Pause unread emphasis during a daily window. Updates are still collected.",
+                &mut prefs.quiet_hours_enabled,
+            );
+            if quiet_was_enabled != prefs.quiet_hours_enabled || !prefs.quiet_hours_enabled {
+                *quiet_start_draft = None;
+                *quiet_end_draft = None;
+            }
+            ui.add_space(SPACE_3);
+            ui.add_enabled_ui(prefs.quiet_hours_enabled, |ui| {
+                ui.horizontal_top(|ui| {
+                    quiet_time_field(
+                        ui,
+                        tokens,
+                        "Start",
+                        "Quiet hours start",
+                        prefs,
+                        quiet_start_draft,
+                        true,
+                    );
+                    ui.add_space(SPACE_4);
+                    quiet_time_field(
+                        ui,
+                        tokens,
+                        "End",
+                        "Quiet hours end",
+                        prefs,
+                        quiet_end_draft,
+                        false,
+                    );
+                });
+            });
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new(
+                    "Uses your computer's local time. Windows wrap across midnight, and quiet hours only pause unread emphasis; they never hide or delay updates.",
+                )
+                .font(fonts::regular(11.0))
+                .color(tokens.text_faint),
+            );
+        },
+    );
+}
+
+fn quiet_time_field(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    title: &str,
+    accessible_name: &str,
+    prefs: &mut Preferences,
+    draft: &mut Option<String>,
+    start: bool,
+) {
+    let had_draft = draft.is_some();
+    let mut value = draft.take().unwrap_or_else(|| {
+        if start {
+            prefs.quiet_start.clone()
+        } else {
+            prefs.quiet_end.clone()
+        }
+    });
+    ui.vertical(|ui| {
+        ui.label(
+            RichText::new(title)
+                .font(fonts::medium(11.5))
+                .color(tokens.text_muted),
+        );
+        ui.add_space(SPACE_1);
+        let response = ui
+            .add(
+                TextEdit::singleline(&mut value)
+                    .font(fonts::mono(12.5))
+                    .hint_text(if start {
+                        DEFAULT_QUIET_START
+                    } else {
+                        DEFAULT_QUIET_END
+                    })
+                    .margin(Margin::symmetric(10, 6))
+                    .desired_width(88.0)
+                    .id_salt(accessible_name),
+            )
+            .accessible_name(accessible_name);
+        if response.lost_focus() {
+            let normalized = normalize_clock_time(&value).unwrap_or_else(|| {
+                if start {
+                    default_quiet_start()
+                } else {
+                    default_quiet_end()
+                }
+            });
+            value = normalized.clone();
+            if start {
+                prefs.quiet_start = normalized;
+            } else {
+                prefs.quiet_end = normalized;
+            }
+        } else if response.changed() || had_draft || response.has_focus() {
+            *draft = Some(value.clone());
+        }
+        if normalize_clock_time(&value).is_none() {
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("Use HH:MM, like 22:00.")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.danger),
+            );
+        }
+    });
 }
 
 fn task_types(ui: &mut Ui, tokens: &Tokens, engine: &Engine, action: &mut Option<SettingsAction>) {
@@ -2396,6 +2776,16 @@ mod tests {
             collapsed_folders: vec!["Work/Website".to_owned()],
             spaces_sidebar: true,
             last_inbox_seen: 1_234_567,
+            notify_inapp: true,
+            notify_assignments: false,
+            notify_comments: true,
+            notify_status_changes: false,
+            notify_due_soon: true,
+            notify_only_mentions: true,
+            notify_desktop: false,
+            quiet_hours_enabled: true,
+            quiet_start: "21:30".to_owned(),
+            quiet_end: "06:45".to_owned(),
             home_cards: vec!["recents".to_owned(), "goals".to_owned()],
             dashboard_cards: vec!["stats".to_owned(), "goals".to_owned()],
             wip_limits: BTreeMap::from([("todo".to_owned(), 2)]),
@@ -2441,6 +2831,16 @@ mod tests {
         assert!(prefs.workspace_description.is_empty());
         assert!(prefs.workspace_slug.is_empty());
         assert!(prefs.workspace_color.is_empty());
+        assert!(prefs.notify_inapp);
+        assert!(prefs.notify_assignments);
+        assert!(prefs.notify_comments);
+        assert!(prefs.notify_status_changes);
+        assert!(prefs.notify_due_soon);
+        assert!(!prefs.notify_only_mentions);
+        assert!(!prefs.notify_desktop);
+        assert!(!prefs.quiet_hours_enabled);
+        assert_eq!(prefs.quiet_start, "22:00");
+        assert_eq!(prefs.quiet_end, "07:00");
     }
 
     #[test]
@@ -2510,6 +2910,106 @@ mod tests {
         assert_eq!(prefs.time_format, "12h");
         assert!(prefs.timezone.is_empty());
         assert_eq!(prefs.currency, "USD");
+    }
+
+    #[test]
+    fn quiet_hours_normalize_and_fall_back_to_hh_mm() {
+        let prefs = Preferences::from_json(
+            r#"{
+                "quiet_hours_enabled": true,
+                "quiet_start": " 7:5 ",
+                "quiet_end": "0700"
+            }"#,
+        )
+        .expect("preferences load");
+
+        assert!(prefs.quiet_hours_enabled);
+        assert_eq!(prefs.quiet_start, "07:05");
+        assert_eq!(prefs.quiet_end, "07:00");
+
+        let prefs = Preferences::from_json(
+            r#"{
+                "quiet_start": "24:00",
+                "quiet_end": "noon"
+            }"#,
+        )
+        .expect("preferences load");
+
+        assert_eq!(prefs.quiet_start, "22:00");
+        assert_eq!(prefs.quiet_end, "07:00");
+        assert_eq!(normalize_clock_time("6:30").as_deref(), Some("06:30"));
+        assert_eq!(normalize_clock_time("630").as_deref(), Some("06:30"));
+        assert_eq!(normalize_clock_time("18").as_deref(), Some("18:00"));
+        assert_eq!(normalize_clock_time("12:60"), None);
+        assert_eq!(normalize_clock_time(""), None);
+    }
+
+    #[test]
+    fn quiet_hours_wrap_across_midnight() {
+        let mut prefs = Preferences {
+            quiet_hours_enabled: true,
+            quiet_start: "22:00".to_owned(),
+            quiet_end: "07:00".to_owned(),
+            ..Preferences::default()
+        };
+
+        assert!(prefs.quiet_hours_active_at(22, 0));
+        assert!(prefs.quiet_hours_active_at(23, 59));
+        assert!(prefs.quiet_hours_active_at(0, 0));
+        assert!(prefs.quiet_hours_active_at(6, 59));
+        assert!(!prefs.quiet_hours_active_at(7, 0));
+        assert!(!prefs.quiet_hours_active_at(21, 59));
+        assert!(!prefs.quiet_hours_active_at(12, 0));
+
+        prefs.quiet_start = "09:00".to_owned();
+        prefs.quiet_end = "17:00".to_owned();
+        assert!(!prefs.quiet_hours_active_at(8, 59));
+        assert!(prefs.quiet_hours_active_at(9, 0));
+        assert!(prefs.quiet_hours_active_at(16, 59));
+        assert!(!prefs.quiet_hours_active_at(17, 0));
+
+        prefs.quiet_start = "22:00".to_owned();
+        prefs.quiet_end = "22:00".to_owned();
+        assert!(!prefs.quiet_hours_active_at(22, 0));
+
+        prefs.quiet_hours_enabled = false;
+        assert!(!prefs.quiet_hours_active_at(23, 0));
+    }
+
+    #[test]
+    fn notification_preferences_filter_inbox_events_and_mentions() {
+        let mut prefs = Preferences::default();
+        assert!(prefs.inbox_event_visible("assignees", false));
+        assert!(prefs.inbox_event_visible("comment", false));
+        assert!(prefs.inbox_event_visible("status", false));
+        assert!(prefs.inbox_event_visible("due", false));
+        assert!(prefs.inbox_event_visible("title", false));
+
+        prefs.notify_assignments = false;
+        prefs.notify_comments = false;
+        prefs.notify_status_changes = false;
+        prefs.notify_due_soon = false;
+        assert!(!prefs.inbox_event_visible("assignees", false));
+        assert!(!prefs.inbox_event_visible("comment", true));
+        assert!(!prefs.inbox_event_visible("status", false));
+        assert!(!prefs.inbox_event_visible("due", false));
+        assert!(prefs.inbox_event_visible("title", false));
+
+        prefs.notify_comments = true;
+        prefs.notify_only_mentions = true;
+        assert!(!prefs.inbox_event_visible("comment", false));
+        assert!(prefs.inbox_event_visible("comment", true));
+
+        prefs.notify_inapp = false;
+        assert!(!prefs.inbox_event_visible("assignees", false));
+        assert!(!prefs.inbox_event_visible("comment", true));
+    }
+
+    #[test]
+    fn desktop_alerts_stay_off_without_a_delivery_service() {
+        let prefs =
+            Preferences::from_json(r#"{"notify_desktop": true}"#).expect("preferences load");
+        assert!(!prefs.notify_desktop);
     }
 
     #[test]

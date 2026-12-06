@@ -148,6 +148,17 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/backups-and-export.txt --out target/ui-lab/backups-export
 ```
 
+[`notifications.txt`](ui-lab/notifications.txt) creates local assignment,
+comment, and status activity, then captures Settings → Notifications with every
+event on, with status changes hidden and only mentions kept, with quiet hours
+enabled, and with in-app notifications off. It also captures the Inbox after
+each change:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/notifications.txt --out target/ui-lab/notifications
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

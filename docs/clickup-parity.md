@@ -633,6 +633,15 @@ still TODO.
   relative timestamps, task/list context, Mark all read, and a persisted
   last-seen timestamp. Reference: `target/ui-lab/inbox-feed.png` and
   `inbox-empty.png`.
+- Settings → **Notifications** controls in-app delivery per event (assignments,
+  comments, status changes, due dates and reminders) plus a mentions-only
+  filter. Quiet hours wrap across midnight and pause unread emphasis without
+  hiding or delaying updates. The desktop-alerts switch stays disabled and is
+  normalized to off because a local build has no delivery service. Reference:
+  `target/ui-lab/notifications/notifications-default.png`,
+  `notifications-filtered.png`, `notifications-quiet-hours.png`,
+  `notifications-off.png`, `inbox-filtered.png`, `inbox-quiet-hours.png`, and
+  `inbox-disabled.png`.
 - List keyboard navigation: arrow keys move the selected row, Shift+arrow
   extends the bulk selection, and editors/menus keep their own keys.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column
