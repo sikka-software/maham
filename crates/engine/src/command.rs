@@ -350,6 +350,22 @@ pub enum Command {
         id: String,
         offset: isize,
     },
+    /// Renames a tag everywhere it is used. Filters that referenced the old
+    /// name follow the rename, and tasks that already carried both spellings
+    /// keep a single tag.
+    RenameTag {
+        from: String,
+        to: String,
+    },
+    /// Removes a tag from every task and clears filters that referenced it.
+    DeleteTag {
+        tag: String,
+    },
+    /// Merges one tag into an existing tag, keeping the target's spelling.
+    MergeTags {
+        from: String,
+        into: String,
+    },
     /// Adds a person to the local workspace registry.
     AddPerson {
         name: String,

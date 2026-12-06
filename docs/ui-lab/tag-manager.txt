@@ -1,0 +1,25 @@
+# Tag manager: open Settings, then the Tags manager. Capture the tag list with
+# usage counts, the inline rename form, and the delete confirmation. Run from
+# the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/tag-manager.txt \
+#       --out target/ui-lab/tag-manager
+resize 1440x1000
+hotkey ctrl+k
+type "settings"
+key Enter
+click "Manage tags"
+
+# Counts come from the demo tasks and are ordered by usage, then name. Renaming
+# one spelling onto another merges the tags.
+shot tag-manager-counts
+click "Edit work"
+hotkey ctrl+a
+type "deep-work"
+shot tag-manager-rename
+click "Cancel"
+
+# Deleting asks first and states how many tasks will lose the tag.
+click "Delete work"
+shot tag-manager-delete

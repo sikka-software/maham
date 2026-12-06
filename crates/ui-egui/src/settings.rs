@@ -557,6 +557,8 @@ pub enum SettingsAction {
     DeleteTaskTemplate(String),
     /// Opens the dedicated task type manager.
     OpenTaskTypeManager,
+    /// Opens the dedicated tag manager.
+    OpenTagManager,
     /// Saves the current person's profile to the local people registry.
     UpdatePerson {
         id: String,
@@ -738,6 +740,7 @@ impl SettingsPage {
                             date_time(ui, tokens, prefs);
                             tasks(ui, tokens, prefs);
                             task_types(ui, tokens, engine, &mut action);
+                            tags(ui, tokens, engine, &mut action);
                             task_templates(ui, tokens, engine, &mut action);
                             workspace(ui, tokens, engine, can_pick_folder, &mut action);
                             about(ui, tokens, &mut action);
@@ -1555,6 +1558,75 @@ fn task_types(ui: &mut Ui, tokens: &Tokens, engine: &Engine, action: &mut Option
             .clicked()
             {
                 *action = Some(SettingsAction::OpenTaskTypeManager);
+            }
+        },
+    );
+}
+
+fn tags(ui: &mut Ui, tokens: &Tokens, engine: &Engine, action: &mut Option<SettingsAction>) {
+    section(
+        ui,
+        tokens,
+        "Tags",
+        "Tags are plain text stored on each task. Rename, merge, or remove one without hunting through files.",
+        |ui| {
+            if !engine.has_workspace() {
+                ui.label(
+                    RichText::new("Open a workspace to manage tags.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+                return;
+            }
+            let tags = engine.tag_usage();
+            if tags.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "No tags yet. Add tags from a task's Tags field, then rename or merge them here.",
+                    )
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+                );
+            } else {
+                for (tag, count) in tags {
+                    ui.horizontal(|ui| {
+                        let (icon_rect, _) =
+                            ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                        ui.painter().rect_filled(
+                            icon_rect,
+                            CornerRadius::same(5),
+                            Tokens::with_alpha(tokens.accent, 30),
+                        );
+                        widgets::paint_icon(
+                            ui.painter(),
+                            icon_rect.shrink(3.5),
+                            Icon::Tag,
+                            tokens.accent,
+                            tokens.panel_alt,
+                        );
+                        ui.label(
+                            RichText::new(format!("#{tag}"))
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(match count {
+                                    0 => "No tasks".to_owned(),
+                                    1 => "1 task".to_owned(),
+                                    count => format!("{count} tasks"),
+                                })
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                            );
+                        });
+                    });
+                    ui.add_space(SPACE_1);
+                }
+            }
+            ui.add_space(SPACE_2);
+            if widgets::button(ui, tokens, "Manage tags", ButtonStyle::Secondary, false).clicked() {
+                *action = Some(SettingsAction::OpenTagManager);
             }
         },
     );

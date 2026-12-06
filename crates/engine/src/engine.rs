@@ -784,6 +784,39 @@ impl Engine {
         tags
     }
 
+    /// Every distinct tag spelling and the number of tasks that use it,
+    /// ordered by frequency then name.
+    ///
+    /// Unlike [`Engine::tag_counts`], spellings that differ only by case stay
+    /// separate so the tag manager can show and merge duplicates. The count is
+    /// per task, not per occurrence.
+    pub fn tag_usage(&self) -> Vec<(String, usize)> {
+        let mut tags: BTreeMap<(String, String), usize> = BTreeMap::new();
+        for task in &self.tasks {
+            let mut seen: Vec<&str> = Vec::new();
+            for tag in &task.tags {
+                if seen
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(tag))
+                {
+                    continue;
+                }
+                seen.push(tag);
+                *tags.entry((tag.to_lowercase(), tag.clone())).or_insert(0) += 1;
+            }
+        }
+        let mut tags: Vec<(String, usize)> = tags
+            .into_iter()
+            .map(|((_, spelling), count)| (spelling, count))
+            .collect();
+        tags.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        tags
+    }
+
     /// Opens a native workspace folder, creating it (and `tasks/`) if needed.
     pub fn open_workspace(&mut self, path: PathBuf) -> Result<Outcome, EngineError> {
         #[cfg(target_arch = "wasm32")]
@@ -1026,6 +1059,9 @@ impl Engine {
             } => self.update_task_type(&id, name, color, icon),
             Command::DeleteTaskType { id } => self.delete_task_type(&id),
             Command::ReorderTaskType { id, offset } => self.reorder_task_type(&id, offset),
+            Command::RenameTag { from, to } => self.rename_tag(&from, &to),
+            Command::DeleteTag { tag } => self.delete_tag(&tag),
+            Command::MergeTags { from, into } => self.merge_tags(&from, &into),
             Command::AddPerson {
                 name,
                 email,
@@ -4113,6 +4149,195 @@ impl Engine {
         Ok(Outcome::notice("Person removed"))
     }
 
+    /// Resolves a tag to the spelling used by the tasks, ignoring case and a
+    /// leading `#`.
+    fn canonical_tag(&self, tag: &str) -> Result<String, EngineError> {
+        let needle = tag.trim().trim_start_matches('#').trim();
+        let variants: Vec<String> = self.tag_usage().into_iter().map(|(tag, _)| tag).collect();
+        variants
+            .iter()
+            .find(|existing| existing.as_str() == needle)
+            .or_else(|| {
+                variants
+                    .iter()
+                    .find(|existing| existing.eq_ignore_ascii_case(needle))
+            })
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidTag(format!("Tag '#{needle}' was not found")))
+    }
+
+    fn rename_tag(&mut self, from: &str, to: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let source = self.canonical_tag(from)?;
+        let requested = validate_tag_name(to)?;
+        // Renaming onto an existing spelling is a merge. Keep the spelling
+        // already used by the workspace so no case variant is left behind.
+        let target = if requested.eq_ignore_ascii_case(&source) {
+            requested
+        } else {
+            self.canonical_tag(&requested).unwrap_or(requested)
+        };
+        if target == source {
+            return Ok(Outcome::notice(format!("Tag #{source} is unchanged")));
+        }
+        let count = self.apply_tag_change(&source, Some(&target))?;
+        Ok(Outcome::notice(format!(
+            "Renamed tag #{source} to #{target} on {count} task{}",
+            if count == 1 { "" } else { "s" }
+        )))
+    }
+
+    fn delete_tag(&mut self, tag: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let source = self.canonical_tag(tag)?;
+        let count = self.apply_tag_change(&source, None)?;
+        Ok(Outcome::notice(format!(
+            "Deleted tag #{source} from {count} task{}",
+            if count == 1 { "" } else { "s" }
+        )))
+    }
+
+    fn merge_tags(&mut self, from: &str, into: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let source = self.canonical_tag(from)?;
+        let target = self.canonical_tag(into)?;
+        if source == target {
+            return Ok(Outcome::notice(format!("Tag #{source} is already merged")));
+        }
+        let count = self.apply_tag_change(&source, Some(&target))?;
+        Ok(Outcome::notice(format!(
+            "Merged tag #{source} into #{target} on {count} task{}",
+            if count == 1 { "" } else { "s" }
+        )))
+    }
+
+    /// Applies a rename (`Some`) or delete (`None`) to every task and to the
+    /// saved filters, views, and templates that referenced the tag. Writes the
+    /// changed task files and persists the updated workspace config.
+    fn apply_tag_change(
+        &mut self,
+        source: &str,
+        target: Option<&str>,
+    ) -> Result<usize, EngineError> {
+        let mut updates: Vec<Task> = Vec::new();
+        for task in &self.tasks {
+            if !task.tags.iter().any(|tag| tag.eq_ignore_ascii_case(source)) {
+                continue;
+            }
+            let mut changed = task.clone();
+            let mut tags: Vec<String> = Vec::new();
+            for tag in &changed.tags {
+                let next = if tag.eq_ignore_ascii_case(source) {
+                    target.map(str::to_owned)
+                } else {
+                    Some(tag.clone())
+                };
+                let Some(next) = next else {
+                    continue;
+                };
+                if !tags
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&next))
+                {
+                    tags.push(next);
+                }
+            }
+            if tags != changed.tags {
+                changed.tags = tags;
+                changed.activity.push(ActivityEntry::new(
+                    "tags",
+                    match target {
+                        Some(target) => format!("renamed tag #{source} to #{target}"),
+                        None => format!("removed tag #{source}"),
+                    },
+                ));
+                updates.push(changed);
+            }
+        }
+
+        let mut next = self.config.clone();
+        let mut config_changed = false;
+        for saved in &mut next.saved_filters {
+            if saved
+                .tag_filter
+                .as_ref()
+                .is_some_and(|tag| tag.eq_ignore_ascii_case(source))
+            {
+                saved.tag_filter = target.map(str::to_owned);
+                config_changed = true;
+            }
+        }
+        for view in &mut next.views {
+            if view
+                .settings
+                .tag_filter
+                .as_ref()
+                .is_some_and(|tag| tag.eq_ignore_ascii_case(source))
+            {
+                view.settings.tag_filter = target.map(str::to_owned);
+                config_changed = true;
+            }
+        }
+        for template in &mut next.task_templates {
+            if !template
+                .tags
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(source))
+            {
+                continue;
+            }
+            let mut tags: Vec<String> = Vec::new();
+            for tag in &template.tags {
+                let next = if tag.eq_ignore_ascii_case(source) {
+                    target.map(str::to_owned)
+                } else {
+                    Some(tag.clone())
+                };
+                let Some(next) = next else {
+                    continue;
+                };
+                if !tags
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&next))
+                {
+                    tags.push(next);
+                }
+            }
+            template.tags = tags;
+            config_changed = true;
+        }
+
+        {
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            for task in &updates {
+                store.write_task(task)?;
+            }
+        }
+        for updated in &updates {
+            if let Some(task) = self
+                .tasks
+                .iter_mut()
+                .find(|task| task.key() == updated.key())
+            {
+                *task = updated.clone();
+            }
+        }
+        if !updates.is_empty() {
+            self.tasks.sort_by(compare_tasks);
+        }
+        if config_changed {
+            self.replace_config(next)?;
+        }
+        if self
+            .tag_filter
+            .as_ref()
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(source))
+        {
+            self.tag_filter = target.map(str::to_owned);
+        }
+        Ok(updates.len())
+    }
+
     fn create_whiteboard(&mut self, name: String) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let name = validate_whiteboard_name(name)?;
@@ -4808,6 +5033,19 @@ fn validate_task_type_icon(icon: String) -> Result<String, EngineError> {
         )));
     }
     Ok(icon)
+}
+
+fn validate_tag_name(name: &str) -> Result<String, EngineError> {
+    let tag = name.trim().trim_start_matches('#').trim();
+    if tag.is_empty() {
+        return Err(EngineError::InvalidTag("A tag needs a name".to_owned()));
+    }
+    if tag.chars().any(char::is_whitespace) || tag.contains(',') {
+        return Err(EngineError::InvalidTag(
+            "Tags cannot contain spaces or commas".to_owned(),
+        ));
+    }
+    Ok(tag.to_owned())
 }
 
 fn validate_whiteboard_name(name: String) -> Result<String, EngineError> {
@@ -6306,6 +6544,292 @@ mod tests {
         engine.execute(Command::DeleteTask { key: parent }).unwrap();
         assert!(engine.task(&child).is_none());
         assert!(engine.task(&grandchild).is_none());
+    }
+
+    #[test]
+    fn renaming_a_tag_updates_tasks_dedupes_and_persists() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let first = engine
+            .execute(Command::CreateTask {
+                title: "Alpha".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let second = engine
+            .execute(Command::CreateTask {
+                title: "Beta".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        for (key, tags) in [
+            (&first, vec!["work".to_owned(), "office".to_owned()]),
+            (&second, vec!["work".to_owned()]),
+        ] {
+            engine
+                .execute(Command::UpdateTask {
+                    key: key.clone(),
+                    patch: TaskPatch {
+                        tags: Some(tags),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+
+        engine
+            .execute(Command::RenameTag {
+                from: "  #WORK  ".to_owned(),
+                to: "  #office  ".to_owned(),
+            })
+            .unwrap();
+
+        assert_eq!(engine.task(&first).unwrap().tags, vec!["office"]);
+        assert_eq!(engine.task(&second).unwrap().tags, vec!["office"]);
+        assert_eq!(engine.tag_usage(), vec![("office".to_owned(), 2)]);
+        for invalid in ["", "#", "two words", "work,home"] {
+            assert!(matches!(
+                engine.execute(Command::RenameTag {
+                    from: "office".to_owned(),
+                    to: invalid.to_owned(),
+                }),
+                Err(EngineError::InvalidTag(_))
+            ));
+        }
+        let file = std::fs::read_to_string(dir.path().join("tasks").join(format!("{first}.md")))
+            .expect("renamed task file");
+        assert!(file.contains("tags: [\"office\"]"));
+        assert!(!file.contains("tags: [\"work\""));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.task(&first).unwrap().tags, vec!["office"]);
+        assert_eq!(reopened.task(&second).unwrap().tags, vec!["office"]);
+        assert_eq!(reopened.tag_usage(), vec![("office".to_owned(), 2)]);
+    }
+
+    #[test]
+    fn deleting_a_tag_removes_it_and_persists() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Alpha".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    tags: Some(vec!["work".to_owned(), "office".to_owned()]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::DeleteTag {
+                tag: "#work".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().tags, vec!["office"]);
+        assert!(!engine.tag_usage().iter().any(|(tag, _)| tag == "work"));
+        let file = std::fs::read_to_string(dir.path().join("tasks").join(format!("{key}.md")))
+            .expect("deleted tag file");
+        assert!(file.contains("tags: [\"office\"]"));
+        assert!(!file.contains("tags: [\"work\""));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.task(&key).unwrap().tags, vec!["office"]);
+        assert!(reopened
+            .execute(Command::DeleteTag {
+                tag: "work".to_owned()
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn tag_renames_and_deletes_clean_up_filters_and_saved_views() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Alpha".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    tags: Some(vec!["work".to_owned()]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetTagFilter {
+                tag: Some("work".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SaveFilter {
+                name: "Work tag".to_owned(),
+            })
+            .unwrap();
+        let list_view = engine
+            .config()
+            .views
+            .iter()
+            .find(|view| view.kind == ViewKind::List)
+            .unwrap()
+            .id
+            .clone();
+        engine
+            .execute(Command::SaveViewSettings {
+                id: list_view.clone(),
+                settings: ViewSettings {
+                    tag_filter: Some("work".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::RenameTag {
+                from: "work".to_owned(),
+                to: "focus".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(engine.tag_filter(), Some("focus"));
+        assert_eq!(engine.visible_tasks().len(), 1);
+        assert_eq!(
+            engine.config().saved_filters[0].tag_filter.as_deref(),
+            Some("focus")
+        );
+        assert_eq!(
+            engine
+                .config()
+                .views
+                .iter()
+                .find(|view| view.id == list_view)
+                .unwrap()
+                .settings
+                .tag_filter
+                .as_deref(),
+            Some("focus")
+        );
+
+        engine
+            .execute(Command::DeleteTag {
+                tag: "focus".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(engine.tag_filter(), None);
+        assert_eq!(engine.config().saved_filters[0].tag_filter, None);
+        assert_eq!(
+            engine
+                .config()
+                .views
+                .iter()
+                .find(|view| view.id == list_view)
+                .unwrap()
+                .settings
+                .tag_filter,
+            None
+        );
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.task(&key).unwrap().tags.is_empty());
+        assert_eq!(reopened.tag_filter(), None);
+        assert_eq!(reopened.config().saved_filters[0].tag_filter, None);
+        assert_eq!(
+            reopened
+                .config()
+                .views
+                .iter()
+                .find(|view| view.id == list_view)
+                .unwrap()
+                .settings
+                .tag_filter,
+            None
+        );
+    }
+
+    #[test]
+    fn merging_case_variants_keeps_one_spelling_and_renames_onto_other_tags() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let first = engine
+            .execute(Command::CreateTask {
+                title: "Alpha".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let second = engine
+            .execute(Command::CreateTask {
+                title: "Beta".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let third = engine
+            .execute(Command::CreateTask {
+                title: "Gamma".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        for (key, tag) in [(&first, "Design"), (&second, "design"), (&third, "office")] {
+            engine
+                .execute(Command::UpdateTask {
+                    key: key.clone(),
+                    patch: TaskPatch {
+                        tags: Some(vec![tag.to_owned()]),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        assert_eq!(engine.tag_usage().len(), 3);
+
+        engine
+            .execute(Command::MergeTags {
+                from: "Design".to_owned(),
+                into: "design".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(engine.task(&first).unwrap().tags, vec!["design"]);
+        assert_eq!(engine.task(&second).unwrap().tags, vec!["design"]);
+        assert_eq!(
+            engine
+                .tag_usage()
+                .into_iter()
+                .find(|(tag, _)| tag.eq_ignore_ascii_case("design"))
+                .map(|(_, count)| count),
+            Some(2)
+        );
+
+        engine
+            .execute(Command::RenameTag {
+                from: "design".to_owned(),
+                to: "office".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(engine.task(&first).unwrap().tags, vec!["office"]);
+        assert_eq!(engine.task(&second).unwrap().tags, vec!["office"]);
+        assert_eq!(engine.tag_usage(), vec![("office".to_owned(), 3)]);
     }
 
     #[test]

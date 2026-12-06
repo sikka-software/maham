@@ -120,6 +120,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --out target/ui-lab/task-type-manager
 ```
 
+[`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
+captures the tag list with usage counts, the inline rename form, and the delete
+confirmation:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/tag-manager.txt --out target/ui-lab/tag-manager
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

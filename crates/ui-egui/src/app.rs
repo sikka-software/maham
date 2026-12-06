@@ -31,6 +31,7 @@ use crate::platform::{Platform, WebPlatform};
 use crate::settings::{Preferences, SettingsAction, SettingsPage, WeekStart};
 use crate::statuses::StatusManager;
 use crate::table;
+use crate::tags::TagManager;
 use crate::task_types::TaskTypeManager;
 use crate::theme::{
     self, AccentScheme, Tokens, CONTROL_HEIGHT, INSPECTOR_WIDTH, MENU_BAR_HEIGHT, RADIUS_LG,
@@ -215,6 +216,7 @@ pub struct MahamApp {
     settings: SettingsPage,
     status_manager: StatusManager,
     task_type_manager: TaskTypeManager,
+    tag_manager: TagManager,
     column_manager: ColumnManagerState,
     cell_editor: Option<CellEditorState>,
     prefs: Preferences,
@@ -613,6 +615,7 @@ impl MahamApp {
             settings: SettingsPage::default(),
             status_manager: StatusManager::new(),
             task_type_manager: TaskTypeManager::new(),
+            tag_manager: TagManager::new(),
             column_manager: ColumnManagerState::default(),
             cell_editor: None,
             prefs,
@@ -1133,9 +1136,9 @@ impl MahamApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        // The task type manager owns Escape and blocks app shortcuts while its
-        // modal is open.
-        if self.task_type_manager.is_open() {
+        // The task type and tag managers own Escape and block app shortcuts
+        // while their modals are open.
+        if self.task_type_manager.is_open() || self.tag_manager.is_open() {
             return;
         }
 
@@ -18979,6 +18982,7 @@ impl MahamApp {
                 }
             }
             SettingsAction::OpenTaskTypeManager => self.task_type_manager.open(),
+            SettingsAction::OpenTagManager => self.tag_manager.open(),
             SettingsAction::UpdatePerson {
                 id,
                 name,
@@ -19302,6 +19306,7 @@ impl eframe::App for MahamApp {
             .show(&ctx, &self.tokens, &mut self.engine);
         self.task_type_manager
             .show(&ctx, &self.tokens, &mut self.engine);
+        self.tag_manager.show(&ctx, &self.tokens, &mut self.engine);
         let tokens = self.tokens;
         self.show_search_overlay(&ctx, &tokens);
         self.show_view_rename(&ctx);
