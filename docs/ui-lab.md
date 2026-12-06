@@ -159,6 +159,16 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/notifications.txt --out target/ui-lab/notifications
 ```
 
+[`keyboard-shortcuts.txt`](ui-lab/keyboard-shortcuts.txt) opens Settings →
+Keyboard shortcuts, captures a new command-palette combination, shows the
+duplicate warning, and walks through the per-row reset and the Reset all
+confirmation:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/keyboard-shortcuts.txt --out target/ui-lab/keyboard-shortcuts
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

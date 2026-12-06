@@ -1,0 +1,43 @@
+# Keyboard shortcuts settings: open Settings, capture a new combination, then
+# exercise the per-row reset and the Reset all confirmation.
+# Run from the repository root (demo data, no workspace folder):
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/keyboard-shortcuts.txt --out target/ui-lab/keyboard-shortcuts
+resize 1440x1100
+
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# The section sits below Appearance. Clicking its title scrolls it into view.
+click "Keyboard shortcuts"
+scroll "Keyboard shortcuts" -220
+shot shortcuts-table
+
+# Click a binding, then press the new combination. The label switches to
+# "Press keys…" while the row listens.
+click "Shortcut for Open command palette"
+shot shortcuts-capture
+hotkey ctrl+shift+p
+shot shortcuts-changed
+
+# A duplicate is not saved; the warning names the action that owns the keys.
+click "Shortcut for New task"
+hotkey ctrl+shift+p
+shot shortcuts-duplicate
+key Escape
+
+# Backspace clears the row to unbound; Reset restores the default.
+click "Shortcut for Search workspace"
+key Backspace
+shot shortcuts-unbound
+click "Reset Search workspace"
+
+# Reset one row, then reset everything and show the confirmation.
+click "Reset Open command palette"
+shot shortcuts-row-reset
+click "Reset all"
+shot shortcuts-reset-confirm
+click "Reset all"
+shot shortcuts-reset-done

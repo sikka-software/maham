@@ -15,6 +15,7 @@ mod palette;
 mod people;
 mod platform;
 mod settings;
+mod shortcuts;
 mod statuses;
 mod table;
 mod tags;

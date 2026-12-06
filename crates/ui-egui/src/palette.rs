@@ -1,15 +1,18 @@
 //! Command palette (Ctrl/Cmd+K), quick-create, and list dialogs.
 
+use std::collections::BTreeMap;
+
 use chrono::{Local, NaiveDate};
 use egui::{
-    epaint::Shadow, Align, Align2, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Modal,
-    Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
+    epaint::Shadow, os::OperatingSystem, Align, Align2, Color32, CornerRadius, Frame, Id, Key,
+    Layout, Margin, Modal, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
 };
 use maham_engine::{
     list_folder, list_name, list_space, Engine, Filter, ListFilter, Priority, WorkspaceConfig,
 };
 
 use crate::fonts;
+use crate::shortcuts::{self, ShortcutAction};
 use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
 use crate::widgets::{self, ButtonStyle, Icon, PaletteLeading};
 
@@ -339,10 +342,34 @@ impl PaletteCommand {
         }
     }
 
-    /// A right-aligned hint. Only real shortcuts are named as shortcuts.
-    fn hint(self) -> &'static str {
+    /// A right-aligned hint. Real shortcuts come from the registry so a
+    /// customized binding is shown correctly; everything else is a category.
+    fn hint(self, shortcuts: &BTreeMap<String, String>, os: OperatingSystem) -> String {
+        if let Some(action) = self.shortcut() {
+            if let Some(binding) = shortcuts::primary_binding(action, shortcuts) {
+                return binding.display_for(os);
+            }
+        }
+        self.category().to_owned()
+    }
+
+    /// The registry action behind a command, when it has one.
+    fn shortcut(self) -> Option<ShortcutAction> {
         match self {
-            Self::NewTask => "Ctrl/Cmd N",
+            Self::NewTask => Some(ShortcutAction::NewTask),
+            Self::Inbox => Some(ShortcutAction::OpenInbox),
+            Self::Docs => Some(ShortcutAction::OpenDocs),
+            Self::Settings => Some(ShortcutAction::OpenSettings),
+            Self::Search => Some(ShortcutAction::SearchWorkspace),
+            Self::ToggleTheme => Some(ShortcutAction::ToggleTheme),
+            Self::OpenWorkspace => Some(ShortcutAction::OpenWorkspaceFolder),
+            _ => None,
+        }
+    }
+
+    fn category(self) -> &'static str {
+        match self {
+            Self::NewTask => "Task",
             Self::NewList => "Folder",
             Self::NewDoc => "Doc",
             Self::NewWhiteboard => "Canvas",
@@ -358,11 +385,11 @@ impl PaletteCommand {
             Self::Goals => "Goal",
             Self::People => "Directory",
             Self::Automations => "Rules",
-            Self::Settings => "Ctrl/Cmd ,",
-            Self::Search => "Ctrl/Cmd J",
+            Self::Settings => "Workspace",
+            Self::Search => "Tasks",
             Self::ToggleTheme => "Theme",
             Self::SyncGit => "Git",
-            Self::OpenWorkspace => "Ctrl/Cmd O",
+            Self::OpenWorkspace => "Folder",
             Self::Refresh => "Reload",
             Self::ManageStatuses => "Statuses",
             Self::ManageTaskTypes => "Task types",
@@ -498,6 +525,7 @@ impl PaletteState {
         tokens: &Tokens,
         engine: &Engine,
         can_pick_folder: bool,
+        shortcuts: &BTreeMap<String, String>,
     ) -> Option<PaletteAction> {
         if !self.open {
             return None;
@@ -554,7 +582,7 @@ impl PaletteState {
 
             ui.add_space(SPACE_4);
             let query = self.query.trim().to_lowercase();
-            let items = build_items(engine, &query, can_pick_folder, tokens);
+            let items = build_items(engine, &query, can_pick_folder, tokens, shortcuts, ctx.os());
             let count = items.len();
 
             if count == 0 {
@@ -676,11 +704,17 @@ struct Item {
     leading: Option<PaletteLeading>,
 }
 
-fn command_item(command: PaletteCommand, engine: &Engine, can_pick_folder: bool) -> Item {
+fn command_item(
+    command: PaletteCommand,
+    engine: &Engine,
+    can_pick_folder: bool,
+    shortcuts: &BTreeMap<String, String>,
+    os: OperatingSystem,
+) -> Item {
     Item {
         section: "Commands",
         label: command.label().to_owned(),
-        hint: command.hint().to_owned(),
+        hint: command.hint(shortcuts, os),
         action: command.action(),
         enabled: command.enabled(engine, can_pick_folder),
         leading: Some(PaletteLeading::Icon(command.icon())),
@@ -714,14 +748,27 @@ fn task_action_items(engine: &Engine, query: &str) -> Vec<Item> {
         .collect()
 }
 
-fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tokens) -> Vec<Item> {
+fn build_items(
+    engine: &Engine,
+    query: &str,
+    can_pick_folder: bool,
+    tokens: &Tokens,
+    shortcuts: &BTreeMap<String, String>,
+    os: OperatingSystem,
+) -> Vec<Item> {
     let mut items = Vec::new();
     let task_items = task_action_items(engine, query);
 
     if query.is_empty() {
         items.extend(task_items);
         for command in PaletteCommand::CURATED {
-            items.push(command_item(command, engine, can_pick_folder));
+            items.push(command_item(
+                command,
+                engine,
+                can_pick_folder,
+                shortcuts,
+                os,
+            ));
         }
         return items;
     }
@@ -729,7 +776,13 @@ fn build_items(engine: &Engine, query: &str, can_pick_folder: bool, tokens: &Tok
     items.extend(task_items);
     for command in PaletteCommand::ALL {
         if command.matches(query) {
-            items.push(command_item(command, engine, can_pick_folder));
+            items.push(command_item(
+                command,
+                engine,
+                can_pick_folder,
+                shortcuts,
+                os,
+            ));
         }
     }
 
@@ -1995,7 +2048,14 @@ mod tests {
         engine
             .execute(maham_engine::Command::SelectTask { key: None })
             .unwrap();
-        let items = build_items(&engine, "", false, &palette_tokens());
+        let items = build_items(
+            &engine,
+            "",
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+        );
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
 
         assert_eq!(
@@ -2016,7 +2076,14 @@ mod tests {
             .unwrap();
 
         for query in ["", "task", "complete", "due", "delete"] {
-            let items = build_items(&engine, query, false, &palette_tokens());
+            let items = build_items(
+                &engine,
+                query,
+                false,
+                &palette_tokens(),
+                &BTreeMap::new(),
+                OperatingSystem::from_target_os(),
+            );
             assert!(
                 items.iter().all(|item| item.section != "Task"),
                 "query {query:?} exposed task actions without a selection"
@@ -2028,7 +2095,14 @@ mod tests {
     fn selected_task_shows_task_actions_first() {
         let engine = Engine::sample();
         assert!(engine.selected_key().is_some(), "sample selects a task");
-        let items = build_items(&engine, "", false, &palette_tokens());
+        let items = build_items(
+            &engine,
+            "",
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+        );
 
         assert_eq!(items.first().map(|item| item.section), Some("Task"));
         let task_items: Vec<&Item> = items.iter().filter(|item| item.section == "Task").collect();
@@ -2071,7 +2145,14 @@ mod tests {
                 .unwrap();
         }
 
-        let open_items = build_items(&engine, "status", false, &palette_tokens());
+        let open_items = build_items(
+            &engine,
+            "status",
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+        );
         assert!(open_items
             .iter()
             .any(|item| item.section == "Task" && item.label == "Complete task"));
@@ -2080,7 +2161,14 @@ mod tests {
         engine
             .execute(maham_engine::Command::ToggleStatus { key })
             .unwrap();
-        let done_items = build_items(&engine, "status", false, &palette_tokens());
+        let done_items = build_items(
+            &engine,
+            "status",
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+        );
         assert!(done_items
             .iter()
             .any(|item| item.section == "Task" && item.label == "Reopen task"));
@@ -2090,7 +2178,14 @@ mod tests {
     #[test]
     fn task_actions_are_filtered_by_query() {
         let engine = Engine::sample();
-        let items = build_items(&engine, "due", false, &palette_tokens());
+        let items = build_items(
+            &engine,
+            "due",
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+        );
         let labels: Vec<&str> = items
             .iter()
             .filter(|item| item.section == "Task")
@@ -2103,7 +2198,14 @@ mod tests {
     #[test]
     fn matching_commands_stay_above_task_results() {
         let engine = Engine::sample();
-        let items = build_items(&engine, "task", false, &palette_tokens());
+        let items = build_items(
+            &engine,
+            "task",
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+        );
 
         assert!(items.iter().any(|item| item.label == "New task"));
         assert!(items.iter().any(|item| item.label == "Open My Tasks"));

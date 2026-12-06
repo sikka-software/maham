@@ -29,6 +29,7 @@ use crate::palette::{
 use crate::people::{PeoplePage, PeoplePageAction};
 use crate::platform::{Platform, WebPlatform};
 use crate::settings::{Preferences, SettingsAction, SettingsPage, WeekStart};
+use crate::shortcuts::{self, ShortcutAction};
 use crate::statuses::StatusManager;
 use crate::table;
 use crate::tags::TagManager;
@@ -1142,6 +1143,12 @@ impl MahamApp {
             return;
         }
 
+        // The shortcut editor listens for the next combination itself. Global
+        // actions stay out of the way until it saves or cancels.
+        if self.settings.is_capturing_shortcut() {
+            return;
+        }
+
         if self.settings.is_open()
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -1155,7 +1162,7 @@ impl MahamApp {
             self.column_manager.close();
         }
 
-        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Comma)) {
+        if shortcuts::consume_action(ctx, ShortcutAction::OpenSettings, &self.prefs.shortcuts) {
             if self.settings.is_open() {
                 self.settings.close();
             } else {
@@ -1170,7 +1177,7 @@ impl MahamApp {
             return;
         }
 
-        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::K)) {
+        if shortcuts::consume_action(ctx, ShortcutAction::CommandPalette, &self.prefs.shortcuts) {
             if self.palette.is_open() {
                 self.palette.close();
             } else if !self.new_task.is_open() && !self.list_editor.is_open() {
@@ -1178,7 +1185,7 @@ impl MahamApp {
             }
         }
 
-        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::N))
+        if shortcuts::consume_action(ctx, ShortcutAction::NewTask, &self.prefs.shortcuts)
             && self.engine.has_workspace()
             && !self.new_task.is_open()
             && !self.list_editor.is_open()
@@ -1197,7 +1204,7 @@ impl MahamApp {
             self.editor.set_expanded(false);
         }
 
-        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S)) {
+        if shortcuts::consume_action(ctx, ShortcutAction::SaveDoc, &self.prefs.shortcuts) {
             if self.docs_view {
                 self.save_doc();
             } else {
@@ -1209,25 +1216,46 @@ impl MahamApp {
             }
         }
 
-        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::F))
-            || ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::J))
-        {
+        if shortcuts::consume_action(ctx, ShortcutAction::SearchWorkspace, &self.prefs.shortcuts) {
             let query = (!self.search_draft.trim().is_empty()).then(|| self.search_draft.clone());
             self.open_search(query);
         }
 
-        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::O))
-            && self.platform.supports_folder_picking()
+        if shortcuts::consume_action(
+            ctx,
+            ShortcutAction::OpenWorkspaceFolder,
+            &self.prefs.shortcuts,
+        ) && self.platform.supports_folder_picking()
         {
             self.open_workspace_dialog();
         }
 
-        if !ctx.egui_wants_keyboard_input()
-            && !self.palette.is_open()
-            && !self.new_task.is_open()
-            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Slash))
+        if shortcuts::consume_action(ctx, ShortcutAction::ToggleTheme, &self.prefs.shortcuts) {
+            self.prefs.theme = self.prefs.theme.toggled();
+        }
+
+        if shortcuts::consume_action(ctx, ShortcutAction::ToggleSidebar, &self.prefs.shortcuts)
+            && self.engine.has_workspace()
         {
-            self.open_search(None);
+            self.sidebar_collapsed = !self.sidebar_collapsed;
+        }
+
+        if shortcuts::consume_action(ctx, ShortcutAction::OpenInbox, &self.prefs.shortcuts)
+            && self.engine.has_workspace()
+        {
+            self.open_inbox();
+        }
+
+        if shortcuts::consume_action(ctx, ShortcutAction::OpenDocs, &self.prefs.shortcuts)
+            && self.engine.has_workspace()
+        {
+            self.open_docs();
+        }
+
+        if shortcuts::consume_action(ctx, ShortcutAction::OpenCalendar, &self.prefs.shortcuts)
+            && self.engine.has_workspace()
+        {
+            self.open_calendar();
         }
     }
 
@@ -2164,16 +2192,7 @@ impl MahamApp {
                 self.docs_view = false;
             }
             Some(ChromeAction::CalendarView) => {
-                self.prefs.board_view = false;
-                self.prefs.calendar_view = true;
-                self.prefs.workload_view = false;
-                self.prefs.gantt_view = false;
-                self.prefs.activity_view = false;
-                self.prefs.timeline_view = false;
-                self.home_view = false;
-                self.inbox_view = false;
-                self.dashboard_view = false;
-                self.docs_view = false;
+                self.open_calendar();
             }
             Some(ChromeAction::WorkloadView) => {
                 self.prefs.board_view = false;
@@ -6731,12 +6750,6 @@ impl MahamApp {
     }
 
     fn show_docs(&mut self, ui: &mut Ui, tokens: &Tokens) {
-        if ui
-            .ctx()
-            .input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S))
-        {
-            self.save_doc();
-        }
         let mut doc_format_action: Option<FormatAction> = None;
         let docs: Vec<(String, String, bool, Option<String>)> = self
             .engine
@@ -9314,6 +9327,25 @@ impl MahamApp {
         let _ = self.engine.execute(Command::SetListFilter {
             list: ListFilter::Any,
         });
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+    }
+
+    fn open_calendar(&mut self) {
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = true;
+        self.prefs.workload_view = false;
+        self.prefs.gantt_view = false;
+        self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
         let _ = self.engine.execute(Command::SelectTask { key: None });
     }
 
@@ -19047,10 +19079,13 @@ impl MahamApp {
         }
 
         let can_pick_folder = self.platform.supports_folder_picking();
-        if let Some(action) = self
-            .palette
-            .show(ctx, &self.tokens, &self.engine, can_pick_folder)
-        {
+        if let Some(action) = self.palette.show(
+            ctx,
+            &self.tokens,
+            &self.engine,
+            can_pick_folder,
+            &self.prefs.shortcuts,
+        ) {
             self.handle_palette_action(ctx, action);
         }
     }

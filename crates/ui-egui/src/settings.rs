@@ -9,14 +9,15 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike, Utc};
 use egui::{
-    vec2, Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, Frame, Layout, Margin,
-    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
+    os::OperatingSystem, vec2, Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, Event,
+    Frame, Grid, Key, Layout, Margin, Modifiers, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
 };
 use maham_engine::{BackupInfo, Engine, ExportFormat, Person, Theme};
 use serde::{Deserialize, Serialize};
 
 use crate::fonts;
 use crate::formats::{self, Currency, DateFormat, Formats, TimeFormat, TimeZone};
+use crate::shortcuts::{self, Binding, ShortcutAction};
 use crate::theme::{
     AccentScheme, Tokens, CONTROL_HEIGHT, RADIUS_LG, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
     SPACE_5,
@@ -252,6 +253,10 @@ pub struct Preferences {
     /// Workspace avatar colour as `#RRGGBB`; empty follows the accent.
     #[serde(default)]
     pub workspace_color: String,
+    /// Keyboard shortcut overrides keyed by action id. An absent action uses
+    /// its default; an empty value leaves the action unbound.
+    #[serde(default)]
+    pub shortcuts: BTreeMap<String, String>,
 }
 
 fn default_dashboard_cards() -> Vec<String> {
@@ -441,6 +446,7 @@ impl Default for Preferences {
             workspace_description: String::new(),
             workspace_slug: String::new(),
             workspace_color: String::new(),
+            shortcuts: BTreeMap::new(),
         }
     }
 }
@@ -568,6 +574,7 @@ impl Preferences {
             self.workspace_slug = normalize_workspace_slug(&self.workspace_slug);
         }
         self.workspace_color = normalize_hex_color(&self.workspace_color).unwrap_or_default();
+        self.shortcuts = shortcuts::normalize_overrides(&self.shortcuts);
         let mut seen = std::collections::BTreeSet::new();
         self.home_cards = self
             .home_cards
@@ -809,6 +816,12 @@ pub struct SettingsPage {
     trash_confirm_empty: bool,
     /// Completed backups and export choices shown in Settings.
     backups: BackupPanel,
+    /// Shortcut row currently listening for a key combination.
+    shortcut_capture: Option<ShortcutAction>,
+    /// Why the last attempted shortcut was not saved.
+    shortcut_warning: Option<String>,
+    /// Whether Reset all is waiting for confirmation.
+    shortcuts_reset_confirm: bool,
 }
 
 impl SettingsPage {
@@ -843,6 +856,15 @@ impl SettingsPage {
         self.quiet_end_draft = None;
         self.trash_confirm = None;
         self.trash_confirm_empty = false;
+        self.shortcut_capture = None;
+        self.shortcut_warning = None;
+        self.shortcuts_reset_confirm = false;
+    }
+
+    /// Whether a shortcut row is listening for keys. The app skips global
+    /// shortcuts while this is true, so the next combination can be captured.
+    pub fn is_capturing_shortcut(&self) -> bool {
+        self.shortcut_capture.is_some()
     }
 
     /// Reloads the backup list from the workspace. Called after a backup is
@@ -964,6 +986,14 @@ impl SettingsPage {
                             workspace_profile(ui, tokens, prefs, &mut workspace_draft, &mut action);
                             personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
                             appearance(ui, tokens, prefs);
+                            keyboard_shortcuts(
+                                ui,
+                                tokens,
+                                prefs,
+                                &mut self.shortcut_capture,
+                                &mut self.shortcut_warning,
+                                &mut self.shortcuts_reset_confirm,
+                            );
                             date_time(ui, tokens, prefs);
                             tasks(ui, tokens, prefs);
                             notifications(
@@ -1539,6 +1569,250 @@ fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
             );
         },
     );
+}
+
+fn keyboard_shortcuts(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    prefs: &mut Preferences,
+    capture: &mut Option<ShortcutAction>,
+    warning: &mut Option<String>,
+    reset_confirm: &mut bool,
+) {
+    // Bindings write into preferences as soon as they change. The existing
+    // preference sync persists them, so there is no Save button to forget.
+    let os = ui.ctx().os();
+    section(
+        ui,
+        tokens,
+        "Keyboard shortcuts",
+        "Click a shortcut, then press the keys you want. A combination already used by another action is not saved. Esc cancels and Backspace clears a binding.",
+        |ui| {
+            handle_shortcut_capture(ui, prefs, capture, warning, os);
+
+            Grid::new("settings-shortcuts")
+                .num_columns(3)
+                .spacing([SPACE_4, SPACE_2])
+                .show(ui, |ui| {
+                    for action in ShortcutAction::ALL {
+                        ui.label(
+                            RichText::new(action.label())
+                                .font(fonts::medium(12.5))
+                                .color(tokens.text),
+                        );
+
+                        ui.vertical(|ui| {
+                            let capturing = *capture == Some(action);
+                            let current = shortcuts::primary_binding(action, &prefs.shortcuts);
+                            let label = if capturing {
+                                "Press keys…".to_owned()
+                            } else {
+                                current
+                                    .map(|binding| binding.display_for(os))
+                                    .unwrap_or_else(|| "Unassigned".to_owned())
+                            };
+                            let response = widgets::button(
+                                ui,
+                                tokens,
+                                &label,
+                                if capturing {
+                                    ButtonStyle::Primary
+                                } else {
+                                    ButtonStyle::Secondary
+                                },
+                                false,
+                            )
+                            .accessible_name(format!("Shortcut for {}", action.label()));
+                            if response.clicked() {
+                                if capturing {
+                                    *capture = None;
+                                } else {
+                                    *capture = Some(action);
+                                }
+                                *warning = None;
+                                *reset_confirm = false;
+                            }
+
+                            let aliases = shortcuts::alias_bindings(action, &prefs.shortcuts);
+                            if !aliases.is_empty() {
+                                let names = aliases
+                                    .into_iter()
+                                    .map(|binding| binding.display_for(os))
+                                    .collect::<Vec<_>>()
+                                    .join(", ");
+                                ui.label(
+                                    RichText::new(format!("Also {names}"))
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
+                                );
+                            }
+                        });
+
+                        let overridden = prefs.shortcuts.contains_key(action.id());
+                        let reset = ui
+                            .add_enabled_ui(overridden, |ui| {
+                                widgets::button(ui, tokens, "Reset", ButtonStyle::Ghost, false)
+                            })
+                            .inner
+                            .accessible_name(format!("Reset {}", action.label()));
+                        if reset.clicked() && overridden {
+                            prefs.shortcuts.remove(action.id());
+                            if *capture == Some(action) {
+                                *capture = None;
+                            }
+                            *warning = None;
+                            *reset_confirm = false;
+                        }
+                        ui.end_row();
+                    }
+                });
+
+            if capture.is_some() {
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new("Press keys… Esc cancels, Backspace clears to unbound.")
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_muted),
+                );
+            }
+            if let Some(warning) = warning.as_deref() {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(warning)
+                        .font(fonts::regular(11.0))
+                        .color(tokens.danger),
+                );
+            }
+
+            ui.add_space(SPACE_4);
+            if *reset_confirm {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Reset every shortcut to its default?")
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                    );
+                    if widgets::button(ui, tokens, "Reset all", ButtonStyle::Primary, false)
+                        .clicked()
+                    {
+                        prefs.shortcuts.clear();
+                        *capture = None;
+                        *warning = None;
+                        *reset_confirm = false;
+                    }
+                    if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        *reset_confirm = false;
+                    }
+                });
+            } else if widgets::button(ui, tokens, "Reset all", ButtonStyle::Secondary, false)
+                .clicked()
+            {
+                *reset_confirm = true;
+                *warning = None;
+            }
+        },
+    );
+}
+
+/// Reads the next key combination while a row is capturing.
+///
+/// A duplicate is reported below the table and leaves the current binding in
+/// place, so nothing invalid is written to preferences.
+fn handle_shortcut_capture(
+    ui: &mut Ui,
+    prefs: &mut Preferences,
+    capture: &mut Option<ShortcutAction>,
+    warning: &mut Option<String>,
+    os: OperatingSystem,
+) {
+    let Some(action) = *capture else {
+        return;
+    };
+
+    let mut cancel = false;
+    let mut clear = false;
+    let mut chosen = None;
+    let mut unsupported = false;
+    ui.input_mut(|input| {
+        if input.consume_key(Modifiers::NONE, Key::Escape) {
+            cancel = true;
+            return;
+        }
+        if input.consume_key(Modifiers::NONE, Key::Backspace) {
+            clear = true;
+            return;
+        }
+        input.events.retain(|event| {
+            if let Event::Key {
+                key,
+                modifiers,
+                pressed: true,
+                ..
+            } = event
+            {
+                match Binding::from_egui(*key, *modifiers) {
+                    Some(binding) => {
+                        if chosen.is_none() {
+                            chosen = Some(binding);
+                        }
+                    }
+                    None => unsupported = true,
+                }
+                false
+            } else {
+                true
+            }
+        });
+    });
+
+    if cancel {
+        *capture = None;
+        *warning = None;
+        return;
+    }
+    if clear {
+        set_shortcut(prefs, action, None);
+        *capture = None;
+        *warning = None;
+        return;
+    }
+    let Some(binding) = chosen else {
+        if unsupported {
+            *warning = Some("Use a letter, digit, F1–F12, comma, slash, or bracket.".to_owned());
+        }
+        return;
+    };
+    if let Some(other) = shortcuts::conflict(action, binding, &prefs.shortcuts) {
+        *warning = Some(format!(
+            "{} is already used by {}.",
+            binding.display_for(os),
+            other.label()
+        ));
+        return;
+    }
+
+    set_shortcut(prefs, action, Some(binding));
+    *capture = None;
+    *warning = None;
+}
+
+/// Stores an override, or removes one when the chosen binding is the default.
+fn set_shortcut(prefs: &mut Preferences, action: ShortcutAction, binding: Option<Binding>) {
+    match binding {
+        Some(binding) if Some(binding) == action.primary_default() => {
+            prefs.shortcuts.remove(action.id());
+        }
+        Some(binding) => {
+            prefs
+                .shortcuts
+                .insert(action.id().to_owned(), binding.canonical());
+        }
+        None => {
+            prefs
+                .shortcuts
+                .insert(action.id().to_owned(), String::new());
+        }
+    }
 }
 
 fn date_time(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
@@ -2804,9 +3078,86 @@ mod tests {
             workspace_description: "Local-first planning".to_owned(),
             workspace_slug: "maham-studio".to_owned(),
             workspace_color: "#4A9EFF".to_owned(),
+            shortcuts: BTreeMap::from([
+                ("new_task".to_owned(), "Ctrl+Alt+N".to_owned()),
+                ("toggle_theme".to_owned(), "Ctrl+Shift+T".to_owned()),
+            ]),
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));
+    }
+
+    #[test]
+    fn shortcut_preferences_drop_unknown_invalid_and_duplicate_bindings() {
+        let prefs = Preferences::from_json(
+            r#"{
+                "shortcuts": {
+                    "command_palette": "Ctrl+Shift+P",
+                    "search_workspace": "ctrl+shift+p",
+                    "new_task": "Ctrl+Space",
+                    "open_settings": "",
+                    "mystery": "Ctrl+M"
+                }
+            }"#,
+        )
+        .expect("preferences load");
+
+        assert_eq!(
+            prefs.shortcuts,
+            BTreeMap::from([
+                ("command_palette".to_owned(), "Ctrl+Shift+P".to_owned()),
+                ("open_settings".to_owned(), String::new()),
+            ])
+        );
+        assert_eq!(
+            shortcuts::primary_binding(ShortcutAction::CommandPalette, &prefs.shortcuts)
+                .expect("custom palette binding")
+                .canonical(),
+            "Ctrl+Shift+P"
+        );
+        assert_eq!(
+            shortcuts::primary_binding(ShortcutAction::SearchWorkspace, &prefs.shortcuts)
+                .expect("search default")
+                .canonical(),
+            "Ctrl+F"
+        );
+        assert_eq!(
+            shortcuts::primary_binding(ShortcutAction::NewTask, &prefs.shortcuts)
+                .expect("new task default")
+                .canonical(),
+            "Ctrl+N"
+        );
+        assert!(
+            shortcuts::primary_binding(ShortcutAction::OpenSettings, &prefs.shortcuts).is_none()
+        );
+    }
+
+    #[test]
+    fn unknown_shortcut_actions_and_invalid_bindings_fall_back_to_defaults() {
+        let prefs = Preferences::from_json(
+            r#"{
+                "shortcuts": {
+                    "mystery": "Ctrl+M",
+                    "new_task": "Ctrl+Hyper+N",
+                    "save_doc": "Ctrl+Space"
+                }
+            }"#,
+        )
+        .expect("preferences load");
+
+        assert!(prefs.shortcuts.is_empty());
+        assert_eq!(
+            shortcuts::primary_binding(ShortcutAction::NewTask, &prefs.shortcuts)
+                .expect("new task default")
+                .canonical(),
+            "Ctrl+N"
+        );
+        assert_eq!(
+            shortcuts::primary_binding(ShortcutAction::SaveDoc, &prefs.shortcuts)
+                .expect("save default")
+                .canonical(),
+            "Ctrl+S"
+        );
     }
 
     #[test]
@@ -2831,6 +3182,7 @@ mod tests {
         assert!(prefs.workspace_description.is_empty());
         assert!(prefs.workspace_slug.is_empty());
         assert!(prefs.workspace_color.is_empty());
+        assert!(prefs.shortcuts.is_empty());
         assert!(prefs.notify_inapp);
         assert!(prefs.notify_assignments);
         assert!(prefs.notify_comments);
