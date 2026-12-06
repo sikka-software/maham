@@ -382,6 +382,13 @@ fn run_script(
                 let dy = dy.parse().map_err(|_| "scroll: bad dy".to_owned())?;
                 scroll_node(harness, label, dy)
             }
+            "scroll_x" => {
+                let [label, dx] = rest else {
+                    return Err("scroll_x expects LABEL DX".to_owned());
+                };
+                let dx = dx.parse().map_err(|_| "scroll_x: bad dx".to_owned())?;
+                scroll_node_x(harness, label, dx)
+            }
             "click_contains" => {
                 let text = one_arg(rest, "click_contains")?;
                 harness.get_by_label_contains(&text).click();
@@ -652,6 +659,29 @@ fn scroll_node(harness: &mut Harness<'_, MahamApp>, label: &str, dy: f32) -> Res
     harness.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
         delta: egui::vec2(0.0, dy),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+    Ok(())
+}
+
+/// Moves the pointer over a widget and sends a horizontal mouse-wheel event so
+/// screenshots can show columns beyond the right edge of a table.
+fn scroll_node_x(harness: &mut Harness<'_, MahamApp>, label: &str, dx: f32) -> Result<(), String> {
+    let center = {
+        let node = harness
+            .query_all_by_label(label)
+            .next()
+            .ok_or_else(|| format!("no widget labelled {label:?}"))?;
+        node.rect().center()
+    };
+    harness.event(egui::Event::PointerMoved(center));
+    harness.run();
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(dx, 0.0),
         phase: egui::TouchPhase::Move,
         source: egui::MouseWheelSource::Unknown,
         modifiers: egui::Modifiers::NONE,

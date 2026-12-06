@@ -192,6 +192,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/density-and-contrast.txt --out target/ui-lab/density-and-contrast
 ```
 
+[`frozen-columns.txt`](ui-lab/frozen-columns.txt) adds columns until the table
+overflows, scrolls right, and captures the frozen Name column with the Table
+view's row-number gutter and with the List view (no gutter):
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/frozen-columns.txt --out target/ui-lab/frozen-columns
+```
+
 [`app-lock.txt`](ui-lab/app-lock.txt) sets a local passcode in Settings → App
 lock, captures the settings section, locks the window, shows the wrong-passcode
 error, and unlocks with Enter:
@@ -239,6 +248,7 @@ write screenshots, never preferences.
 | `press "Label"` | Press the primary button on a widget without releasing it |
 | `release_at X Y` | Release the primary button at a raw position (pair with `press`) |
 | `scroll "Label" DY` | Move the pointer over a widget and send a vertical mouse-wheel event |
+| `scroll_x "Label" DX` | Move the pointer over a widget and send a horizontal mouse-wheel event |
 | `click_contains "Text"` | Click the first widget whose name contains the text |
 | `click_at X Y` | Click a raw position, for unlabelled custom painting |
 | `hover "Label"` | Move the synthetic pointer over a widget |

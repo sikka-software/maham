@@ -40,6 +40,115 @@ const STATUS_INSET: f32 = 24.0;
 const SUBTASK_INDENT: f32 = 22.0;
 const TITLE_MIN: f32 = 240.0;
 const TITLE_MAX: f32 = 2400.0;
+/// Minimum room kept for the scrolling columns when the user widens Name past
+/// the point where the table starts to overflow.
+const MIN_SCROLL_WIDTH: f32 = 160.0;
+/// Width of the soft edge painted over the scrolling columns once the table is
+/// scrolled horizontally.
+const FROZEN_SHADOW_WIDTH: f32 = 10.0;
+
+/// How far the table content has scrolled left of the viewport. The value is
+/// never negative because a scroll area cannot scroll past its left edge.
+pub fn horizontal_offset(viewport_left: f32, content_left: f32) -> f32 {
+    (viewport_left - content_left).max(0.0)
+}
+
+/// Viewport split into the fixed leading strip and the horizontally scrolling
+/// strip. `frozen_width` is clamped so the scrolling strip starts inside the
+/// viewport even when the frozen column is wider than the window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrozenRegions {
+    pub frozen: Rect,
+    pub scrolling: Rect,
+}
+
+pub fn frozen_regions(viewport: Rect, frozen_width: f32) -> FrozenRegions {
+    let frozen_width = frozen_width.clamp(0.0, viewport.width());
+    let split_x = viewport.left() + frozen_width;
+    FrozenRegions {
+        frozen: Rect::from_min_max(viewport.min, pos2(split_x, viewport.bottom())),
+        scrolling: Rect::from_min_max(pos2(split_x, viewport.top()), viewport.max),
+    }
+}
+
+/// Positions of a table's frozen and scrolling columns for one frame.
+#[derive(Debug, Clone, Copy)]
+struct TableRegions {
+    viewport: Rect,
+    frozen: Rect,
+    scrolling: Rect,
+    frozen_width: f32,
+    content_left: f32,
+    offset: f32,
+}
+
+impl TableRegions {
+    fn new(viewport: Rect, content_left: f32, frozen_width: f32) -> Self {
+        let regions = frozen_regions(viewport, frozen_width);
+        Self {
+            viewport,
+            frozen: regions.frozen,
+            scrolling: regions.scrolling,
+            frozen_width,
+            content_left,
+            offset: horizontal_offset(viewport.left(), content_left),
+        }
+    }
+
+    fn is_frozen(&self, slot: &ColumnSlot) -> bool {
+        slot.x + slot.width <= self.frozen_width + 0.5
+    }
+
+    fn cell_rect(&self, slot: &ColumnSlot, top: f32, height: f32) -> Rect {
+        let left = if self.is_frozen(slot) {
+            self.viewport.left() + slot.x
+        } else {
+            self.content_left + slot.x
+        };
+        Rect::from_min_size(pos2(left, top), vec2(slot.width, height))
+    }
+
+    fn is_scrolled(&self) -> bool {
+        self.offset > 0.5
+    }
+}
+
+/// Draws the faint divider and fade that mark the frozen column's right edge.
+fn paint_frozen_shadow(
+    painter: &egui::Painter,
+    tokens: &Tokens,
+    regions: &TableRegions,
+    y: egui::Rangef,
+) {
+    if !regions.is_scrolled() {
+        return;
+    }
+    let boundary = regions.frozen.right();
+    painter.vline(boundary, y, Stroke::new(1.0, tokens.border_strong));
+
+    let width = FROZEN_SHADOW_WIDTH.min(regions.scrolling.width());
+    let steps = width.ceil().max(0.0) as usize;
+    for step in 0..steps {
+        let fade = 1.0 - step as f32 / steps as f32;
+        let alpha = (tokens.shadow.a() as f32 * fade * 0.35) as u8;
+        if alpha == 0 {
+            continue;
+        }
+        painter.vline(
+            boundary + step as f32 + 0.5,
+            y,
+            Stroke::new(
+                1.0,
+                Color32::from_rgba_unmultiplied(
+                    tokens.shadow.r(),
+                    tokens.shadow.g(),
+                    tokens.shadow.b(),
+                    alpha,
+                ),
+            ),
+        );
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ColumnSlot {
@@ -74,9 +183,20 @@ impl TableLayout {
         let available =
             (available_width - gutter - CHECKBOX_WIDTH - ADD_COLUMN_WIDTH).max(TITLE_MIN);
         let fill_width = (available - fixed).max(TITLE_MIN);
-        let title_width = config
+        let requested_title = config
             .title_width
             .map_or(fill_width, |width| width.clamp(TITLE_MIN, TITLE_MAX));
+        // A Name column wider than the viewport would leave no room to reach the
+        // scrolling columns or its own resize handle. Cap the displayed width
+        // when the table already overflows, but never below the fill width so
+        // the table still uses the whole viewport.
+        let title_width = if requested_title <= fill_width {
+            requested_title
+        } else {
+            let max_frozen =
+                (available_width - gutter - CHECKBOX_WIDTH - MIN_SCROLL_WIDTH).max(TITLE_MIN);
+            requested_title.min(max_frozen.max(fill_width))
+        };
 
         let mut x = gutter + CHECKBOX_WIDTH;
         let mut slots = Vec::with_capacity(visible.len());
@@ -125,6 +245,16 @@ impl TableLayout {
             0.0
         }
     }
+
+    /// Width of the leading strip that stays fixed while the rest of the table
+    /// scrolls horizontally: the row-number gutter, the selection cell, and
+    /// the Name column up to its resize handle.
+    pub fn frozen_width(&self) -> f32 {
+        self.title_slot()
+            .map_or(self.gutter_width() + CHECKBOX_WIDTH, |slot| {
+                slot.x + slot.width
+            })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -148,6 +278,7 @@ pub fn header(
     let width = layout.total_width.max(ui.available_width());
     let (rect, _) = ui.allocate_exact_size(vec2(width, HEADER_HEIGHT), Sense::hover());
     let painter = ui.painter().clone();
+    let regions = TableRegions::new(ui.clip_rect(), rect.left(), layout.frozen_width());
     let mut response = HeaderResponse::default();
 
     painter.hline(
@@ -157,7 +288,7 @@ pub fn header(
     );
 
     if layout.row_numbers {
-        let gutter_right = rect.left() + ROW_NUMBER_WIDTH;
+        let gutter_right = regions.viewport.left() + ROW_NUMBER_WIDTH;
         painter.text(
             pos2(gutter_right - ROW_NUMBER_PAD, rect.center().y),
             Align2::RIGHT_CENTER,
@@ -172,213 +303,226 @@ pub fn header(
         );
     }
 
-    for slot in &layout.slots {
-        let cell = Rect::from_min_size(
-            pos2(rect.left() + slot.x, rect.top()),
-            vec2(slot.width, HEADER_HEIGHT),
-        );
-        let id = ui.scope_id().with(("table-header", &slot.id));
-        let cell_response = ui.interact(cell, id, Sense::click());
-        let sorted = config
-            .sort
-            .as_ref()
-            .is_some_and(|sort| sort.column == slot.id);
-        cell_response
-            .widget_info(|| WidgetInfo::selected(Role::Button, true, sorted, column_label(slot)));
-        let hovered = cell_response.hovered();
-
-        if hovered {
-            painter.rect_filled(
-                cell.shrink2(vec2(1.0, 3.0)),
-                CornerRadius::same(RADIUS_SM),
-                tokens.panel_hover,
-            );
-        }
-
-        let label = column_label(slot);
-        let text_color = if hovered {
-            tokens.text
+    for frozen in [false, true] {
+        ui.set_clip_rect(if frozen {
+            regions.frozen
         } else {
-            tokens.text_faint
-        };
-        painter.text(
-            pos2(cell.left() + HEADER_PAD, cell.center().y),
-            Align2::LEFT_CENTER,
-            &label,
-            fonts::medium(HEADER_FONT),
-            text_color,
-        );
+            regions.scrolling
+        });
+        let region_painter = ui.painter().clone();
+        for slot in layout
+            .slots
+            .iter()
+            .filter(|slot| regions.is_frozen(slot) == frozen)
+        {
+            let cell = regions.cell_rect(slot, rect.top(), HEADER_HEIGHT);
+            let id = ui.scope_id().with(("table-header", &slot.id));
+            let cell_response = ui.interact(cell, id, Sense::click());
+            let sorted = config
+                .sort
+                .as_ref()
+                .is_some_and(|sort| sort.column == slot.id);
+            cell_response.widget_info(|| {
+                WidgetInfo::selected(Role::Button, true, sorted, column_label(slot))
+            });
+            let hovered = cell_response.hovered();
 
-        let sort = config.sort.as_ref().filter(|sort| sort.column == slot.id);
-        if let Some(sort) = sort {
-            let icon = if sort.descending {
-                Icon::SortDesc
+            if hovered {
+                region_painter.rect_filled(
+                    cell.shrink2(vec2(1.0, 3.0)),
+                    CornerRadius::same(RADIUS_SM),
+                    tokens.panel_hover,
+                );
+            }
+
+            let label = column_label(slot);
+            let text_color = if hovered {
+                tokens.text
             } else {
-                Icon::SortAsc
+                tokens.text_faint
             };
-            widgets::paint_icon(
-                &painter,
-                Rect::from_center_size(
-                    pos2(cell.right() - 16.0, cell.center().y),
-                    vec2(12.0, 12.0),
-                ),
-                icon,
-                tokens.accent,
-                Color32::TRANSPARENT,
+            region_painter.text(
+                pos2(cell.left() + HEADER_PAD, cell.center().y),
+                Align2::LEFT_CENTER,
+                &label,
+                fonts::medium(HEADER_FONT),
+                text_color,
             );
-        }
 
-        let mut action = None;
-        egui::Popup::menu(&cell_response).show(|ui| {
-            widgets::menu_ui(ui, tokens);
             let sort = config.sort.as_ref().filter(|sort| sort.column == slot.id);
-            let ascending = sort.is_some_and(|sort| !sort.descending);
-            if widgets::menu_item(
-                ui,
-                tokens,
-                if ascending {
+            if let Some(sort) = sort {
+                let icon = if sort.descending {
                     Icon::SortDesc
                 } else {
                     Icon::SortAsc
-                },
-                if ascending {
-                    "Sort descending"
-                } else {
-                    "Sort ascending"
-                },
-                if sort.is_some() {
-                    tokens.accent
-                } else {
-                    tokens.text_muted
-                },
-            )
-            .clicked()
-            {
-                action = Some(HeaderAction::Sort(ascending));
-                ui.close();
+                };
+                widgets::paint_icon(
+                    &region_painter,
+                    Rect::from_center_size(
+                        pos2(cell.right() - 16.0, cell.center().y),
+                        vec2(12.0, 12.0),
+                    ),
+                    icon,
+                    tokens.accent,
+                    Color32::TRANSPARENT,
+                );
             }
-            if slot.id != COL_TITLE {
-                if let Some(group) = group_for_column(slot) {
-                    if widgets::menu_item(ui, tokens, Icon::Layers, "Group", tokens.text_muted)
+
+            let mut action = None;
+            egui::Popup::menu(&cell_response).show(|ui| {
+                widgets::menu_ui(ui, tokens);
+                let sort = config.sort.as_ref().filter(|sort| sort.column == slot.id);
+                let ascending = sort.is_some_and(|sort| !sort.descending);
+                if widgets::menu_item(
+                    ui,
+                    tokens,
+                    if ascending {
+                        Icon::SortDesc
+                    } else {
+                        Icon::SortAsc
+                    },
+                    if ascending {
+                        "Sort descending"
+                    } else {
+                        "Sort ascending"
+                    },
+                    if sort.is_some() {
+                        tokens.accent
+                    } else {
+                        tokens.text_muted
+                    },
+                )
+                .clicked()
+                {
+                    action = Some(HeaderAction::Sort(ascending));
+                    ui.close();
+                }
+                if slot.id != COL_TITLE {
+                    if let Some(group) = group_for_column(slot) {
+                        if widgets::menu_item(ui, tokens, Icon::Layers, "Group", tokens.text_muted)
+                            .clicked()
+                        {
+                            action = Some(HeaderAction::Group(group));
+                            ui.close();
+                        }
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::ArrowLeft,
+                        "Move to start",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        action = Some(HeaderAction::Move(isize::MIN / 2));
+                        ui.close();
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::ArrowRight,
+                        "Move to end",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        action = Some(HeaderAction::Move(isize::MAX / 2));
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, tokens, Icon::Close, "Hide column", tokens.text_muted)
                         .clicked()
                     {
-                        action = Some(HeaderAction::Group(group));
+                        action = Some(HeaderAction::Hide);
                         ui.close();
                     }
                 }
-                if widgets::menu_item(
-                    ui,
-                    tokens,
-                    Icon::ArrowLeft,
-                    "Move to start",
-                    tokens.text_muted,
-                )
-                .clicked()
-                {
-                    action = Some(HeaderAction::Move(isize::MIN / 2));
-                    ui.close();
+                if let Some(field) = &slot.field {
+                    widgets::menu_separator(ui, tokens);
+                    if widgets::menu_item(ui, tokens, Icon::Pencil, "Edit field", tokens.text_muted)
+                        .clicked()
+                    {
+                        action = Some(HeaderAction::EditField(field.id.clone()));
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, tokens, Icon::Trash, "Delete field", tokens.danger)
+                        .clicked()
+                    {
+                        action = Some(HeaderAction::DeleteField(field.id.clone()));
+                        ui.close();
+                    }
                 }
-                if widgets::menu_item(
-                    ui,
-                    tokens,
-                    Icon::ArrowRight,
-                    "Move to end",
-                    tokens.text_muted,
-                )
-                .clicked()
-                {
-                    action = Some(HeaderAction::Move(isize::MAX / 2));
-                    ui.close();
-                }
-                if widgets::menu_item(ui, tokens, Icon::Close, "Hide column", tokens.text_muted)
-                    .clicked()
-                {
-                    action = Some(HeaderAction::Hide);
-                    ui.close();
-                }
-            }
-            if let Some(field) = &slot.field {
-                widgets::menu_separator(ui, tokens);
-                if widgets::menu_item(ui, tokens, Icon::Pencil, "Edit field", tokens.text_muted)
-                    .clicked()
-                {
-                    action = Some(HeaderAction::EditField(field.id.clone()));
-                    ui.close();
-                }
-                if widgets::menu_item(ui, tokens, Icon::Trash, "Delete field", tokens.danger)
-                    .clicked()
-                {
-                    action = Some(HeaderAction::DeleteField(field.id.clone()));
-                    ui.close();
-                }
-            }
-        });
+            });
 
-        match action {
-            Some(HeaderAction::Sort(descending)) => {
-                response.sort = Some((slot.id.clone(), descending));
+            match action {
+                Some(HeaderAction::Sort(descending)) => {
+                    response.sort = Some((slot.id.clone(), descending));
+                }
+                Some(HeaderAction::Group(group)) => {
+                    response.group = Some(group);
+                }
+                Some(HeaderAction::Hide) => response.hide_column = Some(slot.id.clone()),
+                Some(HeaderAction::Move(offset)) => {
+                    response.move_column = Some((slot.id.clone(), offset));
+                }
+                Some(HeaderAction::EditField(id)) => response.edit_field = Some(id),
+                Some(HeaderAction::DeleteField(id)) => response.delete_field = Some(id),
+                None => {}
             }
-            Some(HeaderAction::Group(group)) => {
-                response.group = Some(group);
-            }
-            Some(HeaderAction::Hide) => response.hide_column = Some(slot.id.clone()),
-            Some(HeaderAction::Move(offset)) => {
-                response.move_column = Some((slot.id.clone(), offset));
-            }
-            Some(HeaderAction::EditField(id)) => response.edit_field = Some(id),
-            Some(HeaderAction::DeleteField(id)) => response.delete_field = Some(id),
-            None => {}
-        }
 
-        // Column resize handle.
-        let handle = Rect::from_min_max(
-            pos2(cell.right() - 8.0, cell.top()),
-            pos2(cell.right(), cell.bottom()),
-        );
-        let handle_response = ui.interact(
-            handle,
-            ui.scope_id().with(("table-resize", &slot.id)),
-            Sense::drag(),
-        );
-        handle_response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::Role::Button,
-                true,
-                format!("Resize {}", column_label(slot)),
-            )
-        });
-        if handle_response.hovered() || handle_response.dragged() {
-            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-            painter.vline(
-                cell.right(),
-                cell.y_range().shrink(3.0),
-                Stroke::new(1.0, tokens.accent),
+            // Column resize handle.
+            let handle = Rect::from_min_max(
+                pos2(cell.right() - 8.0, cell.top()),
+                pos2(cell.right(), cell.bottom()),
             );
-        }
-        if handle_response.dragged() {
-            let x = handle_response
-                .interact_pointer_pos()
-                .map_or(cell.right(), |pos| pos.x);
-            painter.vline(x, cell.y_range(), Stroke::new(2.0, tokens.accent));
-        }
-        let drag_key = ui.scope_id().with(("table-resize-start", &slot.id));
-        if handle_response.drag_started() {
-            if let Some(pos) = handle_response.interact_pointer_pos() {
-                ui.data_mut(|data| data.insert_temp(drag_key, pos.x));
+            let handle_response = ui.interact(
+                handle,
+                ui.scope_id().with(("table-resize", &slot.id)),
+                Sense::drag(),
+            );
+            handle_response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    true,
+                    format!("Resize {}", column_label(slot)),
+                )
+            });
+            if handle_response.hovered() || handle_response.dragged() {
+                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+                region_painter.vline(
+                    cell.right(),
+                    cell.y_range().shrink(3.0),
+                    Stroke::new(1.0, tokens.accent),
+                );
             }
-        }
-        if handle_response.drag_stopped() {
-            let start_x = ui.data_mut(|data| data.remove_temp::<f32>(drag_key));
-            if let (Some(start_x), Some(end_x)) = (
-                start_x,
-                ui.input(|input| input.pointer.latest_pos().map(|pos| pos.x)),
-            ) {
-                response.resize = Some((slot.id.clone(), slot.width + (end_x - start_x)));
+            if handle_response.dragged() {
+                let x = handle_response
+                    .interact_pointer_pos()
+                    .map_or(cell.right(), |pos| pos.x);
+                region_painter.vline(x, cell.y_range(), Stroke::new(2.0, tokens.accent));
+            }
+            let drag_key = ui.scope_id().with(("table-resize-start", &slot.id));
+            if handle_response.drag_started() {
+                if let Some(pos) = handle_response.interact_pointer_pos() {
+                    ui.data_mut(|data| data.insert_temp(drag_key, pos.x));
+                }
+            }
+            if handle_response.drag_stopped() {
+                let start_x = ui.data_mut(|data| data.remove_temp::<f32>(drag_key));
+                if let (Some(start_x), Some(end_x)) = (
+                    start_x,
+                    ui.input(|input| input.pointer.latest_pos().map(|pos| pos.x)),
+                ) {
+                    response.resize = Some((slot.id.clone(), slot.width + (end_x - start_x)));
+                }
             }
         }
     }
+    ui.set_clip_rect(regions.viewport);
 
     // ClickUp keeps the header clean; columns are managed from the `...` menu.
+    ui.set_clip_rect(regions.scrolling);
+    let add_painter = ui.painter().clone();
     let add_rect = Rect::from_center_size(
         pos2(
             rect.left() + layout.add_column_x + ADD_COLUMN_WIDTH * 0.5,
@@ -392,16 +536,16 @@ pub fn header(
         Sense::click(),
     );
     add.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add column"));
-    painter.circle_stroke(
+    add_painter.circle_stroke(
         add_rect.center(),
         8.0,
         Stroke::new(1.0, tokens.border_strong),
     );
     if add.hovered() {
-        painter.circle_filled(add_rect.center(), 8.0, tokens.panel_hover);
+        add_painter.circle_filled(add_rect.center(), 8.0, tokens.panel_hover);
     }
     widgets::paint_icon(
-        &painter,
+        &add_painter,
         add_rect.shrink(6.0),
         Icon::Plus,
         if add.hovered() {
@@ -410,6 +554,15 @@ pub fn header(
             tokens.text_faint
         },
         Color32::TRANSPARENT,
+    );
+    ui.set_clip_rect(regions.viewport);
+
+    let shadow_painter = ui.painter().with_clip_rect(regions.scrolling);
+    paint_frozen_shadow(
+        &shadow_painter,
+        tokens,
+        &regions,
+        rect.y_range().shrink(1.0),
     );
     if add.clicked() {
         response.open_columns = true;
@@ -808,6 +961,7 @@ pub fn row(
     let width = layout.total_width.max(ui.available_width());
     let (rect, row_response) = ui.allocate_exact_size(vec2(width, row_height), Sense::click());
     let painter = ui.painter().clone();
+    let regions = TableRegions::new(ui.clip_rect(), rect.left(), layout.frozen_width());
     let hovered = ui.rect_contains_pointer(rect);
     let gutter = layout.gutter_width();
     let mut result = RowResponse {
@@ -830,15 +984,20 @@ pub fn row(
     }
     if selected {
         painter.rect_filled(
-            Rect::from_center_size(pos2(rect.left() + 2.0, rect.center().y), vec2(2.0, 18.0)),
+            Rect::from_center_size(
+                pos2(regions.viewport.left() + 2.0, rect.center().y),
+                vec2(2.0, 18.0),
+            ),
             CornerRadius::same(1),
             tokens.accent,
         );
     }
 
+    ui.set_clip_rect(regions.frozen);
+    let frozen_painter = ui.painter().clone();
     if layout.row_numbers {
-        let gutter_right = rect.left() + ROW_NUMBER_WIDTH;
-        painter.text(
+        let gutter_right = regions.viewport.left() + ROW_NUMBER_WIDTH;
+        frozen_painter.text(
             pos2(gutter_right - ROW_NUMBER_PAD, rect.center().y),
             Align2::RIGHT_CENTER,
             number.to_string(),
@@ -849,7 +1008,7 @@ pub fn row(
                 tokens.text_faint
             },
         );
-        painter.vline(
+        frozen_painter.vline(
             gutter_right,
             rect.y_range().shrink(5.0),
             Stroke::new(1.0, tokens.border),
@@ -860,7 +1019,7 @@ pub fn row(
     // Name cell, matching ClickUp's split between bulk selection and status.
     // ClickUp puts the 14 px selection box 23 px into the 40 px system cell.
     let check_rect = Rect::from_center_size(
-        pos2(rect.left() + gutter + 30.0, rect.center().y),
+        pos2(regions.viewport.left() + gutter + 30.0, rect.center().y),
         vec2(14.0, 14.0),
     );
     let check_response = ui.interact(
@@ -877,7 +1036,7 @@ pub fn row(
         )
     });
     if bulk_selected || hovered || check_response.hovered() {
-        painter.rect(
+        frozen_painter.rect(
             check_rect,
             CornerRadius::same(4),
             if bulk_selected {
@@ -898,494 +1057,512 @@ pub fn row(
     }
     if bulk_selected {
         widgets::paint_icon(
-            &painter,
+            &frozen_painter,
             check_rect.shrink(2.5),
             Icon::Check,
             tokens.on_accent,
             Color32::TRANSPARENT,
         );
     }
+    ui.set_clip_rect(regions.viewport);
     if check_response.clicked() {
         result.select_toggle = true;
     }
 
-    for slot in &layout.slots {
-        let cell = Rect::from_min_size(
-            pos2(rect.left() + slot.x, rect.top()),
-            vec2(slot.width, row_height),
-        );
-        let cell_response = ui.interact(
-            cell,
-            ui.scope_id().with(("task-cell", task.key(), &slot.id)),
+    for frozen in [false, true] {
+        ui.set_clip_rect(if frozen {
+            regions.frozen
+        } else {
+            regions.scrolling
+        });
+        let region_painter = ui.painter().clone();
+        for slot in layout
+            .slots
+            .iter()
+            .filter(|slot| regions.is_frozen(slot) == frozen)
+        {
+            let cell = regions.cell_rect(slot, rect.top(), row_height);
+            let cell_response = ui.interact(
+                cell,
+                ui.scope_id().with(("task-cell", task.key(), &slot.id)),
+                if slot.id == COL_TITLE {
+                    Sense::click_and_drag()
+                } else {
+                    Sense::click()
+                },
+            );
             if slot.id == COL_TITLE {
-                Sense::click_and_drag()
-            } else {
-                Sense::click()
-            },
-        );
-        if slot.id == COL_TITLE {
-            // The title cell is the "task row" for scripts and screen readers:
-            // clicking its centre selects the task without hitting an editor.
-            cell_response
-                .widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &task.title));
-            if cell_response.double_clicked() {
-                ui.data_mut(|data| {
-                    data.insert_temp(
-                        InlineRename::id(&task.key()),
-                        InlineRename {
-                            text: task.title.clone(),
-                            focus: true,
-                        },
+                // The title cell is the "task row" for scripts and screen readers:
+                // clicking its centre selects the task without hitting an editor.
+                cell_response.widget_info(|| {
+                    WidgetInfo::selected(Role::Button, true, selected, &task.title)
+                });
+                if cell_response.double_clicked() {
+                    ui.data_mut(|data| {
+                        data.insert_temp(
+                            InlineRename::id(&task.key()),
+                            InlineRename {
+                                text: task.title.clone(),
+                                focus: true,
+                            },
+                        );
+                    });
+                }
+                if cell_response.drag_started_by(egui::PointerButton::Primary) {
+                    // Dropping the task on a sidebar list moves it there, matching
+                    // ClickUp's drag-from-the-row interaction.
+                    egui::DragAndDrop::set_payload(
+                        ui.ctx(),
+                        widgets::BoardDrag { key: task.key() },
                     );
+                }
+            } else {
+                let column = column_label(slot);
+                cell_response.widget_info(|| {
+                    WidgetInfo::labeled(Role::Button, true, format!("{column} · {}", task.title))
                 });
             }
-            if cell_response.drag_started_by(egui::PointerButton::Primary) {
-                // Dropping the task on a sidebar list moves it there, matching
-                // ClickUp's drag-from-the-row interaction.
-                egui::DragAndDrop::set_payload(ui.ctx(), widgets::BoardDrag { key: task.key() });
-            }
-        } else {
-            let column = column_label(slot);
-            cell_response.widget_info(|| {
-                WidgetInfo::labeled(Role::Button, true, format!("{column} · {}", task.title))
-            });
-        }
-        if cell_response.hovered() && slot.id != COL_TITLE {
-            painter.rect_filled(
-                cell.shrink2(vec2(2.0, 5.0)),
-                CornerRadius::same(RADIUS_SM),
-                tokens.panel_hover,
-            );
-        }
+            let inner = cell;
+            let mut clip = region_painter.clone();
+            clip.set_clip_rect(inner.intersect(ui.clip_rect()));
 
-        let inner = cell;
-        let mut clip = painter.clone();
-        clip.set_clip_rect(inner.intersect(ui.clip_rect()));
-
-        match slot.id.as_str() {
-            COL_TITLE => {
-                let indent = SUBTASK_INDENT * tree.depth as f32;
-                let caret_rect = Rect::from_center_size(
-                    pos2(cell.left() + indent + 10.0, cell.center().y),
-                    vec2(20.0, 20.0),
+            if cell_response.hovered() && slot.id != COL_TITLE {
+                clip.rect_filled(
+                    cell.shrink2(vec2(2.0, 5.0)),
+                    CornerRadius::same(RADIUS_SM),
+                    tokens.panel_hover,
                 );
-                if tree.children > 0 {
-                    let caret = ui.interact(
-                        caret_rect,
-                        ui.scope_id().with(("row-subtasks", task.key())),
+            }
+
+            match slot.id.as_str() {
+                COL_TITLE => {
+                    let indent = SUBTASK_INDENT * tree.depth as f32;
+                    let caret_rect = Rect::from_center_size(
+                        pos2(cell.left() + indent + 10.0, cell.center().y),
+                        vec2(20.0, 20.0),
+                    );
+                    if tree.children > 0 {
+                        let caret = ui.interact(
+                            caret_rect,
+                            ui.scope_id().with(("row-subtasks", task.key())),
+                            Sense::click(),
+                        );
+                        let label = if tree.collapsed {
+                            "Expand subtasks"
+                        } else {
+                            "Collapse subtasks"
+                        };
+                        caret.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+                        if caret.hovered() {
+                            clip.rect_filled(caret_rect, CornerRadius::same(4), tokens.panel_hover);
+                        }
+                        widgets::paint_icon(
+                            &clip,
+                            caret_rect.shrink(4.0),
+                            if tree.collapsed {
+                                Icon::ChevronRight
+                            } else {
+                                Icon::ChevronDown
+                            },
+                            if caret.hovered() {
+                                tokens.text
+                            } else {
+                                tokens.text_muted
+                            },
+                            Color32::TRANSPARENT,
+                        );
+                        if caret.clicked() {
+                            result.toggle_children = true;
+                        }
+                    }
+
+                    let status_center =
+                        pos2(cell.left() + indent + STATUS_INSET + 8.0, cell.center().y);
+                    let status_rect = Rect::from_center_size(status_center, vec2(16.0, 16.0));
+                    let status_response = ui.interact(
+                        status_rect,
+                        ui.scope_id().with(("row-status", task.key())),
                         Sense::click(),
                     );
-                    let label = if tree.collapsed {
-                        "Expand subtasks"
-                    } else {
-                        "Collapse subtasks"
-                    };
-                    caret.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
-                    if caret.hovered() {
-                        clip.rect_filled(caret_rect, CornerRadius::same(4), tokens.panel_hover);
+                    status_response.widget_info(|| {
+                        WidgetInfo::labeled(
+                            Role::Button,
+                            true,
+                            format!("Change status for {}", task.title),
+                        )
+                    });
+                    if status_response.hovered() {
+                        clip.circle_filled(status_center, 9.0, tokens.panel_hover);
                     }
+                    paint_status_colored(
+                        &clip,
+                        status_center,
+                        task.status_kind,
+                        tokens.task_status_color(task),
+                    );
+                    if status_response.clicked() {
+                        result.status_menu = Some(status_response.clone());
+                    }
+
+                    let title_left = cell.left() + indent + TITLE_INDENT;
+                    let rename_id = InlineRename::id(&task.key());
+                    let mut rename = ui.data(|data| data.get_temp::<InlineRename>(rename_id));
+                    if let Some(state) = rename.as_mut() {
+                        // ClickUp's editable text sits on the same baseline as the
+                        // static title. egui's TextEdit draws three pixels higher
+                        // inside the same 24 px box, so nudge the box to compensate.
+                        let rect = Rect::from_min_max(
+                            pos2(title_left, cell.center().y - 9.0),
+                            pos2(cell.right() - 12.0, cell.center().y + 15.0),
+                        );
+                        // Use the same 500-weight family as the static title so the
+                        // text neither changes width nor shifts vertically when the
+                        // row enters or leaves rename mode.
+                        let mut layouter =
+                            |ui: &egui::Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
+                                let job = egui::text::LayoutJob::simple_singleline(
+                                    text.as_str().to_owned(),
+                                    fonts::medium(14.0),
+                                    tokens.text,
+                                );
+                                ui.fonts_mut(|fonts| fonts.layout_job(job))
+                            };
+                        // A child UI does not advance the row cursor, so opening or
+                        // closing the editor cannot change the row height.
+                        let mut editor = ui.new_child(
+                            egui::UiBuilder::new()
+                                .max_rect(rect)
+                                .layout(egui::Layout::left_to_right(egui::Align::Min))
+                                .id_salt(("inline-rename-ui", task.key())),
+                        );
+                        let response = editor
+                            .add(
+                                egui::TextEdit::singleline(&mut state.text)
+                                    .layouter(&mut layouter)
+                                    .text_color(tokens.text)
+                                    .frame(egui::Frame::NONE)
+                                    .margin(egui::Margin::symmetric(0, 4))
+                                    .desired_width(rect.width())
+                                    .id_salt(("inline-rename", task.key())),
+                            )
+                            .accessible_name("Task name");
+                        if state.focus {
+                            response.request_focus();
+                            state.focus = false;
+                        }
+                        let mut commit = false;
+                        let mut cancel = false;
+                        if response.lost_focus() {
+                            commit = true;
+                        }
+                        if response.has_focus()
+                            && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                        {
+                            commit = true;
+                        }
+                        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                            cancel = true;
+                        }
+                        if commit {
+                            result.rename = Some(state.text.clone());
+                            ui.data_mut(|data| data.remove::<InlineRename>(rename_id));
+                        } else if cancel {
+                            ui.data_mut(|data| data.remove::<InlineRename>(rename_id));
+                        } else {
+                            ui.data_mut(|data| data.insert_temp(rename_id, state.clone()));
+                        }
+                    } else {
+                        let color = if task.is_done() {
+                            tokens.text_muted
+                        } else {
+                            tokens.text
+                        };
+                        let galley =
+                            clip.layout_no_wrap(task.title.clone(), fonts::medium(14.0), color);
+                        let text_left = if task.milestone {
+                            title_left + 14.0
+                        } else {
+                            title_left
+                        };
+                        if task.milestone {
+                            crate::widgets::diamond(
+                                &clip,
+                                pos2(title_left + 4.0, cell.center().y),
+                                4.5,
+                                tokens.warning,
+                            );
+                        }
+                        let text_pos = pos2(text_left, cell.center().y - galley.size().y / 2.0);
+                        let width = galley.size().x;
+                        let strike_y = galley
+                            .rows
+                            .first()
+                            .and_then(|row| {
+                                row.row
+                                    .glyphs
+                                    .first()
+                                    .map(|glyph| text_pos.y + row.pos.y + glyph.pos.y)
+                            })
+                            .map_or(cell.center().y, |baseline| baseline - 4.0);
+                        clip.galley(text_pos, galley, color);
+                        if task.is_done() {
+                            clip.line_segment(
+                                [
+                                    pos2(title_left, strike_y),
+                                    pos2(title_left + width, strike_y),
+                                ],
+                                Stroke::new(1.0, tokens.text_faint),
+                            );
+                        }
+                        if tree.children > 0 {
+                            let count = tree.children.to_string();
+                            let count_x = title_left + width + 8.0;
+                            widgets::paint_icon(
+                                &clip,
+                                Rect::from_center_size(
+                                    pos2(count_x + 5.0, cell.center().y),
+                                    vec2(10.0, 10.0),
+                                ),
+                                Icon::List,
+                                tokens.text_faint,
+                                Color32::TRANSPARENT,
+                            );
+                            clip.text(
+                                pos2(count_x + 14.0, cell.center().y),
+                                Align2::LEFT_CENTER,
+                                count,
+                                fonts::regular(10.5),
+                                tokens.text_faint,
+                            );
+                        }
+                    }
+                    if rename.is_none() && cell_response.clicked() {
+                        result.select = true;
+                    }
+                }
+                COL_COMMENTS => {
                     widgets::paint_icon(
                         &clip,
-                        caret_rect.shrink(4.0),
-                        if tree.collapsed {
-                            Icon::ChevronRight
-                        } else {
-                            Icon::ChevronDown
-                        },
-                        if caret.hovered() {
-                            tokens.text
+                        Rect::from_center_size(
+                            pos2(inner.left() + 7.0, cell.center().y),
+                            vec2(14.0, 14.0),
+                        ),
+                        Icon::Comment,
+                        if task.comments.is_empty() {
+                            tokens.text_faint
                         } else {
                             tokens.text_muted
                         },
                         Color32::TRANSPARENT,
                     );
-                    if caret.clicked() {
-                        result.toggle_children = true;
-                    }
-                }
-
-                let status_center =
-                    pos2(cell.left() + indent + STATUS_INSET + 8.0, cell.center().y);
-                let status_rect = Rect::from_center_size(status_center, vec2(16.0, 16.0));
-                let status_response = ui.interact(
-                    status_rect,
-                    ui.scope_id().with(("row-status", task.key())),
-                    Sense::click(),
-                );
-                status_response.widget_info(|| {
-                    WidgetInfo::labeled(
-                        Role::Button,
-                        true,
-                        format!("Change status for {}", task.title),
-                    )
-                });
-                if status_response.hovered() {
-                    clip.circle_filled(status_center, 9.0, tokens.panel_hover);
-                }
-                paint_status_colored(
-                    &clip,
-                    status_center,
-                    task.status_kind,
-                    tokens.task_status_color(task),
-                );
-                if status_response.clicked() {
-                    result.status_menu = Some(status_response.clone());
-                }
-
-                let title_left = cell.left() + indent + TITLE_INDENT;
-                let rename_id = InlineRename::id(&task.key());
-                let mut rename = ui.data(|data| data.get_temp::<InlineRename>(rename_id));
-                if let Some(state) = rename.as_mut() {
-                    // ClickUp's editable text sits on the same baseline as the
-                    // static title. egui's TextEdit draws three pixels higher
-                    // inside the same 24 px box, so nudge the box to compensate.
-                    let rect = Rect::from_min_max(
-                        pos2(title_left, cell.center().y - 9.0),
-                        pos2(cell.right() - 12.0, cell.center().y + 15.0),
-                    );
-                    // Use the same 500-weight family as the static title so the
-                    // text neither changes width nor shifts vertically when the
-                    // row enters or leaves rename mode.
-                    let mut layouter =
-                        |ui: &egui::Ui, text: &dyn egui::TextBuffer, _wrap_width: f32| {
-                            let job = egui::text::LayoutJob::simple_singleline(
-                                text.as_str().to_owned(),
-                                fonts::medium(14.0),
-                                tokens.text,
-                            );
-                            ui.fonts_mut(|fonts| fonts.layout_job(job))
-                        };
-                    // A child UI does not advance the row cursor, so opening or
-                    // closing the editor cannot change the row height.
-                    let mut editor = ui.new_child(
-                        egui::UiBuilder::new()
-                            .max_rect(rect)
-                            .layout(egui::Layout::left_to_right(egui::Align::Min))
-                            .id_salt(("inline-rename-ui", task.key())),
-                    );
-                    let response = editor
-                        .add(
-                            egui::TextEdit::singleline(&mut state.text)
-                                .layouter(&mut layouter)
-                                .text_color(tokens.text)
-                                .frame(egui::Frame::NONE)
-                                .margin(egui::Margin::symmetric(0, 4))
-                                .desired_width(rect.width())
-                                .id_salt(("inline-rename", task.key())),
-                        )
-                        .accessible_name("Task name");
-                    if state.focus {
-                        response.request_focus();
-                        state.focus = false;
-                    }
-                    let mut commit = false;
-                    let mut cancel = false;
-                    if response.lost_focus() {
-                        commit = true;
-                    }
-                    if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                    {
-                        commit = true;
-                    }
-                    if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-                        cancel = true;
-                    }
-                    if commit {
-                        result.rename = Some(state.text.clone());
-                        ui.data_mut(|data| data.remove::<InlineRename>(rename_id));
-                    } else if cancel {
-                        ui.data_mut(|data| data.remove::<InlineRename>(rename_id));
-                    } else {
-                        ui.data_mut(|data| data.insert_temp(rename_id, state.clone()));
-                    }
-                } else {
-                    let color = if task.is_done() {
-                        tokens.text_muted
-                    } else {
-                        tokens.text
-                    };
-                    let galley =
-                        clip.layout_no_wrap(task.title.clone(), fonts::medium(14.0), color);
-                    let text_left = if task.milestone {
-                        title_left + 14.0
-                    } else {
-                        title_left
-                    };
-                    if task.milestone {
-                        crate::widgets::diamond(
-                            &clip,
-                            pos2(title_left + 4.0, cell.center().y),
-                            4.5,
-                            tokens.warning,
-                        );
-                    }
-                    let text_pos = pos2(text_left, cell.center().y - galley.size().y / 2.0);
-                    let width = galley.size().x;
-                    let strike_y = galley
-                        .rows
-                        .first()
-                        .and_then(|row| {
-                            row.row
-                                .glyphs
-                                .first()
-                                .map(|glyph| text_pos.y + row.pos.y + glyph.pos.y)
-                        })
-                        .map_or(cell.center().y, |baseline| baseline - 4.0);
-                    clip.galley(text_pos, galley, color);
-                    if task.is_done() {
-                        clip.line_segment(
-                            [
-                                pos2(title_left, strike_y),
-                                pos2(title_left + width, strike_y),
-                            ],
-                            Stroke::new(1.0, tokens.text_faint),
-                        );
-                    }
-                    if tree.children > 0 {
-                        let count = tree.children.to_string();
-                        let count_x = title_left + width + 8.0;
-                        widgets::paint_icon(
-                            &clip,
-                            Rect::from_center_size(
-                                pos2(count_x + 5.0, cell.center().y),
-                                vec2(10.0, 10.0),
-                            ),
-                            Icon::List,
-                            tokens.text_faint,
-                            Color32::TRANSPARENT,
-                        );
-                        clip.text(
-                            pos2(count_x + 14.0, cell.center().y),
-                            Align2::LEFT_CENTER,
-                            count,
-                            fonts::regular(10.5),
-                            tokens.text_faint,
-                        );
-                    }
-                }
-                if rename.is_none() && cell_response.clicked() {
-                    result.select = true;
-                }
-            }
-            COL_COMMENTS => {
-                widgets::paint_icon(
-                    &clip,
-                    Rect::from_center_size(
-                        pos2(inner.left() + 7.0, cell.center().y),
-                        vec2(14.0, 14.0),
-                    ),
-                    Icon::Comment,
-                    if task.comments.is_empty() {
-                        tokens.text_faint
-                    } else {
-                        tokens.text_muted
-                    },
-                    Color32::TRANSPARENT,
-                );
-                clip.text(
-                    pos2(inner.left() + 19.0, cell.center().y),
-                    Align2::LEFT_CENTER,
-                    task.comments.len().to_string(),
-                    fonts::regular(12.0),
-                    if task.comments.is_empty() {
-                        tokens.text_faint
-                    } else {
-                        tokens.text_muted
-                    },
-                );
-                if cell_response.clicked() {
-                    result.select = true;
-                    result.open_comments = true;
-                }
-            }
-            COL_ASSIGNEE => {
-                draw_people(&clip, tokens, inner, &task.assignees, people, Icon::Users);
-                if cell_response.clicked() {
-                    result.select = true;
-                }
-            }
-            COL_WATCHERS => {
-                draw_people(&clip, tokens, inner, &task.watchers, people, Icon::Eye);
-                if cell_response.clicked() {
-                    result.select = true;
-                }
-            }
-            COL_STATUS => {
-                draw_status_chip(
-                    &clip,
-                    tokens,
-                    inner,
-                    task.status_label(),
-                    tokens.task_status_color(task),
-                );
-                if cell_response.clicked() && !check_response.clicked() {
-                    result.edit = Some(CellEditRequest {
-                        key: task.key(),
-                        column: slot.id.clone(),
-                        rect: cell,
-                    });
-                }
-            }
-            COL_TASK_TYPE => {
-                draw_task_type(&clip, tokens, inner, layout.task_type(&task.task_type));
-                if cell_response.clicked() {
-                    result.task_type_menu = Some(cell_response.clone());
-                }
-            }
-            COL_PRIORITY => {
-                draw_priority(&clip, tokens, inner, task.priority);
-                if cell_response.clicked() {
-                    result.edit = Some(CellEditRequest {
-                        key: task.key(),
-                        column: slot.id.clone(),
-                        rect: cell,
-                    });
-                }
-            }
-            COL_DUE_DATE => {
-                draw_due(&clip, tokens, inner, task, today, formats);
-                if cell_response.clicked() {
-                    result.edit = Some(CellEditRequest {
-                        key: task.key(),
-                        column: slot.id.clone(),
-                        rect: cell,
-                    });
-                }
-            }
-            COL_TAGS => {
-                draw_tags(&clip, tokens, inner, task);
-                if cell_response.clicked() {
-                    result.select = true;
-                }
-            }
-            COL_LIST => {
-                let name = task
-                    .list
-                    .as_deref()
-                    .map(maham_engine::list_name)
-                    .unwrap_or("Inbox");
-                widgets::paint_icon(
-                    &clip,
-                    Rect::from_center_size(
-                        pos2(inner.left() + 6.0, cell.center().y),
-                        vec2(12.0, 12.0),
-                    ),
-                    Icon::Folder,
-                    tokens.text_faint,
-                    Color32::TRANSPARENT,
-                );
-                clip.text(
-                    pos2(inner.left() + 18.0, cell.center().y),
-                    Align2::LEFT_CENTER,
-                    name,
-                    fonts::regular(11.5),
-                    tokens.text_muted,
-                );
-                if cell_response.clicked() {
-                    result.edit = Some(CellEditRequest {
-                        key: task.key(),
-                        column: slot.id.clone(),
-                        rect: cell,
-                    });
-                }
-            }
-            COL_CREATED_AT => {
-                let date = task.created_at.with_timezone(&Local).date_naive();
-                let label = formats.date_format.format_compact(date);
-                clip.text(
-                    pos2(inner.left(), cell.center().y),
-                    Align2::LEFT_CENTER,
-                    label,
-                    fonts::regular(11.5),
-                    tokens.text_faint,
-                );
-            }
-            COL_TIME_ESTIMATE => {
-                if let Some(estimate) = task.time_estimate {
                     clip.text(
-                        pos2(inner.left(), cell.center().y),
+                        pos2(inner.left() + 19.0, cell.center().y),
                         Align2::LEFT_CENTER,
-                        format_duration(estimate),
-                        fonts::regular(11.5),
-                        tokens.text_muted,
-                    );
-                } else {
-                    clip.text(
-                        pos2(inner.left(), cell.center().y),
-                        Align2::LEFT_CENTER,
-                        "—",
-                        fonts::regular(11.5),
-                        tokens.text_faint,
-                    );
-                }
-                if cell_response.clicked() {
-                    result.edit = Some(CellEditRequest {
-                        key: task.key(),
-                        column: slot.id.clone(),
-                        rect: cell,
-                    });
-                }
-            }
-            COL_TRACKED_TIME => {
-                let seconds = task.tracked_seconds();
-                if task.running_time_entry().is_some() {
-                    widgets::paint_icon(
-                        &clip,
-                        Rect::from_center_size(
-                            pos2(inner.left() + 4.0, cell.center().y),
-                            vec2(8.0, 8.0),
-                        ),
-                        Icon::Clock,
-                        tokens.accent,
-                        Color32::TRANSPARENT,
-                    );
-                    clip.text(
-                        pos2(inner.left() + 14.0, cell.center().y),
-                        Align2::LEFT_CENTER,
-                        format_duration(seconds),
-                        fonts::regular(11.5),
-                        tokens.accent,
-                    );
-                } else {
-                    clip.text(
-                        pos2(inner.left(), cell.center().y),
-                        Align2::LEFT_CENTER,
-                        if seconds == 0 {
-                            "—".to_owned()
-                        } else {
-                            format_duration(seconds)
-                        },
-                        fonts::regular(11.5),
-                        if seconds == 0 {
+                        task.comments.len().to_string(),
+                        fonts::regular(12.0),
+                        if task.comments.is_empty() {
                             tokens.text_faint
                         } else {
                             tokens.text_muted
                         },
                     );
+                    if cell_response.clicked() {
+                        result.select = true;
+                        result.open_comments = true;
+                    }
                 }
-            }
-            _ => {
-                if let Some(field) = &slot.field {
-                    draw_field(
+                COL_ASSIGNEE => {
+                    draw_people(&clip, tokens, inner, &task.assignees, people, Icon::Users);
+                    if cell_response.clicked() {
+                        result.select = true;
+                    }
+                }
+                COL_WATCHERS => {
+                    draw_people(&clip, tokens, inner, &task.watchers, people, Icon::Eye);
+                    if cell_response.clicked() {
+                        result.select = true;
+                    }
+                }
+                COL_STATUS => {
+                    draw_status_chip(
                         &clip,
                         tokens,
                         inner,
-                        cell,
-                        task,
-                        field,
-                        formats.currency,
-                        cell_response.clicked(),
-                        &mut result,
+                        task.status_label(),
+                        tokens.task_status_color(task),
                     );
+                    if cell_response.clicked() && !check_response.clicked() {
+                        result.edit = Some(CellEditRequest {
+                            key: task.key(),
+                            column: slot.id.clone(),
+                            rect: cell,
+                        });
+                    }
+                }
+                COL_TASK_TYPE => {
+                    draw_task_type(&clip, tokens, inner, layout.task_type(&task.task_type));
+                    if cell_response.clicked() {
+                        result.task_type_menu = Some(cell_response.clone());
+                    }
+                }
+                COL_PRIORITY => {
+                    draw_priority(&clip, tokens, inner, task.priority);
+                    if cell_response.clicked() {
+                        result.edit = Some(CellEditRequest {
+                            key: task.key(),
+                            column: slot.id.clone(),
+                            rect: cell,
+                        });
+                    }
+                }
+                COL_DUE_DATE => {
+                    draw_due(&clip, tokens, inner, task, today, formats);
+                    if cell_response.clicked() {
+                        result.edit = Some(CellEditRequest {
+                            key: task.key(),
+                            column: slot.id.clone(),
+                            rect: cell,
+                        });
+                    }
+                }
+                COL_TAGS => {
+                    draw_tags(&clip, tokens, inner, task);
+                    if cell_response.clicked() {
+                        result.select = true;
+                    }
+                }
+                COL_LIST => {
+                    let name = task
+                        .list
+                        .as_deref()
+                        .map(maham_engine::list_name)
+                        .unwrap_or("Inbox");
+                    widgets::paint_icon(
+                        &clip,
+                        Rect::from_center_size(
+                            pos2(inner.left() + 6.0, cell.center().y),
+                            vec2(12.0, 12.0),
+                        ),
+                        Icon::Folder,
+                        tokens.text_faint,
+                        Color32::TRANSPARENT,
+                    );
+                    clip.text(
+                        pos2(inner.left() + 18.0, cell.center().y),
+                        Align2::LEFT_CENTER,
+                        name,
+                        fonts::regular(11.5),
+                        tokens.text_muted,
+                    );
+                    if cell_response.clicked() {
+                        result.edit = Some(CellEditRequest {
+                            key: task.key(),
+                            column: slot.id.clone(),
+                            rect: cell,
+                        });
+                    }
+                }
+                COL_CREATED_AT => {
+                    let date = task.created_at.with_timezone(&Local).date_naive();
+                    let label = formats.date_format.format_compact(date);
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        fonts::regular(11.5),
+                        tokens.text_faint,
+                    );
+                }
+                COL_TIME_ESTIMATE => {
+                    if let Some(estimate) = task.time_estimate {
+                        clip.text(
+                            pos2(inner.left(), cell.center().y),
+                            Align2::LEFT_CENTER,
+                            format_duration(estimate),
+                            fonts::regular(11.5),
+                            tokens.text_muted,
+                        );
+                    } else {
+                        clip.text(
+                            pos2(inner.left(), cell.center().y),
+                            Align2::LEFT_CENTER,
+                            "—",
+                            fonts::regular(11.5),
+                            tokens.text_faint,
+                        );
+                    }
+                    if cell_response.clicked() {
+                        result.edit = Some(CellEditRequest {
+                            key: task.key(),
+                            column: slot.id.clone(),
+                            rect: cell,
+                        });
+                    }
+                }
+                COL_TRACKED_TIME => {
+                    let seconds = task.tracked_seconds();
+                    if task.running_time_entry().is_some() {
+                        widgets::paint_icon(
+                            &clip,
+                            Rect::from_center_size(
+                                pos2(inner.left() + 4.0, cell.center().y),
+                                vec2(8.0, 8.0),
+                            ),
+                            Icon::Clock,
+                            tokens.accent,
+                            Color32::TRANSPARENT,
+                        );
+                        clip.text(
+                            pos2(inner.left() + 14.0, cell.center().y),
+                            Align2::LEFT_CENTER,
+                            format_duration(seconds),
+                            fonts::regular(11.5),
+                            tokens.accent,
+                        );
+                    } else {
+                        clip.text(
+                            pos2(inner.left(), cell.center().y),
+                            Align2::LEFT_CENTER,
+                            if seconds == 0 {
+                                "—".to_owned()
+                            } else {
+                                format_duration(seconds)
+                            },
+                            fonts::regular(11.5),
+                            if seconds == 0 {
+                                tokens.text_faint
+                            } else {
+                                tokens.text_muted
+                            },
+                        );
+                    }
+                }
+                _ => {
+                    if let Some(field) = &slot.field {
+                        draw_field(
+                            &clip,
+                            tokens,
+                            inner,
+                            cell,
+                            task,
+                            field,
+                            formats.currency,
+                            cell_response.clicked(),
+                            &mut result,
+                        );
+                    }
                 }
             }
         }
     }
+    ui.set_clip_rect(regions.viewport);
 
     let mut quick_clicked = false;
     if hovered || selected {
         if let Some(title_slot) = layout.slots.iter().find(|slot| slot.id == COL_TITLE) {
-            let title_right = rect.left() + title_slot.x + title_slot.width;
+            ui.set_clip_rect(regions.frozen);
+            let frozen_painter = ui.painter().clone();
+            let title_right = regions.viewport.left() + title_slot.x + title_slot.width;
             let assignee_rect =
                 Rect::from_center_size(pos2(title_right - 16.0, rect.center().y), vec2(24.0, 24.0));
             let rename_rect =
@@ -1406,10 +1583,10 @@ pub fn row(
                     Color32::TRANSPARENT
                 };
                 if response.hovered() {
-                    painter.rect_filled(action_rect, CornerRadius::same(4), fill);
+                    frozen_painter.rect_filled(action_rect, CornerRadius::same(4), fill);
                 }
                 widgets::paint_icon(
-                    &painter,
+                    &frozen_painter,
                     action_rect.shrink(5.0),
                     icon,
                     if response.hovered() {
@@ -1434,12 +1611,7 @@ pub fn row(
                     .slots
                     .iter()
                     .find(|slot| slot.id == COL_ASSIGNEE)
-                    .map(|slot| {
-                        Rect::from_min_size(
-                            pos2(rect.left() + slot.x, rect.top()),
-                            vec2(slot.width, row_height),
-                        )
-                    })
+                    .map(|slot| regions.cell_rect(slot, rect.top(), row_height))
                     .unwrap_or(rect);
                 result.edit = Some(CellEditRequest {
                     key: task.key(),
@@ -1453,12 +1625,7 @@ pub fn row(
                     .slots
                     .iter()
                     .find(|slot| slot.id == COL_TAGS)
-                    .map(|slot| {
-                        Rect::from_min_size(
-                            pos2(rect.left() + slot.x, rect.top()),
-                            vec2(slot.width, row_height),
-                        )
-                    })
+                    .map(|slot| regions.cell_rect(slot, rect.top(), row_height))
                     .unwrap_or(rect);
                 result.edit = Some(CellEditRequest {
                     key: task.key(),
@@ -1479,9 +1646,12 @@ pub fn row(
                 });
                 quick_clicked = true;
             }
+            ui.set_clip_rect(regions.viewport);
         }
     }
 
+    ui.set_clip_rect(regions.scrolling);
+    let scrolling_painter = ui.painter().clone();
     let more_rect =
         Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(20.0, 20.0));
     let more = ui.interact(
@@ -1494,10 +1664,10 @@ pub fn row(
     });
     if hovered || selected || more.hovered() {
         if more.hovered() {
-            painter.rect_filled(more_rect, CornerRadius::same(4), tokens.panel_hover);
+            scrolling_painter.rect_filled(more_rect, CornerRadius::same(4), tokens.panel_hover);
         }
         widgets::paint_icon(
-            &painter,
+            &scrolling_painter,
             more_rect.shrink(4.0),
             Icon::Ellipsis,
             if more.hovered() {
@@ -1510,6 +1680,7 @@ pub fn row(
     }
     let more_clicked = more.clicked();
     result.more = Some(more);
+    ui.set_clip_rect(regions.viewport);
 
     if row_response.clicked()
         && result.edit.is_none()
@@ -1545,6 +1716,8 @@ pub fn row(
             }
         }
     }
+    let shadow_painter = painter.with_clip_rect(regions.scrolling);
+    paint_frozen_shadow(&shadow_painter, tokens, &regions, rect.y_range());
     painter.hline(
         rect.x_range(),
         rect.bottom() - 0.5,
@@ -2251,6 +2424,124 @@ mod tests {
                 assert_eq!(before.width, after.width);
             }
         }
+    }
+
+    #[test]
+    fn frozen_width_includes_the_gutter_checkbox_and_name_column() {
+        let config = WorkspaceConfig {
+            title_width: Some(420.0),
+            ..Default::default()
+        };
+
+        let list = TableLayout::new(1200.0, &config, false);
+        assert_eq!(
+            list.frozen_width(),
+            CHECKBOX_WIDTH + 420.0,
+            "the leading system cell travels with the Name column"
+        );
+
+        let table = TableLayout::new(1200.0, &config, true);
+        assert_eq!(
+            table.frozen_width(),
+            ROW_NUMBER_WIDTH + CHECKBOX_WIDTH + 420.0,
+            "the row-number gutter is part of the frozen strip"
+        );
+
+        let title = list.title_slot().expect("title slot");
+        assert_eq!(list.frozen_width(), title.x + title.width);
+    }
+
+    #[test]
+    fn an_oversized_name_column_leaves_room_for_scrolling_columns() {
+        let config = WorkspaceConfig {
+            title_width: Some(TITLE_MAX),
+            ..Default::default()
+        };
+        let layout = TableLayout::new(1200.0, &config, true);
+        let title = layout.title_slot().expect("title slot");
+
+        assert!(title.width < TITLE_MAX);
+        assert!(layout.total_width > 1200.0, "the table still overflows");
+        assert!(
+            layout.frozen_width() <= 1200.0 - MIN_SCROLL_WIDTH + 0.01,
+            "the frozen strip leaves a usable scrolling area"
+        );
+    }
+
+    #[test]
+    fn frozen_regions_clamp_to_the_viewport() {
+        let viewport = Rect::from_min_size(pos2(20.0, 10.0), vec2(800.0, 400.0));
+        let regions = frozen_regions(viewport, 320.0);
+        assert_eq!(regions.frozen.right(), 340.0);
+        assert_eq!(regions.scrolling.left(), 340.0);
+        assert_eq!(regions.scrolling.width(), 480.0);
+
+        let entirely_frozen = frozen_regions(viewport, 1200.0);
+        assert_eq!(entirely_frozen.frozen, viewport);
+        assert_eq!(entirely_frozen.scrolling.width(), 0.0);
+
+        let unfrozen = frozen_regions(viewport, -40.0);
+        assert_eq!(unfrozen.frozen.width(), 0.0);
+        assert_eq!(unfrozen.scrolling, viewport);
+    }
+
+    #[test]
+    fn horizontal_offset_never_goes_negative_and_tracks_the_clip_left() {
+        assert_eq!(horizontal_offset(100.0, 100.0), 0.0);
+        assert_eq!(horizontal_offset(100.0, 40.0), 60.0);
+        assert_eq!(horizontal_offset(40.0, 100.0), 0.0);
+        assert_eq!(horizontal_offset(0.0, -500.0), 500.0);
+    }
+
+    #[test]
+    fn scrolled_cells_slide_under_the_frozen_name_column() {
+        let config = WorkspaceConfig {
+            title_width: Some(700.0),
+            ..Default::default()
+        };
+        let layout = TableLayout::new(1000.0, &config, true);
+        let viewport = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 600.0));
+
+        let regions = TableRegions::new(viewport, -120.0, layout.frozen_width());
+        assert_eq!(regions.offset, 120.0);
+        let title = layout.title_slot().expect("title slot");
+        assert!(regions.is_frozen(title));
+        assert_eq!(regions.cell_rect(title, 0.0, ROW_HEIGHT).left(), title.x);
+
+        let scrolling = layout
+            .slots
+            .iter()
+            .find(|slot| slot.id == COL_ASSIGNEE)
+            .expect("assignee slot");
+        assert!(!regions.is_frozen(scrolling));
+        assert_eq!(
+            regions.cell_rect(scrolling, 0.0, ROW_HEIGHT).left(),
+            scrolling.x - regions.offset
+        );
+        assert!(regions.cell_rect(scrolling, 0.0, ROW_HEIGHT).left() < regions.frozen.right());
+    }
+
+    #[test]
+    fn last_scrolling_column_reaches_the_viewport_edge_at_max_scroll() {
+        let config = WorkspaceConfig {
+            title_width: Some(700.0),
+            ..Default::default()
+        };
+        let layout = TableLayout::new(1200.0, &config, false);
+        assert!(layout.total_width > 1200.0);
+
+        let viewport = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 600.0));
+        let max_offset = layout.total_width - viewport.width();
+        let regions = TableRegions::new(viewport, -max_offset, layout.frozen_width());
+        let last = layout.slots.last().expect("last column");
+        let last_rect = regions.cell_rect(last, 0.0, ROW_HEIGHT);
+
+        assert!(last_rect.right() <= viewport.right() + 0.01);
+        assert_eq!(
+            last_rect.right(),
+            viewport.right() - ADD_COLUMN_WIDTH,
+            "the add-column affordance, not blank space, follows the last column"
+        );
     }
 
     #[test]

@@ -1,0 +1,45 @@
+# Frozen Name column: add enough columns to overflow the table, scroll right,
+# and capture the frozen Name column with the Table view's row-number gutter and
+# with the List view (no row-number gutter).
+# Run from the repository root (demo data, no workspace folder):
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/frozen-columns.txt \
+#       --out target/ui-lab/frozen-columns
+resize 1280x900
+
+# The Table view reserves the row-number gutter.
+click "All Tasks"
+click "+ View"
+click "Table"
+click "Add column"
+click "Status"
+click "Tags"
+click "Created"
+click "Time estimate"
+click "Tracked"
+click "Comments"
+click "Watchers"
+click "Task type"
+click "Close"
+
+# Put the pointer over a frozen Name cell, then scroll right. The list scrolls
+# horizontally while the gutter, selection cell, and Name column stay put.
+scroll_x "Welcome to Maham" -600
+shot frozen-name-row-numbers
+
+# The List view has the same frozen Name column but no row-number gutter, so
+# the same scroll offset shows more of the scrolling columns.
+click "List"
+click "Add column"
+click "Status"
+click "Tags"
+click "Created"
+click "Time estimate"
+click "Tracked"
+click "Comments"
+click "Watchers"
+click "Task type"
+click "Close"
+scroll_x "Welcome to Maham" -600
+shot frozen-name-no-row-numbers
