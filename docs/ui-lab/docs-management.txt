@@ -1,0 +1,26 @@
+# Docs hub management: sort by title, filter to Favorites, browse archived
+# pages, and duplicate a page from its row menu.
+#
+# The scratch workspace needs six pages in tasks/.maham-docs: Product handbook
+# (favorite, with a Design system child), Launch checklist (favorite), Team
+# onboarding, Old roadmap (archived), and Deprecated API (archived child of Old
+# roadmap). Seed files are documented in docs/ui-lab.md.
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-management-workspace \
+#       --script docs/ui-lab/docs-management.txt --out target/ui-lab/docs-management
+resize 1440x900
+click "Docs"
+click "Sort: Updated"
+click "Title A–Z"
+click "Favorites"
+shot docs-favorites-sorted
+click "Favorites"
+click "Archived"
+click "Old roadmap"
+shot docs-archived
+click "Archived"
+click "Favorites"
+right_click "Design system"
+click "Duplicate"
+shot docs-duplicate

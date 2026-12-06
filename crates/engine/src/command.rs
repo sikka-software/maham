@@ -41,6 +41,16 @@ pub enum Command {
     DeleteDoc {
         id: String,
     },
+    /// Archives or restores a Doc page without deleting its Markdown file.
+    SetDocArchived {
+        doc_id: String,
+        archived: bool,
+    },
+    /// Copies a Doc page under a fresh id, optionally into another parent.
+    DuplicateDoc {
+        doc_id: String,
+        parent: Option<String>,
+    },
     /// Reads the saved versions of a Doc for the history drawer.
     ListDocVersions {
         doc_id: String,

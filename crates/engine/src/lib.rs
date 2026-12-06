@@ -33,16 +33,16 @@ pub use git::{GitRepoInfo, GitService, GitStatus, SyncReport};
 pub use location::{field_display as location_display, LocationError, LocationValue};
 pub use markdown::{parse_doc, parse_task, serialize_doc, serialize_task, MarkdownError};
 pub use model::{
-    canonical_status_key, default_status_id, doc_id_for, format_duration, is_valid_list_key,
-    is_valid_list_name, is_valid_task_id, list_folder, list_key, list_key_in, list_name,
-    list_space, normalize_assignees, normalize_tags, parse_duration, slugify, split_list_key,
-    split_task_key, task_id_for, task_key, title_from_id, ActivityEntry, Attachment, Automation,
-    AutomationAction, AutomationRun, AutomationTrigger, Checklist, ChecklistItem, Comment, Doc,
-    DocPatch, DocVersion, DocVersionContent, FieldValue, Goal, GoalPatch, GoalTarget,
-    GoalTargetKind, GoalUpdate, Person, Priority, Reaction, Recurrence, RecurrenceFrequency,
-    Reminder, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef,
-    TimeEntry, TrashEntry, Whiteboard, WhiteboardEdge, WhiteboardNode, WhiteboardNodeKind,
-    TASK_TYPE_ICONS,
+    canonical_status_key, default_status_id, doc_copy_title, doc_id_for, format_duration,
+    is_valid_list_key, is_valid_list_name, is_valid_task_id, list_folder, list_key, list_key_in,
+    list_name, list_space, normalize_assignees, normalize_tags, parse_duration, slugify,
+    split_list_key, split_task_key, task_id_for, task_key, title_from_id, ActivityEntry,
+    Attachment, Automation, AutomationAction, AutomationRun, AutomationTrigger, Checklist,
+    ChecklistItem, Comment, Doc, DocPatch, DocVersion, DocVersionContent, FieldValue, Goal,
+    GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person, Priority, Reaction, Recurrence,
+    RecurrenceFrequency, Reminder, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch,
+    TaskTemplate, TaskTypeDef, TimeEntry, TrashEntry, Whiteboard, WhiteboardEdge, WhiteboardNode,
+    WhiteboardNodeKind, TASK_TYPE_ICONS,
 };
 pub use search::{search_workspace, SearchFilters, SearchHit, SearchKind, SearchResults};
 #[cfg(not(target_arch = "wasm32"))]

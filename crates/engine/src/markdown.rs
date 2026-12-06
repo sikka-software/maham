@@ -141,6 +141,8 @@ struct DocFrontmatter {
     cover: Option<String>,
     #[serde(default)]
     favorite: bool,
+    #[serde(default)]
+    archived: bool,
     #[serde(default, deserialize_with = "deserialize_created_at")]
     created_at: Option<DateTime<Utc>>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
@@ -189,6 +191,7 @@ pub fn parse_doc(source: &str, fallback_id: &str) -> Result<Doc, MarkdownError> 
         icon: normalize_doc_value(frontmatter.icon),
         cover: normalize_doc_value(frontmatter.cover),
         favorite: frontmatter.favorite,
+        archived: frontmatter.archived,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
         updated_at: frontmatter
             .updated_at
@@ -220,6 +223,9 @@ pub fn serialize_doc(doc: &Doc) -> String {
     }
     if doc.favorite {
         out.push_str("favorite: true\n");
+    }
+    if doc.archived {
+        out.push_str("archived: true\n");
     }
     let _ = writeln!(
         out,
@@ -752,6 +758,7 @@ mod tests {
         let mut doc = crate::model::Doc::new("d-child", "Child page");
         doc.parent = Some("d-parent".to_owned());
         doc.favorite = true;
+        doc.archived = true;
         doc.created_at = parse_timestamp("2026-12-06T09:00:00Z").unwrap();
         doc.updated_at = parse_timestamp("2026-12-06T10:00:00Z").unwrap();
         doc.body = "## Nested\n\nChild content.\n".to_owned();
@@ -759,6 +766,7 @@ mod tests {
         let text = serialize_doc(&doc);
         assert!(text.contains("parent: \"d-parent\""));
         assert!(text.contains("favorite: true"));
+        assert!(text.contains("archived: true"));
 
         let parsed = parse_doc(&text, "fallback-id").unwrap();
         assert_eq!(parsed, doc);
@@ -791,6 +799,7 @@ mod tests {
 
         assert_eq!(parsed.icon, None);
         assert_eq!(parsed.cover, None);
+        assert!(!parsed.archived);
         assert_eq!(parsed.body, "Old notes.\n");
     }
 

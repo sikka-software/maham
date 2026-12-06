@@ -1629,6 +1629,9 @@ pub struct Doc {
     pub cover: Option<String>,
     #[serde(default)]
     pub favorite: bool,
+    /// Archived pages stay on disk but are hidden from the normal Docs tree.
+    #[serde(default)]
+    pub archived: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub body: String,
@@ -1647,6 +1650,7 @@ impl Doc {
             icon: None,
             cover: None,
             favorite: false,
+            archived: false,
             created_at: now,
             updated_at: now,
             body: String::new(),
@@ -2003,6 +2007,24 @@ pub fn doc_id_for(title: &str) -> String {
     format!("d{}-{slug}", Utc::now().timestamp_millis())
 }
 
+/// Picks a unique title for a duplicated Doc page: `<title> copy`, then
+/// `<title> copy 2`, `<title> copy 3`, and so on. Titles compare
+/// case-insensitively so a copy never collides with a hand-written page.
+pub fn doc_copy_title<S: AsRef<str>>(title: &str, existing: impl IntoIterator<Item = S>) -> String {
+    let used: std::collections::HashSet<String> = existing
+        .into_iter()
+        .map(|title| title.as_ref().trim().to_lowercase())
+        .collect();
+    let base = format!("{title} copy");
+    let mut candidate = base.clone();
+    let mut suffix = 2;
+    while used.contains(&candidate.to_lowercase()) {
+        candidate = format!("{base} {suffix}");
+        suffix += 1;
+    }
+    candidate
+}
+
 /// Recovers a readable title from an id when a file has no frontmatter.
 pub fn title_from_id(id: &str) -> String {
     let without_date = if id.len() > 11
@@ -2188,6 +2210,22 @@ mod tests {
         assert_eq!(slugify("  Ship the  MVP!!  "), "ship-the-mvp");
         assert_eq!(slugify("ملح"), "ملح");
         assert_eq!(slugify("!!!"), "task");
+    }
+
+    #[test]
+    fn doc_copy_titles_are_unique_and_readable() {
+        assert_eq!(
+            doc_copy_title("Handbook", std::iter::empty::<&str>()),
+            "Handbook copy"
+        );
+        assert_eq!(
+            doc_copy_title("Handbook", ["Handbook", "Handbook copy"]),
+            "Handbook copy 2"
+        );
+        assert_eq!(
+            doc_copy_title("Handbook", ["handbook COPY 2", "Handbook copy"]),
+            "Handbook copy 3"
+        );
     }
 
     #[test]

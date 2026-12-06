@@ -190,7 +190,22 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/docs-comments-empty.txt --out target/ui-lab/docs-comments
 ```
 
-Both workspaces must exist before the run.
+Both comments workspaces must exist before the run.
+
+[`docs-management.txt`](ui-lab/docs-management.txt) opens the Docs hub, sorts the
+tree by title, filters it to Favorites, switches to the Archived list with its
+muted Restore rows, then duplicates a page from the row context menu:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/docs-management-workspace \
+    --script docs/ui-lab/docs-management.txt --out target/ui-lab/docs-management
+```
+
+Seed the scratch workspace with six pages under `tasks/.maham-docs/`: a favorite
+"Product handbook" with a favorite "Design system" child, a favorite "Launch
+checklist", "Team onboarding", an archived "Old roadmap", and an archived
+"Deprecated API" child of Old roadmap. The script creates the duplicate itself.
 
 [`workspace-personal-profiles.txt`](ui-lab/workspace-personal-profiles.txt) opens
 Settings and saves a workspace display name, description, slug, and colour, then

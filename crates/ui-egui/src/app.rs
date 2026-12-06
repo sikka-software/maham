@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use chrono::{Datelike, NaiveDate, Timelike};
+use chrono::{DateTime, Datelike, NaiveDate, Timelike, Utc};
 
 use egui::{
     vec2, Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, CursorIcon, Event, Frame,
@@ -373,6 +373,9 @@ pub struct MahamApp {
     doc_body: String,
     doc_dirty: bool,
     doc_search: String,
+    doc_sort: DocSort,
+    doc_favorites_only: bool,
+    doc_archived_view: bool,
     doc_icon_search: String,
     doc_icon_custom: String,
     doc_icon_picker_open: bool,
@@ -884,6 +887,9 @@ impl MahamApp {
             doc_body: String::new(),
             doc_dirty: false,
             doc_search: String::new(),
+            doc_sort: DocSort::Updated,
+            doc_favorites_only: false,
+            doc_archived_view: false,
             doc_icon_search: String::new(),
             doc_icon_custom: String::new(),
             doc_icon_picker_open: false,
@@ -7012,7 +7018,7 @@ impl MahamApp {
         self.group_panel_open = false;
         let _ = self.engine.execute(Command::SelectTask { key: None });
         if self.selected_doc.is_none() {
-            if let Some(doc) = self.engine.docs().first() {
+            if let Some(doc) = self.engine.docs().iter().find(|doc| !doc.archived) {
                 let id = doc.id.clone();
                 self.select_doc(&id);
             }
@@ -7088,6 +7094,104 @@ impl MahamApp {
             }
             Err(err) => self.toast.error(format!("Could not create Doc: {err}")),
         }
+    }
+
+    /// Saves a favorite flag from the row star or context menu.
+    fn set_doc_favorite(&mut self, id: &str, favorite: bool) {
+        if let Err(err) = self.engine.execute(Command::UpdateDoc {
+            id: id.to_owned(),
+            patch: maham_engine::DocPatch {
+                favorite: Some(favorite),
+                ..Default::default()
+            },
+        }) {
+            self.toast
+                .error(format!("Could not update doc favorite: {err}"));
+        }
+    }
+
+    /// Archives or restores a page. The Markdown file stays on disk either way.
+    fn set_doc_archived(&mut self, id: &str, archived: bool) {
+        if self.selected_doc.as_deref() == Some(id) {
+            self.save_doc();
+        }
+        match self.engine.execute(Command::SetDocArchived {
+            doc_id: id.to_owned(),
+            archived,
+        }) {
+            Ok(_) => {
+                if archived {
+                    if self.selected_doc.as_deref() == Some(id) {
+                        self.clear_doc_editor();
+                        if let Some(next) = self
+                            .engine
+                            .docs()
+                            .iter()
+                            .find(|doc| !doc.archived)
+                            .map(|doc| doc.id.clone())
+                        {
+                            self.select_doc(&next);
+                        }
+                    }
+                    self.toast.info("Doc archived");
+                } else {
+                    self.doc_archived_view = false;
+                    self.select_doc(id);
+                    self.toast.info("Doc restored");
+                }
+            }
+            Err(err) => self.toast.error(format!("Could not archive Doc: {err}")),
+        }
+    }
+
+    /// Copies a page and opens the copy, keeping it visible in the normal tree.
+    fn duplicate_doc_page(&mut self, id: &str) {
+        self.save_doc();
+        match self.engine.execute(Command::DuplicateDoc {
+            doc_id: id.to_owned(),
+            parent: None,
+        }) {
+            Ok(outcome) => {
+                if let Some(copy) = outcome.doc {
+                    self.doc_archived_view = false;
+                    self.select_doc(&copy);
+                    self.toast.info("Doc duplicated");
+                }
+            }
+            Err(err) => self.toast.error(format!("Could not duplicate Doc: {err}")),
+        }
+    }
+
+    fn delete_doc_page(&mut self, id: &str) {
+        match self
+            .engine
+            .execute(Command::DeleteDoc { id: id.to_owned() })
+        {
+            Ok(_) => {
+                if self.selected_doc.as_deref() == Some(id) {
+                    self.clear_doc_editor();
+                    if let Some(next) = self
+                        .engine
+                        .docs()
+                        .iter()
+                        .find(|doc| doc.archived == self.doc_archived_view)
+                        .map(|doc| doc.id.clone())
+                    {
+                        self.select_doc(&next);
+                    }
+                }
+            }
+            Err(err) => self.toast.error(format!("Could not delete Doc: {err}")),
+        }
+    }
+
+    fn clear_doc_editor(&mut self) {
+        self.selected_doc = None;
+        self.doc_title.clear();
+        self.doc_body.clear();
+        self.doc_dirty = false;
+        self.doc_comments.close();
+        self.doc_history.close();
     }
 
     /// Root-to-leaf trail for the selected Doc, ignoring unknown or cyclic
@@ -8132,8 +8236,13 @@ impl MahamApp {
                 favorite: doc.favorite,
                 parent: doc.parent.clone(),
                 icon: doc.icon.clone(),
+                created_at: doc.created_at,
+                updated_at: doc.updated_at,
+                archived: doc.archived,
             })
             .collect();
+        let active_doc_count = docs.iter().filter(|doc| !doc.archived).count();
+        let archived_doc_count = docs.len() - active_doc_count;
         let doc_comment_count = self
             .selected_doc
             .as_deref()
@@ -8148,14 +8257,18 @@ impl MahamApp {
                         .color(tokens.text),
                 );
                 ui.add_space(2.0);
+                let mut subtitle = format!(
+                    "{} page{}",
+                    active_doc_count,
+                    if active_doc_count == 1 { "" } else { "s" }
+                );
+                if archived_doc_count > 0 {
+                    subtitle.push_str(&format!(" · {archived_doc_count} archived"));
+                }
                 ui.label(
-                    RichText::new(format!(
-                        "{} page{}",
-                        docs.len(),
-                        if docs.len() == 1 { "" } else { "s" }
-                    ))
-                    .font(fonts::regular(12.0))
-                    .color(tokens.text_muted),
+                    RichText::new(subtitle)
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_muted),
                 );
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -8207,22 +8320,98 @@ impl MahamApp {
                             )
                             .accessible_name("Search Docs");
                             ui.add_space(6.0);
+                            let search_query = self.doc_search.trim().to_owned();
+                            let sort_button = widgets::button(
+                                ui,
+                                tokens,
+                                &format!("Sort: {}", self.doc_sort.label()),
+                                ButtonStyle::Secondary,
+                                true,
+                            );
+                            egui::Popup::menu(&sort_button).show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                for option in DocSort::ALL {
+                                    let selected = self.doc_sort == option;
+                                    let icon = match option {
+                                        DocSort::Updated => Icon::Clock,
+                                        DocSort::Created => Icon::Calendar,
+                                        DocSort::Title => Icon::SortAsc,
+                                    };
+                                    if widgets::menu_item_selected(
+                                        ui,
+                                        tokens,
+                                        icon,
+                                        option.label(),
+                                        if selected {
+                                            tokens.accent
+                                        } else {
+                                            tokens.text_muted
+                                        },
+                                        selected,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.doc_sort = option;
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                let favorites = widgets::button(
+                                    ui,
+                                    tokens,
+                                    "Favorites",
+                                    if self.doc_favorites_only {
+                                        ButtonStyle::Secondary
+                                    } else {
+                                        ButtonStyle::Ghost
+                                    },
+                                    false,
+                                );
+                                if favorites.clicked() {
+                                    self.doc_favorites_only = !self.doc_favorites_only;
+                                }
+                                let archived = widgets::button(
+                                    ui,
+                                    tokens,
+                                    "Archived",
+                                    if self.doc_archived_view {
+                                        ButtonStyle::Secondary
+                                    } else {
+                                        ButtonStyle::Ghost
+                                    },
+                                    false,
+                                );
+                                if archived.clicked() {
+                                    self.doc_archived_view = !self.doc_archived_view;
+                                }
+                            });
+                            ui.add_space(6.0);
                             egui::ScrollArea::vertical()
                                 .id_salt("docs-tree")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    let query = self.doc_search.trim().to_lowercase();
+                                    let filter = DocTreeFilter {
+                                        query: search_query.clone(),
+                                        favorites_only: self.doc_favorites_only,
+                                        archived: self.doc_archived_view,
+                                    };
                                     let rows = {
                                         let no_collapsed = HashSet::new();
-                                        let collapsed = if query.is_empty() {
+                                        let collapsed = if search_query.is_empty() {
                                             &self.collapsed_docs
                                         } else {
                                             &no_collapsed
                                         };
-                                        doc_tree_rows(&docs, collapsed)
+                                        doc_tree_rows(&docs, collapsed, self.doc_sort, &filter)
                                     };
                                     let mut chosen = None;
                                     let mut child_parent = None;
+                                    let mut duplicate_doc = None;
+                                    let mut archive_doc = None;
+                                    let mut favorite_doc = None;
+                                    let mut delete_doc = None;
                                     for row in &rows {
                                         let DocTreeRow {
                                             id,
@@ -8231,12 +8420,8 @@ impl MahamApp {
                                             icon,
                                             depth,
                                             has_children,
+                                            archived,
                                         } = row;
-                                        if !query.is_empty()
-                                            && !title.to_lowercase().contains(&query)
-                                        {
-                                            continue;
-                                        }
                                         let collapsed_here = self.collapsed_docs.contains(id);
                                         let selected =
                                             self.selected_doc.as_deref() == Some(id.as_str());
@@ -8310,6 +8495,16 @@ impl MahamApp {
                                             );
                                             toggle = caret.on_hover_text(caret_label).clicked();
                                         }
+                                        let row_icon = if *archived {
+                                            tokens.text_faint
+                                        } else {
+                                            tokens.text_muted
+                                        };
+                                        let title_color = if *archived {
+                                            tokens.text_faint
+                                        } else {
+                                            tokens.text
+                                        };
                                         if let Some(icon) = icon {
                                             ui.painter().text(
                                                 egui::pos2(
@@ -8319,7 +8514,7 @@ impl MahamApp {
                                                 Align2::CENTER_CENTER,
                                                 icon,
                                                 fonts::regular(13.0),
-                                                tokens.text_muted,
+                                                row_icon,
                                             );
                                         } else {
                                             widgets::paint_icon(
@@ -8331,13 +8526,15 @@ impl MahamApp {
                                                     ),
                                                     egui::vec2(13.0, 13.0),
                                                 ),
-                                                Icon::Doc,
-                                                tokens.text_muted,
+                                                if *archived { Icon::Archive } else { Icon::Doc },
+                                                row_icon,
                                                 Color32::TRANSPARENT,
                                             );
                                         }
                                         let text_left = rect.left() + indent + 32.0;
-                                        let text_width = (rect.right() - text_left - 52.0).max(0.0);
+                                        let text_reserve = if *archived { 78.0 } else { 52.0 };
+                                        let text_width =
+                                            (rect.right() - text_left - text_reserve).max(0.0);
                                         let galley = ui.painter().layout(
                                             title.clone(),
                                             if selected {
@@ -8345,7 +8542,7 @@ impl MahamApp {
                                             } else {
                                                 fonts::regular(12.5)
                                             },
-                                            tokens.text,
+                                            title_color,
                                             text_width,
                                         );
                                         let text_rect = Rect::from_min_max(
@@ -8358,96 +8555,127 @@ impl MahamApp {
                                                 rect.center().y - galley.size().y / 2.0,
                                             ),
                                             galley,
-                                            tokens.text,
+                                            title_color,
                                         );
                                         let show_actions = selected || response.hovered();
-                                        let plus_rect = Rect::from_center_size(
-                                            egui::pos2(rect.right() - 32.0, rect.center().y),
-                                            egui::vec2(18.0, 18.0),
-                                        );
-                                        let plus = ui.interact(
-                                            plus_rect,
-                                            ui.make_persistent_id(("doc-new-child", id)),
-                                            Sense::click(),
-                                        );
-                                        let plus_label = format!("New child page of {title}");
-                                        plus.widget_info(|| {
-                                            egui::WidgetInfo::labeled(
-                                                egui::Role::Button,
-                                                true,
-                                                &plus_label,
-                                            )
-                                        });
-                                        if show_actions || plus.hovered() {
-                                            widgets::paint_icon(
-                                                ui.painter(),
-                                                Rect::from_center_size(
-                                                    plus_rect.center(),
-                                                    egui::vec2(12.0, 12.0),
+                                        if *archived {
+                                            let restore_rect = Rect::from_center_size(
+                                                egui::pos2(
+                                                    rect.right() - 36.0,
+                                                    rect.center().y,
                                                 ),
-                                                Icon::Plus,
-                                                if plus.hovered() {
-                                                    tokens.text
+                                                egui::vec2(64.0, 20.0),
+                                            );
+                                            let restore = ui.interact(
+                                                restore_rect,
+                                                ui.make_persistent_id(("doc-restore", id)),
+                                                Sense::click(),
+                                            );
+                                            let restore_label = format!("Restore {title}");
+                                            restore.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    &restore_label,
+                                                )
+                                            });
+                                            ui.painter().text(
+                                                restore_rect.center(),
+                                                Align2::CENTER_CENTER,
+                                                "Restore",
+                                                fonts::medium(11.5),
+                                                if restore.hovered() {
+                                                    tokens.accent
                                                 } else {
                                                     tokens.text_faint
                                                 },
-                                                Color32::TRANSPARENT,
                                             );
-                                        }
-                                        let plus_clicked =
-                                            plus.on_hover_text("New child page").clicked();
-                                        let star_rect = Rect::from_center_size(
-                                            egui::pos2(rect.right() - 12.0, rect.center().y),
-                                            egui::vec2(18.0, 18.0),
-                                        );
-                                        let star = ui.interact(
-                                            star_rect,
-                                            ui.make_persistent_id(("doc-favorite", id)),
-                                            Sense::click(),
-                                        );
-                                        let label = if *favorite {
-                                            "Remove doc from Favorites"
-                                        } else {
-                                            "Add doc to Favorites"
-                                        };
-                                        star.widget_info(|| {
-                                            egui::WidgetInfo::labeled(
-                                                egui::Role::Button,
-                                                true,
-                                                label,
-                                            )
-                                        });
-                                        if *favorite || show_actions || star.hovered() {
-                                            widgets::paint_icon(
-                                                ui.painter(),
-                                                Rect::from_center_size(
-                                                    star_rect.center(),
-                                                    egui::vec2(11.0, 11.0),
-                                                ),
-                                                Icon::Star,
-                                                if *favorite || star.hovered() {
-                                                    tokens.warning
-                                                } else {
-                                                    tokens.text_faint
-                                                },
-                                                Color32::TRANSPARENT,
-                                            );
-                                        }
-                                        if star.on_hover_text(label).clicked() {
-                                            if let Err(err) =
-                                                self.engine.execute(Command::UpdateDoc {
-                                                    id: id.clone(),
-                                                    patch: maham_engine::DocPatch {
-                                                        favorite: Some(!*favorite),
-                                                        ..Default::default()
-                                                    },
-                                                })
-                                            {
-                                                self.toast.error(format!(
-                                                    "Could not update doc favorite: {err}"
-                                                ));
+                                            if restore.on_hover_text("Restore page").clicked() {
+                                                archive_doc = Some((id.clone(), false));
+                                                continue;
                                             }
-                                            continue;
+                                        } else {
+                                            let plus_rect = Rect::from_center_size(
+                                                egui::pos2(rect.right() - 32.0, rect.center().y),
+                                                egui::vec2(18.0, 18.0),
+                                            );
+                                            let plus = ui.interact(
+                                                plus_rect,
+                                                ui.make_persistent_id(("doc-new-child", id)),
+                                                Sense::click(),
+                                            );
+                                            let plus_label = format!("New child page of {title}");
+                                            plus.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    &plus_label,
+                                                )
+                                            });
+                                            if show_actions || plus.hovered() {
+                                                widgets::paint_icon(
+                                                    ui.painter(),
+                                                    Rect::from_center_size(
+                                                        plus_rect.center(),
+                                                        egui::vec2(12.0, 12.0),
+                                                    ),
+                                                    Icon::Plus,
+                                                    if plus.hovered() {
+                                                        tokens.text
+                                                    } else {
+                                                        tokens.text_faint
+                                                    },
+                                                    Color32::TRANSPARENT,
+                                                );
+                                            }
+                                            let plus_clicked =
+                                                plus.on_hover_text("New child page").clicked();
+                                            let star_rect = Rect::from_center_size(
+                                                egui::pos2(rect.right() - 12.0, rect.center().y),
+                                                egui::vec2(18.0, 18.0),
+                                            );
+                                            let star = ui.interact(
+                                                star_rect,
+                                                ui.make_persistent_id(("doc-favorite", id)),
+                                                Sense::click(),
+                                            );
+                                            let label = if *favorite {
+                                                "Remove doc from Favorites"
+                                            } else {
+                                                "Add doc to Favorites"
+                                            };
+                                            star.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    label,
+                                                )
+                                            });
+                                            if *favorite || show_actions || star.hovered() {
+                                                widgets::paint_icon(
+                                                    ui.painter(),
+                                                    Rect::from_center_size(
+                                                        star_rect.center(),
+                                                        egui::vec2(11.0, 11.0),
+                                                    ),
+                                                    Icon::Star,
+                                                    if *favorite || star.hovered() {
+                                                        tokens.warning
+                                                    } else {
+                                                        tokens.text_faint
+                                                    },
+                                                    Color32::TRANSPARENT,
+                                                );
+                                            }
+                                            if star.on_hover_text(label).clicked() {
+                                                favorite_doc =
+                                                    Some((id.clone(), !*favorite));
+                                                continue;
+                                            }
+                                            if plus_clicked {
+                                                child_parent = Some(id.clone());
+                                                continue;
+                                            }
                                         }
                                         if toggle {
                                             if collapsed_here {
@@ -8457,23 +8685,82 @@ impl MahamApp {
                                             }
                                             continue;
                                         }
-                                        if plus_clicked {
-                                            child_parent = Some(id.clone());
-                                            continue;
-                                        }
                                         let mut menu_child = false;
+                                        let mut menu_duplicate = false;
+                                        let mut menu_favorite = false;
+                                        let mut menu_archive = false;
+                                        let mut menu_delete = false;
+                                        let favorite_label = if *favorite {
+                                            "Remove from Favorites"
+                                        } else {
+                                            "Add to Favorites"
+                                        };
                                         response.context_menu(|ui| {
                                             widgets::menu_ui(ui, tokens);
+                                            if !*archived
+                                                && widgets::menu_item(
+                                                    ui,
+                                                    tokens,
+                                                    Icon::Plus,
+                                                    "New child page",
+                                                    tokens.text_muted,
+                                                )
+                                                .clicked()
+                                            {
+                                                menu_child = true;
+                                                ui.close();
+                                            }
                                             if widgets::menu_item(
                                                 ui,
                                                 tokens,
-                                                Icon::Plus,
-                                                "New child page",
+                                                Icon::Layers,
+                                                "Duplicate",
                                                 tokens.text_muted,
                                             )
                                             .clicked()
                                             {
-                                                menu_child = true;
+                                                menu_duplicate = true;
+                                                ui.close();
+                                            }
+                                            if widgets::menu_item(
+                                                ui,
+                                                tokens,
+                                                Icon::Star,
+                                                favorite_label,
+                                                tokens.text_muted,
+                                            )
+                                            .clicked()
+                                            {
+                                                menu_favorite = true;
+                                                ui.close();
+                                            }
+                                            if widgets::menu_item(
+                                                ui,
+                                                tokens,
+                                                if *archived {
+                                                    Icon::ArchiveRestore
+                                                } else {
+                                                    Icon::Archive
+                                                },
+                                                if *archived { "Unarchive" } else { "Archive" },
+                                                tokens.text_muted,
+                                            )
+                                            .clicked()
+                                            {
+                                                menu_archive = true;
+                                                ui.close();
+                                            }
+                                            widgets::menu_separator(ui, tokens);
+                                            if widgets::menu_item(
+                                                ui,
+                                                tokens,
+                                                Icon::Trash,
+                                                "Delete",
+                                                tokens.danger,
+                                            )
+                                            .clicked()
+                                            {
+                                                menu_delete = true;
                                                 ui.close();
                                             }
                                         });
@@ -8481,9 +8768,84 @@ impl MahamApp {
                                             child_parent = Some(id.clone());
                                             continue;
                                         }
+                                        if menu_duplicate {
+                                            duplicate_doc = Some(id.clone());
+                                            continue;
+                                        }
+                                        if menu_favorite {
+                                            favorite_doc = Some((id.clone(), !*favorite));
+                                            continue;
+                                        }
+                                        if menu_archive {
+                                            archive_doc = Some((id.clone(), !*archived));
+                                            continue;
+                                        }
+                                        if menu_delete {
+                                            delete_doc = Some(id.clone());
+                                            continue;
+                                        }
                                         if response.clicked() {
                                             chosen = Some(id.clone());
                                         }
+                                    }
+                                    if rows.is_empty() {
+                                        let (heading, detail) = if docs.is_empty() {
+                                            (
+                                                "No Docs yet".to_owned(),
+                                                "Create a page to start writing.",
+                                            )
+                                        } else if self.doc_archived_view && archived_doc_count == 0 {
+                                            (
+                                                "No archived Docs".to_owned(),
+                                                "Archived pages stay on disk and appear here.",
+                                            )
+                                        } else if !self.doc_archived_view && active_doc_count == 0 {
+                                            (
+                                                "No active Docs".to_owned(),
+                                                "Restore an archived page to see it here.",
+                                            )
+                                        } else if !search_query.is_empty() {
+                                            (
+                                                format!("No pages match \"{search_query}\""),
+                                                "Try a different search.",
+                                            )
+                                        } else if self.doc_favorites_only {
+                                            (
+                                                "No favorite Docs".to_owned(),
+                                                "Star a page to keep it in this view.",
+                                            )
+                                        } else {
+                                            (
+                                                "No pages here".to_owned(),
+                                                "Try another filter.",
+                                            )
+                                        };
+                                        ui.add_space(16.0);
+                                        ui.vertical_centered(|ui| {
+                                            ui.label(
+                                                RichText::new(heading)
+                                                    .font(fonts::medium(12.5))
+                                                    .color(tokens.text_muted),
+                                            );
+                                            ui.add_space(3.0);
+                                            ui.label(
+                                                RichText::new(detail)
+                                                    .font(fonts::regular(11.0))
+                                                    .color(tokens.text_faint),
+                                            );
+                                        });
+                                    }
+                                    if let Some((id, favorite)) = favorite_doc {
+                                        self.set_doc_favorite(&id, favorite);
+                                    }
+                                    if let Some((id, archived)) = archive_doc {
+                                        self.set_doc_archived(&id, archived);
+                                    }
+                                    if let Some(id) = duplicate_doc {
+                                        self.duplicate_doc_page(&id);
+                                    }
+                                    if let Some(id) = delete_doc {
+                                        self.delete_doc_page(&id);
                                     }
                                     if let Some(id) = chosen {
                                         self.select_doc(&id);
@@ -8798,26 +9160,7 @@ impl MahamApp {
                                                 .clicked()
                                                 {
                                                     if let Some(id) = self.selected_doc.clone() {
-                                                        match self
-                                                            .engine
-                                                            .execute(Command::DeleteDoc { id })
-                                                        {
-                                                            Ok(_) => {
-                                                                self.selected_doc = None;
-                                                                self.doc_title.clear();
-                                                                self.doc_body.clear();
-                                                                self.doc_dirty = false;
-                                                                if let Some(doc) =
-                                                                    self.engine.docs().first()
-                                                                {
-                                                                    let id = doc.id.clone();
-                                                                    self.select_doc(&id);
-                                                                }
-                                                            }
-                                                            Err(err) => self.toast.error(format!(
-                                                                "Could not delete Doc: {err}"
-                                                            )),
-                                                        }
+                                                        self.delete_doc_page(&id);
                                                     }
                                                 }
                                             },
@@ -11769,6 +12112,7 @@ impl MahamApp {
             .engine
             .docs()
             .iter()
+            .filter(|doc| !doc.archived)
             .take(6)
             .map(|doc| {
                 (
@@ -24224,6 +24568,7 @@ struct DocTreeRow {
     icon: Option<String>,
     depth: usize,
     has_children: bool,
+    archived: bool,
 }
 
 struct DocTreeItem {
@@ -24232,33 +24577,92 @@ struct DocTreeItem {
     favorite: bool,
     parent: Option<String>,
     icon: Option<String>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    archived: bool,
 }
 
-/// Flattens Docs into root-first tree order. Unknown parents and cycles fall
-/// back to roots so every page stays reachable, and pages under a collapsed
-/// parent are omitted from `out` while still counting as visited.
-fn doc_tree_rows(docs: &[DocTreeItem], collapsed: &HashSet<String>) -> Vec<DocTreeRow> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum DocSort {
+    #[default]
+    Updated,
+    Created,
+    Title,
+}
+
+impl DocSort {
+    fn label(self) -> &'static str {
+        match self {
+            DocSort::Updated => "Updated",
+            DocSort::Created => "Created",
+            DocSort::Title => "Title A–Z",
+        }
+    }
+
+    const ALL: [Self; 3] = [Self::Updated, Self::Created, Self::Title];
+}
+
+/// The Docs tree view controls that narrow or reorder the visible pages.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct DocTreeFilter {
+    query: String,
+    favorites_only: bool,
+    archived: bool,
+}
+
+/// Flattens Docs into root-first tree order. Pages hidden by the filter are
+/// removed before nesting, so a visible child of a hidden parent is promoted to
+/// a root. Unknown parents and cycles fall back to roots so every page stays
+/// reachable, and pages under a collapsed parent are omitted from `out` while
+/// still counting as visited.
+fn doc_tree_rows(
+    docs: &[DocTreeItem],
+    collapsed: &HashSet<String>,
+    sort: DocSort,
+    filter: &DocTreeFilter,
+) -> Vec<DocTreeRow> {
+    #[derive(Clone, Copy)]
+    struct TreeOptions<'a> {
+        sort: DocSort,
+        collapsed: &'a HashSet<String>,
+    }
+
+    fn sort_items(docs: &mut Vec<&DocTreeItem>, sort: DocSort) {
+        docs.sort_by(|a, b| {
+            let primary = match sort {
+                DocSort::Updated => b.updated_at.cmp(&a.updated_at),
+                DocSort::Created => b.created_at.cmp(&a.created_at),
+                DocSort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+            };
+            primary
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    }
+
+    fn children_of<'a>(docs: &[&'a DocTreeItem], parent: &str) -> Vec<&'a DocTreeItem> {
+        docs.iter()
+            .copied()
+            .filter(|doc| doc.parent.as_deref() == Some(parent))
+            .collect()
+    }
+
     fn walk(
-        docs: &[DocTreeItem],
+        docs: &[&DocTreeItem],
         parent: &str,
         depth: usize,
-        collapsed: &HashSet<String>,
+        options: TreeOptions<'_>,
         visible: bool,
         visited: &mut HashSet<String>,
         out: &mut Vec<DocTreeRow>,
     ) {
-        let mut children: Vec<&DocTreeItem> = docs
-            .iter()
-            .filter(|doc| !visited.contains(&doc.id) && doc.parent.as_deref() == Some(parent))
-            .collect();
-        children.sort_by_key(|doc| doc.title.to_lowercase());
+        let mut children = children_of(docs, parent);
+        sort_items(&mut children, options.sort);
         for doc in children {
             if !visited.insert(doc.id.clone()) {
                 continue;
             }
-            let has_children = docs
-                .iter()
-                .any(|child| child.parent.as_deref() == Some(doc.id.as_str()));
+            let has_children = !children_of(docs, &doc.id).is_empty();
             if visible {
                 out.push(DocTreeRow {
                     id: doc.id.clone(),
@@ -24267,41 +24671,49 @@ fn doc_tree_rows(docs: &[DocTreeItem], collapsed: &HashSet<String>) -> Vec<DocTr
                     icon: doc.icon.clone(),
                     depth,
                     has_children,
+                    archived: doc.archived,
                 });
             }
             walk(
                 docs,
                 &doc.id,
                 depth + 1,
-                collapsed,
-                visible && !collapsed.contains(&doc.id),
+                options,
+                visible && !options.collapsed.contains(&doc.id),
                 visited,
                 out,
             );
         }
     }
 
-    let known: HashSet<&str> = docs.iter().map(|doc| doc.id.as_str()).collect();
-    let mut roots: Vec<&DocTreeItem> = docs
+    let query = filter.query.trim().to_lowercase();
+    let visible_docs: Vec<&DocTreeItem> = docs
         .iter()
+        .filter(|doc| doc.archived == filter.archived)
+        .filter(|doc| !filter.favorites_only || doc.favorite)
+        .filter(|doc| query.is_empty() || doc.title.to_lowercase().contains(&query))
+        .collect();
+    let known: HashSet<&str> = visible_docs.iter().map(|doc| doc.id.as_str()).collect();
+    let mut roots: Vec<&DocTreeItem> = visible_docs
+        .iter()
+        .copied()
         .filter(|doc| {
             doc.parent
                 .as_deref()
                 .is_none_or(|parent| parent == doc.id || !known.contains(parent))
         })
         .collect();
-    roots.sort_by_key(|doc| doc.title.to_lowercase());
+    sort_items(&mut roots, sort);
 
     let mut out = Vec::new();
     let mut visited = HashSet::new();
+    let options = TreeOptions { sort, collapsed };
     let walk_root =
         |root: &DocTreeItem, visited: &mut HashSet<String>, out: &mut Vec<DocTreeRow>| {
             if !visited.insert(root.id.clone()) {
                 return;
             }
-            let has_children = docs
-                .iter()
-                .any(|child| child.parent.as_deref() == Some(root.id.as_str()));
+            let has_children = !children_of(&visible_docs, &root.id).is_empty();
             out.push(DocTreeRow {
                 id: root.id.clone(),
                 title: root.title.clone(),
@@ -24309,13 +24721,14 @@ fn doc_tree_rows(docs: &[DocTreeItem], collapsed: &HashSet<String>) -> Vec<DocTr
                 icon: root.icon.clone(),
                 depth: 0,
                 has_children,
+                archived: root.archived,
             });
             walk(
-                docs,
+                &visible_docs,
                 &root.id,
                 1,
-                collapsed,
-                !collapsed.contains(&root.id),
+                options,
+                !options.collapsed.contains(&root.id),
                 visited,
                 out,
             );
@@ -24325,11 +24738,12 @@ fn doc_tree_rows(docs: &[DocTreeItem], collapsed: &HashSet<String>) -> Vec<DocTr
     }
     // A page can be unreachable when its parent chain forms a cycle without a
     // root. Show it at the top level instead of dropping it.
-    let mut leftovers: Vec<&DocTreeItem> = docs
+    let mut leftovers: Vec<&DocTreeItem> = visible_docs
         .iter()
+        .copied()
         .filter(|doc| !visited.contains(&doc.id))
         .collect();
-    leftovers.sort_by_key(|doc| doc.title.to_lowercase());
+    sort_items(&mut leftovers, sort);
     for root in leftovers {
         walk_root(root, &mut visited, &mut out);
     }
@@ -27187,6 +27601,13 @@ mod tests {
         Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(200.0, 50.0))
     }
 
+    fn doc_timestamp(day: u32, hour: u32) -> DateTime<Utc> {
+        date(2026, 12, day)
+            .and_hms_opt(hour, 0, 0)
+            .expect("valid time")
+            .and_utc()
+    }
+
     fn doc_row(id: &str, title: &str, parent: Option<&str>, favorite: bool) -> DocTreeItem {
         DocTreeItem {
             id: id.to_owned(),
@@ -27194,6 +27615,9 @@ mod tests {
             favorite,
             parent: parent.map(str::to_owned),
             icon: None,
+            created_at: doc_timestamp(1, 9),
+            updated_at: doc_timestamp(1, 9),
+            archived: false,
         }
     }
 
@@ -27207,7 +27631,12 @@ mod tests {
             doc_row("other", "Archive", None, false),
         ];
 
-        let rows = doc_tree_rows(&docs, &HashSet::new());
+        let rows = doc_tree_rows(
+            &docs,
+            &HashSet::new(),
+            DocSort::Title,
+            &DocTreeFilter::default(),
+        );
         let order: Vec<(&str, usize)> = rows
             .iter()
             .map(|row| (row.id.as_str(), row.depth))
@@ -27238,7 +27667,12 @@ mod tests {
         ];
         docs[0].icon = Some("🚀".to_owned());
 
-        let rows = doc_tree_rows(&docs, &HashSet::new());
+        let rows = doc_tree_rows(
+            &docs,
+            &HashSet::new(),
+            DocSort::Title,
+            &DocTreeFilter::default(),
+        );
         let root = rows.iter().find(|row| row.id == "root").expect("root");
         assert_eq!(root.icon.as_deref(), Some("🚀"));
         let child = rows.iter().find(|row| row.id == "child").expect("child");
@@ -27255,7 +27689,7 @@ mod tests {
         ];
         let collapsed: HashSet<String> = ["root".to_owned()].into_iter().collect();
 
-        let rows = doc_tree_rows(&docs, &collapsed);
+        let rows = doc_tree_rows(&docs, &collapsed, DocSort::Title, &DocTreeFilter::default());
 
         let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
         assert_eq!(ids, vec!["other", "root"]);
@@ -27269,7 +27703,12 @@ mod tests {
             doc_row("root", "Root", None, false),
         ];
 
-        let rows = doc_tree_rows(&docs, &HashSet::new());
+        let rows = doc_tree_rows(
+            &docs,
+            &HashSet::new(),
+            DocSort::Title,
+            &DocTreeFilter::default(),
+        );
         let order: Vec<(&str, usize)> = rows
             .iter()
             .map(|row| (row.id.as_str(), row.depth))
@@ -27285,11 +27724,154 @@ mod tests {
             doc_row("b", "B", Some("a"), false),
         ];
 
-        let rows = doc_tree_rows(&docs, &HashSet::new());
+        let rows = doc_tree_rows(
+            &docs,
+            &HashSet::new(),
+            DocSort::Title,
+            &DocTreeFilter::default(),
+        );
         let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
 
         assert_eq!(ids, vec!["a", "b"]);
         assert_eq!(rows[1].depth, 1);
+    }
+
+    #[test]
+    fn doc_tree_favorites_filter_stays_flat_and_promotes_children() {
+        let docs = vec![
+            doc_row("root", "Handbook", None, false),
+            doc_row("favorite", "Alpha", Some("root"), true),
+            doc_row("grandchild", "Details", Some("favorite"), true),
+            doc_row("hidden", "Private", Some("favorite"), false),
+            doc_row("other", "Beta", Some("root"), false),
+            doc_row("pinned", "Pinned", None, true),
+        ];
+        let filter = DocTreeFilter {
+            favorites_only: true,
+            ..Default::default()
+        };
+
+        let rows = doc_tree_rows(&docs, &HashSet::new(), DocSort::Title, &filter);
+        let order: Vec<(&str, usize)> = rows
+            .iter()
+            .map(|row| (row.id.as_str(), row.depth))
+            .collect();
+
+        assert_eq!(
+            order,
+            vec![("favorite", 0), ("grandchild", 1), ("pinned", 0)]
+        );
+        let favorite = rows
+            .iter()
+            .find(|row| row.id == "favorite")
+            .expect("favorite");
+        assert!(favorite.has_children);
+        assert!(!rows.iter().any(|row| row.id == "hidden"));
+    }
+
+    #[test]
+    fn doc_tree_archived_filter_hides_pages_from_the_normal_tree() {
+        let mut docs = vec![
+            doc_row("root", "Handbook", None, false),
+            doc_row("archived", "Old notes", Some("root"), false),
+            doc_row("nested", "Old details", Some("archived"), false),
+        ];
+        docs[1].archived = true;
+        docs[2].archived = true;
+
+        let normal = doc_tree_rows(
+            &docs,
+            &HashSet::new(),
+            DocSort::Title,
+            &DocTreeFilter::default(),
+        );
+        assert_eq!(
+            normal.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["root"]
+        );
+
+        let archived = doc_tree_rows(
+            &docs,
+            &HashSet::new(),
+            DocSort::Title,
+            &DocTreeFilter {
+                archived: true,
+                ..Default::default()
+            },
+        );
+        let order: Vec<(&str, usize)> = archived
+            .iter()
+            .map(|row| (row.id.as_str(), row.depth))
+            .collect();
+        assert_eq!(order, vec![("archived", 0), ("nested", 1)]);
+        assert!(archived.iter().all(|row| row.archived));
+    }
+
+    #[test]
+    fn doc_tree_sorts_by_updated_created_and_title() {
+        let mut docs = vec![
+            doc_row("zeta", "Zeta", None, false),
+            doc_row("alpha", "Alpha", None, false),
+            doc_row("mike", "Mike", None, false),
+            doc_row("beta", "Beta", None, false),
+        ];
+        docs[0].created_at = doc_timestamp(1, 9);
+        docs[0].updated_at = doc_timestamp(5, 9);
+        docs[1].created_at = doc_timestamp(2, 9);
+        docs[1].updated_at = doc_timestamp(4, 9);
+        docs[2].created_at = doc_timestamp(3, 9);
+        docs[2].updated_at = doc_timestamp(3, 9);
+        docs[3].created_at = doc_timestamp(4, 9);
+        docs[3].updated_at = doc_timestamp(2, 9);
+
+        let ids_for = |sort| {
+            doc_tree_rows(&docs, &HashSet::new(), sort, &DocTreeFilter::default())
+                .into_iter()
+                .map(|row| row.id)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(ids_for(DocSort::Updated), ["zeta", "alpha", "mike", "beta"]);
+        assert_eq!(ids_for(DocSort::Created), ["beta", "mike", "alpha", "zeta"]);
+        assert_eq!(ids_for(DocSort::Title), ["alpha", "beta", "mike", "zeta"]);
+    }
+
+    #[test]
+    fn doc_tree_search_promotes_matching_children() {
+        let docs = vec![
+            doc_row("root", "Handbook", None, false),
+            doc_row("child", "Checklist", Some("root"), false),
+            doc_row("grandchild", "Checklist details", Some("child"), false),
+            doc_row("other", "Budget", None, false),
+        ];
+
+        let details = doc_tree_rows(
+            &docs,
+            &HashSet::new(),
+            DocSort::Title,
+            &DocTreeFilter {
+                query: "details".to_owned(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(details.len(), 1);
+        assert_eq!(details[0].id, "grandchild");
+        assert_eq!(details[0].depth, 0);
+
+        let checklist = doc_tree_rows(
+            &docs,
+            &HashSet::new(),
+            DocSort::Title,
+            &DocTreeFilter {
+                query: "check".to_owned(),
+                ..Default::default()
+            },
+        );
+        let order: Vec<(&str, usize)> = checklist
+            .iter()
+            .map(|row| (row.id.as_str(), row.depth))
+            .collect();
+        assert_eq!(order, vec![("child", 0), ("grandchild", 1)]);
     }
 
     #[test]

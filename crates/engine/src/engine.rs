@@ -26,11 +26,12 @@ use crate::markdown::{parse_doc, serialize_doc};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::model::Attachment;
 use crate::model::{
-    doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
-    slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Automation,
-    AutomationAction, AutomationRun, AutomationTrigger, Comment, Doc, DocPatch, DocVersion,
-    DocVersionContent, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person,
-    Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
+    doc_copy_title, doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name,
+    list_space, slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry,
+    Automation, AutomationAction, AutomationRun, AutomationTrigger, Comment, Doc, DocPatch,
+    DocVersion, DocVersionContent, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind,
+    GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef,
+    TrashEntry, Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -1079,6 +1080,10 @@ impl Engine {
             Command::CreateDoc { title, parent } => self.create_doc(title, parent),
             Command::UpdateDoc { id, patch } => self.update_doc(&id, patch),
             Command::DeleteDoc { id } => self.delete_doc(&id),
+            Command::SetDocArchived { doc_id, archived } => {
+                self.set_doc_archived(&doc_id, archived)
+            }
+            Command::DuplicateDoc { doc_id, parent } => self.duplicate_doc(&doc_id, parent),
             Command::ListDocVersions { doc_id } => self.list_doc_versions(&doc_id),
             Command::RestoreDocVersion { doc_id, version_id } => {
                 self.restore_doc_version(&doc_id, &version_id)
@@ -2666,6 +2671,61 @@ impl Engine {
         self.docs
             .sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
         Ok(Outcome::doc(id.to_owned()))
+    }
+
+    fn set_doc_archived(&mut self, doc_id: &str, archived: bool) -> Result<Outcome, EngineError> {
+        let index = self.doc_index(doc_id)?;
+        if self.docs[index].archived == archived {
+            return Ok(Outcome::doc(doc_id.to_owned()));
+        }
+        let mut doc = self.docs[index].clone();
+        doc.archived = archived;
+        // Archiving is page management, not content: keep history and the
+        // sort timestamp untouched.
+        self.write_doc(&doc)?;
+        self.replace_doc(index, doc);
+        Ok(Outcome::doc(doc_id.to_owned()))
+    }
+
+    fn duplicate_doc(
+        &mut self,
+        doc_id: &str,
+        parent: Option<String>,
+    ) -> Result<Outcome, EngineError> {
+        let source = self
+            .docs
+            .iter()
+            .find(|doc| doc.id == doc_id)
+            .cloned()
+            .ok_or_else(|| EngineError::TaskNotFound(doc_id.to_owned()))?;
+        let title = doc_copy_title(
+            &source.title,
+            self.docs.iter().map(|doc| doc.title.as_str()),
+        );
+        let base = doc_id_for(&title);
+        let mut id = base.clone();
+        let mut suffix = 2;
+        while self.docs.iter().any(|doc| doc.id == id) {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        let now = Utc::now();
+        let mut copy = source;
+        copy.id = id.clone();
+        copy.title = title;
+        copy.parent = parent
+            .map(|parent| parent.trim().to_owned())
+            .filter(|parent| !parent.is_empty())
+            .or_else(|| copy.parent.clone());
+        copy.archived = false;
+        copy.created_at = now;
+        copy.updated_at = now;
+        copy.comments.clear();
+        self.write_doc(&copy)?;
+        self.docs.push(copy);
+        self.docs
+            .sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
+        Ok(Outcome::doc(id))
     }
 
     fn add_doc_comment(&mut self, doc_id: &str, body: &str) -> Result<Outcome, EngineError> {
@@ -10475,6 +10535,141 @@ mod tests {
         let reopened_doc = reopened.doc(&id).unwrap();
         assert_eq!(reopened_doc.body, before.body);
         assert_eq!(reopened_doc.updated_at, before.updated_at);
+    }
+
+    #[test]
+    fn doc_archive_persists_and_round_trips() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Archived page");
+        let path = dir
+            .path()
+            .join("tasks")
+            .join(".maham-docs")
+            .join(format!("{id}.md"));
+
+        engine
+            .execute(Command::SetDocArchived {
+                doc_id: id.clone(),
+                archived: true,
+            })
+            .unwrap();
+        assert!(engine.doc(&id).unwrap().archived);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("archived: true"));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.doc(&id).unwrap().archived);
+        assert_eq!(reopened.docs().len(), 1);
+
+        reopened
+            .execute(Command::SetDocArchived {
+                doc_id: id.clone(),
+                archived: false,
+            })
+            .unwrap();
+        assert!(!reopened.doc(&id).unwrap().archived);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("archived:"));
+
+        let mut reopened_again = Engine::new();
+        reopened_again
+            .open_workspace(dir.path().to_path_buf())
+            .unwrap();
+        assert!(!reopened_again.doc(&id).unwrap().archived);
+    }
+
+    #[test]
+    fn duplicating_a_doc_copies_content_without_comments_or_history() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let parent = create_test_doc(&mut engine, "Handbook");
+        let source = engine
+            .execute(Command::CreateDoc {
+                title: "Team page".to_owned(),
+                parent: Some(parent.clone()),
+            })
+            .unwrap()
+            .doc
+            .unwrap();
+        engine
+            .execute(Command::UpdateDoc {
+                id: source.clone(),
+                patch: DocPatch {
+                    body: Some("First body\n".to_owned()),
+                    icon: Some(Some("📘".to_owned())),
+                    cover: Some(Some("preset:ocean".to_owned())),
+                    favorite: Some(true),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddDocComment {
+                doc_id: source.clone(),
+                body: "A comment that should not be copied".to_owned(),
+            })
+            .unwrap();
+        update_test_doc_body(&mut engine, &source, "Body to copy\n");
+        let source_versions = engine.doc_versions(&source).len();
+        assert!(source_versions >= 1);
+
+        let copy_id = engine
+            .execute(Command::DuplicateDoc {
+                doc_id: source.clone(),
+                parent: None,
+            })
+            .unwrap()
+            .doc
+            .unwrap();
+        assert_ne!(copy_id, source);
+        let copy = engine.doc(&copy_id).unwrap().clone();
+        assert_eq!(copy.title, "Team page copy");
+        assert_eq!(copy.parent.as_deref(), Some(parent.as_str()));
+        assert_eq!(copy.icon.as_deref(), Some("📘"));
+        assert_eq!(copy.cover.as_deref(), Some("preset:ocean"));
+        assert_eq!(copy.body, "Body to copy\n");
+        assert!(copy.favorite);
+        assert!(!copy.archived);
+        assert!(copy.comments.is_empty());
+        assert!(engine.doc_versions(&copy_id).is_empty());
+        assert_eq!(engine.doc_versions(&source).len(), source_versions);
+
+        let second_id = engine
+            .execute(Command::DuplicateDoc {
+                doc_id: source.clone(),
+                parent: None,
+            })
+            .unwrap()
+            .doc
+            .unwrap();
+        assert_ne!(second_id, copy_id);
+        assert_eq!(engine.doc(&second_id).unwrap().title, "Team page copy 2");
+        assert!(engine.doc_versions(&second_id).is_empty());
+
+        let other_parent = create_test_doc(&mut engine, "Other handbook");
+        let moved_id = engine
+            .execute(Command::DuplicateDoc {
+                doc_id: source.clone(),
+                parent: Some(other_parent.clone()),
+            })
+            .unwrap()
+            .doc
+            .unwrap();
+        assert_eq!(
+            engine.doc(&moved_id).unwrap().parent.as_deref(),
+            Some(other_parent.as_str())
+        );
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let reloaded = reopened.doc(&copy_id).unwrap();
+        assert_eq!(reloaded.title, "Team page copy");
+        assert_eq!(reloaded.body, "Body to copy\n");
+        assert_eq!(reloaded.icon.as_deref(), Some("📘"));
+        assert_eq!(reloaded.cover.as_deref(), Some("preset:ocean"));
+        assert_eq!(reloaded.parent.as_deref(), Some(parent.as_str()));
+        assert!(reloaded.comments.is_empty());
+        assert!(reopened.doc_versions(&copy_id).is_empty());
     }
 
     #[test]
