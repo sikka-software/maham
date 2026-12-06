@@ -484,7 +484,8 @@ still TODO.
   value. It shows Start and Due as full-width formatted fields (`Empty` when
   unset), clears both, and has Repeat and Remind rows that drill in to their own
   300 px pages (with a back row). Clicking Start or Due opens a month grid with
-  previous/next month, Sunday-first weekdays, a today outline, an accent
+  previous/next month, weekdays that follow the start-of-week preference, a
+  today outline, an accent
   selected day, Today/Clear actions, and a manual `YYYY-MM-DD` fallback.
   Selecting a day applies it immediately and returns to the main page. The
   popover keeps its content inside one layer so selecting a repeat, reminder, or

@@ -951,7 +951,9 @@ Implement every non-AI ClickUp field type:
       slots remain.
 - [ ] Multiple calendars/colours, show/hide, calendar sidebar, mini calendar.
 - [ ] External Google/Outlook/ICS sync (import and export).
-- [ ] Weekends, working hours, holidays, timezone, and start-of-week settings.
+- [x] **Partial:** start-of-week setting (Sunday/Monday) applied to the week
+      view, date picker, workload, timeline, and weekly totals. Weekends,
+      working hours, holidays, and timezone settings remain.
 - [ ] Event creation/editing, reminders, attendees, locations, video links.
 - [ ] Calendar Glance in the toolbar.
 - [ ] Standalone personal calendar of connected events, separate from task
