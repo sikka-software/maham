@@ -835,6 +835,14 @@ still TODO.
   Time tab “This week” total. Reference:
   `target/ui-lab/week-start/week-start-setting-monday.png` and
   `target/ui-lab/week-start/calendar-week-monday.png`.
+- Settings opens with **Workspace profile** and **Personal profile** cards. The
+  workspace profile stores a display name, description, local slug, and avatar
+  colour in preferences; a blank display name keeps the folder label. The
+  personal profile edits the current person through `UpdatePerson` and notes
+  that people live in the workspace with no cloud account. Saved names and
+  colours update the switcher pill, window title, and Settings header.
+  Reference: `target/ui-lab/workspace-profiles/workspace-profile.png`,
+  `personal-profile.png`, and `workspace-switcher.png`.
 
 ## Data and state parity
 

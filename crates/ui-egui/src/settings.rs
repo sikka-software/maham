@@ -8,21 +8,31 @@ use std::collections::BTreeMap;
 
 use chrono::{Datelike, NaiveDate};
 use egui::{
-    vec2, Align, CentralPanel, Color32, CornerRadius, Frame, Layout, Margin, RichText, ScrollArea,
-    Stroke, Ui,
+    vec2, Align, Align2, CentralPanel, Color32, CornerRadius, Frame, Layout, Margin, RichText,
+    ScrollArea, Sense, Stroke, TextEdit, Ui,
 };
-use maham_engine::{Engine, Theme};
+use maham_engine::{Engine, Person, Theme};
 use serde::{Deserialize, Serialize};
 
 use crate::fonts;
 use crate::theme::{
-    AccentScheme, Tokens, CONTROL_HEIGHT, RADIUS_LG, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5,
+    AccentScheme, Tokens, CONTROL_HEIGHT, RADIUS_LG, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
+    SPACE_5,
 };
 use crate::widgets::{self, ButtonStyle, Icon};
 
 const CONTENT_WIDTH: f32 = 760.0;
 
 const SCALES: [(f32, &str); 4] = [(0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%")];
+
+/// Avatar colours shared by the workspace and personal profiles.
+const PROFILE_COLORS: [&str; 12] = [
+    "#7B68EE", "#4A9EFF", "#2ECC71", "#F5B700", "#FF7A45", "#E5484D", "#B36BFF", "#00C2A8",
+    "#FF66C4", "#7C828D", "#26A4FF", "#A8D600",
+];
+
+/// Longest stored workspace slug; keeps the local identifier readable.
+const MAX_WORKSPACE_SLUG_LEN: usize = 48;
 
 /// How many queries the search overlay remembers.
 const MAX_RECENT_SEARCHES: usize = 8;
@@ -179,6 +189,18 @@ pub struct Preferences {
     /// Named queries pinned in the global search overlay, newest first.
     #[serde(default)]
     pub saved_searches: Vec<SavedSearch>,
+    /// Overrides the folder name shown in the switcher, title bar, and Settings.
+    #[serde(default)]
+    pub workspace_display_name: String,
+    /// Optional description shown in the workspace profile.
+    #[serde(default)]
+    pub workspace_description: String,
+    /// Local-only identifier: lowercase letters, numbers, and hyphens.
+    #[serde(default)]
+    pub workspace_slug: String,
+    /// Workspace avatar colour as `#RRGGBB`; empty follows the accent.
+    #[serde(default)]
+    pub workspace_color: String,
 }
 
 fn default_dashboard_cards() -> Vec<String> {
@@ -196,6 +218,50 @@ fn default_board_card_size() -> String {
 
 fn default_week_start() -> String {
     WeekStart::Sunday.preference().to_owned()
+}
+
+/// Trims text into a workspace slug of lowercase letters, numbers, and
+/// single hyphens. Empty input stays empty, meaning "no identifier".
+fn normalize_workspace_slug(raw: &str) -> String {
+    let mut slug = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    slug.truncate(MAX_WORKSPACE_SLUG_LEN);
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    slug
+}
+
+/// Whether a non-empty slug is already in its canonical form.
+fn is_valid_workspace_slug(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= MAX_WORKSPACE_SLUG_LEN
+        && !raw.starts_with('-')
+        && !raw.ends_with('-')
+        && !raw.contains("--")
+        && raw
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+}
+
+/// Canonical `#RRGGBB` form of a profile colour, or `None` for invalid input.
+fn normalize_hex_color(raw: &str) -> Option<String> {
+    let color = crate::theme::parse_color(raw)?;
+    Some(format!(
+        "#{:02X}{:02X}{:02X}",
+        color.r(),
+        color.g(),
+        color.b()
+    ))
 }
 
 impl Default for Preferences {
@@ -237,6 +303,10 @@ impl Default for Preferences {
             dashboard_bookmark: DashboardBookmark::default(),
             recent_searches: Vec::new(),
             saved_searches: Vec::new(),
+            workspace_display_name: String::new(),
+            workspace_description: String::new(),
+            workspace_slug: String::new(),
+            workspace_color: String::new(),
         }
     }
 }
@@ -255,6 +325,17 @@ impl Preferences {
         WeekStart::from_preference(&self.week_start)
     }
 
+    /// The workspace name shown in chrome: the saved display name when set,
+    /// otherwise the label derived from the opened folder.
+    pub fn workspace_name(&self, folder_label: &str) -> String {
+        let display_name = self.workspace_display_name.trim();
+        if display_name.is_empty() {
+            folder_label.to_owned()
+        } else {
+            display_name.to_owned()
+        }
+    }
+
     fn sanitized(mut self) -> Self {
         if !self.scale.is_finite() {
             self.scale = 1.0;
@@ -268,6 +349,12 @@ impl Preferences {
         self.week_start = WeekStart::from_preference(&self.week_start)
             .preference()
             .to_owned();
+        self.workspace_display_name = self.workspace_display_name.trim().to_owned();
+        self.workspace_description = self.workspace_description.trim().to_owned();
+        if !self.workspace_slug.is_empty() && !is_valid_workspace_slug(&self.workspace_slug) {
+            self.workspace_slug = normalize_workspace_slug(&self.workspace_slug);
+        }
+        self.workspace_color = normalize_hex_color(&self.workspace_color).unwrap_or_default();
         let mut seen = std::collections::BTreeSet::new();
         self.home_cards = self
             .home_cards
@@ -416,11 +503,65 @@ pub enum SettingsAction {
     SyncGit,
     ResetDefaults,
     DeleteTaskTemplate(String),
+    /// Saves the current person's profile to the local people registry.
+    UpdatePerson {
+        id: String,
+        name: String,
+        email: String,
+        title: String,
+        color: String,
+    },
+    /// The workspace profile was written to preferences.
+    WorkspaceProfileSaved,
+}
+
+/// Unsaved workspace profile text, committed to preferences by Save.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorkspaceProfileDraft {
+    display_name: String,
+    description: String,
+    slug: String,
+    color: String,
+}
+
+impl WorkspaceProfileDraft {
+    fn from_preferences(prefs: &Preferences) -> Self {
+        Self {
+            display_name: prefs.workspace_display_name.clone(),
+            description: prefs.workspace_description.clone(),
+            slug: prefs.workspace_slug.clone(),
+            color: prefs.workspace_color.clone(),
+        }
+    }
+}
+
+/// Unsaved personal profile text, dispatched as `Command::UpdatePerson`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PersonProfileDraft {
+    id: String,
+    name: String,
+    title: String,
+    email: String,
+    color: String,
+}
+
+impl PersonProfileDraft {
+    fn from_person(person: &Person) -> Self {
+        Self {
+            id: person.id.clone(),
+            name: person.name.clone(),
+            title: person.title.clone(),
+            email: person.email.clone(),
+            color: person.color.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct SettingsPage {
     open: bool,
+    workspace_draft: Option<WorkspaceProfileDraft>,
+    person_draft: Option<PersonProfileDraft>,
 }
 
 impl SettingsPage {
@@ -434,10 +575,41 @@ impl SettingsPage {
 
     pub fn close(&mut self) {
         self.open = false;
+        self.reset_profile_drafts();
     }
 
     pub fn toggle(&mut self) {
-        self.open = !self.open;
+        if self.open {
+            self.close();
+        } else {
+            self.open = true;
+        }
+    }
+
+    /// Drops unsaved profile edits so the next frame reloads them from the
+    /// saved preferences and the people registry.
+    pub fn reset_profile_drafts(&mut self) {
+        self.workspace_draft = None;
+        self.person_draft = None;
+    }
+
+    /// Keeps the drafts aligned with the saved workspace and current person.
+    fn prepare_drafts(&mut self, engine: &Engine, prefs: &Preferences) {
+        if self.workspace_draft.is_none() {
+            self.workspace_draft = Some(WorkspaceProfileDraft::from_preferences(prefs));
+        }
+        match engine.current_person() {
+            Some(person) => {
+                let stale = self
+                    .person_draft
+                    .as_ref()
+                    .is_none_or(|draft| draft.id != person.id);
+                if stale {
+                    self.person_draft = Some(PersonProfileDraft::from_person(person));
+                }
+            }
+            None => self.person_draft = None,
+        }
     }
 
     pub fn show(
@@ -449,6 +621,19 @@ impl SettingsPage {
         can_pick_folder: bool,
     ) -> Option<SettingsAction> {
         let mut action = None;
+        self.prepare_drafts(engine, prefs);
+        let mut workspace_draft = self
+            .workspace_draft
+            .clone()
+            .unwrap_or_else(|| WorkspaceProfileDraft::from_preferences(prefs));
+        let mut person_draft = self.person_draft.clone();
+
+        let folder_label = engine
+            .workspace()
+            .map(|workspace| workspace.label.as_str())
+            .unwrap_or("Maham");
+        let workspace_name = prefs.workspace_name(folder_label);
+        let workspace_color = crate::theme::parse_color(&prefs.workspace_color);
 
         CentralPanel::default()
             .frame(
@@ -461,11 +646,17 @@ impl SettingsPage {
                 centered_column(ui, width, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new("Settings")
-                                    .font(fonts::semibold(26.0))
-                                    .color(tokens.text),
-                            );
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Settings")
+                                        .font(fonts::semibold(26.0))
+                                        .color(tokens.text),
+                                );
+                                if engine.workspace().is_some() {
+                                    ui.add_space(SPACE_2);
+                                    workspace_badge(ui, tokens, &workspace_name, workspace_color);
+                                }
+                            });
                             ui.add_space(SPACE_1);
                             ui.label(
                                 RichText::new("Make Maham work the way you do.")
@@ -487,6 +678,8 @@ impl SettingsPage {
                         .id_salt("settings-scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            workspace_profile(ui, tokens, prefs, &mut workspace_draft, &mut action);
+                            personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
                             appearance(ui, tokens, prefs);
                             tasks(ui, tokens, prefs);
                             task_templates(ui, tokens, engine, &mut action);
@@ -497,6 +690,8 @@ impl SettingsPage {
                 });
             });
 
+        self.workspace_draft = Some(workspace_draft);
+        self.person_draft = person_draft;
         action
     }
 }
@@ -517,6 +712,392 @@ fn centered_column(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
             add,
         );
     });
+}
+
+fn workspace_badge(ui: &mut Ui, tokens: &Tokens, name: &str, color: Option<Color32>) {
+    Frame::NONE
+        .fill(tokens.panel_alt)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(RADIUS_SM))
+        .inner_margin(Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                ui.painter()
+                    .circle_filled(dot.center(), 3.5, color.unwrap_or(tokens.accent));
+                ui.label(
+                    RichText::new(name)
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+            });
+        });
+}
+
+fn workspace_profile(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    prefs: &mut Preferences,
+    draft: &mut WorkspaceProfileDraft,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Workspace profile",
+        "Name and describe this workspace. Everything stays in the folder you chose.",
+        |ui| {
+            profile_text_field(
+                ui,
+                tokens,
+                "Display name",
+                "Shown in the switcher, window title, and Settings. Leave empty to use the folder name.",
+                "Folder name",
+                &mut draft.display_name,
+                "Workspace display name",
+            );
+
+            setting_label(
+                ui,
+                tokens,
+                "Description",
+                "A short note about what this workspace is for.",
+            );
+            ui.add_space(SPACE_2);
+            ui.add(
+                TextEdit::multiline(&mut draft.description)
+                    .font(fonts::regular(13.0))
+                    .hint_text("What is this workspace for?")
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::symmetric(10, 8))
+                    .id_salt("workspace-description"),
+            )
+            .accessible_name("Workspace description");
+            ui.add_space(SPACE_4);
+
+            setting_label(
+                ui,
+                tokens,
+                "Slug",
+                "Lowercase letters, numbers, and hyphens. A local identifier only; Maham does not create a URL.",
+            );
+            ui.add_space(SPACE_2);
+            let slug_response = ui
+                .add(
+                    TextEdit::singleline(&mut draft.slug)
+                        .font(fonts::mono(12.5))
+                        .hint_text("maham-studio")
+                        .margin(Margin::symmetric(10, 8))
+                        .desired_width(260.0)
+                        .id_salt("workspace-slug"),
+                )
+                .accessible_name("Workspace slug");
+            let slug = draft.slug.trim();
+            if !slug.is_empty() && !is_valid_workspace_slug(slug) {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(
+                        "Save will convert this to lowercase letters, numbers, and single hyphens.",
+                    )
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+                );
+            }
+            if slug_response.lost_focus() {
+                draft.slug = normalize_workspace_slug(&draft.slug);
+            }
+            ui.add_space(SPACE_4);
+
+            setting_label(
+                ui,
+                tokens,
+                "Colour",
+                "Used for the workspace avatar and switcher. Leave empty to follow the accent colour.",
+            );
+            ui.add_space(SPACE_2);
+            profile_color_picker(
+                ui,
+                tokens,
+                &mut draft.color,
+                "Workspace colour",
+                "Workspace colour hex",
+                "Leave empty to use the accent colour.",
+            );
+            ui.add_space(SPACE_4);
+
+            let color_valid =
+                draft.color.trim().is_empty() || normalize_hex_color(&draft.color).is_some();
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(color_valid, |ui| {
+                    if widgets::button(ui, tokens, "Save workspace", ButtonStyle::Primary, false)
+                        .clicked()
+                    {
+                        let slug = normalize_workspace_slug(&draft.slug);
+                        let color = normalize_hex_color(&draft.color).unwrap_or_default();
+                        draft.display_name = draft.display_name.trim().to_owned();
+                        draft.description = draft.description.trim().to_owned();
+                        draft.slug = slug.clone();
+                        draft.color = color.clone();
+                        prefs.workspace_display_name = draft.display_name.clone();
+                        prefs.workspace_description = draft.description.clone();
+                        prefs.workspace_slug = slug;
+                        prefs.workspace_color = color;
+                        *action = Some(SettingsAction::WorkspaceProfileSaved);
+                    }
+                });
+                if widgets::button(ui, tokens, "Reset", ButtonStyle::Secondary, false).clicked() {
+                    *draft = WorkspaceProfileDraft::from_preferences(prefs);
+                }
+            });
+            if !color_valid {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new("Use a six-digit hex colour like #7B68EE to save.")
+                        .font(fonts::regular(10.5))
+                        .color(tokens.danger),
+                );
+            }
+        },
+    );
+}
+
+fn personal_profile(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    draft: Option<&mut PersonProfileDraft>,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Personal profile",
+        "Your name, title, and contact details in this workspace.",
+        |ui| {
+            let Some(draft) = draft else {
+                ui.label(
+                    RichText::new(
+                        "No local person is available yet. Open a workspace to create the default profile.",
+                    )
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+                );
+                return;
+            };
+            let color = crate::theme::parse_color(&draft.color).unwrap_or(tokens.accent);
+            ui.horizontal_top(|ui| {
+                profile_avatar(ui, &draft.name, color, 52.0);
+                ui.add_space(SPACE_3);
+                ui.vertical(|ui| {
+                    profile_text_field(
+                        ui,
+                        tokens,
+                        "Name",
+                        "",
+                        "Your name",
+                        &mut draft.name,
+                        "Profile name",
+                    );
+                    profile_text_field(
+                        ui,
+                        tokens,
+                        "Title",
+                        "",
+                        "Role or title",
+                        &mut draft.title,
+                        "Profile title",
+                    );
+                    profile_text_field(
+                        ui,
+                        tokens,
+                        "Email",
+                        "",
+                        "name@example.com",
+                        &mut draft.email,
+                        "Profile email",
+                    );
+                });
+            });
+
+            setting_label(
+                ui,
+                tokens,
+                "Colour",
+                "Used for your avatar beside tasks, comments, and assignments.",
+            );
+            ui.add_space(SPACE_2);
+            profile_color_picker(
+                ui,
+                tokens,
+                &mut draft.color,
+                "Profile colour",
+                "Profile colour hex",
+                "Profile colours need a six-digit hex value.",
+            );
+            ui.add_space(SPACE_3);
+            ui.label(
+                RichText::new(
+                    "People are local to this workspace and stored with your tasks. Maham has no cloud account, so nothing is uploaded.",
+                )
+                .font(fonts::regular(11.0))
+                .color(tokens.text_faint),
+            );
+            ui.add_space(SPACE_3);
+
+            let name_valid = !draft.name.trim().is_empty();
+            let color_valid = normalize_hex_color(&draft.color).is_some();
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(name_valid && color_valid, |ui| {
+                    if widgets::button(ui, tokens, "Save profile", ButtonStyle::Primary, false)
+                        .clicked()
+                    {
+                        if let Some(color) = normalize_hex_color(&draft.color) {
+                            draft.name = draft.name.trim().to_owned();
+                            draft.title = draft.title.trim().to_owned();
+                            draft.email = draft.email.trim().to_owned();
+                            draft.color = color.clone();
+                            *action = Some(SettingsAction::UpdatePerson {
+                                id: draft.id.clone(),
+                                name: draft.name.clone(),
+                                email: draft.email.clone(),
+                                title: draft.title.clone(),
+                                color,
+                            });
+                        }
+                    }
+                });
+                if !name_valid {
+                    ui.label(
+                        RichText::new("Enter a name to save this profile.")
+                            .font(fonts::regular(10.5))
+                            .color(tokens.danger),
+                    );
+                }
+            });
+        },
+    );
+}
+
+fn profile_text_field(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    title: &str,
+    description: &str,
+    hint: &str,
+    value: &mut String,
+    accessible_name: &str,
+) -> egui::Response {
+    setting_label(ui, tokens, title, description);
+    ui.add_space(SPACE_2);
+    let response = ui
+        .add(
+            TextEdit::singleline(value)
+                .font(fonts::regular(13.0))
+                .hint_text(hint)
+                .margin(Margin::symmetric(10, 8))
+                .desired_width(f32::INFINITY)
+                .id_salt(accessible_name),
+        )
+        .accessible_name(accessible_name);
+    ui.add_space(SPACE_4);
+    response
+}
+
+fn profile_color_picker(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    value: &mut String,
+    swatch_prefix: &str,
+    hex_name: &str,
+    empty_hint: &str,
+) {
+    for row in 0..2 {
+        ui.horizontal(|ui| {
+            for column in 0..6 {
+                let index = row * 6 + column;
+                let Some(hex) = PROFILE_COLORS.get(index) else {
+                    continue;
+                };
+                let color = crate::theme::parse_color(hex).unwrap_or(tokens.accent);
+                let (rect, swatch) = ui.allocate_exact_size(vec2(30.0, 24.0), Sense::click());
+                swatch.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Button,
+                        true,
+                        format!("{swatch_prefix} {hex}"),
+                    )
+                });
+                if *hex == value.as_str() {
+                    ui.painter().rect_stroke(
+                        rect,
+                        CornerRadius::same(RADIUS_SM),
+                        Stroke::new(2.0, tokens.text),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                ui.painter()
+                    .rect_filled(rect.shrink(5.0), CornerRadius::same(3), color);
+                if swatch.clicked() {
+                    *value = (*hex).to_owned();
+                }
+            }
+        });
+        ui.add_space(SPACE_1);
+    }
+    ui.horizontal(|ui| {
+        let response = ui
+            .add(
+                TextEdit::singleline(value)
+                    .font(fonts::mono(12.5))
+                    .hint_text("#RRGGBB")
+                    .margin(Margin::symmetric(10, 8))
+                    .desired_width(110.0)
+                    .id_salt(hex_name),
+            )
+            .accessible_name(hex_name);
+        if response.lost_focus() {
+            if let Some(normalized) = normalize_hex_color(value) {
+                *value = normalized;
+            }
+        }
+        if let Some(color) = crate::theme::parse_color(value) {
+            let (preview, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+            ui.painter().circle_filled(preview.center(), 9.0, color);
+            ui.label(
+                RichText::new("Six-digit hex")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+            );
+        } else if value.trim().is_empty() {
+            ui.label(
+                RichText::new(empty_hint)
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+            );
+        } else {
+            ui.label(
+                RichText::new("Use a six-digit hex colour like #7B68EE.")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.danger),
+            );
+        }
+    });
+}
+
+fn profile_avatar(ui: &mut Ui, name: &str, color: Color32, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    ui.painter().circle_filled(rect.center(), size / 2.0, color);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        name.chars()
+            .find(|ch| ch.is_alphanumeric())
+            .unwrap_or('M')
+            .to_uppercase()
+            .to_string(),
+        fonts::semibold(size * 0.34),
+        Color32::WHITE,
+    );
 }
 
 fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
@@ -1014,6 +1595,10 @@ mod tests {
                 name: "Roadmap".to_owned(),
                 query: "roadmap".to_owned(),
             }],
+            workspace_display_name: "Maham Studio".to_owned(),
+            workspace_description: "Local-first planning".to_owned(),
+            workspace_slug: "maham-studio".to_owned(),
+            workspace_color: "#4A9EFF".to_owned(),
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));
@@ -1033,6 +1618,10 @@ mod tests {
         assert_eq!(prefs.dashboard_bookmark, DashboardBookmark::default());
         assert!(!prefs.absolute_dates);
         assert_eq!(prefs.week_start, "sunday");
+        assert!(prefs.workspace_display_name.is_empty());
+        assert!(prefs.workspace_description.is_empty());
+        assert!(prefs.workspace_slug.is_empty());
+        assert!(prefs.workspace_color.is_empty());
     }
 
     #[test]
@@ -1079,6 +1668,69 @@ mod tests {
         assert_eq!(WeekStart::Monday.label(), "Monday");
         assert_eq!(WeekStart::Sunday.preference(), "sunday");
         assert_eq!(WeekStart::Monday.preference(), "monday");
+    }
+
+    #[test]
+    fn preferences_normalize_the_workspace_profile() {
+        let prefs = Preferences::from_json(
+            r##"{
+                "workspace_display_name": "  Maham Studio  ",
+                "workspace_description": "  Plan the week together.  ",
+                "workspace_slug": " Maham Studio! ",
+                "workspace_color": "#4a9eff"
+            }"##,
+        )
+        .expect("preferences with a workspace profile");
+
+        assert_eq!(prefs.workspace_display_name, "Maham Studio");
+        assert_eq!(prefs.workspace_description, "Plan the week together.");
+        assert_eq!(prefs.workspace_slug, "maham-studio");
+        assert_eq!(prefs.workspace_color, "#4A9EFF");
+    }
+
+    #[test]
+    fn invalid_stored_workspace_colors_fall_back_to_the_accent() {
+        let prefs =
+            Preferences::from_json(r##"{"workspace_slug": "---", "workspace_color": "#12GG00"}"##)
+                .expect("preferences with invalid profile values");
+
+        assert!(prefs.workspace_slug.is_empty());
+        assert!(prefs.workspace_color.is_empty());
+    }
+
+    #[test]
+    fn workspace_slug_helpers_normalize_and_validate() {
+        assert_eq!(normalize_workspace_slug("Maham Studio"), "maham-studio");
+        assert_eq!(normalize_workspace_slug("  --Team__2026--  "), "team-2026");
+        assert_eq!(normalize_workspace_slug("???"), "");
+        assert_eq!(normalize_workspace_slug("A"), "a");
+
+        assert!(is_valid_workspace_slug("maham-studio"));
+        assert!(is_valid_workspace_slug("team-2026"));
+        assert!(!is_valid_workspace_slug("Maham"));
+        assert!(!is_valid_workspace_slug("-maham"));
+        assert!(!is_valid_workspace_slug("maham-"));
+        assert!(!is_valid_workspace_slug("maham--studio"));
+        assert!(!is_valid_workspace_slug("maham studio"));
+        assert!(!is_valid_workspace_slug(""));
+    }
+
+    #[test]
+    fn workspace_colors_require_six_hex_digits() {
+        assert_eq!(normalize_hex_color("#7b68ee"), Some("#7B68EE".to_owned()));
+        assert_eq!(normalize_hex_color(" 4A9EFF "), Some("#4A9EFF".to_owned()));
+        assert_eq!(normalize_hex_color("#12345"), None);
+        assert_eq!(normalize_hex_color("#GGGGGG"), None);
+        assert_eq!(normalize_hex_color(""), None);
+    }
+
+    #[test]
+    fn workspace_name_prefers_the_display_name() {
+        let mut prefs = Preferences::default();
+        assert_eq!(prefs.workspace_name("Maham"), "Maham");
+
+        prefs.workspace_display_name = "  Studio  ".to_owned();
+        assert_eq!(prefs.workspace_name("Maham"), "Studio");
     }
 
     #[test]

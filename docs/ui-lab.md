@@ -99,6 +99,17 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 
 The workspace folder must exist first; the script creates the Doc inside it.
 
+[`workspace-personal-profiles.txt`](ui-lab/workspace-personal-profiles.txt) opens
+Settings and saves a workspace display name, description, slug, and colour, then
+saves the current person's local profile. It captures the saved sections and the
+switcher pill:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/workspace-personal-profiles.txt \
+    --out target/ui-lab/workspace-profiles
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

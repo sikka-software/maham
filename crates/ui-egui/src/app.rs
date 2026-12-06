@@ -1668,10 +1668,17 @@ impl MahamApp {
     }
 
     fn workspace_label(&self) -> String {
-        self.engine
+        let folder_label = self
+            .engine
             .workspace()
-            .map(|workspace| workspace.label.clone())
-            .unwrap_or_else(|| "Maham".to_owned())
+            .map(|workspace| workspace.label.as_str())
+            .unwrap_or("Maham");
+        self.prefs.workspace_name(folder_label)
+    }
+
+    /// The saved workspace avatar colour, when it is a valid hex value.
+    fn workspace_color(&self) -> Option<Color32> {
+        crate::theme::parse_color(&self.prefs.workspace_color)
     }
 
     fn view_name(&self) -> String {
@@ -2235,6 +2242,7 @@ impl MahamApp {
 
     fn show_workspace_bar(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
+        let workspace_color = self.workspace_color();
         Panel::top("workspacebar")
             .exact_size(WORKSPACE_BAR_HEIGHT)
             .show_separator_line(false)
@@ -2265,12 +2273,22 @@ impl MahamApp {
                 );
                 ui.painter()
                     .rect_filled(pill, CornerRadius::same(8), tokens.pill);
+                if let Some(color) = workspace_color {
+                    ui.painter().rect_filled(
+                        pill,
+                        CornerRadius::same(8),
+                        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 40),
+                    );
+                }
                 let avatar = Rect::from_center_size(
                     egui::pos2(pill.left() + 15.5, pill.center().y),
                     egui::vec2(18.0, 18.0),
                 );
-                ui.painter()
-                    .rect_filled(avatar, CornerRadius::same(4), Color32::BLACK);
+                ui.painter().rect_filled(
+                    avatar,
+                    CornerRadius::same(4),
+                    workspace_color.unwrap_or(Color32::BLACK),
+                );
                 ui.painter().text(
                     avatar.center(),
                     Align2::CENTER_CENTER,
@@ -2348,8 +2366,11 @@ impl MahamApp {
                     ui.scope_id().with("workspace-avatar"),
                     Sense::click(),
                 );
-                ui.painter()
-                    .circle_filled(avatar_center, 13.0, tokens.accent);
+                ui.painter().circle_filled(
+                    avatar_center,
+                    13.0,
+                    workspace_color.unwrap_or(tokens.accent),
+                );
                 ui.painter().text(
                     avatar_center,
                     Align2::CENTER_CENTER,
@@ -2360,7 +2381,11 @@ impl MahamApp {
                         .to_uppercase()
                         .to_string(),
                     fonts::semibold(11.0),
-                    tokens.on_accent,
+                    if workspace_color.is_some() {
+                        Color32::WHITE
+                    } else {
+                        tokens.on_accent
+                    },
                 );
                 let presence = avatar_center + egui::vec2(9.5, 9.5);
                 ui.painter().circle_filled(presence, 5.0, tokens.bg);
@@ -15357,6 +15382,7 @@ impl MahamApp {
             ListFilter::Folder { .. } => (Icon::Folder, tokens.accent),
             ListFilter::List(name) => (Icon::List, list_color(name)),
         };
+        let workspace_color = self.workspace_color();
         let scene_space = match self.engine.list_filter() {
             ListFilter::Space(space) => Some(space.clone()),
             ListFilter::Folder { space, .. } => Some(space.clone()),
@@ -15376,8 +15402,11 @@ impl MahamApp {
             |ui| {
                 let (workspace_icon, _) =
                     ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::hover());
-                ui.painter()
-                    .rect_filled(workspace_icon, CornerRadius::same(4), tokens.accent);
+                ui.painter().rect_filled(
+                    workspace_icon,
+                    CornerRadius::same(4),
+                    workspace_color.unwrap_or(tokens.accent),
+                );
                 ui.painter().text(
                     workspace_icon.center(),
                     Align2::CENTER_CENTER,
@@ -15388,7 +15417,11 @@ impl MahamApp {
                         .to_uppercase()
                         .to_string(),
                     fonts::semibold(9.0),
-                    tokens.on_accent,
+                    if workspace_color.is_some() {
+                        Color32::WHITE
+                    } else {
+                        tokens.on_accent
+                    },
                 );
                 ui.add_space(5.0);
                 ui.label(
@@ -18919,6 +18952,7 @@ impl MahamApp {
             SettingsAction::SyncGit => self.sync_git(),
             SettingsAction::ResetDefaults => {
                 self.prefs = Preferences::default();
+                self.settings.reset_profile_drafts();
                 self.toast.info("Settings reset to defaults");
             }
             SettingsAction::DeleteTaskTemplate(id) => {
@@ -18928,6 +18962,29 @@ impl MahamApp {
                         .toast
                         .error(format!("Could not delete template: {err}")),
                 }
+            }
+            SettingsAction::UpdatePerson {
+                id,
+                name,
+                email,
+                title,
+                color,
+            } => match self.engine.execute(Command::UpdatePerson {
+                id,
+                name,
+                email,
+                title,
+                color,
+            }) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.success(notice);
+                    }
+                }
+                Err(err) => self.toast.error(format!("Could not save profile: {err}")),
+            },
+            SettingsAction::WorkspaceProfileSaved => {
+                self.toast.success("Workspace profile saved");
             }
         }
     }

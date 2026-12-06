@@ -1,0 +1,44 @@
+# Workspace and personal profiles: save a display name, description, slug, and
+# colour for the workspace, then save the current person's local profile. Run
+# from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/workspace-personal-profiles.txt \
+#       --out target/ui-lab/workspace-profiles
+resize 1440x1000
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# Workspace profile: empty display names fall back to the folder label, and
+# Save normalises the slug to lowercase letters, numbers, and single hyphens.
+click "Workspace display name"
+type "Maham Studio"
+click "Workspace description"
+type "Local-first planning for the studio."
+click "Workspace slug"
+type "Maham Studio"
+click "Workspace colour #4A9EFF"
+click "Save workspace"
+scroll "Slug" 1000
+shot workspace-profile
+
+# Personal profile: edits dispatch UpdatePerson and keep the local registry.
+resize 1440x1100
+scroll "Colour" -900
+click "Profile name"
+hotkey ctrl+a
+type "Zakher Sikka"
+click "Profile title"
+type "Founder"
+click "Profile email"
+type "zakher@example.com"
+click "Profile colour #00C2A8"
+click "Save profile"
+scroll "Profile email" 160
+shot personal-profile
+
+# The switcher pill, window title, and workspace avatars use the saved name
+# and colour.
+click "Done"
+shot workspace-switcher
