@@ -74,6 +74,8 @@ pub struct EditorState {
     time_dialog: Option<TimeEntryDialog>,
     dates_page: DatesPage,
     date_picker_month: Option<NaiveDate>,
+    /// First day of the week from preferences; set by [`EditorState::show`].
+    week_start: WeekStart,
     tab: EditorTab,
 }
 
@@ -386,6 +388,7 @@ impl EditorState {
         absolute_dates: bool,
         week_start: WeekStart,
     ) {
+        self.week_start = week_start;
         let Some(task) = engine.selected_task().cloned() else {
             widgets::empty_inspector(ui, tokens);
             return;
@@ -2866,15 +2869,15 @@ impl EditorState {
         }
         ui.add_space(2.0);
 
-        let leading = first.weekday().num_days_from_sunday() as usize;
+        let grid = month_grid(self.week_start, first);
         let next_month = shift_picker_month(first, 1);
         let days = (next_month - first).num_days() as usize;
-        let cells = (leading + days).div_ceil(7) * 7;
+        let cells = (grid.leading + days).div_ceil(7) * 7;
         let mut chosen: Option<NaiveDate> = None;
         ui.vertical_centered(|ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                for day in ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] {
+                for day in grid.labels {
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 18.0), Sense::hover());
                     ui.painter().text(
                         rect.center(),
@@ -2891,7 +2894,7 @@ impl EditorState {
                     for col in 0..7 {
                         let index = row * 7 + col;
                         let Some(day_number) = index
-                            .checked_sub(leading)
+                            .checked_sub(grid.leading)
                             .and_then(|value| (value < days).then_some(value + 1))
                         else {
                             ui.allocate_exact_size(egui::vec2(36.0, 28.0), Sense::hover());
@@ -5544,6 +5547,27 @@ fn shift_picker_month(first: NaiveDate, delta: i32) -> NaiveDate {
     NaiveDate::from_ymd_opt(year, month as u32, 1).unwrap_or(first)
 }
 
+/// Weekday header labels and blank leading cells for a month grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MonthGrid {
+    labels: [&'static str; 7],
+    leading: usize,
+}
+
+/// Lays out the weekday columns of the month that starts on `first`.
+fn month_grid(week_start: WeekStart, first: NaiveDate) -> MonthGrid {
+    match week_start {
+        WeekStart::Sunday => MonthGrid {
+            labels: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
+            leading: first.weekday().num_days_from_sunday() as usize,
+        },
+        WeekStart::Monday => MonthGrid {
+            labels: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+            leading: first.weekday().num_days_from_monday() as usize,
+        },
+    }
+}
+
 fn format_button(ui: &mut Ui, tokens: &Tokens, label: &str, tooltip: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(26.0, 24.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tooltip));
@@ -6321,6 +6345,53 @@ mod tests {
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).expect("valid date")
+    }
+
+    #[test]
+    fn month_grid_starts_on_sunday_by_default() {
+        // 2026-12-01 is a Tuesday: two blank cells before day 1.
+        let grid = month_grid(WeekStart::Sunday, date(2026, 12, 1));
+        assert_eq!(grid.labels, ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]);
+        assert_eq!(grid.leading, 2);
+
+        // A month that opens on Sunday needs no leading blanks.
+        let grid = month_grid(WeekStart::Sunday, date(2026, 11, 1));
+        assert_eq!(grid.leading, 0);
+
+        // A month that opens on Saturday leaves six blanks.
+        let grid = month_grid(WeekStart::Sunday, date(2026, 8, 1));
+        assert_eq!(grid.leading, 6);
+    }
+
+    #[test]
+    fn month_grid_starts_on_monday_when_preferred() {
+        // 2026-12-01 is a Tuesday: one blank cell before day 1.
+        let grid = month_grid(WeekStart::Monday, date(2026, 12, 1));
+        assert_eq!(grid.labels, ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]);
+        assert_eq!(grid.leading, 1);
+
+        // A month that opens on Monday needs no leading blanks.
+        let grid = month_grid(WeekStart::Monday, date(2026, 6, 1));
+        assert_eq!(grid.leading, 0);
+
+        // A month that opens on Sunday sits at the end of the first row.
+        let grid = month_grid(WeekStart::Monday, date(2026, 11, 1));
+        assert_eq!(grid.leading, 6);
+    }
+
+    #[test]
+    fn month_grid_places_the_first_day_under_its_weekday_label() {
+        let first = date(2026, 12, 1);
+        for week_start in WeekStart::ALL {
+            let grid = month_grid(week_start, first);
+            let column = grid.leading;
+            assert_eq!(
+                grid.labels[column],
+                "Tu",
+                "{} grid put Tuesday in column {column}",
+                week_start.label()
+            );
+        }
     }
 
     fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> DateTime<Utc> {

@@ -1,0 +1,25 @@
+# Dates picker week start: the same December month grid under both
+# preferences. Selecting "Due date" opens the picker on the task's due date.
+# Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/dates-week-start.txt --out target/ui-lab/dates-week-start
+resize 1440x900
+hotkey ctrl+k
+type "settings"
+key Enter
+click "Sunday"
+click "Done"
+click "Draft the Q4 roadmap"
+click "Today"
+click_contains "Due date:"
+shot dates-week-start-sunday
+key Escape
+hotkey ctrl+k
+type "settings"
+key Enter
+click "Monday"
+click "Done"
+click "Today"
+click_contains "Due date:"
+shot dates-week-start-monday
