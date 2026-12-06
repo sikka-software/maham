@@ -18983,6 +18983,41 @@ impl MahamApp {
             }
             SettingsAction::OpenTaskTypeManager => self.task_type_manager.open(),
             SettingsAction::OpenTagManager => self.tag_manager.open(),
+            SettingsAction::RestoreTask(trash_id) => {
+                match self.engine.execute(Command::RestoreTask { trash_id }) {
+                    Ok(outcome) => {
+                        // The restored task is selected by the engine; open the
+                        // inspector as well so Home and Inbox show it.
+                        self.settings.close();
+                        self.home_task_open = true;
+                        self.inbox_task_open = true;
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not restore task: {err}")),
+                }
+            }
+            SettingsAction::PurgeTask(trash_id) => {
+                match self.engine.execute(Command::PurgeTask { trash_id }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not permanently delete task: {err}")),
+                }
+            }
+            SettingsAction::EmptyTrash => match self.engine.execute(Command::EmptyTrash) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.success(notice);
+                    }
+                }
+                Err(err) => self.toast.error(format!("Could not empty trash: {err}")),
+            },
             SettingsAction::UpdatePerson {
                 id,
                 name,

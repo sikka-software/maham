@@ -13,6 +13,7 @@ use notify::{RecursiveMode, Watcher};
 use crate::markdown::parse_task;
 use crate::model::{
     is_valid_list_name, is_valid_task_id, list_key, split_list_key, split_task_key, Task,
+    TrashEntry,
 };
 use crate::view::WorkspaceConfig;
 
@@ -24,6 +25,9 @@ const SPACE_MARKER: &str = ".maham-space";
 /// Hidden marker written inside a folder that groups lists. It distinguishes a
 /// folder from an empty list.
 const FOLDER_MARKER: &str = ".maham-folder";
+/// Hidden folder holding deleted task files and their restore metadata. It is
+/// created on the first delete, so workspaces without a trash stay untouched.
+const TRASH_DIR: &str = ".maham-trash";
 
 pub struct FsTaskStore {
     root: PathBuf,
@@ -158,6 +162,27 @@ impl FsTaskStore {
         self.tasks_dir.join(".maham.yaml")
     }
 
+    fn trash_dir(&self) -> PathBuf {
+        self.tasks_dir.join(TRASH_DIR)
+    }
+
+    /// Path of a trashed file. `trash_id` comes back from persisted metadata,
+    /// so validate it before joining it onto the workspace path.
+    fn trash_path(&self, trash_id: &str, extension: &str) -> Result<PathBuf, StoreError> {
+        if !is_valid_task_id(trash_id) {
+            return Err(StoreError::InvalidId(trash_id.to_owned()));
+        }
+        Ok(self.trash_dir().join(format!("{trash_id}.{extension}")))
+    }
+
+    fn remove_trash_file(path: &Path) -> Result<(), StoreError> {
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(StoreError::io(path.display().to_string(), err)),
+        }
+    }
+
     fn read_tasks_in_dir(
         &self,
         dir: &Path,
@@ -277,6 +302,150 @@ impl TaskStore for FsTaskStore {
                 .map_err(|err| StoreError::io(parent.display().to_string(), err))?;
         }
         fs::rename(&from, &to).map_err(|err| StoreError::io(from.display().to_string(), err))
+    }
+
+    fn list_trash(&self) -> Result<Vec<TrashEntry>, StoreError> {
+        let dir = self.trash_dir();
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(StoreError::io(dir.display().to_string(), err)),
+        };
+
+        let mut trash = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_metadata = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+            if !is_metadata {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            if !is_valid_task_id(stem) {
+                continue;
+            }
+            // A sidecar without its Markdown file has nothing to restore.
+            if !dir.join(format!("{stem}.md")).is_file() {
+                continue;
+            }
+            let raw = match fs::read_to_string(&path) {
+                Ok(raw) => raw,
+                Err(err) => {
+                    eprintln!("maham: skipping {}: {err}", path.display());
+                    continue;
+                }
+            };
+            let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+            match serde_json::from_str::<TrashEntry>(raw) {
+                Ok(mut entry) => {
+                    // The file stem is the identity used by restore and purge;
+                    // ignore an id that was edited inside the sidecar.
+                    entry.id = stem.to_owned();
+                    trash.push(entry);
+                }
+                Err(err) => eprintln!("maham: skipping {}: {err}", path.display()),
+            }
+        }
+        trash.sort_by(|a, b| {
+            b.deleted_at
+                .cmp(&a.deleted_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(trash)
+    }
+
+    fn trash_task(&mut self, key: &str, entry: &TrashEntry) -> Result<(), StoreError> {
+        let source = self.task_path(key)?;
+        if !source.exists() {
+            return Err(StoreError::NotFound(key.to_owned()));
+        }
+        let dir = self.trash_dir();
+        fs::create_dir_all(&dir).map_err(|err| StoreError::io(dir.display().to_string(), err))?;
+        let target = self.trash_path(&entry.id, "md")?;
+        let metadata = self.trash_path(&entry.id, "json")?;
+        if target.exists() {
+            return Err(StoreError::TaskExists(target.display().to_string()));
+        }
+        fs::rename(&source, &target)
+            .map_err(|err| StoreError::io(source.display().to_string(), err))?;
+
+        let json = serde_json::to_string_pretty(entry).map_err(|err| StoreError::Parse {
+            path: metadata.display().to_string(),
+            message: err.to_string(),
+        })?;
+        if let Err(err) = fs::write(&metadata, json) {
+            // Keep the task in its original place if its metadata cannot be
+            // written, so a failed delete never strands the file in the trash.
+            let _ = fs::rename(&target, &source);
+            return Err(StoreError::io(metadata.display().to_string(), err));
+        }
+        Ok(())
+    }
+
+    fn restore_trash(
+        &mut self,
+        entry: &TrashEntry,
+        list: Option<&str>,
+        id: &str,
+    ) -> Result<(), StoreError> {
+        let source = self.trash_path(&entry.id, "md")?;
+        let metadata = self.trash_path(&entry.id, "json")?;
+        if !source.exists() {
+            return Err(StoreError::TrashNotFound(entry.id.clone()));
+        }
+        let target = self.task_path_for(list, id)?;
+        if target.exists() {
+            return Err(StoreError::TaskExists(target.display().to_string()));
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| StoreError::io(parent.display().to_string(), err))?;
+        }
+        // Recreate the markers that distinguish a space and a folder from a
+        // legacy flat list, so a restored folder-nested list is scanned as the
+        // same identity it had before deletion.
+        if let Some((Some(space), rest)) = list.and_then(split_list_key) {
+            let space_dir = self.tasks_dir.join(space);
+            let space_marker = space_dir.join(SPACE_MARKER);
+            if !space_marker.exists() {
+                fs::write(&space_marker, "Maham space\n")
+                    .map_err(|err| StoreError::io(space_marker.display().to_string(), err))?;
+            }
+            if let Some((folder, _)) = rest.split_once('/') {
+                let folder_marker = space_dir.join(folder).join(FOLDER_MARKER);
+                if !folder_marker.exists() {
+                    fs::write(&folder_marker, "Maham folder\n")
+                        .map_err(|err| StoreError::io(folder_marker.display().to_string(), err))?;
+                }
+            }
+        }
+        fs::rename(&source, &target)
+            .map_err(|err| StoreError::io(source.display().to_string(), err))?;
+        Self::remove_trash_file(&metadata)?;
+        let _ = fs::remove_dir(self.trash_dir());
+        Ok(())
+    }
+
+    fn purge_trash(&mut self, trash_id: &str) -> Result<(), StoreError> {
+        let file = self.trash_path(trash_id, "md")?;
+        let metadata = self.trash_path(trash_id, "json")?;
+        Self::remove_trash_file(&file)?;
+        Self::remove_trash_file(&metadata)?;
+        let _ = fs::remove_dir(self.trash_dir());
+        Ok(())
+    }
+
+    fn empty_trash(&mut self) -> Result<(), StoreError> {
+        let dir = self.trash_dir();
+        match fs::remove_dir_all(&dir) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(StoreError::io(dir.display().to_string(), err)),
+        }
     }
 
     fn list_spaces(&self) -> Result<Vec<String>, StoreError> {

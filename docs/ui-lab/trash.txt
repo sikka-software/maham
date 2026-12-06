@@ -1,0 +1,38 @@
+# Trash: delete two demo tasks, then open Settings and capture the Trash
+# section with its entries and the permanent-delete confirmation. Run from the
+# repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/trash.txt --out target/ui-lab/trash
+resize 1440x1000
+
+# The inspector owns the delete confirmation; deleting now moves the task to
+# the trash instead of removing its file.
+click "Draft the Q4 roadmap"
+hotkey ctrl+k
+type "delete"
+key Enter
+click "Delete"
+click "Buy groceries"
+hotkey ctrl+k
+type "delete"
+key Enter
+click "Delete"
+
+# Settings → Trash lists the deleted tasks newest first with their original
+# list and relative deletion time.
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# Deleting permanently asks first and states that the action cannot be undone.
+# Clicking the row button also scrolls the Trash section into view.
+click "Delete permanently Draft the Q4 roadmap"
+shot trash-delete-confirm
+click "Cancel permanent delete of Draft the Q4 roadmap"
+shot trash-list
+
+# Restoring closes Settings, selects the task, and keeps it in its original
+# list; the toast confirms the move out of the trash.
+click "Restore Draft the Q4 roadmap"
+shot trash-restored

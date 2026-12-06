@@ -5118,7 +5118,7 @@ impl EditorState {
                     if let Some(key) = self.task_key.clone() {
                         match engine.execute(Command::DeleteTask { key }) {
                             Ok(_) => {
-                                toast.success("Task deleted");
+                                toast.success("Task moved to trash");
                                 self.clear();
                             }
                             Err(err) => toast.error(format!("Could not delete task: {err}")),

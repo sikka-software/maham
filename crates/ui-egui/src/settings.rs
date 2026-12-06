@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{DateTime, Datelike, Local, NaiveDate, Utc};
 use egui::{
     vec2, Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, Frame, Layout, Margin,
     RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
@@ -567,6 +567,12 @@ pub enum SettingsAction {
         title: String,
         color: String,
     },
+    /// Restores one trashed task to its original list.
+    RestoreTask(String),
+    /// Permanently deletes one trashed task.
+    PurgeTask(String),
+    /// Permanently deletes everything in the trash.
+    EmptyTrash,
     /// The workspace profile was written to preferences.
     WorkspaceProfileSaved,
 }
@@ -618,6 +624,10 @@ pub struct SettingsPage {
     open: bool,
     workspace_draft: Option<WorkspaceProfileDraft>,
     person_draft: Option<PersonProfileDraft>,
+    /// Trash entry awaiting a permanent-delete confirmation.
+    trash_confirm: Option<String>,
+    /// Whether the Empty trash action is awaiting confirmation.
+    trash_confirm_empty: bool,
 }
 
 impl SettingsPage {
@@ -647,6 +657,8 @@ impl SettingsPage {
     pub fn reset_profile_drafts(&mut self) {
         self.workspace_draft = None;
         self.person_draft = None;
+        self.trash_confirm = None;
+        self.trash_confirm_empty = false;
     }
 
     /// Keeps the drafts aligned with the saved workspace and current person.
@@ -742,6 +754,14 @@ impl SettingsPage {
                             task_types(ui, tokens, engine, &mut action);
                             tags(ui, tokens, engine, &mut action);
                             task_templates(ui, tokens, engine, &mut action);
+                            trash(
+                                ui,
+                                tokens,
+                                engine,
+                                &mut self.trash_confirm,
+                                &mut self.trash_confirm_empty,
+                                &mut action,
+                            );
                             workspace(ui, tokens, engine, can_pick_folder, &mut action);
                             about(ui, tokens, &mut action);
                             ui.add_space(SPACE_5);
@@ -1697,6 +1717,192 @@ fn task_templates(
             }
         },
     );
+}
+
+fn trash(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    confirm_delete: &mut Option<String>,
+    confirm_empty: &mut bool,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Trash",
+        "Deleted tasks wait here until you restore them or delete them permanently.",
+        |ui| {
+            if !engine.has_workspace() {
+                ui.label(
+                    RichText::new("Open a workspace to use the trash.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+                return;
+            }
+
+            let entries = engine.trash_entries();
+            if entries.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "Trash is empty. Tasks you delete land here so you can restore them later.",
+                    )
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+                );
+                return;
+            }
+
+            for entry in entries {
+                let pending = confirm_delete.as_deref() == Some(entry.id.as_str());
+                ui.horizontal(|ui| {
+                    let (icon_rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    ui.painter().rect_filled(
+                        icon_rect,
+                        CornerRadius::same(5),
+                        Tokens::with_alpha(tokens.danger, 24),
+                    );
+                    widgets::paint_icon(
+                        ui.painter(),
+                        icon_rect.shrink(3.5),
+                        Icon::Trash,
+                        tokens.danger,
+                        tokens.card,
+                    );
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(&entry.title)
+                                .font(fonts::medium(12.5))
+                                .color(tokens.text),
+                        );
+                        let deleted = format!(
+                            "{} · deleted {}",
+                            entry.list_label(),
+                            trash_relative_time(entry.deleted_at)
+                        );
+                        ui.label(
+                            RichText::new(deleted)
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                        )
+                        .on_hover_text(format!("Original file: tasks/{}", entry.original_path));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Delete permanently",
+                            ButtonStyle::Ghost,
+                            false,
+                        )
+                        .accessible_name(format!("Delete permanently {}", entry.title))
+                        .clicked()
+                        {
+                            *confirm_empty = false;
+                            *confirm_delete = Some(entry.id.clone());
+                        }
+                        if widgets::button(ui, tokens, "Restore", ButtonStyle::Secondary, false)
+                            .accessible_name(format!("Restore {}", entry.title))
+                            .clicked()
+                        {
+                            *confirm_delete = None;
+                            *action = Some(SettingsAction::RestoreTask(entry.id.clone()));
+                        }
+                    });
+                });
+
+                if pending {
+                    ui.add_space(SPACE_2);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Permanently delete \"{}\"? This cannot be undone.",
+                                entry.title
+                            ))
+                            .font(fonts::regular(11.5))
+                            .color(tokens.danger),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::button(
+                                ui,
+                                tokens,
+                                "Delete permanently",
+                                ButtonStyle::Danger,
+                                false,
+                            )
+                            .accessible_name(format!("Confirm permanent delete of {}", entry.title))
+                            .clicked()
+                            {
+                                *confirm_delete = None;
+                                *action = Some(SettingsAction::PurgeTask(entry.id.clone()));
+                            }
+                            if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                                .accessible_name(format!(
+                                    "Cancel permanent delete of {}",
+                                    entry.title
+                                ))
+                                .clicked()
+                            {
+                                *confirm_delete = None;
+                            }
+                        });
+                    });
+                }
+                ui.add_space(SPACE_2);
+            }
+
+            ui.add_space(SPACE_1);
+            if widgets::button(ui, tokens, "Empty trash", ButtonStyle::Danger, false).clicked() {
+                *confirm_delete = None;
+                *confirm_empty = true;
+            }
+            if *confirm_empty {
+                ui.add_space(SPACE_2);
+                let noun = if entries.len() == 1 { "task" } else { "tasks" };
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "Permanently delete {} trashed {noun}? This cannot be undone.",
+                            entries.len()
+                        ))
+                        .font(fonts::regular(11.5))
+                        .color(tokens.danger),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(ui, tokens, "Empty trash", ButtonStyle::Danger, false)
+                            .accessible_name("Confirm empty trash")
+                            .clicked()
+                        {
+                            *confirm_empty = false;
+                            *action = Some(SettingsAction::EmptyTrash);
+                        }
+                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                            .accessible_name("Cancel empty trash")
+                            .clicked()
+                        {
+                            *confirm_empty = false;
+                        }
+                    });
+                });
+            }
+        },
+    );
+}
+
+fn trash_relative_time(at: DateTime<Utc>) -> String {
+    let delta = Utc::now().signed_duration_since(at);
+    if delta.num_seconds() < 60 {
+        "just now".to_owned()
+    } else if delta.num_minutes() < 60 {
+        format!("{}m ago", delta.num_minutes())
+    } else if delta.num_hours() < 24 {
+        format!("{}h ago", delta.num_hours())
+    } else if delta.num_days() < 7 {
+        format!("{}d ago", delta.num_days())
+    } else {
+        at.with_timezone(&Local).format("%b %-d").to_string()
+    }
 }
 
 fn workspace(

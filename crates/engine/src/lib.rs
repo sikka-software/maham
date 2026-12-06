@@ -32,8 +32,8 @@ pub use model::{
     AutomationAction, AutomationRun, AutomationTrigger, Checklist, ChecklistItem, Comment, Doc,
     DocPatch, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person,
     Priority, Reaction, Recurrence, RecurrenceFrequency, Reminder, Status, StatusDef, Task, TaskId,
-    TaskKey, TaskPatch, TaskTemplate, TaskTypeDef, TimeEntry, Whiteboard, WhiteboardEdge,
-    WhiteboardNode, WhiteboardNodeKind, TASK_TYPE_ICONS,
+    TaskKey, TaskPatch, TaskTemplate, TaskTypeDef, TimeEntry, TrashEntry, Whiteboard,
+    WhiteboardEdge, WhiteboardNode, WhiteboardNodeKind, TASK_TYPE_ICONS,
 };
 pub use search::{search_workspace, SearchFilters, SearchHit, SearchKind, SearchResults};
 #[cfg(not(target_arch = "wasm32"))]

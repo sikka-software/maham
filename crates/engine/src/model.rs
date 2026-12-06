@@ -1586,6 +1586,36 @@ impl Task {
     }
 }
 
+/// Metadata for one task file in `<workspace>/tasks/.maham-trash/`.
+///
+/// The Markdown file keeps its original bytes; this sidecar records where it
+/// came from so it can be restored without inspecting the frontmatter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrashEntry {
+    /// Stable id of the trashed copy. It names the `.md` and `.json` files.
+    pub id: String,
+    /// Original file stem, used when the task returns to its list.
+    pub task_id: String,
+    /// Title at the time of deletion.
+    pub title: String,
+    /// Original list identity (`Space/List` or `Space/Folder/List`).
+    #[serde(default)]
+    pub list: Option<String>,
+    /// Original storage key (`list/id`, or just `id` for inbox tasks).
+    pub key: String,
+    /// Original path relative to `tasks/`, for display and diagnostics.
+    pub original_path: String,
+    /// When the task was moved into the trash.
+    pub deleted_at: DateTime<Utc>,
+}
+
+impl TrashEntry {
+    /// The list shown beside a trashed task, with the inbox as a fallback.
+    pub fn list_label(&self) -> &str {
+        self.list.as_deref().unwrap_or("Inbox")
+    }
+}
+
 /// A Markdown document in the workspace Docs hub.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Doc {

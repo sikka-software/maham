@@ -129,6 +129,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/tag-manager.txt --out target/ui-lab/tag-manager
 ```
 
+[`trash.txt`](ui-lab/trash.txt) deletes two demo tasks, then captures the
+Settings Trash section with its entries, the permanent-delete confirmation, and
+the restored task back in its list:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/trash.txt --out target/ui-lab/trash
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

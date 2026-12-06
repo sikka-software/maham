@@ -873,6 +873,13 @@ still TODO.
   files and clean active, saved, and view tag filters plus task templates.
   Reference: `target/ui-lab/tag-manager/tag-manager-counts.png`,
   `tag-manager-rename.png`, and `tag-manager-delete.png`.
+- Settings → **Trash** lists deleted tasks with their original list and relative
+  deletion time, restores one task at a time (opening it in the inspector), and
+  permanently deletes one entry or the whole trash after confirmation. Delete
+  moves the Markdown file to `tasks/.maham-trash/` with a JSON sidecar, so the
+  file stays out of every task view and survives a reload. Reference:
+  `target/ui-lab/trash/trash-list.png`, `trash-delete-confirm.png`, and
+  `trash-restored.png`.
 
 ## Data and state parity
 

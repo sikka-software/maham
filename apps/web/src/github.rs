@@ -15,7 +15,7 @@ use base64::Engine as _;
 use gloo_net::http::Request;
 use maham_engine::{
     parse_task, serialize_task, MemoryTaskStore, StoreError, StoreKind, Task, TaskStore,
-    WorkspaceConfig,
+    TrashEntry, WorkspaceConfig,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -161,6 +161,43 @@ impl TaskStore for GitHubTaskStore {
     fn move_task(&mut self, from_key: &str, task: &Task) -> Result<(), StoreError> {
         let mut state = self.state.lock().unwrap();
         state.inner.move_task(from_key, task)?;
+        state.mark_dirty();
+        Ok(())
+    }
+
+    fn list_trash(&self) -> Result<Vec<TrashEntry>, StoreError> {
+        self.state.lock().unwrap().inner.list_trash()
+    }
+
+    fn trash_task(&mut self, key: &str, entry: &TrashEntry) -> Result<(), StoreError> {
+        let mut state = self.state.lock().unwrap();
+        state.inner.trash_task(key, entry)?;
+        state.mark_dirty();
+        Ok(())
+    }
+
+    fn restore_trash(
+        &mut self,
+        entry: &TrashEntry,
+        list: Option<&str>,
+        id: &str,
+    ) -> Result<(), StoreError> {
+        let mut state = self.state.lock().unwrap();
+        state.inner.restore_trash(entry, list, id)?;
+        state.mark_dirty();
+        Ok(())
+    }
+
+    fn purge_trash(&mut self, trash_id: &str) -> Result<(), StoreError> {
+        let mut state = self.state.lock().unwrap();
+        state.inner.purge_trash(trash_id)?;
+        state.mark_dirty();
+        Ok(())
+    }
+
+    fn empty_trash(&mut self) -> Result<(), StoreError> {
+        let mut state = self.state.lock().unwrap();
+        state.inner.empty_trash()?;
         state.mark_dirty();
         Ok(())
     }

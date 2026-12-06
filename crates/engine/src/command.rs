@@ -157,6 +157,19 @@ pub enum Command {
     DeleteTask {
         key: TaskKey,
     },
+    /// Reloads the workspace trash listing.
+    ListTrash,
+    /// Restores a trashed task to its original list, or a fresh id when the
+    /// original path is occupied.
+    RestoreTask {
+        trash_id: String,
+    },
+    /// Permanently removes one trashed task and its metadata.
+    PurgeTask {
+        trash_id: String,
+    },
+    /// Permanently removes everything in the trash.
+    EmptyTrash,
     /// Files a task under `list` (a folder inside `tasks/`), or moves it back
     /// to the inbox when `list` is `None`.
     MoveTaskToList {

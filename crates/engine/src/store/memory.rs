@@ -7,11 +7,17 @@ use std::sync::mpsc::Receiver;
 use chrono::{Duration, Local, Utc};
 
 use crate::model::{
-    is_valid_list_key, is_valid_list_name, list_key, split_list_key, Task, TaskKey,
+    is_valid_list_key, is_valid_list_name, list_key, split_list_key, Task, TaskKey, TrashEntry,
 };
 use crate::view::WorkspaceConfig;
 
 use super::{StoreError, StoreKind, TaskStore};
+
+#[derive(Debug, Clone)]
+struct TrashedTask {
+    entry: TrashEntry,
+    task: Task,
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct MemoryTaskStore {
@@ -21,6 +27,7 @@ pub struct MemoryTaskStore {
     lists: BTreeSet<String>,
     config: WorkspaceConfig,
     assets: BTreeMap<String, Vec<u8>>,
+    trash: BTreeMap<String, TrashedTask>,
 }
 
 impl MemoryTaskStore {
@@ -129,6 +136,18 @@ impl MemoryTaskStore {
             .iter()
             .any(|existing| existing.eq_ignore_ascii_case(name))
     }
+
+    /// Recreates the list, folder, and space bookkeeping needed when a
+    /// restored task returns to a list that was deleted in the meantime.
+    fn ensure_list(&mut self, list: &str) {
+        self.lists.insert(list.to_owned());
+        if let Some((Some(space), rest)) = split_list_key(list) {
+            self.spaces.insert(space.to_owned());
+            if let Some((folder, _)) = rest.split_once('/') {
+                self.folders.insert(list_key(space, folder));
+            }
+        }
+    }
 }
 
 impl TaskStore for MemoryTaskStore {
@@ -172,6 +191,73 @@ impl TaskStore for MemoryTaskStore {
             return Err(StoreError::NotFound(from_key.to_owned()));
         }
         self.tasks.insert(task.key(), task.clone());
+        Ok(())
+    }
+
+    fn list_trash(&self) -> Result<Vec<TrashEntry>, StoreError> {
+        let mut entries: Vec<TrashEntry> = self
+            .trash
+            .values()
+            .map(|trashed| trashed.entry.clone())
+            .collect();
+        entries.sort_by(|a, b| {
+            b.deleted_at
+                .cmp(&a.deleted_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(entries)
+    }
+
+    fn trash_task(&mut self, key: &str, entry: &TrashEntry) -> Result<(), StoreError> {
+        if self.trash.contains_key(&entry.id) {
+            return Err(StoreError::TaskExists(entry.id.clone()));
+        }
+        let task = self
+            .tasks
+            .remove(key)
+            .ok_or_else(|| StoreError::NotFound(key.to_owned()))?;
+        self.trash.insert(
+            entry.id.clone(),
+            TrashedTask {
+                entry: entry.clone(),
+                task,
+            },
+        );
+        Ok(())
+    }
+
+    fn restore_trash(
+        &mut self,
+        entry: &TrashEntry,
+        list: Option<&str>,
+        id: &str,
+    ) -> Result<(), StoreError> {
+        let Some(mut trashed) = self.trash.remove(&entry.id) else {
+            return Err(StoreError::TrashNotFound(entry.id.clone()));
+        };
+        trashed.task.id = id.to_owned();
+        trashed.task.list = list.map(str::to_owned);
+        let key = trashed.task.key();
+        if self.tasks.contains_key(&key) {
+            self.trash.insert(entry.id.clone(), trashed);
+            return Err(StoreError::TaskExists(key));
+        }
+        if let Some(list) = list {
+            self.ensure_list(list);
+        }
+        self.tasks.insert(key, trashed.task);
+        Ok(())
+    }
+
+    fn purge_trash(&mut self, trash_id: &str) -> Result<(), StoreError> {
+        if self.trash.remove(trash_id).is_none() {
+            return Err(StoreError::TrashNotFound(trash_id.to_owned()));
+        }
+        Ok(())
+    }
+
+    fn empty_trash(&mut self) -> Result<(), StoreError> {
+        self.trash.clear();
         Ok(())
     }
 

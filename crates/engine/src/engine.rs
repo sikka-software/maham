@@ -27,7 +27,7 @@ use crate::model::{
     slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Automation,
     AutomationAction, AutomationRun, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch,
     GoalTarget, GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch,
-    TaskTemplate, TaskTypeDef, Whiteboard,
+    TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -70,6 +70,7 @@ pub struct Engine {
     store: Option<Box<dyn TaskStore>>,
     workspace: Option<WorkspaceInfo>,
     tasks: Vec<Task>,
+    trash: Vec<TrashEntry>,
     docs: Vec<Doc>,
     goals: Vec<Goal>,
     lists: Vec<String>,
@@ -107,6 +108,7 @@ impl Engine {
             store: None,
             workspace: None,
             tasks: Vec::new(),
+            trash: Vec::new(),
             docs: Vec::new(),
             goals: Vec::new(),
             lists: Vec::new(),
@@ -137,6 +139,8 @@ impl Engine {
         let store = MemoryTaskStore::seeded();
         let mut tasks = store.list_tasks().unwrap_or_default();
         tasks.sort_by(compare_tasks);
+        let mut trash = store.list_trash().unwrap_or_default();
+        sort_trash(&mut trash);
         let mut lists = store.list_lists().unwrap_or_default();
         sort_lists(&mut lists);
         let mut folders = store.list_folders().unwrap_or_default();
@@ -151,6 +155,7 @@ impl Engine {
                 root: None,
             }),
             tasks,
+            trash,
             docs: Vec::new(),
             goals: Vec::new(),
             lists,
@@ -197,6 +202,7 @@ impl Engine {
     /// repository. Native clients open a folder through [`Engine::open_workspace`].
     pub fn from_store(store: Box<dyn TaskStore>) -> Result<Self, EngineError> {
         let mut tasks = store.list_tasks()?;
+        let mut trash = store.list_trash()?;
         let mut lists = store.list_lists()?;
         let mut folders = store.list_folders()?;
         let mut spaces = store.list_spaces()?;
@@ -207,6 +213,7 @@ impl Engine {
         config.normalize();
 
         tasks.sort_by(compare_tasks);
+        sort_trash(&mut trash);
         sort_lists(&mut lists);
         folders.sort_by_key(|name| name.to_lowercase());
         spaces.sort_by_key(|name| name.to_lowercase());
@@ -220,6 +227,7 @@ impl Engine {
             store: Some(store),
             workspace: Some(workspace),
             tasks,
+            trash,
             docs: Vec::new(),
             goals: Vec::new(),
             lists,
@@ -257,6 +265,11 @@ impl Engine {
 
     pub fn tasks(&self) -> &[Task] {
         &self.tasks
+    }
+
+    /// Deleted tasks waiting in the workspace trash, newest first.
+    pub fn trash_entries(&self) -> &[TrashEntry] {
+        &self.trash
     }
 
     /// All Docs-hub pages, newest update first.
@@ -829,6 +842,7 @@ impl Engine {
         {
             let mut store = FsTaskStore::open(path)?;
             let mut tasks = store.list_tasks()?;
+            let mut trash = store.list_trash()?;
             let mut lists = store.list_lists()?;
             let mut folders = store.list_folders()?;
             let mut spaces = store.list_spaces()?;
@@ -847,6 +861,7 @@ impl Engine {
             let git_info = root.as_deref().map(GitService::detect).unwrap_or_default();
 
             tasks.sort_by(compare_tasks);
+            sort_trash(&mut trash);
             sort_lists(&mut lists);
             folders.sort_by_key(|name| name.to_lowercase());
             spaces.sort_by_key(|name| name.to_lowercase());
@@ -854,6 +869,7 @@ impl Engine {
             self.store = Some(Box::new(store));
             self.workspace = Some(workspace);
             self.tasks = tasks;
+            self.trash = trash;
             self.docs = root.as_deref().map(load_docs).unwrap_or_default();
             self.goals = root.as_deref().map(load_goals).unwrap_or_default();
             self.lists = lists;
@@ -959,6 +975,10 @@ impl Engine {
             Command::UpdateTask { key, patch } => self.update_task(&key, patch),
             Command::ToggleStatus { key } => self.toggle_status(&key),
             Command::DeleteTask { key } => self.delete_task(&key),
+            Command::ListTrash => self.list_trash(),
+            Command::RestoreTask { trash_id } => self.restore_task(&trash_id),
+            Command::PurgeTask { trash_id } => self.purge_task(&trash_id),
+            Command::EmptyTrash => self.empty_trash(),
             Command::MoveTaskToList { key, list } => self.move_task_to_list(&key, list),
             Command::CreateList {
                 space,
@@ -2693,11 +2713,23 @@ impl Engine {
 
         for delete_key in &keys {
             if let Some(index) = self.tasks.iter().position(|task| task.key() == *delete_key) {
+                let task = self.tasks[index].clone();
+                let entry = TrashEntry {
+                    id: self.next_trash_id(&task.id),
+                    task_id: task.id.clone(),
+                    title: task.title.clone(),
+                    list: task.list.clone(),
+                    key: task.key(),
+                    original_path: task.relative_file_path(),
+                    deleted_at: Utc::now(),
+                };
                 let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
-                store.delete_task(delete_key)?;
+                store.trash_task(delete_key, &entry)?;
                 self.tasks.remove(index);
+                self.trash.push(entry);
             }
         }
+        sort_trash(&mut self.trash);
 
         let mut changed = Vec::new();
         for task in &mut self.tasks {
@@ -2727,7 +2759,91 @@ impl Engine {
         {
             self.selected_key = self.first_open_task_key();
         }
-        Ok(Outcome::notice("Task deleted"))
+        Ok(Outcome::notice("Task moved to trash"))
+    }
+
+    /// A trash id is the original file stem, with a numeric suffix when an
+    /// older copy of the same task is already in the trash. The stem is
+    /// shortened first so the suffix never pushes it past the id limit.
+    fn next_trash_id(&self, task_id: &str) -> String {
+        let base: String = task_id.chars().take(110).collect();
+        let mut id = base.clone();
+        let mut suffix = 2;
+        while self.trash.iter().any(|entry| entry.id == id) {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        id
+    }
+
+    fn list_trash(&mut self) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut entries = self
+            .store
+            .as_ref()
+            .ok_or(EngineError::NoWorkspace)?
+            .list_trash()?;
+        sort_trash(&mut entries);
+        self.trash = entries;
+        Ok(Outcome::none())
+    }
+
+    fn restore_task(&mut self, trash_id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let entry = self
+            .trash
+            .iter()
+            .find(|entry| entry.id == trash_id)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::InvalidTask("That task is no longer in the trash".to_owned())
+            })?;
+        let list = entry.list.clone();
+        let occupied = |id: &str| {
+            self.tasks
+                .iter()
+                .any(|task| task.list == list && task.id == id)
+        };
+        let mut id = entry.task_id.clone();
+        if occupied(&id) {
+            // Leave room for both the suffix and the id-length limit.
+            let mut base: String = entry.task_id.chars().take(100).collect();
+            base.push_str("-restored");
+            id = base.clone();
+            let mut suffix = 2;
+            while occupied(&id) {
+                id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+        }
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.restore_trash(&entry, list.as_deref(), &id)?;
+        self.reload_from_store(false)?;
+        let key = task_key(list.as_deref(), &id);
+        self.selected_key = Some(key.clone());
+        Ok(Outcome::updated_with_notice(key, "Task restored"))
+    }
+
+    fn purge_task(&mut self, trash_id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        if !self.trash.iter().any(|entry| entry.id == trash_id) {
+            return Err(EngineError::InvalidTask(
+                "That task is no longer in the trash".to_owned(),
+            ));
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.purge_trash(trash_id)?;
+        self.trash.retain(|entry| entry.id != trash_id);
+        Ok(Outcome::notice("Task permanently deleted"))
+    }
+
+    fn empty_trash(&mut self) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.empty_trash()?;
+        self.trash.clear();
+        Ok(Outcome::notice("Trash emptied"))
     }
 
     fn move_task_to_list(
@@ -4830,12 +4946,13 @@ impl Engine {
     }
 
     fn reload_from_store(&mut self, select_fallback: bool) -> Result<(), EngineError> {
-        let (mut tasks, mut lists, mut folders, mut spaces, config) = {
+        let (mut tasks, mut trash, mut lists, mut folders, mut spaces, config) = {
             let Some(store) = self.store.as_ref() else {
                 return Ok(());
             };
             (
                 store.list_tasks()?,
+                store.list_trash()?,
                 store.list_lists()?,
                 store.list_folders()?,
                 store.list_spaces()?,
@@ -4843,10 +4960,12 @@ impl Engine {
             )
         };
         tasks.sort_by(compare_tasks);
+        sort_trash(&mut trash);
         sort_lists(&mut lists);
         folders.sort_by_key(|name| name.to_lowercase());
         spaces.sort_by_key(|name| name.to_lowercase());
         self.tasks = tasks;
+        self.trash = trash;
         self.lists = lists;
         self.folders = folders;
         self.spaces = spaces;
@@ -4948,6 +5067,14 @@ fn sort_lists(lists: &mut [String]) {
         a.to_lowercase()
             .cmp(&b.to_lowercase())
             .then_with(|| a.cmp(b))
+    });
+}
+
+fn sort_trash(trash: &mut [TrashEntry]) {
+    trash.sort_by(|a, b| {
+        b.deleted_at
+            .cmp(&a.deleted_at)
+            .then_with(|| a.id.cmp(&b.id))
     });
 }
 
@@ -6141,6 +6268,320 @@ mod tests {
             .execute(Command::DeleteTask { key: key.clone() })
             .unwrap();
         assert!(engine.task(&key).is_none());
+    }
+
+    #[test]
+    fn deleting_moves_the_task_file_to_trash_and_persists() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Team".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Trash me".to_owned(),
+                list: Some("Team/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let task = engine.task(&key).unwrap().clone();
+        let original = dir.path().join("tasks").join(task.relative_file_path());
+        assert!(original.exists());
+        // Opening a workspace does not create a trash folder or migrate
+        // anything; the folder appears with the first delete.
+        assert!(!dir.path().join("tasks/.maham-trash").exists());
+
+        engine
+            .execute(Command::DeleteTask { key: key.clone() })
+            .unwrap();
+        assert!(engine.task(&key).is_none());
+        assert!(engine.tasks().is_empty());
+        assert!(!original.exists());
+
+        let entries = engine.trash_entries();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.title, "Trash me");
+        assert_eq!(entry.key, key);
+        assert_eq!(entry.task_id, task.id);
+        assert_eq!(entry.list.as_deref(), Some("Team/Work"));
+        assert_eq!(entry.list_label(), "Team/Work");
+        assert_eq!(entry.original_path, format!("Team/Work/{}.md", task.id));
+        assert!(entry.deleted_at <= Utc::now());
+        assert!(entry.deleted_at > Utc::now() - chrono::Duration::minutes(1));
+
+        let trash_dir = dir.path().join("tasks/.maham-trash");
+        let trashed_file = trash_dir.join(format!("{}.md", entry.id));
+        let sidecar = trash_dir.join(format!("{}.json", entry.id));
+        assert!(trashed_file.exists());
+        assert!(sidecar.exists());
+        let raw = std::fs::read_to_string(&sidecar).unwrap();
+        assert!(raw.contains("\"original_path\""));
+        assert!(raw.contains(&format!("Team/Work/{}.md", task.id)));
+
+        // The trash folder is hidden from the task scanner and survives a
+        // workspace reload.
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.tasks().is_empty());
+        assert_eq!(reopened.trash_entries().len(), 1);
+        assert_eq!(reopened.trash_entries()[0].key, key);
+        reopened.execute(Command::ListTrash).unwrap();
+        assert_eq!(reopened.trash_entries().len(), 1);
+    }
+
+    #[test]
+    fn restoring_a_trashed_task_returns_it_to_its_list_and_key() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Team".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Bring me back".to_owned(),
+                list: Some("Team/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let original = dir
+            .path()
+            .join("tasks")
+            .join(engine.task(&key).unwrap().relative_file_path());
+        engine
+            .execute(Command::DeleteTask { key: key.clone() })
+            .unwrap();
+        let entry = engine.trash_entries()[0].clone();
+        let trashed_file = dir
+            .path()
+            .join("tasks/.maham-trash")
+            .join(format!("{}.md", entry.id));
+        let sidecar = dir
+            .path()
+            .join("tasks/.maham-trash")
+            .join(format!("{}.json", entry.id));
+
+        let outcome = engine
+            .execute(Command::RestoreTask {
+                trash_id: entry.id.clone(),
+            })
+            .unwrap();
+        assert_eq!(outcome.task.as_deref(), Some(key.as_str()));
+        assert_eq!(engine.selected_key(), Some(key.as_str()));
+        assert_eq!(engine.task(&key).unwrap().title, "Bring me back");
+        assert!(original.exists());
+        assert!(!trashed_file.exists());
+        assert!(!sidecar.exists());
+        assert!(engine.trash_entries().is_empty());
+        assert_eq!(engine.lists(), &["Team/Work".to_owned()]);
+    }
+
+    #[test]
+    fn restoring_into_an_occupied_path_uses_a_fresh_id() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Team".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Shared name".to_owned(),
+                list: Some("Team/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    body: Some("original body".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let original = dir
+            .path()
+            .join("tasks")
+            .join(engine.task(&key).unwrap().relative_file_path());
+        engine
+            .execute(Command::DeleteTask { key: key.clone() })
+            .unwrap();
+        let trash_id = engine.trash_entries()[0].id.clone();
+
+        // Creating the same title again reuses the original file stem and
+        // occupies the path the trash entry wants.
+        let replacement = engine
+            .execute(Command::CreateTask {
+                title: "Shared name".to_owned(),
+                list: Some("Team/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(replacement, key);
+        engine
+            .execute(Command::UpdateTask {
+                key: replacement.clone(),
+                patch: TaskPatch {
+                    body: Some("replacement body".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        let restored = engine
+            .execute(Command::RestoreTask { trash_id })
+            .unwrap()
+            .task
+            .unwrap();
+        assert_ne!(restored, replacement);
+        assert!(restored.contains("-restored"));
+        assert_eq!(engine.task(&restored).unwrap().body, "original body");
+        assert_eq!(engine.task(&replacement).unwrap().body, "replacement body");
+        assert!(original.exists());
+        assert!(std::fs::read_to_string(&original)
+            .unwrap()
+            .contains("replacement body"));
+        assert!(engine.trash_entries().is_empty());
+    }
+
+    #[test]
+    fn restoring_recreates_a_deleted_list_folder() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Team".to_owned(),
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Team".to_owned(),
+                folder: Some("Design".to_owned()),
+                name: "Web".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "A home to return to".to_owned(),
+                list: Some("Team/Design/Web".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::DeleteTask { key: key.clone() })
+            .unwrap();
+        engine
+            .execute(Command::DeleteList {
+                name: "Team/Design/Web".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::DeleteFolder {
+                name: "Team/Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::DeleteSpace {
+                name: "Team".to_owned(),
+            })
+            .unwrap();
+        assert!(!dir.path().join("tasks/Team").exists());
+
+        let trash_id = engine.trash_entries()[0].id.clone();
+        let restored = engine
+            .execute(Command::RestoreTask { trash_id })
+            .unwrap()
+            .task
+            .unwrap();
+        assert_eq!(restored, key);
+        assert!(dir.path().join("tasks/Team/Design/Web").is_dir());
+        assert!(dir.path().join("tasks/Team/.maham-space").exists());
+        assert!(dir.path().join("tasks/Team/Design/.maham-folder").exists());
+        assert!(engine.lists().iter().any(|list| list == "Team/Design/Web"));
+        assert!(engine
+            .folders()
+            .iter()
+            .any(|folder| folder == "Team/Design"));
+    }
+
+    #[test]
+    fn purging_and_emptying_trash_removes_files_and_metadata() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let first = engine
+            .execute(Command::CreateTask {
+                title: "First to go".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let second = engine
+            .execute(Command::CreateTask {
+                title: "Second to go".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine.execute(Command::DeleteTask { key: first }).unwrap();
+        engine.execute(Command::DeleteTask { key: second }).unwrap();
+        assert_eq!(engine.trash_entries().len(), 2);
+
+        let trash_dir = dir.path().join("tasks/.maham-trash");
+        let purged = engine.trash_entries()[0].clone();
+        let purged_file = trash_dir.join(format!("{}.md", purged.id));
+        let purged_meta = trash_dir.join(format!("{}.json", purged.id));
+        engine
+            .execute(Command::PurgeTask {
+                trash_id: purged.id.clone(),
+            })
+            .unwrap();
+        assert!(!purged_file.exists());
+        assert!(!purged_meta.exists());
+        assert_eq!(engine.trash_entries().len(), 1);
+
+        let remaining = engine.trash_entries()[0].clone();
+        let remaining_file = trash_dir.join(format!("{}.md", remaining.id));
+        let remaining_meta = trash_dir.join(format!("{}.json", remaining.id));
+        engine.execute(Command::EmptyTrash).unwrap();
+        assert!(engine.trash_entries().is_empty());
+        assert!(!remaining_file.exists());
+        assert!(!remaining_meta.exists());
+        assert!(!trash_dir.exists());
     }
 
     #[test]

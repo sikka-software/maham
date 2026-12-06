@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-use crate::model::Task;
+use crate::model::{Task, TrashEntry};
 use crate::view::WorkspaceConfig;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -35,6 +35,10 @@ impl StoreKind {
 pub enum StoreError {
     #[error("task '{0}' was not found")]
     NotFound(String),
+    #[error("trash entry '{0}' was not found")]
+    TrashNotFound(String),
+    #[error("a task file already exists at {0}")]
+    TaskExists(String),
     #[error("'{0}' is not a valid task id")]
     InvalidId(String),
     #[error("'{0}' is not a valid list name")]
@@ -93,12 +97,35 @@ pub trait TaskStore: Send {
     fn list_tasks(&self) -> Result<Vec<Task>, StoreError>;
     fn read_task(&self, key: &str) -> Result<Task, StoreError>;
     fn write_task(&mut self, task: &Task) -> Result<(), StoreError>;
+    /// Permanently removes a task file. User-facing deletion goes through
+    /// [`TaskStore::trash_task`] instead.
     fn delete_task(&mut self, key: &str) -> Result<(), StoreError>;
 
     /// Moves a task file from `from_key` to the location implied by
     /// `task.list` and `task.id`. The caller is responsible for picking a
     /// non-colliding id.
     fn move_task(&mut self, from_key: &str, task: &Task) -> Result<(), StoreError>;
+
+    /// Deleted tasks waiting in the workspace trash, newest first.
+    fn list_trash(&self) -> Result<Vec<TrashEntry>, StoreError>;
+
+    /// Moves a task file into the trash and writes `entry` as restore metadata.
+    fn trash_task(&mut self, key: &str, entry: &TrashEntry) -> Result<(), StoreError>;
+
+    /// Restores a trashed task file to `list`/`id`, recreating folders. The
+    /// caller picks a non-colliding id; stores must never overwrite a live file.
+    fn restore_trash(
+        &mut self,
+        entry: &TrashEntry,
+        list: Option<&str>,
+        id: &str,
+    ) -> Result<(), StoreError>;
+
+    /// Permanently removes one trashed task and its metadata.
+    fn purge_trash(&mut self, trash_id: &str) -> Result<(), StoreError>;
+
+    /// Permanently removes every trashed task and its metadata.
+    fn empty_trash(&mut self) -> Result<(), StoreError>;
 
     /// Names of the spaces (top-level folders inside `tasks/`), sorted.
     fn list_spaces(&self) -> Result<Vec<String>, StoreError>;
