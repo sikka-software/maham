@@ -867,6 +867,12 @@ still TODO.
   reassignment to the protected default Task type. Reference:
   `target/ui-lab/task-type-manager/task-types-manager.png`,
   `task-types-add-form.png`, and `task-types-edit.png`.
+- Settings → **Tags** lists every tag with its usage count and opens the Tag
+  Manager: inline rename, merge into an existing spelling (case-insensitive),
+  delete with confirmation, and an empty state. Renames and deletes rewrite task
+  files and clean active, saved, and view tag filters plus task templates.
+  Reference: `target/ui-lab/tag-manager/tag-manager-counts.png`,
+  `tag-manager-rename.png`, and `tag-manager-delete.png`.
 
 ## Data and state parity
 

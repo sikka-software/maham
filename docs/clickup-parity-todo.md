@@ -788,12 +788,14 @@ Implement every non-AI ClickUp field type:
 - [x] **Partial:** task types and the task-type picker use the workspace
       `task_types` catalogue (Task, Bug, Feature, Idea) with coloured icons and
       frontmatter persistence. Custom type management remains.
-- [ ] Tags: colours, management, bulk edit, tag groups, permissions.
+- [x] **Partial:** tag rename, merge, delete, and usage counts with filter and
+      template cleanup. Colours, bulk edit, tag groups, and permissions remain.
 
 - [ ] Five priority levels plus unset, with ClickUp colours/icons and sorting.
 - [ ] Priority breakdown and priority-over-time reporting.
-- [ ] Tag Manager: create, edit colour, rename, merge, delete, usage counts,
-      search, bulk apply/remove.
+- [x] **Partial:** Tag Manager with usage counts, inline rename, merge into an
+      existing spelling, and delete confirmation. Create without a task, colour,
+      search, and bulk apply/remove remain.
 - [ ] Tag chips in every view, filter, and task panel.
 - [x] **Partial:** Task type manager with stable ids, icon, name, colour,
       reorder, add/edit/delete, task counts, and reassignment on delete.
