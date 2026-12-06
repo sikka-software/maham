@@ -1150,9 +1150,8 @@ Implement every non-AI ClickUp field type:
       shows a clickable parent breadcrumb. Doc row favorite stars toggle and
       persist, pages carry emoji icons plus gradient, colour, or workspace-
       image covers, and every content save keeps the previous page in a local
-      history capped at 20 versions. Slash commands, comments, permissions,
-      embeds, exports, favorite filtering, drag reorder, and wiki features
-      remain.
+      history capped at 20 versions. Comments, permissions, exports, favorite
+      filtering, drag reorder, and wiki features remain.
 - [ ] Docs Hub: browse, search, sort, filter, favourite, create, duplicate,
       archive, delete, and bulk actions.
 - [x] **Partial:** the nested page tree covers indentation, expand/collapse,
@@ -1165,8 +1164,10 @@ Implement every non-AI ClickUp field type:
       placeholders, and bookmark/provider cards. Colours/highlights, mentions,
       task/Doc links, columns, LaTeX, synced blocks, inline playback, and block
       handles remain.
-- [ ] Slash command menu, floating toolbar, block drag handles, block
-      selection, and Markdown shortcuts.
+- [x] **Partial:** Docs slash menu (16 block/insert commands, caret-anchored,
+      keyboard and mouse), Markdown line shortcuts, inline delimiter typing,
+      callouts, and person mentions. Floating selection toolbar, block drag
+      handles, block selection, and slash commands in task descriptions remain.
 - [x] **Partial:** whole-paragraph links render as bookmark/provider cards
       with a safe local fallback, and pasted workspace asset paths become
       relative references. Rich metadata previews (titles/thumbnails) remain
