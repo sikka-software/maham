@@ -1504,11 +1504,13 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** workspace settings for timezone, week start, date/time
       formats, and currency. Defaults, privacy, ClickApps, work schedule, and
       holidays remain.
-- [x] **Partial:** Custom Field Manager, Status Manager, and Task Type Manager.
-      Tag Manager remains.
+- [x] **Partial:** Custom Field, Status, Task Type, and Tag managers. Tag
+      colours, type descriptions/status sets, and field templates remain.
 - [ ] Templates, automations, forms, integrations, apps.
 - [x] **Partial:** Trash with restore, permanent delete, and empty trash;
-      metadata-only retention and no automatic expiry. Backup/export remain.
+      metadata-only retention and no automatic expiry. Timestamped backups
+      capped at 10 and CSV/JSON task export on native. Automatic/scheduled
+      backups and import remain.
 - [ ] API tokens, webhooks, audit log.
 - [x] **Partial:** personal settings profile (name, title, email, colour),
       theme, accent, scale, and start of week. Timezone, language, date/time

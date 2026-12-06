@@ -881,6 +881,14 @@ still TODO.
   reloads. Reference:
   `target/ui-lab/trash/trash-list.png`, `trash-delete-confirm.png`, and
   `trash-restored.png`.
+- Settings → **Backups and export** creates atomic timestamped snapshots under
+  `.maham-backups/` (tasks, config, Docs, assets; trash excluded), prunes to the
+  10 newest, and lists recent backups with time, task count, size, and a native
+  Reveal folder action. CSV/JSON export writes every live task with its
+  space/folder/list, core properties, tags, assignees, timestamps, archived
+  flag, and flattened custom fields. Native only; the web build disables it
+  with an explanation. Reference:
+  `target/ui-lab/backups-export/backups-and-export.png`.
 
 ## Data and state parity
 
