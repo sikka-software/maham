@@ -972,7 +972,12 @@ still TODO.
   Images get thumbnails and a full-width cover banner; image and text
   attachments open in a preview window.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows
-  waiting-on and derived blocking tasks, with add and remove actions.
+  waiting-on and derived blocking tasks, with add and remove actions. Self-links
+  and direct/transitive cycles are rejected with typed errors, dangling ids are
+  counted but ignored for blocking, closing a task warns about open subtasks,
+  unchecked checklist items, and unfinished dependencies (one consolidated bulk
+  dialog, Complete anyway to override), and panel/Gantt date changes offer to
+  shift transitive dependents by the same day delta.
 - Window footer: 6 px status strip plus the rail's Invite item and the
   sidebar's priority pill.
 - Task comments: stored in each task's YAML frontmatter (`comments:`), in a

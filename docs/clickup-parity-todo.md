@@ -598,12 +598,13 @@ building more screens.
       missing: rename checklist, reorder items, item assignee/due date,
       templates, and convert item to subtask.
 - [ ] Convert checklist item to subtask and subtask to checklist item.
-- [ ] **Partial:** waiting-on links are stored in frontmatter, blocking is
-      derived, and the panel adds/removes dependencies. Still missing:
-      Gantt/Timeline links, close warnings, rescheduling dependents, and
-      dependency cycles.
-- [ ] Warn before closing a task that still has open subtasks, unresolved
-      checklist items, or unfinished dependencies; allow an explicit override.
+- [x] **Partial:** waiting-on links are stored in frontmatter, blocking is
+      derived, cycles and self-links are rejected, dangling ids are counted, and
+      the panel adds/removes dependencies. Calendar/bulk rescheduling prompts
+      remain; Gantt arrows and dependent shifts are implemented.
+- [x] Warn before closing a task that still has open subtasks, unresolved
+      checklist items, or unfinished dependencies, with a consolidated bulk
+      dialog and an explicit Complete anyway override.
 - [ ] Relationships: link related tasks and Docs, unlink, open in a side panel,
       and show reverse links.
 - [ ] Duplicate task with a chooser for subtasks, comments, attachments,
