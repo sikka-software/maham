@@ -1148,14 +1148,15 @@ Implement every non-AI ClickUp field type:
       Edit/Preview rendering, word counts, and autosave. The tree indents
       children, expands/collapses with session state, creates child pages, and
       shows a clickable parent breadcrumb. Doc row favorite stars toggle and
-      persist. Slash commands, comments, history, permissions, embeds, exports,
-      favorite filtering, page icons, covers, drag reorder, and wiki features
+      persist, and pages carry emoji icons plus gradient, colour, or workspace-
+      image covers. Slash commands, comments, history, permissions, embeds,
+      exports, favorite filtering, drag reorder, and wiki features
       remain.
 - [ ] Docs Hub: browse, search, sort, filter, favourite, create, duplicate,
       archive, delete, and bulk actions.
 - [x] **Partial:** the nested page tree covers indentation, expand/collapse,
-      child-page creation, and parent breadcrumbs; drag reorder, page icons,
-      and covers remain.
+      child-page creation, parent breadcrumbs, emoji page icons, and covers;
+      drag reorder and icon/cover history remain.
 - [x] **Partial:** the Markdown editor toolbar covers headings, bold, italic,
       underline, strike, inline code, code blocks, quotes, dividers, bulleted/
       numbered/checklist lists, and links; Preview renders those plus simple
@@ -1167,6 +1168,8 @@ Implement every non-AI ClickUp field type:
 - [ ] Comments on pages and inline text comments.
 - [ ] Page history, versions, compare, and restore.
 - [ ] Page permissions, private Docs, protected/locked pages, and public links.
+- [x] Emoji page icons and gradient/colour/workspace-image covers with pickers,
+      tree/breadcrumb display, and scroll-with-page banners.
 - [ ] Doc tags, templates, page templates, and wiki mode.
 - [ ] Doc covers and icons.
 - [ ] Export as PDF, HTML, and Markdown; print.
