@@ -843,6 +843,14 @@ still TODO.
   colours update the switcher pill, window title, and Settings header.
   Reference: `target/ui-lab/workspace-profiles/workspace-profile.png`,
   `personal-profile.png`, and `workspace-switcher.png`.
+- Settings → **Date & time** persists date format (mdy/dmy/iso), time format
+  (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
+  (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task
+  panel dates, date picker labels/hints, Time-tab clocks and timesheet headers,
+  currency fields, billable markers, and goal currency. Dates stay ISO in
+  Markdown. Reference:
+  `target/ui-lab/date-time-currency/settings-date-time-currency.png`,
+  `table-iso-24h-eur.png`, and `task-time-24h-utc.png`.
 
 ## Data and state parity
 

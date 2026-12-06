@@ -1497,8 +1497,9 @@ Implement every non-AI ClickUp card:
 - [ ] Workspace branding/white labeling for shared exports: logo, colours,
       custom domain where the web build supports it.
 - [ ] Workspace members and teams pages.
-- [ ] Workspace settings: defaults, privacy, ClickApps, work schedule,
-      holidays, timezone, week start, date/time formats, currency.
+- [x] **Partial:** workspace settings for timezone, week start, date/time
+      formats, and currency. Defaults, privacy, ClickApps, work schedule, and
+      holidays remain.
 - [ ] Custom Field Manager, Status Manager, Task Type Manager, Tag Manager.
 - [ ] Templates, automations, forms, integrations, apps.
 - [ ] Trash, archive, retention, backups, export.
