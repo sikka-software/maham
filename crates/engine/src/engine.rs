@@ -23,15 +23,13 @@ use crate::location::LocationValue;
 use crate::markdown::serialize_task;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::markdown::{parse_doc, serialize_doc};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::model::Attachment;
 use crate::model::{
     doc_copy_title, doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name,
     list_space, slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry,
-    Automation, AutomationAction, AutomationRun, AutomationTrigger, Checklist, ChecklistItem,
-    Comment, CompletionWarnings, Doc, DocPatch, DocVersion, DocVersionContent, FieldValue, Goal,
-    GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey,
-    TaskPatch, TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
+    Attachment, Automation, AutomationAction, AutomationRun, AutomationTrigger, Checklist,
+    ChecklistItem, Comment, CompletionWarnings, Doc, DocPatch, DocVersion, DocVersionContent,
+    DuplicateOptions, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person,
+    Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
 };
 use crate::rollup::{
     direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, ParentBreadcrumb,
@@ -1141,6 +1139,9 @@ impl Engine {
             Command::CreateSubtask { parent, title } => self.create_subtask(&parent, title),
             Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
             Command::DuplicateTask { key } => self.duplicate_task(&key),
+            Command::DuplicateTaskWithOptions { key, options } => {
+                self.duplicate_task_with_options(&key, options)
+            }
             Command::SetTaskArchived { key, archived } => self.set_task_archived(&key, archived),
             Command::SetTaskParent { key, parent } => self.set_task_parent(&key, parent),
             Command::AttachFile { key, path } => self.attach_file(&key, &path),
@@ -1664,6 +1665,18 @@ impl Engine {
                 ..make(
                     "DuplicateTask",
                     format!("Duplicated \"{}\"", title(key)),
+                    None,
+                    AuditSnapshot::Always,
+                )
+            }),
+            Command::DuplicateTaskWithOptions { key, options } => Some(PendingAudit {
+                use_outcome_task: true,
+                ..make(
+                    "DuplicateTaskWithOptions",
+                    match &options.destination_list {
+                        Some(list) => format!("Duplicated \"{}\" into {list}", title(key)),
+                        None => format!("Duplicated \"{}\"", title(key)),
+                    },
                     None,
                     AuditSnapshot::Always,
                 )
@@ -3655,6 +3668,14 @@ impl Engine {
     }
 
     fn duplicate_task(&mut self, key: &str) -> Result<Outcome, EngineError> {
+        self.duplicate_task_with_options(key, DuplicateOptions::default())
+    }
+
+    fn duplicate_task_with_options(
+        &mut self,
+        key: &str,
+        options: DuplicateOptions,
+    ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let source = self
             .tasks
@@ -3662,31 +3683,160 @@ impl Engine {
             .find(|task| task.key() == key)
             .cloned()
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let destination = match &options.destination_list {
+            Some(list) => self.canonical_list(Some(list.clone()))?,
+            None => source.list.clone(),
+        };
 
-        let base = task_id_for(&source.title, self.today());
-        let mut id = base.clone();
-        let mut suffix = 2;
-        while self
-            .tasks
-            .iter()
-            .any(|task| task.list == source.list && task.id == id)
-        {
-            id = format!("{base}-{suffix}");
-            suffix += 1;
+        // The first entry is always the source task. Descendants are appended
+        // breadth-first so every copied parent is already in the set.
+        let mut originals = vec![source.clone()];
+        if options.include_subtasks {
+            let mut seen = std::collections::BTreeSet::new();
+            seen.insert(source.key());
+            let mut cursor = 0;
+            while cursor < originals.len() {
+                let parent_key = originals[cursor].key();
+                for task in &self.tasks {
+                    if task.parent.as_deref() == Some(parent_key.as_str())
+                        && seen.insert(task.key())
+                    {
+                        originals.push(task.clone());
+                    }
+                }
+                cursor += 1;
+            }
         }
 
-        let mut copy = source;
-        copy.id = id;
-        copy.created_at = Utc::now();
-        copy.archived = false;
-        copy.comments.clear();
-        let key = copy.key();
+        let today = self.today();
+        let mut used: std::collections::BTreeSet<(Option<String>, String)> = self
+            .tasks
+            .iter()
+            .map(|task| (task.list.clone(), task.id.clone()))
+            .collect();
+        let mut id_map = BTreeMap::new();
+        let mut new_ids = Vec::with_capacity(originals.len());
+        for original in &originals {
+            let base = task_id_for(&original.title, today);
+            let mut id = base.clone();
+            let mut suffix = 2;
+            while used.contains(&(destination.clone(), id.clone())) {
+                id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            used.insert((destination.clone(), id.clone()));
+            id_map.insert(original.key(), task_key(destination.as_deref(), &id));
+            new_ids.push(id);
+        }
+
+        let mut copies = Vec::with_capacity(originals.len());
+        for (index, original) in originals.iter().enumerate() {
+            let mut copy = original.clone();
+            copy.id = new_ids[index].clone();
+            copy.list = destination.clone();
+            copy.parent = if index == 0 {
+                // A copied child keeps its place under the same parent. Moving
+                // the copy to another list makes it top-level there, because
+                // the original parent does not live in that list.
+                if destination == source.list {
+                    original.parent.clone()
+                } else {
+                    None
+                }
+            } else {
+                original
+                    .parent
+                    .as_ref()
+                    .and_then(|parent| id_map.get(parent))
+                    .cloned()
+            };
+            // Dependencies to tasks outside the copied set are dropped rather
+            // than pointing at the originals, which would be surprising for a
+            // copy that is meant to stand alone.
+            copy.waiting_on = original
+                .waiting_on
+                .iter()
+                .filter_map(|dependency| id_map.get(dependency))
+                .cloned()
+                .collect();
+            copy.created_at = Utc::now();
+            copy.archived = false;
+            if !options.include_comments {
+                copy.comments.clear();
+            }
+            if !options.include_checklists {
+                copy.checklists.clear();
+            }
+            if !options.include_fields {
+                copy.fields.clear();
+            }
+            if !options.include_time {
+                copy.time_entries.clear();
+            }
+            if !options.include_attachments {
+                copy.attachments.clear();
+                copy.cover = None;
+            }
+            copy.activity.clear();
+            copy.activity.push(ActivityEntry::new(
+                "created",
+                if index == 0 {
+                    "created this task"
+                } else {
+                    "created this subtask"
+                },
+            ));
+            copies.push(copy);
+        }
+
+        let mut saved_assets = Vec::new();
+        if options.include_attachments {
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            for copy in &mut copies {
+                if let Err(error) = copy_task_assets(store.as_mut(), copy, &mut saved_assets) {
+                    for asset in &saved_assets {
+                        let _ = store.delete_asset(asset);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+
+        // Write subtasks first and the copied task last. If any write fails,
+        // remove the files and assets created so far so no partial copy is
+        // left behind.
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
-        store.write_task(&copy)?;
-        self.tasks.push(copy);
+        let root_key = copies[0].key();
+        let mut written = Vec::new();
+        let mut write_error = None;
+        for copy in copies.iter().skip(1) {
+            if let Err(err) = store.write_task(copy) {
+                write_error = Some(EngineError::from(err));
+                break;
+            }
+            written.push(copy.key());
+        }
+        if write_error.is_none() {
+            if let Err(err) = store.write_task(&copies[0]) {
+                write_error = Some(EngineError::from(err));
+            } else {
+                written.push(root_key.clone());
+            }
+        }
+        if let Some(error) = write_error {
+            for written_key in &written {
+                let _ = store.delete_task(written_key);
+            }
+            for asset in &saved_assets {
+                let _ = store.delete_asset(asset);
+            }
+            return Err(error);
+        }
+
+        self.tasks.extend(copies);
         self.tasks.sort_by(compare_tasks);
         self.apply_status_catalog();
-        Ok(Outcome::created(key))
+        Ok(Outcome::created(root_key))
     }
 
     fn spawn_recurring_occurrence(
@@ -7438,6 +7588,43 @@ impl Engine {
     }
 }
 
+/// Copies a task's attachments and cover into fresh asset files. The new
+/// paths are recorded in `saved` so a later failure can remove them again.
+fn copy_task_assets(
+    store: &mut dyn TaskStore,
+    task: &mut Task,
+    saved: &mut Vec<String>,
+) -> Result<(), EngineError> {
+    let source_attachments = task.attachments.clone();
+    let mut path_map = BTreeMap::new();
+    let mut attachments = Vec::with_capacity(source_attachments.len());
+    for (index, attachment) in source_attachments.iter().enumerate() {
+        let bytes = store.read_asset(&attachment.path)?;
+        let stored =
+            store.save_asset(&format!("{}-{index}-{}", task.id, attachment.name), &bytes)?;
+        saved.push(stored.clone());
+        path_map.insert(attachment.path.clone(), stored.clone());
+        attachments.push(Attachment::new(
+            attachment.name.clone(),
+            stored,
+            bytes.len() as u64,
+        ));
+    }
+    if let Some(cover) = task.cover.clone() {
+        if let Some(stored) = path_map.get(&cover) {
+            task.cover = Some(stored.clone());
+        } else {
+            let bytes = store.read_asset(&cover)?;
+            let name = cover.rsplit('/').next().unwrap_or("cover");
+            let stored = store.save_asset(&format!("{}-cover-{name}", task.id), &bytes)?;
+            saved.push(stored.clone());
+            task.cover = Some(stored);
+        }
+    }
+    task.attachments = attachments;
+    Ok(())
+}
+
 fn validate_list_name(name: &str) -> Result<(), EngineError> {
     if name.is_empty() {
         return Err(EngineError::InvalidList("A list needs a name".to_owned()));
@@ -9967,6 +10154,528 @@ mod tests {
             })
             .unwrap();
         assert!(engine.visible_tasks().iter().any(|task| task.key() == key));
+    }
+
+    fn make_list(engine: &mut Engine, space: &str, name: &str) -> String {
+        if !engine.spaces().iter().any(|existing| existing == space) {
+            engine
+                .execute(Command::CreateSpace {
+                    name: space.to_owned(),
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::CreateList {
+                space: space.to_owned(),
+                folder: None,
+                name: name.to_owned(),
+            })
+            .unwrap();
+        format!("{space}/{name}")
+    }
+
+    #[test]
+    fn duplicate_options_defaults_and_serde_are_stable() {
+        let defaults = DuplicateOptions::default();
+        assert!(!defaults.include_subtasks);
+        assert!(!defaults.include_comments);
+        assert!(defaults.include_attachments);
+        assert!(defaults.include_checklists);
+        assert!(defaults.include_fields);
+        assert!(!defaults.include_time);
+        assert_eq!(defaults.destination_list, None);
+
+        let parsed: DuplicateOptions = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed, defaults);
+        let parsed: DuplicateOptions = serde_json::from_str(
+            r#"{"include_subtasks":true,"include_comments":true,"include_time":true,"destination_list":"Work/Projects"}"#,
+        )
+        .unwrap();
+        assert!(parsed.include_subtasks);
+        assert!(parsed.include_comments);
+        assert!(parsed.include_time);
+        assert!(
+            parsed.include_attachments,
+            "unspecified flags keep defaults"
+        );
+        assert_eq!(parsed.destination_list.as_deref(), Some("Work/Projects"));
+        assert!(serde_json::to_string(&defaults)
+            .unwrap()
+            .contains("\"include_subtasks\":false"));
+    }
+
+    #[test]
+    fn duplicate_options_include_comments_time_and_fields_on_request() {
+        let mut engine = Engine::sample();
+        let key = engine.tasks()[0].key();
+        let parent = engine
+            .execute(Command::CreateSubtask {
+                parent: key.clone(),
+                title: "Nested child".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::AddComment {
+                key: key.clone(),
+                body: "Keep this note".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddTimeEntry {
+                key: key.clone(),
+                start: Utc::now(),
+                duration: 90,
+                description: "tracked".to_owned(),
+                billable: false,
+                tags: Vec::new(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddChecklist {
+                key: key.clone(),
+                name: "Steps".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: "group".to_owned(),
+                value: Some(FieldValue::Text("Marketing".to_owned())),
+            })
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    priority: Some(Priority::High),
+                    tags: Some(vec!["copy".to_owned()]),
+                    assignees: Some(vec!["You".to_owned()]),
+                    due_date: Some(Some(NaiveDate::from_ymd_opt(2026, 12, 20).unwrap())),
+                    start_date: Some(Some(NaiveDate::from_ymd_opt(2026, 12, 10).unwrap())),
+                    time_estimate: Some(Some(3600)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        let before = engine.tasks().len();
+        let default_copy = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key: key.clone(),
+                options: DuplicateOptions::default(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.tasks().len(), before + 1, "subtasks stay off");
+        assert!(engine.task(&parent).is_some());
+        assert!(!engine
+            .tasks()
+            .iter()
+            .any(|task| task.parent == Some(parent.clone()) && task.key() != parent));
+        let copy = engine.task(&default_copy).unwrap();
+        let source = engine.task(&key).unwrap();
+        assert!(copy.comments.is_empty());
+        assert!(copy.time_entries.is_empty());
+        assert_eq!(copy.checklists, source.checklists);
+        assert_eq!(copy.fields, source.fields);
+        assert_eq!(copy.time_estimate, source.time_estimate);
+        assert_eq!(copy.priority, Priority::High);
+        assert_eq!(copy.tags, ["copy"]);
+        assert_eq!(copy.assignees, ["You"]);
+        assert_eq!(copy.due_date, source.due_date);
+        assert_eq!(copy.start_date, source.start_date);
+        assert_eq!(copy.activity[0].kind, "created");
+
+        let full_copy = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key: key.clone(),
+                options: DuplicateOptions {
+                    include_subtasks: true,
+                    include_comments: true,
+                    include_time: true,
+                    include_fields: false,
+                    include_checklists: false,
+                    include_attachments: true,
+                    destination_list: None,
+                },
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.tasks().len(), before + 1 + 2, "task and child");
+        let copy = engine.task(&full_copy).unwrap();
+        assert_eq!(copy.comments.len(), 1);
+        assert_eq!(copy.comments[0].body, "Keep this note");
+        assert_eq!(copy.time_entries.len(), 1);
+        assert!(copy.fields.is_empty());
+        assert!(copy.checklists.is_empty());
+        let child_copy = engine
+            .tasks()
+            .iter()
+            .find(|task| task.parent.as_deref() == Some(full_copy.as_str()))
+            .unwrap();
+        assert_eq!(child_copy.title, "Nested child");
+        assert_eq!(child_copy.list, copy.list);
+    }
+
+    #[test]
+    fn duplicates_nested_subtasks_and_remaps_links() {
+        let mut engine = Engine::sample();
+        let list = make_list(&mut engine, "Work", "Duplicates");
+        let root = engine
+            .execute(Command::CreateTask {
+                title: "Launch".to_owned(),
+                list: Some(list.clone()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let child = engine
+            .execute(Command::CreateSubtask {
+                parent: root.clone(),
+                title: "Write copy".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let grandchild = engine
+            .execute(Command::CreateSubtask {
+                parent: child.clone(),
+                title: "Review copy".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let external = engine
+            .execute(Command::CreateTask {
+                title: "External".to_owned(),
+                list: Some(list.clone()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::SetDependencies {
+                key: child.clone(),
+                waiting_on: vec![grandchild.clone(), external.clone()],
+            })
+            .unwrap();
+
+        let outcome = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key: root.clone(),
+                options: DuplicateOptions {
+                    include_subtasks: true,
+                    destination_list: Some(list.clone()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let copied_root = outcome.created.clone().unwrap();
+        assert!(outcome.task.as_deref() == Some(copied_root.as_str()));
+        let copied_child = engine
+            .tasks()
+            .iter()
+            .find(|task| task.parent.as_deref() == Some(copied_root.as_str()))
+            .unwrap()
+            .key();
+        let copied_grandchild = engine
+            .tasks()
+            .iter()
+            .find(|task| task.parent.as_deref() == Some(copied_child.as_str()))
+            .unwrap()
+            .key();
+        assert_eq!(engine.subtasks(&copied_root).len(), 1);
+        assert_eq!(engine.subtasks(&copied_child).len(), 1);
+        assert_ne!(copied_child, child);
+        assert_ne!(copied_grandchild, grandchild);
+        assert_eq!(
+            engine.task(&copied_child).unwrap().waiting_on,
+            vec![copied_grandchild.clone()],
+            "internal dependency is remapped; the external one is dropped"
+        );
+        assert!(engine.task(&copied_root).unwrap().waiting_on.is_empty());
+        assert_eq!(
+            engine.task(&copied_root).unwrap().list.as_deref(),
+            Some(list.as_str())
+        );
+        for copied in [&copied_root, &copied_child, &copied_grandchild] {
+            assert!(engine
+                .task(copied)
+                .unwrap()
+                .activity
+                .iter()
+                .any(|entry| entry.kind == "created"));
+        }
+    }
+
+    #[test]
+    fn duplicate_destination_is_validated_and_ids_do_not_collide() {
+        let mut engine = Engine::sample();
+        let source_list = make_list(&mut engine, "Work", "Source");
+        let destination = make_list(&mut engine, "Personal", "Destination");
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Duplicate me".to_owned(),
+                list: Some(source_list.clone()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let existing = engine
+            .execute(Command::CreateTask {
+                title: "Duplicate me".to_owned(),
+                list: Some(destination.clone()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(engine.task(&existing).is_some());
+
+        let first = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key: key.clone(),
+                options: DuplicateOptions {
+                    destination_list: Some(destination.clone()),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(
+            engine.task(&first).unwrap().list.as_deref(),
+            Some(destination.as_str())
+        );
+        assert!(
+            first.ends_with("-2"),
+            "existing stem forces a suffix: {first}"
+        );
+        let second = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key: key.clone(),
+                options: DuplicateOptions {
+                    destination_list: Some(destination.clone()),
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(
+            second.ends_with("-3"),
+            "second copy keeps counting: {second}"
+        );
+
+        let before = engine.tasks().len();
+        let error = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key: key.clone(),
+                options: DuplicateOptions {
+                    destination_list: Some("Missing/List".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap_err();
+        assert!(matches!(error, EngineError::ListNotFound(_)));
+        assert_eq!(engine.tasks().len(), before);
+    }
+
+    #[test]
+    fn duplicate_copies_attachments_into_independent_assets() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "With files".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let source_file = dir.path().join("brief.txt");
+        std::fs::write(&source_file, b"original bytes").unwrap();
+        engine
+            .execute(Command::AttachFile {
+                key: key.clone(),
+                path: source_file,
+            })
+            .unwrap();
+        let source_attachment = engine.task(&key).unwrap().attachments[0].clone();
+        engine
+            .execute(Command::SetCover {
+                key: key.clone(),
+                cover: Some(source_attachment.path.clone()),
+            })
+            .unwrap();
+
+        let copy = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key: key.clone(),
+                options: DuplicateOptions::default(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let copied_attachment = engine.task(&copy).unwrap().attachments[0].clone();
+        assert_ne!(copied_attachment.path, source_attachment.path);
+        assert_eq!(
+            engine.read_asset(&copied_attachment.path).unwrap(),
+            b"original bytes"
+        );
+        assert_eq!(
+            engine.task(&copy).unwrap().cover.as_deref(),
+            Some(copied_attachment.path.as_str())
+        );
+
+        let assets_before = engine.list_assets().unwrap().len();
+        let without_assets = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key: key.clone(),
+                options: DuplicateOptions {
+                    include_attachments: false,
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(engine.task(&without_assets).unwrap().attachments.is_empty());
+        assert!(engine.task(&without_assets).unwrap().cover.is_none());
+        assert_eq!(
+            engine.list_assets().unwrap().len(),
+            assets_before,
+            "turning attachments off creates no asset files"
+        );
+
+        engine
+            .execute(Command::RemoveAttachment {
+                key: key.clone(),
+                attachment: source_attachment.id.clone(),
+            })
+            .unwrap();
+        assert!(engine.task(&key).unwrap().attachments.is_empty());
+        assert_eq!(
+            engine.read_asset(&copied_attachment.path).unwrap(),
+            b"original bytes",
+            "the copy keeps its own asset after the source removes its file"
+        );
+
+        let mut reloaded = Engine::new();
+        reloaded.open_workspace(dir.path().to_path_buf()).unwrap();
+        let reloaded_copy = reloaded.task(&copy).unwrap();
+        assert_eq!(reloaded_copy.attachments.len(), 1);
+        assert_eq!(
+            reloaded
+                .read_asset(&reloaded_copy.attachments[0].path)
+                .unwrap(),
+            b"original bytes"
+        );
+        assert_eq!(
+            reloaded_copy.cover.as_deref(),
+            Some(reloaded_copy.attachments[0].path.as_str())
+        );
+    }
+
+    #[test]
+    fn missing_attachment_assets_leave_no_partial_task() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Broken files".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let source_file = dir.path().join("gone.txt");
+        std::fs::write(&source_file, b"gone").unwrap();
+        engine
+            .execute(Command::AttachFile {
+                key: key.clone(),
+                path: source_file,
+            })
+            .unwrap();
+        let attachment = engine.task(&key).unwrap().attachments[0].clone();
+        std::fs::remove_file(dir.path().join("tasks").join(&attachment.path)).unwrap();
+
+        let before: Vec<String> = engine.tasks().iter().map(Task::key).collect();
+        let error = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key: key.clone(),
+                options: DuplicateOptions::default(),
+            })
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            EngineError::Store(_) | EngineError::InvalidTask(_)
+        ));
+        let after: Vec<String> = engine.tasks().iter().map(Task::key).collect();
+        assert_eq!(
+            after, before,
+            "no copy is visible after a failed asset read"
+        );
+        let mut reloaded = Engine::new();
+        reloaded.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reloaded.tasks().len(), before.len());
+        assert_eq!(reloaded.task(&key).unwrap().attachments.len(), 1);
+    }
+
+    #[test]
+    fn write_failure_removes_subtasks_written_before_the_main_task() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let list = make_list(&mut engine, "Work", "Write failures");
+        let root = engine
+            .execute(Command::CreateTask {
+                title: "Root copy".to_owned(),
+                list: Some(list.clone()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let child = engine
+            .execute(Command::CreateSubtask {
+                parent: root.clone(),
+                title: "Child copy".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let today = engine.today();
+        let root_copy_id = format!("{}-2", task_id_for("Root copy", today));
+        let root_copy_path = dir
+            .path()
+            .join("tasks")
+            .join(&list)
+            .join(format!("{root_copy_id}.md"));
+        std::fs::create_dir_all(&root_copy_path).unwrap();
+        let child_copy_id = format!("{}-2", task_id_for("Child copy", today));
+        let child_copy_path = dir
+            .path()
+            .join("tasks")
+            .join(&list)
+            .join(format!("{child_copy_id}.md"));
+        let before: Vec<String> = engine.tasks().iter().map(Task::key).collect();
+
+        let error = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key: root.clone(),
+                options: DuplicateOptions {
+                    include_subtasks: true,
+                    ..Default::default()
+                },
+            })
+            .unwrap_err();
+        assert!(matches!(error, EngineError::Store(_)));
+        let after: Vec<String> = engine.tasks().iter().map(Task::key).collect();
+        assert_eq!(after, before);
+        assert!(
+            !child_copy_path.exists(),
+            "the child written before the failure is cleaned up"
+        );
+        assert!(engine.task(&child).is_some());
     }
 
     #[test]

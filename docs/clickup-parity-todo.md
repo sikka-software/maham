@@ -614,8 +614,10 @@ building more screens.
       dialog and an explicit Complete anyway override.
 - [ ] Relationships: link related tasks and Docs, unlink, open in a side panel,
       and show reverse links.
-- [ ] Duplicate task with a chooser for subtasks, comments, attachments,
-      checklists, fields, and destination.
+- [x] Duplicate task with a chooser for subtasks, comments, attachments,
+      checklists, fields, time entries, and destination. Subtasks copy
+      recursively with remapped parent and waiting-on links, attachments get
+      independent asset files, and the destination list is validated.
 - [ ] Merge tasks: choose the surviving task, merge comments, attachments,
       checklists, time, and fields, and keep links.
 - [ ] Convert task to List; convert List to task.

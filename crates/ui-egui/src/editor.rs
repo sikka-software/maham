@@ -81,6 +81,7 @@ pub struct EditorState {
     attach_requested: bool,
     expand_requested: bool,
     open_window_requested: bool,
+    duplicate_requested: bool,
     expanded: bool,
     attachment_preview: Option<String>,
     textures: BTreeMap<String, egui::TextureHandle>,
@@ -274,6 +275,7 @@ impl EditorState {
         self.assignee_input.clear();
         self.assignee_menu = false;
         self.open_window_requested = false;
+        self.duplicate_requested = false;
         self.subtask_input.clear();
         self.checklist_inputs.clear();
         self.checklist_name_edit = None;
@@ -361,6 +363,10 @@ impl EditorState {
 
     pub fn take_open_window_request(&mut self) -> bool {
         std::mem::take(&mut self.open_window_requested)
+    }
+
+    pub fn take_duplicate_request(&mut self) -> bool {
+        std::mem::take(&mut self.duplicate_requested)
     }
 
     pub fn set_expanded(&mut self, expanded: bool) {
@@ -2077,6 +2083,18 @@ impl EditorState {
                                 Ok(_) => toast.success("Task saved as a template"),
                                 Err(err) => toast.error(format!("Could not save template: {err}")),
                             }
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Layers,
+                            "Duplicate…",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            self.duplicate_requested = true;
                             ui.close();
                         }
                         if widgets::menu_item(ui, tokens, Icon::Trash, "Delete task", tokens.danger)

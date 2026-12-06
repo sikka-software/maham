@@ -377,6 +377,25 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/checklists.txt --out target/ui-lab/checklists
 ```
 
+[`duplicate-task.txt`](ui-lab/duplicate-task.txt) opens the task panel's More
+menu, captures the Duplicate… dialog with its defaults, turns on subtasks,
+comments, and time entries while switching the destination list, then shows the
+copy with its nested subtasks:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/duplicate-workspace \
+    --script docs/ui-lab/duplicate-task.txt --out target/ui-lab/duplicate-task
+```
+
+Seed that scratch workspace with `Work/Projects` holding a parent, child, and
+grandchild task, plus a `Personal/Errands` list. The copy lands in Errands and
+the script selects the parent copy:
+
+- `duplicate-dialog-default.png`
+- `duplicate-dialog-all-options.png`
+- `duplicate-result.png`
+
 [`mind-map.txt`](ui-lab/mind-map.txt) opens a Mind Map view in a workspace with
 nested tasks, captures the expanded tree, then collapses a branch to show its
 hidden-descendant count:

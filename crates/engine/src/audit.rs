@@ -335,6 +335,31 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_with_options_records_one_command_for_the_copy() {
+        let dir = workspace();
+        let mut engine = open(&dir);
+        let key = create(&mut engine, "Duplicate with options");
+        let copy = engine
+            .execute(Command::DuplicateTaskWithOptions {
+                key,
+                options: crate::model::DuplicateOptions {
+                    include_subtasks: true,
+                    include_comments: true,
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+            .task
+            .unwrap();
+
+        let entries = engine.audit_entries(10, None);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].command, "DuplicateTaskWithOptions");
+        assert_eq!(entries[0].task_key, Some(copy));
+        assert!(entries[0].summary.contains("Duplicate with options"));
+    }
+
+    #[test]
     fn actor_follows_the_current_person() {
         let dir = workspace();
         let mut engine = open(&dir);

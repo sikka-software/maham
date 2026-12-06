@@ -126,9 +126,15 @@ pub enum Command {
         key: TaskKey,
         waiting_on: Vec<TaskKey>,
     },
-    /// Copies a task into the same list under a new id.
+    /// Copies a task into the same list under a new id with the quick defaults.
     DuplicateTask {
         key: TaskKey,
+    },
+    /// Copies a task, optionally with subtasks, comments, attachments, and
+    /// time entries, into the same or another list.
+    DuplicateTaskWithOptions {
+        key: TaskKey,
+        options: crate::model::DuplicateOptions,
     },
     /// Hides or restores a task without deleting its file.
     SetTaskArchived {

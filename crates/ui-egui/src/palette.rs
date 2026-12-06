@@ -164,19 +164,21 @@ pub enum TaskAction {
     DueTomorrow,
     ToggleWatch,
     Duplicate,
+    DuplicateWithOptions,
     Archive,
     CopyKey,
     Delete,
 }
 
 impl TaskAction {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::ToggleStatus,
         Self::AssignToMe,
         Self::DueToday,
         Self::DueTomorrow,
         Self::ToggleWatch,
         Self::Duplicate,
+        Self::DuplicateWithOptions,
         Self::Archive,
         Self::CopyKey,
         Self::Delete,
@@ -192,6 +194,7 @@ impl TaskAction {
             Self::ToggleWatch if watching => "Unwatch task",
             Self::ToggleWatch => "Watch task",
             Self::Duplicate => "Duplicate task",
+            Self::DuplicateWithOptions => "Duplicate task…",
             Self::Archive => "Archive task",
             Self::CopyKey => "Copy task key",
             Self::Delete => "Delete task",
@@ -207,6 +210,7 @@ impl TaskAction {
             Self::DueToday | Self::DueTomorrow => "Due",
             Self::ToggleWatch => "Watcher",
             Self::Duplicate => "Copy",
+            Self::DuplicateWithOptions => "Options",
             Self::Archive => "Hide",
             Self::CopyKey => "Clipboard",
             Self::Delete => "Confirm",
@@ -222,7 +226,7 @@ impl TaskAction {
             Self::DueTomorrow => Icon::CalendarDays,
             Self::ToggleWatch if watching => Icon::Eye,
             Self::ToggleWatch => Icon::Bell,
-            Self::Duplicate => Icon::Layers,
+            Self::Duplicate | Self::DuplicateWithOptions => Icon::Layers,
             Self::Archive => Icon::Archive,
             Self::CopyKey => Icon::Tag,
             Self::Delete => Icon::Trash,
@@ -237,6 +241,9 @@ impl TaskAction {
             Self::DueTomorrow => "due tomorrow date deadline task",
             Self::ToggleWatch => "watch unwatch watcher follow notifications task",
             Self::Duplicate => "duplicate copy clone task",
+            Self::DuplicateWithOptions => {
+                "duplicate copy clone options subtasks comments attachments task"
+            }
             Self::Archive => "archive hide task",
             Self::CopyKey => "copy key link id clipboard task",
             Self::Delete => "delete remove trash task",
@@ -2178,6 +2185,7 @@ mod tests {
             "Set due today",
             "Set due tomorrow",
             "Duplicate task",
+            "Duplicate task…",
             "Archive task",
             "Copy task key",
             "Delete task",

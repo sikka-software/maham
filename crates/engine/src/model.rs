@@ -1079,6 +1079,40 @@ impl TaskTemplate {
     }
 }
 
+/// What a task duplication should carry over. Defaults match the quick
+/// duplicate: the task itself, its attachments, checklists, fields, and
+/// estimates, without comments, tracked time, or subtasks.
+///
+/// `destination_list` is `None` for the source task's list. When duplicating
+/// subtasks, every copy joins the destination list and `parent` links point at
+/// the new copies; dependency links that leave the copied set are dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DuplicateOptions {
+    pub include_subtasks: bool,
+    pub include_comments: bool,
+    pub include_attachments: bool,
+    pub include_checklists: bool,
+    pub include_fields: bool,
+    pub include_time: bool,
+    /// Destination list identity (`Space/List` or `Space/Folder/List`).
+    pub destination_list: Option<String>,
+}
+
+impl Default for DuplicateOptions {
+    fn default() -> Self {
+        Self {
+            include_subtasks: false,
+            include_comments: false,
+            include_attachments: true,
+            include_checklists: true,
+            include_fields: true,
+            include_time: false,
+            destination_list: None,
+        }
+    }
+}
+
 /// A single Markdown-backed task.
 ///
 /// The `id` doubles as the file stem under `<workspace>/tasks/`, so it must

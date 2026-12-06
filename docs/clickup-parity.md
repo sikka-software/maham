@@ -846,6 +846,18 @@ still TODO.
   has a select-all checkbox, Ctrl/Cmd-click toggles rows, selected rows are
   highlighted, and the bottom bulk bar has status, priority, assignee, date,
   tag, move/add, copy, duplicate, archive, delete, and clear actions.
+- Duplicate now has a chooser. The task panel's More menu opens **Duplicate…**
+  with a destination picker grouped by Space and folder and checkboxes for
+  subtasks (recursive), comments, attachments, checklists, custom fields, and
+  time entries. The palette keeps the quick **Duplicate task** command and adds
+  **Duplicate task…** for the selected task. Copies keep their status, priority,
+  tags, assignees, dates, estimate, selected fields/checklists, and nested
+  subtask parent links; waiting-on links are remapped inside the copied set and
+  external dependencies are dropped. Attachments are re-stored as independent
+  assets and the cover follows the copy. All copies are written with the main
+  task last so a failure leaves nothing half-created. Reference:
+  `target/ui-lab/duplicate-task/duplicate-dialog-default.png`,
+  `duplicate-dialog-all-options.png`, and `duplicate-result.png`.
 - Task-row hover reveals ClickUp's quick actions at the right edge of the Name
   cell: add subtask, edit tags, rename, and assign, plus the far-right more
   menu. The status icon before the title opens ClickUp's status picker (210 px
@@ -920,7 +932,8 @@ still TODO.
   only real shortcuts are shown; arrow keys traverse commands and tasks and
   Enter runs the selection. When a task is selected, a Task section adds
   complete/reopen, assign to me, due today/tomorrow, watch/unwatch, duplicate,
-  archive, copy key, and delete through the inspector confirmation. Reference:
+  duplicate with options, archive, copy key, and delete through the inspector
+  confirmation. Reference:
   `target/ui-lab/palette/palette-commands.png`,
   `palette-commands-search.png`, and `palette-command-selected.png`,
   `target/ui-lab/task-actions/palette-task-actions.png`.

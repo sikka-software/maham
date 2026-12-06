@@ -1,0 +1,22 @@
+# Duplicate task chooser: the default options, all options on with another
+# destination list, and the copy with its nested subtasks.
+# Seed target/ui-lab/duplicate-workspace first (see docs/ui-lab.md).
+resize 1440x1000
+click "All Tasks"
+click "Launch the beta"
+click_nth "More" 2
+click "Duplicate…"
+shot duplicate-dialog-default
+
+# Attachments, checklists, and custom fields start on. Turn on the three
+# opt-in groups and move the copy to Personal / Errands.
+click "Subtasks (recursive)"
+click "Comments"
+click "Time entries"
+click "Destination: Work / Projects"
+click "Personal / Errands"
+shot duplicate-dialog-all-options
+
+click "Duplicate"
+click "Errands"
+shot duplicate-result

@@ -13,9 +13,9 @@ use egui::{
 };
 use maham_engine::{
     day_delta, list_folder, list_name, list_space, shift_date, ColumnConfig, Command,
-    CompletionWarnings, DueFilter, Engine, FieldValue, Filter, GitStatus, ListFilter, Priority,
-    SearchFilters, SearchHit, SearchKind, Status, StatusDef, Task, TaskPatch, TaskTypeDef, Theme,
-    ViewKind, ViewSettings, COL_TITLE,
+    CompletionWarnings, DueFilter, DuplicateOptions, Engine, FieldValue, Filter, GitStatus,
+    ListFilter, Priority, SearchFilters, SearchHit, SearchKind, Status, StatusDef, Task, TaskPatch,
+    TaskTypeDef, Theme, ViewKind, ViewSettings, COL_TITLE,
 };
 
 use crate::app_lock::AppLock;
@@ -28,6 +28,7 @@ use crate::doc_icons::{self, IconPickerAction};
 use crate::docs_format::FormatAction;
 use crate::docs_media::{self, AssetPickerAction, MediaHost, PreviewAction};
 use crate::docs_slash::{self, SlashCommand, SlashResult};
+use crate::duplicate::{self, DuplicateDialogState};
 use crate::editor::{DueShiftRequest, EditorOptions, EditorState, PendingStatusChange};
 use crate::fonts;
 use crate::gallery::{self, GalleryCard, GalleryCardAction, GalleryCardCover, GallerySize};
@@ -385,6 +386,8 @@ pub struct MahamApp {
     completion_prompt: Option<CompletionPrompt>,
     /// Dependent reschedule offer after a due-date change.
     reschedule_prompt: Option<ReschedulePrompt>,
+    /// Task duplication dialog, opened from the inspector or palette.
+    duplicate_dialog: Option<DuplicateDialogState>,
     bulk_assignee: String,
     bulk_date: String,
     bulk_tag: String,
@@ -906,6 +909,7 @@ impl MahamApp {
             status_menu_focus: false,
             completion_prompt: None,
             reschedule_prompt: None,
+            duplicate_dialog: None,
             bulk_assignee: String::new(),
             bulk_date: String::new(),
             bulk_tag: String::new(),
@@ -1806,10 +1810,8 @@ impl MahamApp {
                         .error(format!("Could not update watchers: {err}")),
                 }
             }
-            TaskAction::Duplicate => match self.engine.execute(Command::DuplicateTask { key }) {
-                Ok(_) => self.toast.success("Task duplicated"),
-                Err(err) => self.toast.error(format!("Could not duplicate task: {err}")),
-            },
+            TaskAction::Duplicate => self.duplicate_with_options(&key, DuplicateOptions::default()),
+            TaskAction::DuplicateWithOptions => self.open_duplicate_dialog(&task),
             TaskAction::Archive => {
                 match self.engine.execute(Command::SetTaskArchived {
                     key,
@@ -1828,6 +1830,37 @@ impl MahamApp {
                 // it, so a single Enter in the palette can never delete a task.
                 self.editor.request_delete();
             }
+        }
+    }
+
+    fn open_duplicate_dialog(&mut self, task: &Task) {
+        self.duplicate_dialog = Some(DuplicateDialogState::new(
+            &task.key(),
+            &task.title,
+            task.list.as_deref(),
+        ));
+    }
+
+    /// Dispatches a duplication and keeps the inspector on the copy. Copying a
+    /// subtask keeps its original parent open so the new sibling stays visible.
+    fn duplicate_with_options(&mut self, key: &str, options: DuplicateOptions) {
+        let parent = self.engine.task(key).and_then(|task| task.parent.clone());
+        match self.engine.execute(Command::DuplicateTaskWithOptions {
+            key: key.to_owned(),
+            options,
+        }) {
+            Ok(outcome) => {
+                let Some(new_key) = outcome.task.or(outcome.created) else {
+                    self.toast.success("Task duplicated");
+                    return;
+                };
+                let select = parent.unwrap_or_else(|| new_key.clone());
+                let _ = self
+                    .engine
+                    .execute(Command::SelectTask { key: Some(select) });
+                self.toast.success(format!("Task duplicated: {new_key}"));
+            }
+            Err(err) => self.toast.error(format!("Could not duplicate task: {err}")),
         }
     }
 
@@ -1975,6 +2008,11 @@ impl MahamApp {
         }
         if let Some(shift) = self.editor.take_due_shift() {
             self.open_reschedule_prompt(shift);
+        }
+        if self.editor.take_duplicate_request() {
+            if let Some(task) = self.engine.selected_task().cloned() {
+                self.open_duplicate_dialog(&task);
+            }
         }
     }
 
@@ -2258,6 +2296,209 @@ impl MahamApp {
             }
         } else if !close {
             self.reschedule_prompt = Some(prompt);
+        }
+    }
+
+    fn show_duplicate_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.duplicate_dialog.take() else {
+            return;
+        };
+        let tokens = self.tokens;
+        let lists = self.engine.lists().to_vec();
+        let groups = duplicate::grouped_destinations(&lists);
+        let enabled = dialog.can_duplicate(&lists);
+        let selected = match dialog.destination.as_deref() {
+            Some(destination) if lists.iter().any(|list| list == destination) => {
+                duplicate::destination_label(destination)
+            }
+            None if dialog.source_list.is_none() => "Inbox".to_owned(),
+            _ => "Choose a list".to_owned(),
+        };
+        let mut close = false;
+        let mut confirm = false;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_XL))
+            .inner_margin(Margin::same(20))
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 16],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        let response = egui::Modal::new(egui::Id::unique("duplicate-task"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .area(
+                egui::Modal::default_area(egui::Id::unique("duplicate-task"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui.label(
+                    RichText::new("Duplicate task")
+                        .font(fonts::semibold(17.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(format!("“{}”", dialog.title))
+                        .font(fonts::regular(12.5))
+                        .color(tokens.text_muted),
+                );
+                ui.add_space(SPACE_4);
+                ui.label(
+                    RichText::new("Destination list")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                ui.add_space(SPACE_1);
+                let picker = widgets::button(
+                    ui,
+                    &tokens,
+                    &format!("Destination: {selected}"),
+                    ButtonStyle::Secondary,
+                    true,
+                );
+                egui::Popup::menu(&picker).show(|ui| {
+                    ui.set_min_width(280.0);
+                    widgets::menu_ui(ui, &tokens);
+                    if dialog.source_list.is_none() {
+                        if widgets::menu_item_selected(
+                            ui,
+                            &tokens,
+                            Icon::Inbox,
+                            "Inbox",
+                            tokens.info,
+                            dialog.destination.is_none(),
+                        )
+                        .clicked()
+                        {
+                            dialog.destination = None;
+                            ui.close();
+                        }
+                        if !groups.is_empty() {
+                            widgets::menu_separator(ui, &tokens);
+                        }
+                    } else if groups.is_empty() {
+                        ui.label(
+                            RichText::new("No lists yet")
+                                .font(fonts::regular(12.0))
+                                .color(tokens.text_muted),
+                        );
+                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(280.0)
+                        .show(ui, |ui| {
+                            for group in &groups {
+                                ui.add_space(SPACE_1);
+                                ui.label(
+                                    RichText::new(&group.label)
+                                        .font(fonts::medium(10.5))
+                                        .color(tokens.text_faint),
+                                );
+                                for list in &group.lists {
+                                    let is_selected =
+                                        dialog.destination.as_deref() == Some(list.as_str());
+                                    if widgets::menu_item_selected(
+                                        ui,
+                                        &tokens,
+                                        Icon::List,
+                                        &duplicate::destination_label(list),
+                                        tokens.info,
+                                        is_selected,
+                                    )
+                                    .clicked()
+                                    {
+                                        dialog.destination = Some(list.clone());
+                                        ui.close();
+                                    }
+                                }
+                            }
+                        });
+                });
+                if !enabled {
+                    ui.add_space(SPACE_1);
+                    ui.label(
+                        RichText::new(if lists.is_empty() {
+                            "Create a list before duplicating a task."
+                        } else {
+                            "Choose a destination list to continue."
+                        })
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                    );
+                }
+                ui.add_space(SPACE_4);
+                ui.label(
+                    RichText::new("Copy options")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                ui.add_space(SPACE_1);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        widgets::checkbox(
+                            ui,
+                            &tokens,
+                            "Subtasks (recursive)",
+                            &mut dialog.include_subtasks,
+                        );
+                        widgets::checkbox(ui, &tokens, "Comments", &mut dialog.include_comments);
+                        widgets::checkbox(
+                            ui,
+                            &tokens,
+                            "Attachments",
+                            &mut dialog.include_attachments,
+                        );
+                    });
+                    ui.add_space(SPACE_5);
+                    ui.vertical(|ui| {
+                        widgets::checkbox(
+                            ui,
+                            &tokens,
+                            "Checklists",
+                            &mut dialog.include_checklists,
+                        );
+                        widgets::checkbox(ui, &tokens, "Custom fields", &mut dialog.include_fields);
+                        widgets::checkbox(ui, &tokens, "Time entries", &mut dialog.include_time);
+                    });
+                });
+                ui.add_space(SPACE_4);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let response = ui
+                            .add_enabled_ui(enabled, |ui| {
+                                widgets::button(
+                                    ui,
+                                    &tokens,
+                                    "Duplicate",
+                                    ButtonStyle::Primary,
+                                    false,
+                                )
+                            })
+                            .inner;
+                        if response.clicked() {
+                            confirm = true;
+                        }
+                    });
+                });
+            });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+        if confirm {
+            self.duplicate_with_options(&dialog.key, dialog.options());
+        } else if !close {
+            self.duplicate_dialog = Some(dialog);
         }
     }
 
@@ -14032,9 +14273,10 @@ impl MahamApp {
             }
             Some(BulkAction::Duplicate) => {
                 for key in &keys {
-                    let _ = self
-                        .engine
-                        .execute(Command::DuplicateTask { key: key.clone() });
+                    let _ = self.engine.execute(Command::DuplicateTaskWithOptions {
+                        key: key.clone(),
+                        options: DuplicateOptions::default(),
+                    });
                 }
                 self.selected_tasks.clear();
             }
@@ -23518,6 +23760,7 @@ impl MahamApp {
     fn show_modals(&mut self, ctx: &egui::Context) {
         self.show_completion_warning(ctx);
         self.show_reschedule_prompt(ctx);
+        self.show_duplicate_dialog(ctx);
         self.show_doc_comments(ctx);
         self.show_doc_history(ctx);
         self.show_mind_map_dialogs(ctx);
