@@ -1507,7 +1507,8 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** Custom Field Manager, Status Manager, and Task Type Manager.
       Tag Manager remains.
 - [ ] Templates, automations, forms, integrations, apps.
-- [ ] Trash, archive, retention, backups, export.
+- [x] **Partial:** Trash with restore, permanent delete, and empty trash;
+      metadata-only retention and no automatic expiry. Backup/export remain.
 - [ ] API tokens, webhooks, audit log.
 - [x] **Partial:** personal settings profile (name, title, email, colour),
       theme, accent, scale, and start of week. Timezone, language, date/time

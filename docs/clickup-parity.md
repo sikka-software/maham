@@ -877,7 +877,8 @@ still TODO.
   deletion time, restores one task at a time (opening it in the inspector), and
   permanently deletes one entry or the whole trash after confirmation. Delete
   moves the Markdown file to `tasks/.maham-trash/` with a JSON sidecar, so the
-  file stays out of every task view and survives a reload. Reference:
+  file stays out of every task view and the desktop store keeps it across
+  reloads. Reference:
   `target/ui-lab/trash/trash-list.png`, `trash-delete-confirm.png`, and
   `trash-restored.png`.
 
