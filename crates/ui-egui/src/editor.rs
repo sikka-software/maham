@@ -1,6 +1,6 @@
 //! The right-hand inspector / Markdown editor.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use web_time::Instant;
@@ -1909,6 +1909,22 @@ impl EditorState {
                 });
                 if let Some(list) = chosen {
                     self.move_to_list(engine, toast, list);
+                }
+                let mut parent_to_open = None;
+                if task.parent.is_some() {
+                    ui.add_space(5.0);
+                    let reserved = 150.0;
+                    let width = (ui.available_width() - reserved).clamp(90.0, 340.0);
+                    ui.allocate_ui_with_layout(
+                        vec2(width, 18.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            parent_to_open = show_parent_breadcrumb(ui, tokens, engine, task);
+                        },
+                    );
+                }
+                if let Some(parent) = parent_to_open {
+                    let _ = engine.execute(Command::SelectTask { key: Some(parent) });
                 }
                 ui.add_space(6.0);
                 if header_icon_button(ui, tokens, Icon::Plus, "New task", false).clicked() {
@@ -4189,6 +4205,8 @@ impl EditorState {
         };
         let mut subtasks: Vec<(String, String, bool, usize)> = Vec::new();
         collect_subtask_rows(engine, &parent, 0, &mut subtasks);
+        let direct = engine.subtask_rollup(&parent);
+        let nested = engine.nested_subtask_rollup(&parent);
 
         ui.add_space(SPACE_4);
         ui.horizontal(|ui| {
@@ -4207,12 +4225,46 @@ impl EditorState {
                     .color(tokens.text),
             );
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(subtasks.len().to_string())
-                    .font(fonts::regular(10.5))
-                    .color(tokens.text_faint),
-            );
+            if direct.is_empty() {
+                ui.label(
+                    RichText::new("No subtasks")
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                );
+            } else {
+                ui.label(
+                    RichText::new(format!("{} of {} complete", direct.completed, direct.total))
+                        .font(fonts::medium(10.5))
+                        .color(widgets::subtask_progress_color(tokens, direct)),
+                );
+            }
         });
+        if !direct.is_empty() {
+            ui.add_space(4.0);
+            let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), Sense::hover());
+            let bar = bar.shrink2(vec2(8.0, 0.0));
+            widgets::paint_progress_bar(
+                ui.painter(),
+                bar,
+                direct.percent() as f32 / 100.0,
+                tokens.border,
+                widgets::subtask_progress_color(tokens, direct),
+            );
+            if nested.total > direct.total {
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "{} of {} complete including nested",
+                            nested.completed, nested.total
+                        ))
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                    );
+                });
+            }
+        }
         ui.add_space(SPACE_1);
 
         let mut action: Option<Action> = None;
@@ -6342,15 +6394,103 @@ fn comment_toolbar(
     }
 }
 
+/// Paints the task panel's parent breadcrumb. Returns the ancestor key the user
+/// clicked, if any. The current task title is the muted final crumb; a broken
+/// parent link shows a muted note instead of a dead button.
+fn show_parent_breadcrumb(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    task: &Task,
+) -> Option<String> {
+    let breadcrumb = engine.parent_breadcrumb(&task.key());
+    if !breadcrumb.has_parent() {
+        return None;
+    }
+    let mut chosen = None;
+    ui.spacing_mut().item_spacing.x = 4.0;
+    ui.label(
+        RichText::new("/")
+            .font(fonts::regular(11.0))
+            .color(tokens.text_faint),
+    );
+    if let Some(missing) = &breadcrumb.missing {
+        let note = ui.add(
+            egui::Label::new(
+                RichText::new("Parent unavailable")
+                    .font(fonts::medium(11.5))
+                    .color(tokens.text_faint),
+            )
+            .truncate(),
+        );
+        note.on_hover_text(format!("No task matches {missing}"));
+        return None;
+    }
+    for entry in &breadcrumb.ancestors {
+        let label = ui.add(
+            egui::Label::new(
+                RichText::new(&entry.title)
+                    .font(fonts::medium(11.5))
+                    .color(tokens.accent),
+            )
+            .sense(Sense::click())
+            .truncate(),
+        );
+        label.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::Role::Button,
+                true,
+                format!("Open parent task: {}", entry.title),
+            )
+        });
+        let label = label.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if label.clicked() {
+            chosen = Some(entry.key.clone());
+        }
+        ui.label(
+            RichText::new("/")
+                .font(fonts::regular(11.0))
+                .color(tokens.text_faint),
+        );
+    }
+    ui.add(
+        egui::Label::new(
+            RichText::new(&task.title)
+                .font(fonts::regular(11.5))
+                .color(tokens.text_muted),
+        )
+        .truncate(),
+    );
+    chosen
+}
+
 fn collect_subtask_rows(
     engine: &Engine,
     parent: &str,
     depth: usize,
     out: &mut Vec<(String, String, bool, usize)>,
 ) {
+    let mut visited = BTreeSet::from([parent.to_owned()]);
+    collect_subtask_rows_inner(engine, parent, depth, out, &mut visited);
+}
+
+fn collect_subtask_rows_inner(
+    engine: &Engine,
+    parent: &str,
+    depth: usize,
+    out: &mut Vec<(String, String, bool, usize)>,
+    visited: &mut BTreeSet<String>,
+) {
     for task in engine.subtasks(parent) {
-        out.push((task.key(), task.title.clone(), task.is_done(), depth));
-        collect_subtask_rows(engine, &task.key(), depth + 1, out);
+        if task.archived {
+            continue;
+        }
+        let key = task.key();
+        if !visited.insert(key.clone()) {
+            continue;
+        }
+        out.push((key.clone(), task.title.clone(), task.is_done(), depth));
+        collect_subtask_rows_inner(engine, &key, depth + 1, out, visited);
     }
 }
 

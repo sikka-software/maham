@@ -11,10 +11,10 @@ use egui::{
     Stroke, StrokeKind, Ui, WidgetInfo,
 };
 use maham_engine::{
-    format_duration, location_display, FieldDef, FieldKind, FieldValue, Priority, Status, Task,
-    TaskTypeDef, WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE,
-    COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE,
-    COL_TRACKED_TIME, COL_WATCHERS,
+    format_duration, location_display, FieldDef, FieldKind, FieldValue, Priority, Status,
+    SubtaskRollup, Task, TaskTypeDef, WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT,
+    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE,
+    COL_TITLE, COL_TRACKED_TIME, COL_WATCHERS,
 };
 
 use crate::fonts;
@@ -929,6 +929,8 @@ pub struct RowTree {
     pub depth: usize,
     pub children: usize,
     pub collapsed: bool,
+    /// Direct subtask completion for the progress rollup after the title.
+    pub rollup: SubtaskRollup,
 }
 
 #[derive(Clone)]
@@ -1314,24 +1316,34 @@ pub fn row(
                                 Stroke::new(1.0, tokens.text_faint),
                             );
                         }
-                        if tree.children > 0 {
-                            let count = tree.children.to_string();
+                        if !tree.rollup.is_empty() {
                             let count_x = title_left + width + 8.0;
-                            widgets::paint_icon(
-                                &clip,
-                                Rect::from_center_size(
-                                    pos2(count_x + 5.0, cell.center().y),
-                                    vec2(10.0, 10.0),
-                                ),
-                                Icon::List,
-                                tokens.text_faint,
-                                Color32::TRANSPARENT,
-                            );
-                            clip.text(
-                                pos2(count_x + 14.0, cell.center().y),
-                                Align2::LEFT_CENTER,
-                                count,
-                                fonts::regular(10.5),
+                            let color = widgets::subtask_progress_color(tokens, tree.rollup);
+                            let text = widgets::subtask_progress_label(tree.rollup);
+                            let galley =
+                                clip.layout_no_wrap(text, fonts::regular(10.5), tokens.text_faint);
+                            let bar_left = count_x;
+                            let bar_right =
+                                (count_x + 22.0).min(cell.right() - galley.size().x - 12.0);
+                            let text_x = if bar_right > bar_left + 4.0 {
+                                let bar = Rect::from_min_max(
+                                    pos2(bar_left, cell.center().y - 1.5),
+                                    pos2(bar_right, cell.center().y + 1.5),
+                                );
+                                widgets::paint_progress_bar(
+                                    &clip,
+                                    bar,
+                                    tree.rollup.percent() as f32 / 100.0,
+                                    tokens.border,
+                                    color,
+                                );
+                                bar.right() + 5.0
+                            } else {
+                                bar_left
+                            };
+                            clip.galley(
+                                pos2(text_x, cell.center().y - galley.size().y / 2.0),
+                                galley,
                                 tokens.text_faint,
                             );
                         }

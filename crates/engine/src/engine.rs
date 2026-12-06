@@ -33,6 +33,10 @@ use crate::model::{
     GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate,
     TaskTypeDef, TrashEntry, Whiteboard,
 };
+use crate::rollup::{
+    direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, ParentBreadcrumb,
+    SubtaskRollup,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
 #[cfg(not(target_arch = "wasm32"))]
@@ -798,6 +802,12 @@ impl Engine {
         self.collect_visible(true)
     }
 
+    /// Visible tasks for one view kind. Every view honours `show_subtasks`
+    /// except Mind Map, which always keeps the hierarchy that it draws.
+    pub fn visible_tasks_for_view(&self, kind: ViewKind, show_subtasks: bool) -> Vec<&Task> {
+        self.collect_visible(kind.includes_subtasks(show_subtasks))
+    }
+
     fn collect_visible(&self, include_subtasks: bool) -> Vec<&Task> {
         let today = self.today();
         let mut tasks: Vec<&Task> = self
@@ -851,6 +861,21 @@ impl Engine {
             .iter()
             .filter(|task| task.parent.as_deref() == Some(parent))
             .collect()
+    }
+
+    /// Direct subtask completion for a task, ignoring archived children.
+    pub fn subtask_rollup(&self, key: &str) -> SubtaskRollup {
+        direct_subtask_rollup(&self.tasks, key)
+    }
+
+    /// Subtask completion across every non-archived descendant.
+    pub fn nested_subtask_rollup(&self, key: &str) -> SubtaskRollup {
+        nested_subtask_rollup(&self.tasks, key)
+    }
+
+    /// Root-first parent chain for the task panel breadcrumb.
+    pub fn parent_breadcrumb(&self, key: &str) -> ParentBreadcrumb {
+        parent_breadcrumb(&self.tasks, key)
     }
 
     /// Searches tasks, Docs, Lists, Spaces, and Goals in the loaded workspace.
@@ -7484,6 +7509,8 @@ fn load_docs(root: &std::path::Path) -> Vec<Doc> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
     use crate::model::{Priority, Recurrence, RecurrenceFrequency, Reminder, Status};
 
     fn engine_with_temp_workspace() -> (Engine, tempfile::TempDir) {
@@ -9102,6 +9129,62 @@ mod tests {
             ),
             1
         );
+    }
+
+    #[test]
+    fn view_task_lists_apply_show_subtasks_for_every_kind() {
+        let mut store = MemoryTaskStore::new();
+        store.create_space("Work").unwrap();
+        store.create_list("Work/Projects").unwrap();
+        let now = Utc::now();
+        let mut root = Task::new("root", "Root", now);
+        root.list = Some("Work/Projects".to_owned());
+        let mut child = Task::new("child", "Child", now);
+        child.list = root.list.clone();
+        child.parent = Some(root.key());
+        let mut grandchild = Task::new("grandchild", "Grandchild", now);
+        grandchild.list = root.list.clone();
+        grandchild.parent = Some(child.key());
+        let mut orphan = Task::new("orphan", "Orphan", now);
+        orphan.list = root.list.clone();
+        orphan.parent = Some("Work/Projects/missing".to_owned());
+        let mut archived = Task::new("archived", "Archived", now);
+        archived.list = root.list.clone();
+        archived.parent = Some(root.key());
+        archived.archived = true;
+        for task in [root, child, grandchild, orphan, archived] {
+            store.insert(task);
+        }
+        let engine = Engine::from_store(Box::new(store)).unwrap();
+
+        let visible_keys = |kind: ViewKind, show_subtasks: bool| -> BTreeSet<String> {
+            engine
+                .visible_tasks_for_view(kind, show_subtasks)
+                .into_iter()
+                .map(|task| task.id.clone())
+                .collect()
+        };
+        let roots = BTreeSet::from(["root".to_owned()]);
+        let all_visible = BTreeSet::from([
+            "root".to_owned(),
+            "child".to_owned(),
+            "grandchild".to_owned(),
+            "orphan".to_owned(),
+        ]);
+
+        for kind in ViewKind::ALL {
+            assert_eq!(
+                visible_keys(kind, true),
+                all_visible,
+                "{kind:?} shows every non-archived task"
+            );
+            let hidden = visible_keys(kind, false);
+            if kind == ViewKind::MindMap {
+                assert_eq!(hidden, all_visible, "Mind Map keeps the hierarchy");
+            } else {
+                assert_eq!(hidden, roots, "{kind:?} hides nested tasks");
+            }
+        }
     }
 
     #[test]

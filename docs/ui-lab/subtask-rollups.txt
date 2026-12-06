@@ -1,0 +1,16 @@
+# Subtask rollups, parent breadcrumb, and the shared show-subtasks preference.
+# Seed target/ui-lab/subtask-rollups-workspace first (see docs/ui-lab.md).
+click "All Tasks"
+click "List"
+shot subtask-list-rollups
+click "Fix the onboarding"
+shot subtask-panel-breadcrumb
+click "Close task panel"
+click "Board"
+shot subtask-board-progress
+click "+ View"
+click "Gallery"
+shot subtask-gallery-progress
+click "List"
+click "Subtasks"
+shot subtask-list-hidden

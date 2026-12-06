@@ -16,6 +16,7 @@ pub mod git;
 pub mod location;
 pub mod markdown;
 pub mod model;
+pub mod rollup;
 pub mod search;
 pub mod store;
 pub mod view;
@@ -43,6 +44,10 @@ pub use model::{
     GoalUpdate, Person, Priority, Reaction, Recurrence, RecurrenceFrequency, Reminder, Status,
     StatusDef, Task, TaskId, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef, TimeEntry, TrashEntry,
     Whiteboard, WhiteboardEdge, WhiteboardNode, WhiteboardNodeKind, TASK_TYPE_ICONS,
+};
+pub use rollup::{
+    direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, BreadcrumbEntry,
+    ParentBreadcrumb, SubtaskRollup,
 };
 pub use search::{search_workspace, SearchFilters, SearchHit, SearchKind, SearchResults};
 #[cfg(not(target_arch = "wasm32"))]

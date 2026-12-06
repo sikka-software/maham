@@ -51,6 +51,21 @@ pub enum ViewKind {
 }
 
 impl ViewKind {
+    pub const ALL: [ViewKind; 12] = [
+        ViewKind::List,
+        ViewKind::Board,
+        ViewKind::Table,
+        ViewKind::Calendar,
+        ViewKind::Workload,
+        ViewKind::Gantt,
+        ViewKind::Timeline,
+        ViewKind::Activity,
+        ViewKind::Gallery,
+        ViewKind::MindMap,
+        ViewKind::Team,
+        ViewKind::Map,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             ViewKind::List => "List",
@@ -66,6 +81,16 @@ impl ViewKind {
             ViewKind::Team => "Team",
             ViewKind::Map => "Map",
         }
+    }
+
+    /// Whether a view's task list includes subtasks.
+    ///
+    /// Every view honours the workspace `show_subtasks` preference. Mind Map is
+    /// the documented exception: parent/child links are its content, so it
+    /// always keeps the full hierarchy even when the preference hides nested
+    /// rows elsewhere.
+    pub fn includes_subtasks(self, show_subtasks: bool) -> bool {
+        show_subtasks || self == ViewKind::MindMap
     }
 }
 
@@ -1429,6 +1454,28 @@ mod tests {
         assert!(is_builtin_column(COL_TASK_TYPE));
         assert_eq!(config.views.len(), 3);
         assert_eq!(next_view_name(&config.views, ViewKind::List), "List 2");
+    }
+
+    #[test]
+    fn every_view_honours_show_subtasks_except_mind_map() {
+        for kind in ViewKind::ALL {
+            assert!(
+                kind.includes_subtasks(true),
+                "{kind:?} shows subtasks when on"
+            );
+            if kind == ViewKind::MindMap {
+                assert!(
+                    kind.includes_subtasks(false),
+                    "Mind Map keeps its hierarchy when subtasks are hidden"
+                );
+            } else {
+                assert!(
+                    !kind.includes_subtasks(false),
+                    "{kind:?} hides subtasks when off"
+                );
+            }
+        }
+        assert_eq!(ViewKind::ALL.len(), 12);
     }
 
     #[test]

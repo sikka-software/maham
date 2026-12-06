@@ -13479,16 +13479,12 @@ impl MahamApp {
                     }
                     return;
                 }
-                let include_subtasks = self.prefs.show_subtasks && !self.prefs.board_view;
-                let visible: Vec<Task> = if include_subtasks {
-                    self.engine
-                        .visible_tasks_with_subtasks()
-                        .into_iter()
-                        .cloned()
-                        .collect()
-                } else {
-                    self.engine.visible_tasks().into_iter().cloned().collect()
-                };
+                let visible: Vec<Task> = self
+                    .engine
+                    .visible_tasks_for_view(self.active_view_kind(), self.prefs.show_subtasks)
+                    .into_iter()
+                    .cloned()
+                    .collect();
                 self.handle_list_keyboard(ui, &visible);
                 let tabs_bottom = self.central_header(ui, &tokens, &visible);
                 self.last_tabs_bottom = tabs_bottom;
@@ -14958,6 +14954,7 @@ impl MahamApp {
                                                 depth: node.depth,
                                                 children: node.children,
                                                 collapsed: node.collapsed,
+                                                rollup: self.engine.subtask_rollup(&key),
                                             },
                                             position + 1,
                                             self.row_height(),
@@ -15009,6 +15006,7 @@ impl MahamApp {
                                         depth: node.depth,
                                         children: node.children,
                                         collapsed: node.collapsed,
+                                        rollup: self.engine.subtask_rollup(&key),
                                     },
                                     position + 1,
                                     self.row_height(),
@@ -17512,15 +17510,6 @@ impl MahamApp {
         let today = self.engine.today();
         let formats = self.prefs.formats();
         let selected = self.engine.selected_key().map(str::to_owned);
-        let mut subtask_counts: HashMap<String, usize> = HashMap::new();
-        for task in self.engine.tasks() {
-            if task.archived {
-                continue;
-            }
-            if let Some(parent) = &task.parent {
-                *subtask_counts.entry(parent.clone()).or_insert(0) += 1;
-            }
-        }
 
         let mut cards = Vec::with_capacity(visible.len());
         for task in visible {
@@ -17553,7 +17542,7 @@ impl MahamApp {
                 due,
                 tags: task.tags.clone(),
                 assignees: task.assignees.clone(),
-                subtask_count: subtask_counts.get(&task.key()).copied().unwrap_or(0),
+                subtask_rollup: self.engine.subtask_rollup(&task.key()),
                 selected: selected.as_deref() == Some(task.key().as_str()),
                 done,
                 cover,
@@ -17906,16 +17895,12 @@ impl MahamApp {
         if !self.map.show_unlocated {
             return;
         }
-        let include_subtasks = self.prefs.show_subtasks;
-        let visible: Vec<Task> = if include_subtasks {
-            self.engine
-                .visible_tasks_with_subtasks()
-                .into_iter()
-                .cloned()
-                .collect()
-        } else {
-            self.engine.visible_tasks().into_iter().cloned().collect()
-        };
+        let visible: Vec<Task> = self
+            .engine
+            .visible_tasks_for_view(self.active_view_kind(), self.prefs.show_subtasks)
+            .into_iter()
+            .cloned()
+            .collect();
         let fields = self.engine.fields().to_vec();
         let missing: Vec<Task> = map::unlocated_tasks(&visible, &fields)
             .into_iter()
@@ -18311,16 +18296,12 @@ impl MahamApp {
         let Some(state) = self.team_more.clone() else {
             return;
         };
-        let include_subtasks = self.prefs.show_subtasks;
-        let visible: Vec<Task> = if include_subtasks {
-            self.engine
-                .visible_tasks_with_subtasks()
-                .into_iter()
-                .cloned()
-                .collect()
-        } else {
-            self.engine.visible_tasks().into_iter().cloned().collect()
-        };
+        let visible: Vec<Task> = self
+            .engine
+            .visible_tasks_for_view(self.active_view_kind(), self.prefs.show_subtasks)
+            .into_iter()
+            .cloned()
+            .collect();
         let people = self.engine.config().people.clone();
         let boxes = team::build_team_boxes(&people, &visible);
         let Some(team_box) = boxes
@@ -18836,6 +18817,7 @@ impl MahamApp {
                                                         ui,
                                                         tokens,
                                                         task,
+                                                        self.engine.subtask_rollup(&task.key()),
                                                         task_type,
                                                         card_size,
                                                         self.prefs.formats(),
@@ -18912,15 +18894,15 @@ impl MahamApp {
         }
     }
 
-    fn active_view_id(&self) -> Option<String> {
+    fn active_view_kind(&self) -> ViewKind {
         let views = &self.engine.config().views;
-        if let Some(active) = views
+        if views
             .iter()
-            .find(|view| view.id == self.prefs.active_view && view.kind == ViewKind::Table)
+            .any(|view| view.id == self.prefs.active_view && view.kind == ViewKind::Table)
         {
-            return Some(active.id.clone());
+            return ViewKind::Table;
         }
-        let kind = if self.prefs.timeline_view {
+        if self.prefs.timeline_view {
             ViewKind::Timeline
         } else if self.prefs.activity_view {
             ViewKind::Activity
@@ -18942,7 +18924,18 @@ impl MahamApp {
             ViewKind::Board
         } else {
             ViewKind::List
-        };
+        }
+    }
+
+    fn active_view_id(&self) -> Option<String> {
+        let views = &self.engine.config().views;
+        if let Some(active) = views
+            .iter()
+            .find(|view| view.id == self.prefs.active_view && view.kind == ViewKind::Table)
+        {
+            return Some(active.id.clone());
+        }
+        let kind = self.active_view_kind();
         views
             .iter()
             .find(|view| view.id == self.prefs.active_view && view.kind == kind)

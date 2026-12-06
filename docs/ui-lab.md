@@ -343,6 +343,29 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/gallery-empty.txt --out target/ui-lab/gallery
 ```
 
+[`subtask-rollups.txt`](ui-lab/subtask-rollups.txt) opens a List, Board, and
+Gallery view, captures the direct-subtask progress on rows and cards, and shows
+the task panel's parent breadcrumb plus direct and nested rollups. It ends with
+subtasks hidden to confirm the shared preference removes nested rows while the
+parent keeps its rollup:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/subtask-rollups-workspace \
+    --script docs/ui-lab/subtask-rollups.txt --out target/ui-lab/subtask-rollups
+```
+
+Seed that workspace with one list (`Work/Projects`) containing:
+
+- `Launch the beta` with direct children `Write release notes` (done),
+  `Review the copy` (done), `Fix the onboarding`, `Polish the pricing`, and
+  `Record the demo`.
+- `Fix the onboarding` with children `Check the signup flow` (done) and
+  `Fix the invite email`.
+- `Check the signup flow` with child `Verify on mobile` (done).
+
+The script creates no task files itself.
+
 [`mind-map.txt`](ui-lab/mind-map.txt) opens a Mind Map view in a workspace with
 nested tasks, captures the expanded tree, then collapses a branch to show its
 hidden-descendant count:

@@ -11,7 +11,7 @@ use egui::{
     Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, TextStyle, Ui, UiBuilder,
     WidgetInfo,
 };
-use maham_engine::{list_name, Priority, Task};
+use maham_engine::{list_name, Priority, SubtaskRollup, Task};
 
 use crate::fonts;
 use crate::formats::{self, DateFormat, Formats};
@@ -1061,6 +1061,44 @@ fn board_person_initials(name: &str) -> String {
     initials
 }
 
+/// Compact `complete/total` label for a subtask rollup.
+pub fn subtask_progress_label(rollup: SubtaskRollup) -> String {
+    format!("{}/{}", rollup.completed, rollup.total)
+}
+
+/// Accent used by subtask progress: muted before work starts, success when the
+/// parent is complete, and the accent colour in between.
+pub fn subtask_progress_color(tokens: &Tokens, rollup: SubtaskRollup) -> Color32 {
+    if rollup.is_complete() {
+        tokens.success
+    } else if rollup.completed == 0 {
+        tokens.text_faint
+    } else {
+        tokens.accent
+    }
+}
+
+/// Paints a rounded mini progress bar. A zero `ratio` leaves the track visible.
+pub fn paint_progress_bar(
+    painter: &Painter,
+    rect: Rect,
+    ratio: f32,
+    track: Color32,
+    fill: Color32,
+) {
+    if rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let radius = CornerRadius::same((rect.height() * 0.5).round().max(1.0) as u8);
+    painter.rect_filled(rect, radius, track);
+    let ratio = ratio.clamp(0.0, 1.0);
+    if ratio <= 0.0 {
+        return;
+    }
+    let filled = Rect::from_min_size(rect.min, vec2(rect.width() * ratio, rect.height()));
+    painter.rect_filled(filled, radius, fill);
+}
+
 fn board_person_color(name: &str) -> Color32 {
     const COLORS: [Color32; 6] = [
         Color32::from_rgb(124, 77, 255),
@@ -1155,10 +1193,12 @@ impl BoardCardSize {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn board_card(
     ui: &mut Ui,
     tokens: &Tokens,
     task: &Task,
+    rollup: SubtaskRollup,
     task_type: BoardCardType<'_>,
     size: BoardCardSize,
     formats: Formats,
@@ -1299,6 +1339,38 @@ pub fn board_card(
                         }
                     });
                 });
+            }
+
+            if !rollup.is_empty() {
+                ui.add_space(metrics.footer_gap);
+                let (row, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 13.0), Sense::hover());
+                let color = subtask_progress_color(tokens, rollup);
+                let galley = ui.painter().layout_no_wrap(
+                    subtask_progress_label(rollup),
+                    fonts::medium(10.0),
+                    color,
+                );
+                let bar_right = (row.right() - galley.size().x - 6.0).max(row.left());
+                let bar = Rect::from_min_max(
+                    pos2(row.left(), row.center().y - 2.0),
+                    pos2(bar_right, row.center().y + 2.0),
+                );
+                paint_progress_bar(
+                    ui.painter(),
+                    bar,
+                    rollup.percent() as f32 / 100.0,
+                    tokens.border,
+                    color,
+                );
+                ui.painter().galley(
+                    pos2(
+                        row.right() - galley.size().x,
+                        row.center().y - galley.size().y / 2.0,
+                    ),
+                    galley,
+                    color,
+                );
             }
         });
     });

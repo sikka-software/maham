@@ -374,7 +374,8 @@ still TODO.
   View menu. It renders a responsive card grid with Small, Medium, and Large
   sizes persisted per view in `gallery_size`. Cards have a cover, title,
   status pill, due date, up to three tags with a `+N` overflow pill, assignee
-  initials, and a subtask count. A cover uses the task's local asset cover, a
+  initials, and a direct-subtask progress bar with a done/total label. A cover
+  uses the task's local asset cover, a
   Markdown image in the description, or a bare http(s) image URL; other tasks
   get a status-tinted theme-aware cover with the task-type glyph and list
   name. The local-first build decodes workspace images but never downloads a
@@ -390,6 +391,9 @@ still TODO.
   View menu. It turns the current filtered task set into a left-to-right tree:
   tasks without a visible parent become roots, visible subtasks nest under
   their parent, and children filtered out of the set are promoted to roots.
+  Mind Map is the one view that keeps subtasks visible even when the saved view
+  hides them: the parent/child links are the content it draws, so it always
+  builds its tree from the full filtered set.
   Rounded cards show a status dot and pill, title, assignee initials, and a
   direct subtask count, joined by curved status-coloured connectors. Drag
   empty canvas to pan, Ctrl/Cmd + scroll to zoom (40–200%), and use Fit or
@@ -947,10 +951,14 @@ still TODO.
   Rename, reorder, item assignees/dates, and templates are still open.
 - Subtasks are real child tasks in the same list (`parent:` in frontmatter).
   The list nests them recursively with 22 px per level, expand/collapse
-  chevrons, direct-child counts, and a **Subtasks** toolbar toggle. The panel
-  also lists the full recursive tree, opens tasks, toggles done, and adds new
-  ones. The row **+** action opens a persistent inline subtask input and
-  expands the parent. Deleting a parent deletes all descendants.
+  chevrons, a direct-subtask progress bar with a done/total label, and a
+  **Subtasks** toolbar toggle. Board cards and Gallery cards show the same
+  direct progress in their footer. The panel also lists the full recursive
+  tree, shows "N of M complete" with a progress bar and an "including nested"
+  secondary line, opens tasks, toggles done, and adds new ones. Its header
+  shows a clickable parent breadcrumb; a missing parent becomes a muted "Parent
+  unavailable" note. The row **+** action opens a persistent inline subtask
+  input and expands the parent. Deleting a parent deletes all descendants.
 - Verified table row metrics match ClickUp: 36 px rows, 40 px system cell,
   14 px selection box at +23, status icon at +64 (16 px), title at +92,
   22 px subtask indent, and a 52 px header label indent. Titles use 500-weight

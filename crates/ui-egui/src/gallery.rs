@@ -10,6 +10,7 @@ use egui::{
     pos2, vec2, Color32, CornerRadius, CursorIcon, Id, Key, Painter, Rect, Response, Sense, Stroke,
     StrokeKind, Ui, WidgetInfo,
 };
+use maham_engine::SubtaskRollup;
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_MD, RADIUS_SM};
@@ -368,7 +369,7 @@ pub struct GalleryCard {
     pub due: Option<(String, Color32)>,
     pub tags: Vec<String>,
     pub assignees: Vec<String>,
-    pub subtask_count: usize,
+    pub subtask_rollup: SubtaskRollup,
     pub selected: bool,
     pub done: bool,
     pub cover: GalleryCardCover,
@@ -492,7 +493,7 @@ pub fn gallery_card(
         );
     }
 
-    if card.subtask_count > 0 {
+    if !card.subtask_rollup.is_empty() {
         let bottom = rect.bottom() - metrics.padding - 12.0;
         let icon = Rect::from_min_size(pos2(body_left, bottom + 1.0), vec2(10.0, 10.0));
         widgets::paint_icon(
@@ -502,13 +503,23 @@ pub fn gallery_card(
             tokens.text_faint,
             Color32::TRANSPARENT,
         );
-        let text = if card.subtask_count == 1 {
-            "1 subtask".to_owned()
-        } else {
-            format!("{} subtasks", card.subtask_count)
-        };
-        let galley = content.layout_no_wrap(text, fonts::regular(10.5), tokens.text_faint);
-        content.galley(pos2(body_left + 14.0, bottom), galley, tokens.text_faint);
+        let color = widgets::subtask_progress_color(tokens, card.subtask_rollup);
+        let galley = content.layout_no_wrap(
+            widgets::subtask_progress_label(card.subtask_rollup),
+            fonts::medium(10.5),
+            color,
+        );
+        let bar_left = body_left + 15.0;
+        let bar_right = (body_right - galley.size().x - 6.0).max(bar_left);
+        let bar = Rect::from_min_max(pos2(bar_left, bottom + 3.0), pos2(bar_right, bottom + 7.0));
+        widgets::paint_progress_bar(
+            &content,
+            bar,
+            card.subtask_rollup.percent() as f32 / 100.0,
+            tokens.border,
+            color,
+        );
+        content.galley(pos2(body_right - galley.size().x, bottom), galley, color);
     }
 
     let mut action = None;
