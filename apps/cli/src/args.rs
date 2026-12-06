@@ -58,6 +58,11 @@ pub enum Command {
     Workspace,
     /// Show workspace-wide counts and per-list totals.
     Summary,
+    /// Read or clear the local command audit log.
+    Audit {
+        #[command(subcommand)]
+        command: AuditCommand,
+    },
     /// Commit task changes and sync with Git.
     SyncGit,
     /// Print machine-readable command definitions as JSON.
@@ -324,6 +329,29 @@ pub enum SpaceCommand {
         #[arg(long)]
         yes: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuditCommand {
+    /// Show recorded commands, newest first.
+    List(AuditListArgs),
+    /// Clear the local audit log. Clearing is not recorded as an entry.
+    Clear {
+        /// Confirm the clear.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct AuditListArgs {
+    /// Stop after this many matching entries.
+    #[arg(long, value_name = "N", default_value_t = 50)]
+    pub limit: usize,
+
+    /// Filter by command, actor, task key, or summary.
+    #[arg(long, value_name = "TEXT")]
+    pub filter: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

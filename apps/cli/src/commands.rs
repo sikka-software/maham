@@ -7,14 +7,14 @@ use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use maham_engine::{
-    list_folder, list_name, list_space, split_list_key, Command, Engine, Filter, GitStatus,
-    ListFilter, StoreKind, Task, TaskPatch,
+    list_folder, list_name, list_space, split_list_key, AuditFilter, Command, Engine, Filter,
+    GitStatus, ListFilter, StoreKind, Task, TaskPatch,
 };
 use serde_json::{json, Value};
 
 use crate::args::{
-    Cli, Command as CliCommand, CreateTaskArgs, FolderCommand, ListCommand, MoveTaskArgs,
-    SpaceCommand, TaskCommand, TaskListArgs, UpdateTaskArgs,
+    AuditCommand, Cli, Command as CliCommand, CreateTaskArgs, FolderCommand, ListCommand,
+    MoveTaskArgs, SpaceCommand, TaskCommand, TaskListArgs, UpdateTaskArgs,
 };
 use crate::error::{CliError, Result};
 use crate::output;
@@ -43,6 +43,7 @@ pub fn run(cli: Cli) -> Result<()> {
         CliCommand::Spaces { command } => run_spaces(&mut engine, command, json),
         CliCommand::Workspace => run_workspace(&engine, json),
         CliCommand::Summary => run_summary(&engine, json),
+        CliCommand::Audit { command } => run_audit(&mut engine, command, json),
         CliCommand::SyncGit => run_sync_git(&mut engine, json),
         CliCommand::Tools => unreachable!("handled before opening the workspace"),
     }
@@ -762,6 +763,59 @@ fn run_summary(engine: &Engine, json_output: bool) -> Result<()> {
     }
     println!("Inbox:     {inbox}");
     Ok(())
+}
+
+fn run_audit(engine: &mut Engine, command: AuditCommand, json_output: bool) -> Result<()> {
+    match command {
+        AuditCommand::List(args) => {
+            let filter = args.filter.as_deref().map(AuditFilter::new);
+            let entries = engine.audit_entries(args.limit, filter.as_ref());
+            let status = engine.audit_status();
+
+            if json_output {
+                return output::print_json(&json!({
+                    "ok": true,
+                    "entries": entries,
+                    "count": entries.len(),
+                    "audit": {
+                        "path": status.path.as_deref().map(output::display_path),
+                        "errors": status.errors,
+                        "malformed": status.malformed,
+                        "total": status.entries,
+                        "last_error": status.last_error,
+                    },
+                }));
+            }
+
+            output::print_audit_table(&entries);
+            if status.errors > 0 {
+                eprintln!(
+                    "warning: {} audit write(s) failed. Last error: {}",
+                    status.errors,
+                    status.last_error.as_deref().unwrap_or("unknown")
+                );
+            }
+            if status.malformed > 0 {
+                eprintln!(
+                    "warning: skipped {} malformed audit line(s)",
+                    status.malformed
+                );
+            }
+            Ok(())
+        }
+        AuditCommand::Clear { yes } => {
+            if !yes {
+                return Err(CliError::new(
+                    "Refusing to clear the audit log without --yes.",
+                ));
+            }
+            let outcome = engine.execute(Command::ClearAuditLog)?;
+            output::print_notice(
+                outcome.notice.as_deref().unwrap_or("Audit log cleared"),
+                json_output,
+            )
+        }
+    }
 }
 
 fn run_sync_git(engine: &mut Engine, json_output: bool) -> Result<()> {

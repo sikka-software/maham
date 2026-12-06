@@ -3,7 +3,8 @@
 //! A backup is a plain copy of `tasks/` under `.maham-backups/` in the
 //! workspace folder. Copies are staged in a hidden temporary folder and only
 //! renamed into place once every file has been written, so an interrupted copy
-//! never looks like a usable backup.
+//! never looks like a usable backup. The trash and the local audit log are not
+//! copied.
 //!
 //! Exports flatten live tasks into a CSV or JSON file. Archived tasks are
 //! included (flagged in the `Archived` column) because they are still part of
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use serde_json::{Map, Value};
 
+use crate::audit::AUDIT_FILE;
 use crate::model::{list_folder, list_name, list_space, FieldValue, Task};
 use crate::store::StoreError;
 use crate::view::FieldDef;
@@ -434,8 +436,8 @@ fn stage_backup(
     Ok(())
 }
 
-/// Recursively copies `tasks/`, skipping only the trash. Config, Docs, and
-/// assets are ordinary files and are kept.
+/// Recursively copies `tasks/`, skipping the trash and the local audit log.
+/// Config, Docs, and assets are ordinary files and are kept.
 fn copy_tasks_tree(source: &Path, destination: &Path) -> Result<(), StoreError> {
     fs::create_dir_all(destination)
         .map_err(|err| StoreError::io(destination.display().to_string(), err))?;
@@ -447,7 +449,7 @@ fn copy_tasks_tree(source: &Path, destination: &Path) -> Result<(), StoreError> 
         let Some(name) = name.to_str() else {
             continue;
         };
-        if name == TRASH_DIR || name == BACKUP_DIR {
+        if name == TRASH_DIR || name == BACKUP_DIR || name == AUDIT_FILE {
             continue;
         }
         let from = entry.path();

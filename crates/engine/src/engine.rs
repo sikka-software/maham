@@ -13,6 +13,7 @@ use web_time::Instant;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::audit::{self, AuditEntry, AuditFilter, AuditStatus};
 use crate::backup::{self, BackupInfo, ExportFormat};
 use crate::command::{Command, Outcome};
 use crate::error::EngineError;
@@ -69,6 +70,79 @@ pub struct WorkspaceInfo {
     pub root: Option<PathBuf>,
 }
 
+/// A command's audit record before the command runs. The snapshot lets the
+/// engine drop no-op updates without teaching every command handler about the
+/// audit log.
+struct PendingAudit {
+    command: &'static str,
+    summary: String,
+    task_key: Option<TaskKey>,
+    actor: String,
+    snapshot: AuditSnapshot,
+    /// Use the post-command task key, which can differ from the input key when
+    /// a task is created, restored, duplicated, or moved.
+    use_outcome_task: bool,
+}
+
+enum AuditSnapshot {
+    /// Always record when the command returns `Ok`.
+    Always,
+    /// One task, compared before and after the command.
+    Task(Box<Option<Task>>),
+    /// Every task, for bulk operations such as manual ordering.
+    Tasks(Vec<Task>),
+    /// The workspace configuration.
+    Config(Box<WorkspaceConfig>),
+    /// Tasks and configuration, for renames and deletes that touch both.
+    TasksAndConfig(Vec<Task>, Box<WorkspaceConfig>),
+    /// The trash listing.
+    Trash(Vec<TrashEntry>),
+}
+
+impl AuditSnapshot {
+    fn task(task: Option<Task>) -> Self {
+        Self::Task(Box::new(task))
+    }
+
+    fn tasks(tasks: Vec<Task>) -> Self {
+        Self::Tasks(tasks)
+    }
+
+    fn config(config: WorkspaceConfig) -> Self {
+        Self::Config(Box::new(config))
+    }
+
+    fn tasks_and_config(tasks: Vec<Task>, config: WorkspaceConfig) -> Self {
+        Self::TasksAndConfig(tasks, Box::new(config))
+    }
+
+    fn trash(trash: Vec<TrashEntry>) -> Self {
+        Self::Trash(trash)
+    }
+
+    fn changed(&self, engine: &Engine) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Task(before) => {
+                let before = before.as_ref();
+                let key = before.as_ref().map(Task::key);
+                let after = key.as_deref().and_then(|key| engine.task(key));
+                match (before.as_ref(), after) {
+                    (Some(before), Some(after)) => before != after,
+                    (None, None) => false,
+                    _ => true,
+                }
+            }
+            Self::Tasks(before) => &engine.tasks != before,
+            Self::Config(before) => &engine.config != before.as_ref(),
+            Self::TasksAndConfig(tasks, config) => {
+                &engine.tasks != tasks || &engine.config != config.as_ref()
+            }
+            Self::Trash(before) => &engine.trash != before,
+        }
+    }
+}
+
 pub struct Engine {
     store: Option<Box<dyn TaskStore>>,
     workspace: Option<WorkspaceInfo>,
@@ -96,6 +170,10 @@ pub struct Engine {
     git: GitService,
     watch_rx: Option<Receiver<()>>,
     watch_pending: Option<Instant>,
+    /// Failed local audit writes or reads since this workspace was opened.
+    audit_errors: usize,
+    /// Most recent audit error, surfaced in Settings without failing commands.
+    audit_last_error: Option<String>,
 }
 
 impl Default for Engine {
@@ -134,6 +212,8 @@ impl Engine {
             git: GitService::new(),
             watch_rx: None,
             watch_pending: None,
+            audit_errors: 0,
+            audit_last_error: None,
         }
     }
 
@@ -181,6 +261,8 @@ impl Engine {
             git: GitService::new(),
             watch_rx: None,
             watch_pending: None,
+            audit_errors: 0,
+            audit_last_error: None,
         };
         // The demo mirrors ClickUp's default "Category" grouping. Persist it in
         // the memory store as well so reloads (folder/list renames, watches)
@@ -253,6 +335,8 @@ impl Engine {
             git: GitService::new(),
             watch_rx: None,
             watch_pending: None,
+            audit_errors: 0,
+            audit_last_error: None,
         };
         engine.selected_key = engine.first_open_task_key();
         Ok(engine)
@@ -890,6 +974,8 @@ impl Engine {
             self.git.reset(git_info);
             self.watch_rx = watch_rx;
             self.watch_pending = None;
+            self.audit_errors = 0;
+            self.audit_last_error = None;
             self.selected_key = self.first_open_task_key();
             Ok(Outcome::notice("Workspace opened"))
         }
@@ -917,7 +1003,23 @@ impl Engine {
         }
     }
 
+    /// Runs one command. Mutating commands that actually change task or
+    /// workspace state are appended to the local audit log *after* they
+    /// succeed. Audit I/O never turns a successful command into an error.
     pub fn execute(&mut self, command: Command) -> Result<Outcome, EngineError> {
+        let pending = self.prepare_audit(&command);
+        match self.dispatch(command) {
+            Ok(outcome) => {
+                if let Some(pending) = pending {
+                    self.commit_audit(pending, &outcome);
+                }
+                Ok(outcome)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn dispatch(&mut self, command: Command) -> Result<Outcome, EngineError> {
         match command {
             Command::CreateTask { title, list } => self.create_task(title, list),
             Command::SaveTaskAsTemplate { key, name } => self.save_task_as_template(&key, name),
@@ -1145,6 +1247,7 @@ impl Engine {
                 destination,
                 format,
             } => self.export_tasks(destination, format),
+            Command::ClearAuditLog => self.clear_audit_log(),
             Command::Refresh => self.refresh(),
             Command::GitSync => self.git_sync(),
             Command::ToggleTheme => {
@@ -1160,6 +1263,1043 @@ impl Engine {
 
     fn require_store(&self) -> Result<&dyn TaskStore, EngineError> {
         self.store.as_deref().ok_or(EngineError::NoWorkspace)
+    }
+
+    /// Absolute path of the local audit file, or `None` for memory-only
+    /// workspaces and the browser build.
+    pub fn audit_path(&self) -> Option<PathBuf> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.workspace
+                .as_ref()
+                .and_then(|workspace| workspace.root.as_deref())
+                .map(|root| root.join("tasks").join(audit::AUDIT_FILE))
+        }
+    }
+
+    /// Newest-first audit entries, with malformed lines skipped. `limit` caps
+    /// the returned entries after filtering; zero returns none. I/O failures
+    /// yield an empty list and are reported by [`Engine::audit_status`].
+    pub fn audit_entries(&self, limit: usize, filter: Option<&AuditFilter>) -> Vec<AuditEntry> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (limit, filter);
+            Vec::new()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(path) = self.audit_path() else {
+                return Vec::new();
+            };
+            match audit::read_entries(&path, limit, filter) {
+                Ok((entries, _)) => entries,
+                Err(_) => Vec::new(),
+            }
+        }
+    }
+
+    /// Audit file health, including write failures that were kept out of the
+    /// command result and malformed lines skipped by a full scan.
+    pub fn audit_status(&self) -> AuditStatus {
+        audit::status(
+            self.audit_path(),
+            self.audit_errors,
+            self.audit_last_error.clone(),
+        )
+    }
+
+    /// Raw JSONL for the Export log action. A missing file exports as an empty
+    /// document; there is nothing hidden to add.
+    pub fn audit_export_text(&self) -> Result<String, EngineError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Err(EngineError::UnsupportedOnWeb)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = self.audit_path().ok_or_else(|| {
+                EngineError::Store(StoreError::Unsupported(
+                    "The audit log needs a local workspace folder".to_owned(),
+                ))
+            })?;
+            audit::export_text(&path)
+                .map_err(|err| EngineError::Store(StoreError::io(path.display().to_string(), err)))
+        }
+    }
+
+    fn clear_audit_log(&mut self) -> Result<Outcome, EngineError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            Err(EngineError::UnsupportedOnWeb)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.require_store()?;
+            let path = self.audit_path().ok_or_else(|| {
+                EngineError::Store(StoreError::Unsupported(
+                    "The audit log needs a local workspace folder".to_owned(),
+                ))
+            })?;
+            audit::clear(&path).map_err(|err| {
+                EngineError::Store(StoreError::io(path.display().to_string(), err))
+            })?;
+            self.audit_errors = 0;
+            self.audit_last_error = None;
+            // Deliberately no final entry: clearing means an empty log.
+            Ok(Outcome::notice("Audit log cleared"))
+        }
+    }
+
+    /// Describes a mutating command and snapshots the state needed to drop
+    /// no-op updates. Read-only and transient UI commands return `None`.
+    fn prepare_audit(&self, command: &Command) -> Option<PendingAudit> {
+        let actor = self
+            .current_person()
+            .map(|person| person.name.trim())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Local user")
+            .to_owned();
+        let make = |command: &'static str,
+                    summary: String,
+                    task_key: Option<TaskKey>,
+                    snapshot: AuditSnapshot| PendingAudit {
+            command,
+            summary,
+            task_key,
+            actor: actor.clone(),
+            snapshot,
+            use_outcome_task: false,
+        };
+        let title = |key: &str| {
+            self.task(key)
+                .map(|task| task.title.clone())
+                .unwrap_or_else(|| key.to_owned())
+        };
+        let list_label = |list: Option<&str>| list.map(list_name).unwrap_or("Inbox").to_owned();
+
+        match command {
+            Command::CreateTask { title, list } => {
+                let summary = if list.is_some() {
+                    format!(
+                        "Created task \"{}\" in {}",
+                        title.trim(),
+                        list_label(list.as_deref())
+                    )
+                } else {
+                    format!("Created task \"{}\"", title.trim())
+                };
+                Some(PendingAudit {
+                    use_outcome_task: true,
+                    ..make("CreateTask", summary, None, AuditSnapshot::Always)
+                })
+            }
+            Command::SaveTaskAsTemplate { key, name } => {
+                let title = title(key);
+                let name = name.trim();
+                let name = if name.is_empty() {
+                    title.clone()
+                } else {
+                    name.to_owned()
+                };
+                Some(make(
+                    "SaveTaskAsTemplate",
+                    format!("Saved \"{title}\" as template \"{name}\""),
+                    Some(key.clone()),
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::DeleteTaskTemplate { id } => {
+                let name = self
+                    .config
+                    .task_templates
+                    .iter()
+                    .find(|template| template.id == *id)
+                    .map(|template| template.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                Some(make(
+                    "DeleteTaskTemplate",
+                    format!("Deleted template \"{name}\""),
+                    None,
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::CreateTaskFromTemplate {
+                template,
+                list,
+                title,
+            } => {
+                let name = self
+                    .config
+                    .task_templates
+                    .iter()
+                    .find(|candidate| candidate.id == *template)
+                    .map(|candidate| candidate.name.clone())
+                    .unwrap_or_else(|| template.clone());
+                let summary = match title {
+                    Some(title) => {
+                        format!("Created task \"{}\" from template \"{name}\"", title.trim())
+                    }
+                    None => format!(
+                        "Created a task from template \"{name}\" in {}",
+                        list_label(list.as_deref())
+                    ),
+                };
+                Some(PendingAudit {
+                    use_outcome_task: true,
+                    ..make(
+                        "CreateTaskFromTemplate",
+                        summary,
+                        None,
+                        AuditSnapshot::Always,
+                    )
+                })
+            }
+            Command::CreateSubtask { parent, title } => Some(PendingAudit {
+                use_outcome_task: true,
+                ..make(
+                    "CreateSubtask",
+                    format!(
+                        "Created subtask \"{}\" under \"{}\"",
+                        title.trim(),
+                        self.task(parent)
+                            .map(|task| task.title.clone())
+                            .unwrap_or_else(|| parent.clone())
+                    ),
+                    None,
+                    AuditSnapshot::Always,
+                )
+            }),
+            Command::SetDependencies { key, waiting_on } => Some(make(
+                "SetDependencies",
+                format!(
+                    "Updated {} dependencies of \"{}\"",
+                    waiting_on.len(),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::DuplicateTask { key } => Some(PendingAudit {
+                use_outcome_task: true,
+                ..make(
+                    "DuplicateTask",
+                    format!("Duplicated \"{}\"", title(key)),
+                    None,
+                    AuditSnapshot::Always,
+                )
+            }),
+            Command::SetTaskArchived { key, archived } => Some(make(
+                "SetTaskArchived",
+                if *archived {
+                    format!("Archived \"{}\"", title(key))
+                } else {
+                    format!("Restored \"{}\" from the archive", title(key))
+                },
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::SetTaskParent { key, parent } => Some(make(
+                "SetTaskParent",
+                match parent {
+                    Some(parent) => {
+                        format!("Nested \"{}\" under \"{}\"", title(key), title(parent))
+                    }
+                    None => format!("Made \"{}\" top-level", title(key)),
+                },
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::AttachFile { key, path } => {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("a file");
+                Some(make(
+                    "AttachFile",
+                    format!("Attached \"{name}\" to \"{}\"", title(key)),
+                    Some(key.clone()),
+                    AuditSnapshot::task(self.task(key).cloned()),
+                ))
+            }
+            Command::RemoveAttachment { key, .. } => Some(make(
+                "RemoveAttachment",
+                format!("Removed an attachment from \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::SetCover { key, cover } => Some(make(
+                "SetCover",
+                if cover.is_some() {
+                    format!("Updated the cover for \"{}\"", title(key))
+                } else {
+                    format!("Removed the cover from \"{}\"", title(key))
+                },
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::StartTimer { key } => Some(make(
+                "StartTimer",
+                format!("Started a timer on \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::StopTimer { key } => Some(make(
+                "StopTimer",
+                format!("Stopped the timer on \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::AddTimeEntry { key, .. } => Some(make(
+                "AddTimeEntry",
+                format!("Added tracked time to \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::UpdateTimeEntry { key, .. } => Some(make(
+                "UpdateTimeEntry",
+                format!("Updated a time entry on \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::DeleteTimeEntry { key, .. } => Some(make(
+                "DeleteTimeEntry",
+                format!("Deleted a time entry on \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::UpdateTask { key, patch } => Some(make(
+                "UpdateTask",
+                self.update_audit_summary(key, patch),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::ToggleStatus { key } => Some(make(
+                "ToggleStatus",
+                format!("Changed the status of \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::DeleteTask { key } => Some(make(
+                "DeleteTask",
+                format!("Moved \"{}\" to the trash", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::Always,
+            )),
+            Command::RestoreTask { trash_id } => {
+                let entry = self.trash.iter().find(|entry| entry.id == *trash_id);
+                let title = entry
+                    .map(|entry| entry.title.clone())
+                    .unwrap_or_else(|| trash_id.clone());
+                Some(PendingAudit {
+                    use_outcome_task: true,
+                    ..make(
+                        "RestoreTask",
+                        format!("Restored \"{title}\" from the trash"),
+                        entry.map(|entry| entry.key.clone()),
+                        AuditSnapshot::Always,
+                    )
+                })
+            }
+            Command::PurgeTask { trash_id } => {
+                let entry = self.trash.iter().find(|entry| entry.id == *trash_id);
+                let title = entry
+                    .map(|entry| entry.title.clone())
+                    .unwrap_or_else(|| trash_id.clone());
+                Some(make(
+                    "PurgeTask",
+                    format!("Permanently deleted \"{title}\" from the trash"),
+                    entry.map(|entry| entry.key.clone()),
+                    AuditSnapshot::trash(self.trash.clone()),
+                ))
+            }
+            Command::EmptyTrash => Some(make(
+                "EmptyTrash",
+                "Emptied the trash".to_owned(),
+                None,
+                AuditSnapshot::trash(self.trash.clone()),
+            )),
+            Command::MoveTaskToList { key, list } => Some(PendingAudit {
+                use_outcome_task: true,
+                ..make(
+                    "MoveTaskToList",
+                    format!(
+                        "Moved \"{}\" to {}",
+                        title(key),
+                        list_label(list.as_deref())
+                    ),
+                    Some(key.clone()),
+                    AuditSnapshot::task(self.task(key).cloned()),
+                )
+            }),
+            Command::CreateList {
+                space,
+                folder,
+                name,
+            } => {
+                let identity = match folder {
+                    Some(folder) => format!("{space}/{folder}/{name}"),
+                    None => format!("{space}/{name}"),
+                };
+                Some(make(
+                    "CreateList",
+                    format!("Created list \"{identity}\""),
+                    None,
+                    AuditSnapshot::Always,
+                ))
+            }
+            Command::RenameList { from, to } => Some(make(
+                "RenameList",
+                format!("Renamed list \"{from}\" to \"{to}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::MoveList { from, space, .. } => Some(make(
+                "MoveList",
+                format!("Moved list \"{from}\" to space \"{space}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::DeleteList { name } => Some(make(
+                "DeleteList",
+                format!("Deleted list \"{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::CreateFolder { space, name } => Some(make(
+                "CreateFolder",
+                format!("Created folder \"{space}/{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::RenameFolder { from, to } => Some(make(
+                "RenameFolder",
+                format!("Renamed folder \"{from}\" to \"{to}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::DeleteFolder { name } => Some(make(
+                "DeleteFolder",
+                format!("Deleted folder \"{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::CreateSpace { name } => Some(make(
+                "CreateSpace",
+                format!("Created space \"{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::RenameSpace { from, to } => Some(make(
+                "RenameSpace",
+                format!("Renamed space \"{from}\" to \"{to}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::DeleteSpace { name } => Some(make(
+                "DeleteSpace",
+                format!("Deleted space \"{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::ToggleFavoriteList { list } => Some(make(
+                "ToggleFavoriteList",
+                format!("Updated favorite lists for \"{}\"", list_name(list)),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SaveFilter { name } => Some(make(
+                "SaveFilter",
+                format!("Saved filter \"{}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::RenameSavedFilter { id, name } => {
+                let old = self
+                    .config
+                    .saved_filters
+                    .iter()
+                    .find(|filter| filter.id == *id)
+                    .map(|filter| filter.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                Some(make(
+                    "RenameSavedFilter",
+                    format!("Renamed filter \"{old}\" to \"{}\"", name.trim()),
+                    None,
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::DeleteSavedFilter { id } => {
+                let name = self
+                    .config
+                    .saved_filters
+                    .iter()
+                    .find(|filter| filter.id == *id)
+                    .map(|filter| filter.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                Some(make(
+                    "DeleteSavedFilter",
+                    format!("Deleted filter \"{name}\""),
+                    None,
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::SetColumns { .. } => Some(make(
+                "SetColumns",
+                "Changed the visible columns".to_owned(),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetTitleWidth { width } => Some(make(
+                "SetTitleWidth",
+                if width.is_some() {
+                    "Resized the Name column".to_owned()
+                } else {
+                    "Let the Name column fill the width".to_owned()
+                },
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::AddView { kind, .. } => Some(make(
+                "AddView",
+                format!("Added a {} view", kind.label()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::RenameView { id, name } => {
+                let old = self.audit_view_name(id);
+                Some(make(
+                    "RenameView",
+                    format!("Renamed view \"{old}\" to \"{}\"", name.trim()),
+                    None,
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::DeleteView { id } => Some(make(
+                "DeleteView",
+                format!("Deleted view \"{}\"", self.audit_view_name(id)),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SaveViewSettings { id, .. } => Some(make(
+                "SaveViewSettings",
+                format!("Saved view \"{}\"", self.audit_view_name(id)),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetSort { column, descending } => {
+                let summary = match column {
+                    Some(column) => format!(
+                        "Sorted by {column} ({})",
+                        if *descending {
+                            "descending"
+                        } else {
+                            "ascending"
+                        }
+                    ),
+                    None => "Restored the default sort order".to_owned(),
+                };
+                Some(make(
+                    "SetSort",
+                    summary,
+                    None,
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::SetTaskOrder { keys } => Some(make(
+                "SetTaskOrder",
+                format!("Reordered {} tasks", keys.len()),
+                None,
+                AuditSnapshot::tasks(self.tasks.clone()),
+            )),
+            Command::AddStatus { name, .. } => Some(make(
+                "AddStatus",
+                format!("Added status \"{}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::UpdateStatus { name, .. } => Some(make(
+                "UpdateStatus",
+                format!("Updated status \"{}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::DeleteStatus { space, id } => Some(make(
+                "DeleteStatus",
+                format!(
+                    "Deleted status \"{}\"",
+                    self.audit_status_name(space.as_deref(), id)
+                ),
+                None,
+                AuditSnapshot::tasks_and_config(self.tasks.clone(), self.config.clone()),
+            )),
+            Command::ReorderStatus { space, id, .. } => Some(make(
+                "ReorderStatus",
+                format!(
+                    "Reordered status \"{}\"",
+                    self.audit_status_name(space.as_deref(), id)
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetDefaultStatus { space, id } => Some(make(
+                "SetDefaultStatus",
+                format!(
+                    "Made \"{}\" the default status",
+                    self.audit_status_name(space.as_deref(), id)
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::ResetStatuses { space } => Some(make(
+                "ResetStatuses",
+                format!("Reset statuses for space \"{space}\""),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::AddTaskType { name, .. } => Some(make(
+                "AddTaskType",
+                format!("Added task type \"{}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::UpdateTaskType { name, .. } => Some(make(
+                "UpdateTaskType",
+                format!("Updated task type \"{}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::DeleteTaskType { id } => Some(make(
+                "DeleteTaskType",
+                format!("Deleted task type \"{}\"", self.audit_task_type_name(id)),
+                None,
+                AuditSnapshot::tasks_and_config(self.tasks.clone(), self.config.clone()),
+            )),
+            Command::ReorderTaskType { id, .. } => Some(make(
+                "ReorderTaskType",
+                format!("Reordered task type \"{}\"", self.audit_task_type_name(id)),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::RenameTag { from, to } => Some(make(
+                "RenameTag",
+                format!(
+                    "Renamed tag #{} to #{}",
+                    from.trim().trim_start_matches('#'),
+                    to.trim().trim_start_matches('#')
+                ),
+                None,
+                AuditSnapshot::tasks_and_config(self.tasks.clone(), self.config.clone()),
+            )),
+            Command::DeleteTag { tag } => Some(make(
+                "DeleteTag",
+                format!("Deleted tag #{}", tag.trim().trim_start_matches('#')),
+                None,
+                AuditSnapshot::tasks_and_config(self.tasks.clone(), self.config.clone()),
+            )),
+            Command::MergeTags { from, into } => Some(make(
+                "MergeTags",
+                format!(
+                    "Merged tag #{} into #{}",
+                    from.trim().trim_start_matches('#'),
+                    into.trim().trim_start_matches('#')
+                ),
+                None,
+                AuditSnapshot::tasks_and_config(self.tasks.clone(), self.config.clone()),
+            )),
+            Command::AddPerson { name, .. } => Some(make(
+                "AddPerson",
+                format!("Added person \"{}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::UpdatePerson { name, .. } => Some(make(
+                "UpdatePerson",
+                format!("Updated person \"{}\"", name.trim()),
+                None,
+                AuditSnapshot::tasks_and_config(self.tasks.clone(), self.config.clone()),
+            )),
+            Command::SetPersonActive { id, active } => Some(make(
+                "SetPersonActive",
+                format!(
+                    "{} person \"{}\"",
+                    if *active { "Activated" } else { "Deactivated" },
+                    self.audit_person_name(id)
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::DeletePerson { id } => Some(make(
+                "DeletePerson",
+                format!("Removed person \"{}\"", self.audit_person_name(id)),
+                None,
+                AuditSnapshot::tasks_and_config(self.tasks.clone(), self.config.clone()),
+            )),
+            Command::CreateWhiteboard { name } => Some(make(
+                "CreateWhiteboard",
+                format!("Created whiteboard \"{}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::UpdateWhiteboard { board } => Some(make(
+                "UpdateWhiteboard",
+                format!("Updated whiteboard \"{}\"", board.name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::DeleteWhiteboard { id } => Some(make(
+                "DeleteWhiteboard",
+                format!("Deleted whiteboard \"{}\"", self.audit_whiteboard_name(id)),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::AddAutomation { name, .. } => Some(make(
+                "AddAutomation",
+                format!("Added automation \"{}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::UpdateAutomation { automation } => Some(make(
+                "UpdateAutomation",
+                format!("Updated automation \"{}\"", automation.name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetAutomationEnabled { id, enabled } => Some(make(
+                "SetAutomationEnabled",
+                format!(
+                    "{} automation \"{}\"",
+                    if *enabled { "Enabled" } else { "Paused" },
+                    self.audit_automation_name(id)
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::DeleteAutomation { id } => Some(make(
+                "DeleteAutomation",
+                format!("Deleted automation \"{}\"", self.audit_automation_name(id)),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::ClearAutomationRuns { id } => Some(make(
+                "ClearAutomationRuns",
+                format!(
+                    "Cleared run history for \"{}\"",
+                    self.audit_automation_name(id)
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::AddField { field } => Some(make(
+                "AddField",
+                format!("Added field \"{}\"", field.name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::UpdateField { field, .. } => Some(make(
+                "UpdateField",
+                format!("Updated field \"{}\"", field.name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::DeleteField { id } => Some(make(
+                "DeleteField",
+                format!("Deleted field \"{}\"", self.audit_field_name(id)),
+                None,
+                AuditSnapshot::tasks_and_config(self.tasks.clone(), self.config.clone()),
+            )),
+            Command::SetTaskField { key, field, value } => Some(make(
+                "SetTaskField",
+                format!(
+                    "{} {} on \"{}\"",
+                    if value.is_some() { "Set" } else { "Cleared" },
+                    self.audit_field_name(field),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::AddComment { key, .. } => Some(make(
+                "AddComment",
+                format!("Commented on \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::AddReply { key, .. } => Some(make(
+                "AddReply",
+                format!("Replied on \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::EditComment { key, .. } => Some(make(
+                "EditComment",
+                format!("Edited a comment on \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::ToggleCommentReaction { key, .. } => Some(make(
+                "ToggleCommentReaction",
+                format!("Reacted to a comment on \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::AssignComment { key, .. } => Some(make(
+                "AssignComment",
+                format!("Assigned a comment on \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::ResolveComment { key, resolved, .. } => Some(make(
+                "ResolveComment",
+                format!(
+                    "{} a comment on \"{}\"",
+                    if *resolved { "Resolved" } else { "Reopened" },
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::DeleteComment { key, .. } => Some(make(
+                "DeleteComment",
+                format!("Deleted a comment on \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::CreateBackup => Some(make(
+                "CreateBackup",
+                "Created a workspace backup".to_owned(),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::ExportTasks { format, .. } => Some(make(
+                "ExportTasks",
+                format!("Exported tasks as {}", format.label()),
+                None,
+                AuditSnapshot::Always,
+            )),
+            _ => None,
+        }
+    }
+
+    fn commit_audit(&mut self, mut pending: PendingAudit, outcome: &Outcome) {
+        if pending.use_outcome_task {
+            if let Some(key) = outcome.task.clone().or_else(|| outcome.created.clone()) {
+                pending.task_key = Some(key);
+            }
+        }
+        if !pending.snapshot.changed(self) {
+            return;
+        }
+        let entry = AuditEntry {
+            at: Utc::now(),
+            command: pending.command.to_owned(),
+            summary: pending.summary,
+            task_key: pending.task_key,
+            actor: pending.actor,
+        };
+        #[cfg(target_arch = "wasm32")]
+        {
+            // The browser build has no local tasks folder to append to. The
+            // read API still reports the empty log honestly.
+            let _ = &entry;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(path) = self.audit_path() {
+                if let Err(err) = audit::append(&path, &entry) {
+                    self.audit_errors += 1;
+                    self.audit_last_error = Some(err.to_string());
+                }
+            }
+        }
+    }
+
+    /// Short, honest summary of a task patch. Bulk edits name the field count
+    /// rather than pretending only the first field changed.
+    fn update_audit_summary(&self, key: &str, patch: &TaskPatch) -> String {
+        let Some(task) = self.task(key) else {
+            return "Updated a task".to_owned();
+        };
+        let title = task.title.clone();
+        let count = [
+            patch.title.is_some(),
+            patch.status.is_some(),
+            patch.task_type.is_some(),
+            patch.priority.is_some(),
+            patch.tags.is_some(),
+            patch.assignees.is_some(),
+            patch.watchers.is_some(),
+            patch.checklists.is_some(),
+            patch.due_date.is_some(),
+            patch.start_date.is_some(),
+            patch.recurrence.is_some(),
+            patch.reminders.is_some(),
+            patch.body.is_some(),
+            patch.time_estimate.is_some(),
+            patch.milestone.is_some(),
+            patch.private.is_some(),
+            patch.order.is_some(),
+        ]
+        .into_iter()
+        .filter(|changed| *changed)
+        .count();
+        if count > 1 {
+            return format!("Updated {count} fields on \"{title}\"");
+        }
+        if let Some(next) = patch.title.as_deref().map(str::trim) {
+            if next != title {
+                return format!("Renamed \"{title}\" to \"{next}\"");
+            }
+            return format!("Updated \"{title}\"");
+        }
+        if let Some(status) = &patch.status {
+            let label = self
+                .config
+                .statuses_for_list(task.list.as_deref())
+                .iter()
+                .find(|candidate| {
+                    candidate.id == *status
+                        || candidate.id.eq_ignore_ascii_case(status)
+                        || candidate.name.eq_ignore_ascii_case(status)
+                        || candidate.id == crate::model::canonical_status_key(status)
+                })
+                .map(|candidate| candidate.name.clone())
+                .unwrap_or_else(|| status.clone());
+            return format!("Changed the status of \"{title}\" to {label}");
+        }
+        if let Some(priority) = patch.priority {
+            return format!(
+                "Changed the priority of \"{title}\" to {}",
+                priority.label()
+            );
+        }
+        if let Some(due) = patch.due_date {
+            return match due {
+                Some(date) => format!(
+                    "Set the due date of \"{title}\" to {}",
+                    date.format("%b %-d, %Y")
+                ),
+                None => format!("Cleared the due date of \"{title}\""),
+            };
+        }
+        if let Some(start) = patch.start_date {
+            return match start {
+                Some(date) => format!(
+                    "Set the start date of \"{title}\" to {}",
+                    date.format("%b %-d, %Y")
+                ),
+                None => format!("Cleared the start date of \"{title}\""),
+            };
+        }
+        if let Some(task_type) = &patch.task_type {
+            return format!(
+                "Changed the task type of \"{title}\" to {}",
+                self.audit_task_type_name(task_type)
+            );
+        }
+        if patch.body.is_some() {
+            return format!("Edited notes on \"{title}\"");
+        }
+        if patch.tags.is_some() {
+            return format!("Updated the tags on \"{title}\"");
+        }
+        if patch.assignees.is_some() {
+            return format!("Updated the assignees on \"{title}\"");
+        }
+        if patch.watchers.is_some() {
+            return format!("Updated the watchers on \"{title}\"");
+        }
+        if patch.checklists.is_some() {
+            return format!("Updated the checklists on \"{title}\"");
+        }
+        if patch.recurrence.is_some() {
+            return format!("Updated the recurrence of \"{title}\"");
+        }
+        if patch.reminders.is_some() {
+            return format!("Updated reminders on \"{title}\"");
+        }
+        if patch.time_estimate.is_some() {
+            return format!("Updated the time estimate for \"{title}\"");
+        }
+        if patch.milestone.is_some() {
+            return format!("Updated the milestone flag on \"{title}\"");
+        }
+        if patch.private.is_some() {
+            return format!("Updated the private flag on \"{title}\"");
+        }
+        if patch.order.is_some() {
+            return format!("Reordered \"{title}\"");
+        }
+        format!("Updated \"{title}\"")
+    }
+
+    fn audit_status_name(&self, space: Option<&str>, id: &str) -> String {
+        let statuses = match space {
+            Some(space) => self.config.statuses_for_space(space),
+            None => &self.config.statuses,
+        };
+        statuses
+            .iter()
+            .find(|status| status.id == id)
+            .map(|status| status.name.clone())
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    fn audit_task_type_name(&self, id: &str) -> String {
+        self.config
+            .task_types
+            .iter()
+            .find(|task_type| task_type.id == id)
+            .map(|task_type| task_type.name.clone())
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    fn audit_field_name(&self, id: &str) -> String {
+        self.config
+            .fields
+            .iter()
+            .find(|field| field.id == id)
+            .map(|field| field.name.clone())
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    fn audit_view_name(&self, id: &str) -> String {
+        self.config
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .map(|view| view.name.clone())
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    fn audit_person_name(&self, id: &str) -> String {
+        self.config
+            .people
+            .iter()
+            .find(|person| person.id == id)
+            .map(|person| person.name.clone())
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    fn audit_whiteboard_name(&self, id: &str) -> String {
+        self.config
+            .whiteboards
+            .iter()
+            .find(|whiteboard| whiteboard.id == id)
+            .map(|whiteboard| whiteboard.name.clone())
+            .unwrap_or_else(|| id.to_owned())
+    }
+
+    fn audit_automation_name(&self, id: &str) -> String {
+        self.config
+            .automations
+            .iter()
+            .find(|automation| automation.id == id)
+            .map(|automation| automation.name.clone())
+            .unwrap_or_else(|| id.to_owned())
     }
 
     /// Resolves a user-provided list name to the canonical folder name.

@@ -19464,6 +19464,47 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not export tasks: {err}")),
                 }
             }
+            SettingsAction::ExportAudit => match self.engine.audit_export_text() {
+                Ok(text) if text.trim().is_empty() => {
+                    self.toast.info("The audit log is empty");
+                }
+                Ok(text) => match self.platform.save_text_file("maham-audit.jsonl", &text) {
+                    Some(path) => self
+                        .toast
+                        .success(format!("Audit log saved to {}", path.display())),
+                    None => self
+                        .toast
+                        .info("Saving a file is only available in the desktop app"),
+                },
+                Err(err) => self
+                    .toast
+                    .error(format!("Could not export audit log: {err}")),
+            },
+            SettingsAction::ClearAuditLog => match self.engine.execute(Command::ClearAuditLog) {
+                Ok(outcome) => {
+                    self.settings.refresh_audit(&self.engine);
+                    if let Some(notice) = outcome.notice {
+                        self.toast.success(notice);
+                    }
+                }
+                Err(err) => self
+                    .toast
+                    .error(format!("Could not clear audit log: {err}")),
+            },
+            SettingsAction::OpenAuditTask(key) => {
+                match self.engine.execute(Command::SelectTask { key: Some(key) }) {
+                    Ok(_) => {
+                        self.settings.close();
+                        if self.home_view {
+                            self.home_task_open = true;
+                        }
+                        if self.inbox_view {
+                            self.inbox_task_open = true;
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not open task: {err}")),
+                }
+            }
             SettingsAction::UpdatePerson {
                 id,
                 name,

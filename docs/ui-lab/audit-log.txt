@@ -1,0 +1,37 @@
+# Audit log: create two tasks, complete one, then open Settings and capture the
+# local audit table with the honest API and webhooks section. Run from the
+# repository root with a scratch workspace:
+#
+#   mkdir target\ui-lab\audit-workspace
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/audit-workspace \
+#       --script docs/ui-lab/audit-log.txt --out target/ui-lab/audit-log
+resize 1440x1600
+
+# Every write below becomes one audit entry. Creating a task and completing it
+# cover the task lifecycle without filling the table with noise.
+hotkey ctrl+k
+type "new task"
+key Enter
+type "Plan the release"
+click "Create task"
+
+hotkey ctrl+k
+type "new task"
+key Enter
+type "Review the audit log"
+click "Create task"
+
+click "Plan the release"
+hotkey ctrl+k
+type "complete task"
+key Enter
+click "Dismiss notification"
+
+# Settings → Audit log is newest first. Clicking the filter scrolls the section
+# into view; the API and webhooks note follows the table.
+hotkey ctrl+k
+type "settings"
+key Enter
+click "Filter audit log"
+shot audit-log

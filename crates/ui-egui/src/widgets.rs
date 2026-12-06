@@ -1943,6 +1943,9 @@ impl ToastState {
                         ui.scope_id().with("toast-close"),
                         Sense::click(),
                     );
+                    close.widget_info(|| {
+                        WidgetInfo::labeled(Role::Button, true, "Dismiss notification")
+                    });
                     let hovered = close.hovered();
                     if hovered {
                         painter.rect_filled(

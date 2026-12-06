@@ -523,6 +523,9 @@ pub enum Command {
         destination: PathBuf,
         format: ExportFormat,
     },
+    /// Empties the local audit log. Clearing deliberately records no final
+    /// entry, so the log is truly empty afterwards.
+    ClearAuditLog,
     Refresh,
     GitSync,
     ToggleTheme,

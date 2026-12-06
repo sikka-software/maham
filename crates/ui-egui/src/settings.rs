@@ -13,7 +13,10 @@ use egui::{
     CornerRadius, Event, Frame, Grid, Key, Label, Layout, Margin, Modifiers, RichText, ScrollArea,
     Sense, Stroke, TextEdit, Ui,
 };
-use maham_engine::{BackupInfo, Engine, ExportFormat, Person, Theme};
+use maham_engine::{
+    AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine, ExportFormat, Person, Theme,
+    MAX_AUDIT_ENTRIES,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::changelog::{self, CURRENT_VERSION};
@@ -871,6 +874,12 @@ pub enum SettingsAction {
     RevealBackup(PathBuf),
     /// Picks a destination and exports tasks in the chosen format.
     ExportTasks(ExportFormat),
+    /// Empties the local audit log after confirmation.
+    ClearAuditLog,
+    /// Saves the local audit log as JSONL through the host shell.
+    ExportAudit,
+    /// Selects a task referenced by an audit entry.
+    OpenAuditTask(String),
     /// The workspace profile was written to preferences.
     WorkspaceProfileSaved,
     /// Opens the user guide in the host browser.
@@ -934,6 +943,33 @@ struct BackupPanel {
     loaded: bool,
     error: Option<String>,
     format: ExportFormat,
+}
+
+/// Cached audit entries, filter text, and destructive-action confirmation.
+#[derive(Debug)]
+struct AuditPanel {
+    entries: Vec<AuditEntry>,
+    loaded: bool,
+    filter: String,
+    /// How many matching entries the table shows before Load more.
+    limit: usize,
+    status: AuditStatus,
+    confirm_clear: bool,
+    copied_example: bool,
+}
+
+impl Default for AuditPanel {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            loaded: false,
+            filter: String::new(),
+            limit: 50,
+            status: AuditStatus::default(),
+            confirm_clear: false,
+            copied_example: false,
+        }
+    }
 }
 
 /// Build facts shown in About and written into local diagnostics.
@@ -1231,6 +1267,8 @@ pub struct SettingsPage {
     trash_confirm_empty: bool,
     /// Completed backups and export choices shown in Settings.
     backups: BackupPanel,
+    /// Local audit entries and their filter state.
+    audit: AuditPanel,
     /// Shortcut row currently listening for a key combination.
     shortcut_capture: Option<ShortcutAction>,
     /// Why the last attempted shortcut was not saved.
@@ -1255,6 +1293,9 @@ impl SettingsPage {
     pub fn open(&mut self) {
         self.open = true;
         self.backups.loaded = false;
+        self.audit.loaded = false;
+        self.audit.confirm_clear = false;
+        self.audit.copied_example = false;
     }
 
     pub fn close(&mut self) {
@@ -1279,6 +1320,8 @@ impl SettingsPage {
         self.quiet_end_draft = None;
         self.trash_confirm = None;
         self.trash_confirm_empty = false;
+        self.audit.confirm_clear = false;
+        self.audit.copied_example = false;
         self.shortcut_capture = None;
         self.shortcut_warning = None;
         self.shortcuts_reset_confirm = false;
@@ -1323,6 +1366,21 @@ impl SettingsPage {
         }
     }
 
+    /// Reloads the audit log after a clear or from a manual refresh.
+    pub fn refresh_audit(&mut self, engine: &Engine) {
+        self.audit.loaded = false;
+        self.load_audit(engine);
+    }
+
+    fn load_audit(&mut self, engine: &Engine) {
+        if self.audit.loaded {
+            return;
+        }
+        self.audit.loaded = true;
+        self.audit.status = engine.audit_status();
+        self.audit.entries = engine.audit_entries(MAX_AUDIT_ENTRIES, None);
+    }
+
     /// Keeps the drafts aligned with the saved workspace and current person.
     fn prepare_drafts(&mut self, engine: &Engine, prefs: &Preferences) {
         if self.workspace_draft.is_none() {
@@ -1358,6 +1416,7 @@ impl SettingsPage {
         } = capabilities;
         let mut action = None;
         self.load_backups(engine);
+        self.load_audit(engine);
         self.prepare_drafts(engine, prefs);
         let workspace_root = engine
             .workspace()
@@ -1465,6 +1524,15 @@ impl SettingsPage {
                                 &mut self.backups,
                                 &mut action,
                             );
+                            audit_log(
+                                ui,
+                                tokens,
+                                engine,
+                                can_save_text,
+                                &mut self.audit,
+                                &mut action,
+                            );
+                            api_and_webhooks(ui, tokens, &mut self.audit);
                             help(
                                 ui,
                                 tokens,
@@ -3497,7 +3565,7 @@ fn backups_and_export(
                 ui,
                 tokens,
                 "Workspace backups",
-                "Each backup copies tasks/, tasks/.maham.yaml, and tasks/.maham-docs/. The trash is never copied, and the ten newest backups are kept.",
+                "Each backup copies tasks/, tasks/.maham.yaml, and tasks/.maham-docs/. The trash and the local audit log are never copied, and the ten newest backups are kept.",
             );
             ui.add_space(SPACE_3);
             ui.horizontal(|ui| {
@@ -3648,6 +3716,403 @@ fn backups_and_export(
                     );
                 }
             });
+        },
+    );
+}
+
+fn audit_log(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    can_save_text: bool,
+    panel: &mut AuditPanel,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Audit log",
+        "A local record of task and workspace changes. It is written to tasks/.maham-audit.jsonl and never leaves this workspace.",
+        |ui| {
+            if !engine.has_workspace() {
+                ui.label(
+                    RichText::new("Open a workspace to keep an audit log.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+                return;
+            }
+            if engine.audit_path().is_none() {
+                ui.label(
+                    RichText::new(
+                        "This workspace has no local tasks folder, so there is no audit file to show. The desktop app keeps the log inside the workspace folder.",
+                    )
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+                );
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new(
+                        "Exporting the audit log is only available in the desktop app.",
+                    )
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_faint),
+                );
+                return;
+            }
+
+            ui.horizontal(|ui| {
+                let filter = ui
+                    .add_sized(
+                        vec2(250.0, CONTROL_HEIGHT),
+                        TextEdit::singleline(&mut panel.filter)
+                            .hint_text("Filter by command, actor, or task")
+                            .font(fonts::regular(12.0)),
+                    )
+                    .accessible_name("Filter audit log");
+                if filter.changed() {
+                    panel.limit = 50;
+                }
+                if widgets::button(ui, tokens, "Refresh", ButtonStyle::Secondary, false).clicked()
+                {
+                    panel.loaded = false;
+                    panel.confirm_clear = false;
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Clear audit log",
+                        ButtonStyle::Danger,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        panel.confirm_clear = true;
+                    }
+                    if can_save_text
+                        && widgets::button(ui, tokens, "Export log", ButtonStyle::Secondary, false)
+                            .clicked()
+                    {
+                        *action = Some(SettingsAction::ExportAudit);
+                    }
+                });
+            });
+            if !can_save_text {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new("Exporting the audit log is only available in the desktop app.")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            }
+
+            if panel.status.errors > 0 {
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new(format!(
+                        "Some audit reads or writes failed ({}). Commands still ran.",
+                        panel.status.errors
+                    ))
+                    .font(fonts::regular(11.0))
+                    .color(tokens.danger),
+                );
+                if let Some(error) = panel.status.last_error.as_deref() {
+                    ui.label(
+                        RichText::new(error)
+                            .font(fonts::mono(10.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+            }
+            if panel.status.malformed > 0 {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(format!(
+                        "Skipped {} malformed audit line{}.",
+                        panel.status.malformed,
+                        if panel.status.malformed == 1 { "" } else { "s" }
+                    ))
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_faint),
+                );
+            }
+
+            ui.add_space(SPACE_3);
+            if panel.entries.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "No changes recorded yet. Create or edit a task and the command will appear here.",
+                    )
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+                );
+                return;
+            }
+
+            let filter = AuditFilter::new(panel.filter.clone());
+            let matching: Vec<&AuditEntry> = panel
+                .entries
+                .iter()
+                .filter(|entry| filter.matches(entry))
+                .collect();
+            if matching.is_empty() {
+                ui.label(
+                    RichText::new(format!(
+                        "No audit entries match \"{}\".",
+                        panel.filter.trim()
+                    ))
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+                );
+                return;
+            }
+
+            Grid::new("settings-audit-log")
+                .num_columns(5)
+                .striped(true)
+                .spacing([SPACE_2, SPACE_1])
+                .show(ui, |ui| {
+                    for (label, width) in [
+                        ("TIME", 100.0),
+                        ("ACTOR", 84.0),
+                        ("COMMAND", 112.0),
+                        ("SUMMARY", 286.0),
+                        ("TASK", 96.0),
+                    ] {
+                        audit_cell(
+                            ui,
+                            label,
+                            width,
+                            tokens.text_faint,
+                            fonts::semibold(9.5),
+                            None,
+                        );
+                    }
+                    ui.end_row();
+
+                    for entry in matching.iter().take(panel.limit) {
+                        let at = entry.at.with_timezone(&Local);
+                        audit_cell(
+                            ui,
+                            &at.format("%b %-d, %H:%M").to_string(),
+                            100.0,
+                            tokens.text_faint,
+                            fonts::regular(10.5),
+                            Some(&entry.at.to_rfc3339()),
+                        );
+                        audit_cell(
+                            ui,
+                            &entry.actor,
+                            84.0,
+                            tokens.text_muted,
+                            fonts::regular(10.5),
+                            None,
+                        );
+                        audit_cell(
+                            ui,
+                            &entry.command,
+                            112.0,
+                            tokens.text,
+                            fonts::mono(10.0),
+                            None,
+                        );
+                        audit_cell(
+                            ui,
+                            &entry.summary,
+                            286.0,
+                            tokens.text_muted,
+                            fonts::regular(10.5),
+                            Some(&entry.summary),
+                        );
+                        match entry.task_key.as_deref() {
+                            Some(key) => match engine.task(key) {
+                                Some(task) => {
+                                    let response = widgets::button(
+                                        ui,
+                                        tokens,
+                                        "Open",
+                                        ButtonStyle::Ghost,
+                                        false,
+                                    )
+                                    .accessible_name(format!("Open task {}", task.title));
+                                    if response.clicked() {
+                                        *action =
+                                            Some(SettingsAction::OpenAuditTask(key.to_owned()));
+                                    }
+                                    response.on_hover_text(format!("{}\n{key}", task.title));
+                                }
+                                None => audit_cell(
+                                    ui,
+                                    "Deleted task",
+                                    96.0,
+                                    tokens.text_faint,
+                                    fonts::regular(10.5),
+                                    Some(key),
+                                ),
+                            },
+                            None => {
+                                ui.label("");
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+
+            ui.add_space(SPACE_3);
+            let shown = panel.limit.min(matching.len());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Showing {shown} of {} matching entries.",
+                        matching.len()
+                    ))
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_faint),
+                );
+                if matching.len() > panel.limit {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Load more",
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            panel.limit += 50;
+                        }
+                    });
+                }
+            });
+
+            if panel.confirm_clear {
+                ui.add_space(SPACE_3);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(
+                            "Clear the local audit log? This cannot be undone, and the clear itself is not recorded.",
+                        )
+                        .font(fonts::regular(11.5))
+                        .color(tokens.danger),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Clear audit log",
+                            ButtonStyle::Danger,
+                            false,
+                        )
+                        .accessible_name("Confirm clear audit log")
+                        .clicked()
+                        {
+                            panel.confirm_clear = false;
+                            *action = Some(SettingsAction::ClearAuditLog);
+                        }
+                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                            .accessible_name("Cancel clear audit log")
+                            .clicked()
+                        {
+                            panel.confirm_clear = false;
+                        }
+                    });
+                });
+            }
+        },
+    );
+}
+
+fn audit_cell(
+    ui: &mut Ui,
+    text: &str,
+    width: f32,
+    color: Color32,
+    font: egui::FontId,
+    hover: Option<&str>,
+) {
+    ui.allocate_ui_with_layout(
+        vec2(width, 18.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_size(vec2(width, 18.0));
+            let response =
+                ui.add(Label::new(RichText::new(text).font(font).color(color)).truncate());
+            if let Some(hover) = hover {
+                response.on_hover_text(hover);
+            }
+        },
+    );
+}
+
+/// A local CLI example. It uses a placeholder path so screenshots and copied
+/// text never leak the developer's folder layout.
+const CLI_EXAMPLE: &str = "maham-cli --workspace \"path/to/workspace\" audit list --limit 20 --json\n\
+maham-cli --workspace \"path/to/workspace\" tasks create --title \"Ship the release\" --list \"My Space/Projects\" --json\n\
+maham-cli --workspace \"path/to/workspace\" tasks update \"My Space/Projects/ship-the-release\" --status done --json";
+
+fn api_and_webhooks(ui: &mut Ui, tokens: &Tokens, panel: &mut AuditPanel) {
+    section(
+        ui,
+        tokens,
+        "API and webhooks",
+        "There is no hosted API, no OAuth, and no webhook delivery in a local workspace. Maham does not create tokens or endpoints that would do nothing.",
+        |ui| {
+            ui.label(
+                RichText::new(
+                    "For scripts and agents, use the desktop CLI. It writes through the same engine as this app and prints stable JSON when you pass --json. The CLI currently builds from source with cargo build --release -p maham-cli.",
+                )
+                .font(fonts::regular(11.5))
+                .color(tokens.text_muted),
+            );
+            ui.add_space(SPACE_2);
+            Frame::NONE
+                .fill(tokens.panel_alt)
+                .stroke(Stroke::new(1.0, tokens.border))
+                .corner_radius(CornerRadius::same(RADIUS_SM))
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        Label::new(
+                            RichText::new(CLI_EXAMPLE)
+                                .font(fonts::mono(10.5))
+                                .color(tokens.text),
+                        )
+                        .wrap(),
+                    );
+                });
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                if widgets::button(
+                    ui,
+                    tokens,
+                    "Copy CLI example",
+                    ButtonStyle::Secondary,
+                    false,
+                )
+                .clicked()
+                {
+                    ui.ctx().copy_text(CLI_EXAMPLE.to_owned());
+                    panel.copied_example = true;
+                }
+                if panel.copied_example {
+                    ui.label(
+                        RichText::new("Copied to clipboard")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+            });
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new(
+                    "The audit log above is the local record of what those commands changed. Webhooks would need a background service to receive and retry deliveries; this app does not ship one, so there is no webhook form here.",
+                )
+                .font(fonts::regular(11.5))
+                .color(tokens.text_muted),
+            );
         },
     );
 }
@@ -3880,7 +4345,7 @@ fn help(
                 help_paragraph(
                     ui,
                     tokens,
-                    "Create backup now copies tasks/, tasks/.maham.yaml, and tasks/.maham-docs/ into the hidden .maham-backups folder. The ten newest backups are kept and the trash is never copied.",
+                    "Create backup now copies tasks/, tasks/.maham.yaml, and tasks/.maham-docs/ into the hidden .maham-backups folder. The ten newest backups are kept, and the trash and local audit log are never copied.",
                 );
                 help_paragraph(
                     ui,

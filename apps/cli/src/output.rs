@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use chrono::SecondsFormat;
-use maham_engine::Task;
+use maham_engine::{AuditEntry, Task};
 use serde_json::{json, Value};
 
 use crate::error::Result;
@@ -146,6 +146,46 @@ pub fn print_notice(notice: &str, json_output: bool) -> Result<()> {
     }
     println!("{notice}");
     Ok(())
+}
+
+/// Newest-first audit rows. Times are local for humans; JSON keeps UTC.
+pub fn print_audit_table(entries: &[AuditEntry]) {
+    if entries.is_empty() {
+        println!("No audit entries.");
+        return;
+    }
+
+    let actor_width = entries
+        .iter()
+        .map(|entry| entry.actor.len())
+        .max()
+        .unwrap_or(5)
+        .clamp(5, 24);
+    let command_width = entries
+        .iter()
+        .map(|entry| entry.command.len())
+        .max()
+        .unwrap_or(7)
+        .clamp(7, 28);
+    println!(
+        "{:<16}  {:<actor_width$}  {:<command_width$}  TASK  SUMMARY",
+        "TIME", "ACTOR", "COMMAND"
+    );
+    for entry in entries {
+        let at = entry
+            .at
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string();
+        println!(
+            "{:<16}  {:<actor_width$}  {:<command_width$}  {}  {}",
+            at,
+            entry.actor,
+            entry.command,
+            entry.task_key.as_deref().unwrap_or("-"),
+            entry.summary
+        );
+    }
 }
 
 pub fn print_list_table(lists: &[(String, usize)], inbox: usize) {

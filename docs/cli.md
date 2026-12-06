@@ -64,6 +64,8 @@ maham-cli spaces rename FROM TO [--json]
 maham-cli spaces delete NAME --yes [--json]
 maham-cli workspace [--json]
 maham-cli summary [--json]
+maham-cli audit list [--limit N] [--filter TEXT] [--json]
+maham-cli audit clear --yes [--json]
 maham-cli sync-git [--json]
 maham-cli tools
 ```
@@ -84,6 +86,29 @@ equivalent to `--inbox`.
 Delete commands require `--yes`. List deletion moves the list's tasks to the
 inbox first; it does not delete the tasks. `lists create` uses the first space
 when `--space` is omitted, creating `My Space` if the workspace has none.
+
+## Audit log
+
+Every mutating command that changes task or workspace configuration appends one
+JSON object per line to `<workspace>/tasks/.maham-audit.jsonl`. The file is
+local-only: Maham sends nothing anywhere. It keeps the newest 5000 lines and is
+excluded from the task scanner, backups, exports, and the trash.
+
+```sh
+maham-cli audit list --limit 20 --json
+maham-cli audit list --filter "status" --json
+maham-cli audit clear --yes
+```
+
+`audit list` returns entries newest first. `--filter` matches the command,
+actor, task key, and summary without regard to case. Reading skips malformed
+lines; JSON output includes an `audit` object with the file path, skipped-line
+count, and any failed audit writes. `audit clear` removes the file and does not
+record the clear itself, so an emptied log stays empty.
+
+Actions in the desktop app write the same log. There is no hosted API, OAuth, or
+webhook delivery in a local workspace; Settings → API and webhooks states that
+plainly and offers this CLI example instead.
 
 ## JSON output
 

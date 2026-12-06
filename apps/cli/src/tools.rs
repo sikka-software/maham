@@ -195,6 +195,7 @@ mod tests {
         assert!(names.contains(&"tasks move"));
         assert!(names.contains(&"lists list"));
         assert!(names.contains(&"summary"));
+        assert!(names.contains(&"audit list"));
         assert!(names.contains(&"tools"));
     }
 }

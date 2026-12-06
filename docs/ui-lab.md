@@ -148,6 +148,19 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/backups-and-export.txt --out target/ui-lab/backups-export
 ```
 
+[`audit-log.txt`](ui-lab/audit-log.txt) creates two tasks and completes one in a
+scratch workspace, then captures Settings → Audit log with the newest-first
+table and the API and webhooks note:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/audit-workspace \
+    --script docs/ui-lab/audit-log.txt --out target/ui-lab/audit-log
+```
+
+The reviewed result is checked in as
+[`screenshot-audit-log.png`](screenshot-audit-log.png).
+
 [`notifications.txt`](ui-lab/notifications.txt) creates local assignment,
 comment, and status activity, then captures Settings → Notifications with every
 event on, with status changes hidden and only mentions kept, with quiet hours
