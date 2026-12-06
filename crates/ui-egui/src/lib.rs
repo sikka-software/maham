@@ -5,6 +5,7 @@
 
 mod app;
 mod automations;
+mod changelog;
 mod columns;
 mod docs_format;
 mod editor;

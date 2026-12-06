@@ -169,6 +169,28 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/keyboard-shortcuts.txt --out target/ui-lab/keyboard-shortcuts
 ```
 
+[`about-and-whats-new.txt`](ui-lab/about-and-whats-new.txt) opens Settings →
+About in a scratch workspace, captures the build facts and local-first statement,
+then opens the What's new window from About:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/help-workspace \
+    --script docs/ui-lab/about-and-whats-new.txt --out target/ui-lab/help
+```
+
+[`bug-report.txt`](ui-lab/bug-report.txt) fills the local bug report form,
+includes the workspace path, and captures the generated diagnostic preview:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/help-workspace \
+    --script docs/ui-lab/bug-report.txt --out target/ui-lab/help
+```
+
+The scratch workspace folder must exist first. The scripts only read it and
+write screenshots, never preferences.
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

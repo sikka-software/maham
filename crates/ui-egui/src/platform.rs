@@ -34,6 +34,23 @@ pub trait Platform: 'static {
         false
     }
 
+    /// Opens an http or https address in the user's browser. The browser build
+    /// returns false so the UI can explain that links are desktop-only.
+    fn open_external_url(&mut self, _url: &str) -> bool {
+        false
+    }
+
+    /// Whether the shell can write a generated text file chosen by the user.
+    fn supports_text_save(&self) -> bool {
+        false
+    }
+
+    /// Asks the user where to save generated text. Returns the saved path, or
+    /// `None` when the picker was cancelled or the shell cannot save files.
+    fn save_text_file(&mut self, _suggested_name: &str, _contents: &str) -> Option<PathBuf> {
+        None
+    }
+
     fn last_workspace(&mut self) -> Option<PathBuf> {
         None
     }

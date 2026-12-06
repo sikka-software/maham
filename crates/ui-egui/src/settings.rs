@@ -5,16 +5,18 @@
 //! [`crate::Platform`], so this module stays free of file I/O.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike, Utc};
 use egui::{
-    os::OperatingSystem, vec2, Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, Event,
-    Frame, Grid, Key, Layout, Margin, Modifiers, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
+    os::OperatingSystem, vec2, Align, Align2, CentralPanel, Checkbox, Color32, ComboBox,
+    CornerRadius, Event, Frame, Grid, Key, Label, Layout, Margin, Modifiers, RichText, ScrollArea,
+    Sense, Stroke, TextEdit, Ui,
 };
 use maham_engine::{BackupInfo, Engine, ExportFormat, Person, Theme};
 use serde::{Deserialize, Serialize};
 
+use crate::changelog::{self, CURRENT_VERSION};
 use crate::fonts;
 use crate::formats::{self, Currency, DateFormat, Formats, TimeFormat, TimeZone};
 use crate::shortcuts::{self, Binding, ShortcutAction};
@@ -25,6 +27,10 @@ use crate::theme::{
 use crate::widgets::{self, ButtonStyle, Icon};
 
 const CONTENT_WIDTH: f32 = 760.0;
+
+/// Documentation and release pages opened from Settings.
+pub const USER_GUIDE_URL: &str = "https://github.com/sikka-software/maham#readme";
+pub const RELEASE_NOTES_URL: &str = "https://github.com/sikka-software/maham/releases";
 
 const SCALES: [(f32, &str); 4] = [(0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%")];
 
@@ -257,6 +263,10 @@ pub struct Preferences {
     /// its default; an empty value leaves the action unbound.
     #[serde(default)]
     pub shortcuts: BTreeMap<String, String>,
+    /// Last version whose What's new window was acknowledged. Empty means the
+    /// user has never dismissed one, so the current release notes are shown.
+    #[serde(default)]
+    pub whats_new_seen_version: String,
 }
 
 fn default_dashboard_cards() -> Vec<String> {
@@ -331,6 +341,16 @@ fn is_valid_workspace_slug(raw: &str) -> bool {
         && raw
             .chars()
             .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+}
+
+/// A workspace path without Windows' verbatim prefix, which is an internal
+/// detail and makes diagnostics harder to read.
+fn display_local_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    match text.strip_prefix(r"\\?\") {
+        Some(stripped) => stripped.to_owned(),
+        None => text,
+    }
 }
 
 /// Canonical `#RRGGBB` form of a profile colour, or `None` for invalid input.
@@ -447,6 +467,7 @@ impl Default for Preferences {
             workspace_slug: String::new(),
             workspace_color: String::new(),
             shortcuts: BTreeMap::new(),
+            whats_new_seen_version: String::new(),
         }
     }
 }
@@ -575,6 +596,7 @@ impl Preferences {
         }
         self.workspace_color = normalize_hex_color(&self.workspace_color).unwrap_or_default();
         self.shortcuts = shortcuts::normalize_overrides(&self.shortcuts);
+        self.whats_new_seen_version = self.whats_new_seen_version.trim().to_owned();
         let mut seen = std::collections::BTreeSet::new();
         self.home_cards = self
             .home_cards
@@ -714,6 +736,17 @@ fn normalize_recent_searches(searches: Vec<String>) -> Vec<String> {
     normalized
 }
 
+/// Host-shell abilities the settings page can offer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SettingsCapabilities {
+    /// A native folder picker is available.
+    pub can_pick_folder: bool,
+    /// Task export can write to a local folder.
+    pub can_export: bool,
+    /// Generated text can be saved to a local file.
+    pub can_save_text: bool,
+}
+
 /// Actions the settings page asks the app to perform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsAction {
@@ -749,6 +782,14 @@ pub enum SettingsAction {
     ExportTasks(ExportFormat),
     /// The workspace profile was written to preferences.
     WorkspaceProfileSaved,
+    /// Opens the user guide in the host browser.
+    OpenUserGuide,
+    /// Opens the GitHub releases page in the host browser.
+    OpenReleaseNotes,
+    /// Shows the What's new window.
+    OpenWhatsNew,
+    /// Saves a generated diagnostic report through the host shell.
+    SaveDiagnostics(String),
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -802,6 +843,276 @@ struct BackupPanel {
     format: ExportFormat,
 }
 
+/// Build facts shown in About and written into local diagnostics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppDiagnostics {
+    pub version: &'static str,
+    pub build: &'static str,
+    pub os: &'static str,
+    pub arch: &'static str,
+}
+
+impl AppDiagnostics {
+    pub fn current() -> Self {
+        Self {
+            version: CURRENT_VERSION,
+            build: if cfg!(debug_assertions) {
+                "debug"
+            } else {
+                "release"
+            },
+            os: std::env::consts::OS,
+            arch: std::env::consts::ARCH,
+        }
+    }
+
+    /// Human-readable build profile for the About facts.
+    pub fn build_label(&self) -> &'static str {
+        if self.build == "release" {
+            "Release"
+        } else {
+            "Debug"
+        }
+    }
+
+    /// Target platform, with a clearer label for the browser build.
+    pub fn platform_label(&self) -> String {
+        if cfg!(target_arch = "wasm32") || self.os == "unknown" {
+            format!("Web ({})", self.arch)
+        } else {
+            format!("{} {}", self.os, self.arch)
+        }
+    }
+}
+
+/// What a generated diagnostic report may include.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiagnosticOptions {
+    /// Include the local workspace path. Off by default.
+    pub include_workspace: bool,
+    /// Ask for recent app log lines. Off by default; this build keeps no log
+    /// buffer, so the report says so instead of inventing entries.
+    pub include_logs: bool,
+}
+
+/// Version, platform, and storage facts. The report never reads the person
+/// registry, so a user's name and email cannot leak into it.
+pub fn build_diagnostics(
+    app: &AppDiagnostics,
+    workspace: Option<&Path>,
+    options: DiagnosticOptions,
+) -> String {
+    let mut text = String::new();
+    text.push_str("Maham diagnostics\n");
+    text.push_str(&format!("Version: {}\n", app.version));
+    text.push_str(&format!("Build: {}\n", app.build));
+    text.push_str(&format!("Platform: {}\n", app.platform_label()));
+    match workspace {
+        Some(path) if options.include_workspace => {
+            text.push_str(&format!("Workspace: {}\n", display_local_path(path)));
+        }
+        Some(_) => text.push_str("Workspace: hidden (not included)\n"),
+        None => text.push_str("Workspace: no workspace open\n"),
+    }
+    text.push_str(
+        "Storage: local-first; tasks are plain Markdown files in the opened workspace. No telemetry or Maham server.\n",
+    );
+    if options.include_logs {
+        text.push_str(
+            "\nApp log lines\n-------------\nThis build keeps no log buffer, so there are no log lines to include.\n",
+        );
+    } else {
+        text.push_str("\nApp logs: not collected by this build.\n");
+    }
+    text
+}
+
+/// A local bug report preview. It is only copied or saved when the user asks;
+/// nothing here is sent over the network.
+pub fn build_bug_report(
+    app: &AppDiagnostics,
+    workspace: Option<&Path>,
+    summary: &str,
+    details: &str,
+    options: DiagnosticOptions,
+) -> String {
+    let summary = summary.trim();
+    let details = details.trim();
+    let mut text = String::new();
+    text.push_str("Maham bug report\n");
+    text.push_str("================\n\n");
+    text.push_str("Summary\n-------\n");
+    text.push_str(if summary.is_empty() {
+        "(not provided)\n"
+    } else {
+        summary
+    });
+    if !summary.is_empty() {
+        text.push('\n');
+    }
+    text.push_str("\nDetails\n-------\n");
+    text.push_str(if details.is_empty() {
+        "(not provided)\n"
+    } else {
+        details
+    });
+    if !details.is_empty() {
+        text.push('\n');
+    }
+    text.push_str(&format!(
+        "\nGenerated: {}\n\n",
+        Utc::now().format("%Y-%m-%d %H:%M UTC")
+    ));
+    text.push_str(&build_diagnostics(app, workspace, options));
+    text
+}
+
+/// Unsaved bug report form. It stays transient and is cleared when Settings
+/// closes so a half-written report is not left in memory.
+#[derive(Debug, Default)]
+struct BugReportDraft {
+    summary: String,
+    details: String,
+    include_workspace: bool,
+    include_logs: bool,
+    copied: bool,
+}
+
+/// One-time release notes window. It is non-blocking: the rest of the app
+/// stays usable while it is open.
+#[derive(Debug, Default)]
+pub struct WhatsNewDialog {
+    open: bool,
+    dont_show_again: bool,
+}
+
+impl WhatsNewDialog {
+    /// Opens automatically only when the build is newer than the stored
+    /// dismissal and the caller allows it (the UI lab opts out).
+    pub fn new(prefs: &Preferences, auto_open: bool) -> Self {
+        Self {
+            open: auto_open && changelog::should_show_whats_new(&prefs.whats_new_seen_version),
+            dont_show_again: false,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+        self.dont_show_again = false;
+    }
+
+    /// Records this version as seen and closes the window.
+    pub fn dismiss(&mut self, prefs: &mut Preferences) {
+        prefs.whats_new_seen_version = CURRENT_VERSION.to_owned();
+        self.open = false;
+        self.dont_show_again = false;
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, tokens: &Tokens, prefs: &mut Preferences) {
+        if !self.open {
+            return;
+        }
+
+        let mut window_open = true;
+        let mut got_it = false;
+        egui::Window::new("What's new")
+            .id(egui::Id::unique("whats-new-window"))
+            .open(&mut window_open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(540.0)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(540.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("Version {CURRENT_VERSION}"))
+                            .font(fonts::semibold(14.0))
+                            .color(tokens.text),
+                    );
+                    ui.label(
+                        RichText::new("Release notes")
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_faint),
+                    );
+                });
+                ui.add_space(SPACE_3);
+
+                let releases = changelog::recent_releases(3);
+                for (index, release) in releases.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Version {}", release.version))
+                                .font(fonts::medium(12.5))
+                                .color(tokens.text),
+                        );
+                        ui.label(
+                            RichText::new(release.date)
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    });
+                    ui.add_space(SPACE_1);
+                    for item in release.items {
+                        whats_new_bullet(ui, tokens, item);
+                    }
+                    if index + 1 < releases.len() {
+                        ui.add_space(SPACE_3);
+                        ui.separator();
+                        ui.add_space(SPACE_2);
+                    }
+                }
+
+                ui.add_space(SPACE_4);
+                widgets::checkbox(
+                    ui,
+                    tokens,
+                    "Don't show again for this version",
+                    &mut self.dont_show_again,
+                );
+                if self.dont_show_again {
+                    prefs.whats_new_seen_version = CURRENT_VERSION.to_owned();
+                }
+
+                ui.add_space(SPACE_3);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, tokens, "Got it", ButtonStyle::Primary, false).clicked()
+                    {
+                        got_it = true;
+                    }
+                });
+            });
+
+        if got_it || !window_open {
+            self.dismiss(prefs);
+        }
+    }
+}
+
+fn whats_new_bullet(ui: &mut Ui, tokens: &Tokens, text: &str) {
+    ui.horizontal_top(|ui| {
+        let (dot, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
+        ui.painter().circle_filled(
+            egui::pos2(dot.center().x - 3.0, dot.center().y),
+            2.0,
+            tokens.accent,
+        );
+        ui.add(
+            Label::new(
+                RichText::new(text)
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+            )
+            .wrap(),
+        );
+    });
+    ui.add_space(2.0);
+}
+
 #[derive(Debug, Default)]
 pub struct SettingsPage {
     open: bool,
@@ -822,6 +1133,12 @@ pub struct SettingsPage {
     shortcut_warning: Option<String>,
     /// Whether Reset all is waiting for confirmation.
     shortcuts_reset_confirm: bool,
+    /// A Help card asked to scroll back to the shortcut editor.
+    scroll_to_shortcuts: bool,
+    /// Unsaved local bug report fields and preview state.
+    bug_report: BugReportDraft,
+    /// Whether the About diagnostics copy button was pressed this session.
+    about_copied: bool,
 }
 
 impl SettingsPage {
@@ -859,6 +1176,9 @@ impl SettingsPage {
         self.shortcut_capture = None;
         self.shortcut_warning = None;
         self.shortcuts_reset_confirm = false;
+        self.scroll_to_shortcuts = false;
+        self.bug_report = BugReportDraft::default();
+        self.about_copied = false;
     }
 
     /// Whether a shortcut row is listening for keys. The app skips global
@@ -921,12 +1241,19 @@ impl SettingsPage {
         tokens: &Tokens,
         engine: &Engine,
         prefs: &mut Preferences,
-        can_pick_folder: bool,
-        can_export: bool,
+        capabilities: SettingsCapabilities,
     ) -> Option<SettingsAction> {
+        let SettingsCapabilities {
+            can_pick_folder,
+            can_export,
+            can_save_text,
+        } = capabilities;
         let mut action = None;
         self.load_backups(engine);
         self.prepare_drafts(engine, prefs);
+        let workspace_root = engine
+            .workspace()
+            .and_then(|workspace| workspace.root.clone());
         let mut workspace_draft = self
             .workspace_draft
             .clone()
@@ -986,7 +1313,7 @@ impl SettingsPage {
                             workspace_profile(ui, tokens, prefs, &mut workspace_draft, &mut action);
                             personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
                             appearance(ui, tokens, prefs);
-                            keyboard_shortcuts(
+                            let shortcuts_response = keyboard_shortcuts(
                                 ui,
                                 tokens,
                                 prefs,
@@ -1022,8 +1349,34 @@ impl SettingsPage {
                                 &mut self.backups,
                                 &mut action,
                             );
+                            help(
+                                ui,
+                                tokens,
+                                prefs,
+                                &mut self.scroll_to_shortcuts,
+                                &mut action,
+                            );
+                            bug_report(
+                                ui,
+                                tokens,
+                                workspace_root.as_deref(),
+                                can_save_text,
+                                &mut self.bug_report,
+                                &mut action,
+                            );
                             workspace(ui, tokens, engine, can_pick_folder, &mut action);
-                            about(ui, tokens, &mut action);
+                            about(
+                                ui,
+                                tokens,
+                                workspace_root.as_deref(),
+                                &mut self.about_copied,
+                                &mut action,
+                            );
+                            if self.scroll_to_shortcuts {
+                                shortcuts_response.scroll_to_me(Some(Align::TOP));
+                                ui.ctx().request_repaint();
+                                self.scroll_to_shortcuts = false;
+                            }
                             ui.add_space(SPACE_5);
                         });
                 });
@@ -1578,7 +1931,7 @@ fn keyboard_shortcuts(
     capture: &mut Option<ShortcutAction>,
     warning: &mut Option<String>,
     reset_confirm: &mut bool,
-) {
+) -> egui::Response {
     // Bindings write into preferences as soon as they change. The existing
     // preference sync persists them, so there is no Save button to forget.
     let os = ui.ctx().os();
@@ -1711,7 +2064,7 @@ fn keyboard_shortcuts(
                 *warning = None;
             }
         },
-    );
+    )
 }
 
 /// Reads the next key combination while a row is capturing.
@@ -2911,35 +3264,485 @@ fn workspace(
     );
 }
 
-fn about(ui: &mut Ui, tokens: &Tokens, action: &mut Option<SettingsAction>) {
+fn help(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    prefs: &Preferences,
+    scroll_to_shortcuts: &mut bool,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Help",
+        "Short answers for everyday work, written for this build.",
+        |ui| {
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "What's new", ButtonStyle::Secondary, false)
+                    .clicked()
+                {
+                    *action = Some(SettingsAction::OpenWhatsNew);
+                }
+                ui.label(
+                    RichText::new("Release notes for the last three versions.")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            });
+            ui.add_space(SPACE_3);
+
+            help_topic(ui, tokens, "Getting started", |ui| {
+                help_paragraph(
+                    ui,
+                    tokens,
+                    "A workspace is a folder. Spaces, folders, and lists are directories inside tasks/; every task is a Markdown file in a list. Choose a space in the sidebar, then create a task with Ctrl/Cmd + N or the New task button.",
+                );
+                help_paragraph(
+                    ui,
+                    tokens,
+                    "Drag a task to another list to move its file. The Inbox holds tasks saved directly under tasks/, outside a space.",
+                );
+            });
+
+            help_topic(ui, tokens, "Markdown and Docs", |ui| {
+                help_paragraph(
+                    ui,
+                    tokens,
+                    "Task notes and Docs use Markdown. The Docs preview formats headings, checklists, tables, code blocks, and links; task notes stay editable as plain Markdown in the inspector.",
+                );
+                help_paragraph(
+                    ui,
+                    tokens,
+                    "Docs live in tasks/.maham-docs and support nested pages, favourites, a formatting toolbar, and preview. Ctrl/Cmd + S saves the open doc; task notes autosave while you type.",
+                );
+            });
+
+            help_topic(ui, tokens, "Keyboard shortcuts", |ui| {
+                let os = ui.ctx().os();
+                Grid::new("help-shortcuts")
+                    .num_columns(2)
+                    .spacing([SPACE_5, SPACE_2])
+                    .show(ui, |ui| {
+                        for action in ShortcutAction::ALL {
+                            ui.label(
+                                RichText::new(action.label())
+                                    .font(fonts::medium(12.0))
+                                    .color(tokens.text),
+                            );
+                            let bindings = shortcuts::bindings(action, &prefs.shortcuts);
+                            let label = if bindings.is_empty() {
+                                "Unassigned".to_owned()
+                            } else {
+                                bindings
+                                    .iter()
+                                    .map(|binding| binding.display_for(os))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            };
+                            ui.label(
+                                RichText::new(label)
+                                    .font(fonts::mono(11.5))
+                                    .color(tokens.text_muted),
+                            );
+                            ui.end_row();
+                        }
+                    });
+                ui.add_space(SPACE_2);
+                if widgets::button(
+                    ui,
+                    tokens,
+                    "Open keyboard shortcuts",
+                    ButtonStyle::Secondary,
+                    false,
+                )
+                .clicked()
+                {
+                    *scroll_to_shortcuts = true;
+                }
+                ui.label(
+                    RichText::new(
+                        "These are your current bindings. Change them in the Keyboard shortcuts section above.",
+                    )
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+                );
+            });
+
+            help_topic(ui, tokens, "Backups and export", |ui| {
+                help_paragraph(
+                    ui,
+                    tokens,
+                    "Create backup now copies tasks/, tasks/.maham.yaml, and tasks/.maham-docs/ into the hidden .maham-backups folder. The ten newest backups are kept and the trash is never copied.",
+                );
+                help_paragraph(
+                    ui,
+                    tokens,
+                    "Export writes every task except the trash to CSV or JSON. Backups and export are available in the desktop app with a local workspace.",
+                );
+            });
+
+            help_topic(ui, tokens, "Privacy and local-first storage", |ui| {
+                help_paragraph(
+                    ui,
+                    tokens,
+                    "The desktop app stores data only in the workspace folder you chose. There is no account, telemetry, or Maham server, and no background upload.",
+                );
+                help_paragraph(
+                    ui,
+                    tokens,
+                    "The browser build is GitHub-backed: it reads tasks/ from the repository you connect and commits changes through GitHub. It does not use any other service.",
+                );
+            });
+
+            help_topic(ui, tokens, "Troubleshooting", |ui| {
+                help_paragraph(
+                    ui,
+                    tokens,
+                    "If edits from another editor do not appear, use Reload from disk in the Workspace section. If Git sync stalls, check the status bar and your remote permissions.",
+                );
+                help_paragraph(
+                    ui,
+                    tokens,
+                    "A malformed task file is skipped instead of deleted; fix its YAML and reload. If something still goes wrong, build a report under Report a bug.",
+                );
+            });
+        },
+    );
+}
+
+fn help_topic(ui: &mut Ui, tokens: &Tokens, title: &str, add: impl FnOnce(&mut Ui)) {
+    egui::CollapsingHeader::new(
+        RichText::new(title)
+            .font(fonts::medium(12.5))
+            .color(tokens.text),
+    )
+    .id_salt(format!("help-topic-{title}"))
+    .default_open(false)
+    .show(ui, add);
+    ui.add_space(SPACE_1);
+}
+
+fn help_paragraph(ui: &mut Ui, tokens: &Tokens, text: &str) {
+    ui.label(
+        RichText::new(text)
+            .font(fonts::regular(11.5))
+            .color(tokens.text_muted),
+    );
+    ui.add_space(SPACE_2);
+}
+
+fn bug_report(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    workspace: Option<&Path>,
+    can_save_text: bool,
+    report: &mut BugReportDraft,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Report a bug",
+        "Build a local report you can review, copy, or save. Nothing is sent automatically.",
+        |ui| {
+            setting_label(ui, tokens, "Summary", "What went wrong, in one sentence.");
+            ui.add_space(SPACE_2);
+            let summary = ui
+                .add(
+                    TextEdit::singleline(&mut report.summary)
+                        .font(fonts::regular(13.0))
+                        .hint_text("Saving a task closes the inspector")
+                        .margin(Margin::symmetric(10, 8))
+                        .desired_width(f32::INFINITY)
+                        .id_salt("bug-report-summary"),
+                )
+                .accessible_name("Bug summary");
+            ui.add_space(SPACE_4);
+
+            setting_label(
+                ui,
+                tokens,
+                "Details",
+                "Steps to reproduce, what you expected, and what happened.",
+            );
+            ui.add_space(SPACE_2);
+            let details = ui
+                .add(
+                    TextEdit::multiline(&mut report.details)
+                        .font(fonts::regular(13.0))
+                        .hint_text("1. Open a list\n2. Change a status\n3. …")
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY)
+                        .margin(Margin::symmetric(10, 8))
+                        .id_salt("bug-report-details"),
+                )
+                .accessible_name("Bug details");
+            if summary.changed() || details.changed() {
+                report.copied = false;
+            }
+            ui.add_space(SPACE_4);
+
+            ui.horizontal(|ui| {
+                let workspace_available = workspace.is_some();
+                let response = ui.add_enabled(
+                    workspace_available,
+                    Checkbox::new(&mut report.include_workspace, "Include workspace path"),
+                );
+                if response.changed() {
+                    report.copied = false;
+                }
+                if let Some(path) = workspace {
+                    ui.label(
+                        RichText::new(display_local_path(path))
+                            .font(fonts::mono(10.5))
+                            .color(tokens.text_faint),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new("No workspace is open.")
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                    );
+                }
+            });
+            ui.add_space(SPACE_2);
+            widgets::checkbox_enabled(
+                ui,
+                tokens,
+                "Include recent app log lines",
+                &mut report.include_logs,
+                false,
+            );
+            ui.label(
+                RichText::new(
+                    "App logs are not collected in this build, so a report contains the version, platform, and workspace path only when you include it. Your profile name and email are never added.",
+                )
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+            );
+            ui.add_space(SPACE_4);
+
+            let options = DiagnosticOptions {
+                include_workspace: report.include_workspace,
+                include_logs: report.include_logs,
+            };
+            let preview = build_bug_report(
+                &AppDiagnostics::current(),
+                workspace,
+                &report.summary,
+                &report.details,
+                options,
+            );
+
+            setting_label(
+                ui,
+                tokens,
+                "Diagnostic preview",
+                "Review this text before sharing it. It stays on this machine unless you copy or save it.",
+            );
+            ui.add_space(SPACE_2);
+            Frame::NONE
+                .fill(tokens.input)
+                .stroke(Stroke::new(1.0, tokens.border))
+                .corner_radius(CornerRadius::same(RADIUS_SM))
+                .inner_margin(Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let mut preview_text = preview.clone();
+                    ui.add(
+                        TextEdit::multiline(&mut preview_text)
+                            .font(fonts::mono(10.5))
+                            .desired_rows(9)
+                            .desired_width(f32::INFINITY)
+                            .interactive(false)
+                            .id_salt("bug-report-preview"),
+                    )
+                    .accessible_name("Bug report preview");
+                });
+            ui.add_space(SPACE_3);
+
+            ui.horizontal(|ui| {
+                if widgets::button(
+                    ui,
+                    tokens,
+                    "Copy to clipboard",
+                    ButtonStyle::Secondary,
+                    false,
+                )
+                .clicked()
+                {
+                    ui.ctx().copy_text(preview.clone());
+                    report.copied = true;
+                }
+                ui.add_enabled_ui(can_save_text, |ui| {
+                    if widgets::button(ui, tokens, "Save to file…", ButtonStyle::Secondary, false)
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::SaveDiagnostics(preview.clone()));
+                    }
+                });
+                if !can_save_text {
+                    ui.label(
+                        RichText::new("Saving to a file is only available in the desktop app.")
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                    );
+                }
+            });
+            if report.copied {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new("Copied to clipboard. Nothing was uploaded.")
+                        .font(fonts::regular(10.5))
+                        .color(tokens.success),
+                );
+            }
+        },
+    );
+}
+
+fn about(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    workspace: Option<&Path>,
+    copied: &mut bool,
+    action: &mut Option<SettingsAction>,
+) {
+    let app = AppDiagnostics::current();
     section(ui, tokens, "About", "Local-first by design.", |ui| {
         ui.horizontal(|ui| {
-            widgets::brand_mark(ui, tokens, 22.0);
+            widgets::brand_mark(ui, tokens, 26.0);
+            ui.add_space(SPACE_2);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Maham")
+                        .font(fonts::semibold(15.0))
+                        .color(tokens.text),
+                );
+                ui.label(
+                    RichText::new("A local-first Markdown task manager.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+            });
+        });
+        ui.add_space(SPACE_3);
+
+        Grid::new("about-facts")
+            .num_columns(2)
+            .spacing([SPACE_5, SPACE_2])
+            .show(ui, |ui| {
+                about_fact(ui, tokens, "Version", app.version);
+                about_fact(ui, tokens, "Build", app.build_label());
+                about_fact(ui, tokens, "Platform", &app.platform_label());
+                match workspace {
+                    Some(path) => about_fact(ui, tokens, "Workspace", &display_local_path(path)),
+                    None => about_fact(ui, tokens, "Workspace", "No workspace open"),
+                }
+            });
+        ui.add_space(SPACE_4);
+
+        Frame::NONE
+            .fill(tokens.panel_alt)
+            .corner_radius(CornerRadius::same(RADIUS_SM))
+            .inner_margin(Margin::same(12))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new("Your data stays local")
+                        .font(fonts::medium(12.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(
+                        "The desktop app keeps every task in the workspace folder. There is no account, telemetry, or Maham server. The browser build reads and writes only the GitHub repository you connected.",
+                    )
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_muted),
+                );
+            });
+        ui.add_space(SPACE_4);
+
+        ui.horizontal(|ui| {
+            if widgets::button(ui, tokens, "Open user guide", ButtonStyle::Secondary, false)
+                .clicked()
+            {
+                *action = Some(SettingsAction::OpenUserGuide);
+            }
+            if widgets::button(
+                ui,
+                tokens,
+                "Open release notes",
+                ButtonStyle::Secondary,
+                false,
+            )
+            .clicked()
+            {
+                *action = Some(SettingsAction::OpenReleaseNotes);
+            }
+            if widgets::button(ui, tokens, "What's new", ButtonStyle::Secondary, false).clicked() {
+                *action = Some(SettingsAction::OpenWhatsNew);
+            }
+            if widgets::button(
+                ui,
+                tokens,
+                "Copy diagnostics",
+                ButtonStyle::Secondary,
+                false,
+            )
+            .clicked()
+            {
+                ui.ctx().copy_text(build_diagnostics(
+                    &app,
+                    workspace,
+                    DiagnosticOptions {
+                        include_workspace: true,
+                        include_logs: false,
+                    },
+                ));
+                *copied = true;
+            }
+        });
+        if *copied {
             ui.add_space(SPACE_1);
             ui.label(
-                RichText::new("Maham")
-                    .font(fonts::semibold(13.0))
-                    .color(tokens.text),
+                RichText::new("Diagnostics copied. Nothing was sent.")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.success),
             );
+        } else {
+            ui.add_space(SPACE_1);
             ui.label(
-                RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
-                    .font(fonts::regular(11.5))
-                    .color(tokens.text_faint),
-            );
-        });
-        ui.add_space(SPACE_1);
-        ui.label(
                 RichText::new(
-                    "Every task is a standalone Markdown file with YAML frontmatter, readable in Obsidian, VS Code, or any text editor.",
+                    "Copy diagnostics includes the version, build, platform, and workspace path when one is open.",
                 )
-                .font(fonts::regular(11.5))
-                .color(tokens.text_muted),
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
             );
+        }
+
         ui.add_space(SPACE_4);
         if widgets::button(ui, tokens, "Reset settings", ButtonStyle::Secondary, false).clicked() {
             *action = Some(SettingsAction::ResetDefaults);
         }
     });
+}
+
+fn about_fact(ui: &mut Ui, tokens: &Tokens, label: &str, value: &str) {
+    ui.label(
+        RichText::new(label)
+            .font(fonts::medium(11.5))
+            .color(tokens.text_muted),
+    );
+    ui.add(
+        Label::new(
+            RichText::new(value)
+                .font(fonts::mono(11.0))
+                .color(tokens.text),
+        )
+        .wrap(),
+    );
+    ui.end_row();
 }
 
 fn section(
@@ -2948,8 +3751,8 @@ fn section(
     title: &str,
     description: &str,
     add: impl FnOnce(&mut Ui),
-) {
-    Frame::NONE
+) -> egui::Response {
+    let frame = Frame::NONE
         .fill(tokens.card)
         .stroke(Stroke::new(1.0, tokens.border))
         .corner_radius(CornerRadius::same(RADIUS_LG))
@@ -2971,6 +3774,7 @@ fn section(
             add(ui);
         });
     ui.add_space(SPACE_3);
+    frame.response
 }
 
 fn setting_label(ui: &mut Ui, tokens: &Tokens, title: &str, description: &str) {
@@ -3082,6 +3886,7 @@ mod tests {
                 ("new_task".to_owned(), "Ctrl+Alt+N".to_owned()),
                 ("toggle_theme".to_owned(), "Ctrl+Shift+T".to_owned()),
             ]),
+            whats_new_seen_version: "0.5.0".to_owned(),
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));
@@ -3183,6 +3988,7 @@ mod tests {
         assert!(prefs.workspace_slug.is_empty());
         assert!(prefs.workspace_color.is_empty());
         assert!(prefs.shortcuts.is_empty());
+        assert!(prefs.whats_new_seen_version.is_empty());
         assert!(prefs.notify_inapp);
         assert!(prefs.notify_assignments);
         assert!(prefs.notify_comments);
@@ -3554,6 +4360,77 @@ mod tests {
                 .filter(|saved| saved.query.eq_ignore_ascii_case("roadmap"))
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn diagnostics_include_build_facts_and_respect_workspace_redaction() {
+        let app = AppDiagnostics {
+            version: "0.5.0",
+            build: "debug",
+            os: "windows",
+            arch: "x86_64",
+        };
+        let workspace = Path::new(r"C:\Users\Alex\Maham");
+
+        let hidden = build_bug_report(
+            &app,
+            Some(workspace),
+            "Saving a task fails",
+            "Open a list and press Save.",
+            DiagnosticOptions::default(),
+        );
+        assert!(hidden.contains("Version: 0.5.0"));
+        assert!(hidden.contains("Build: debug"));
+        assert!(hidden.contains("Platform: windows x86_64"));
+        assert!(hidden.contains("Summary\n-------\nSaving a task fails"));
+        assert!(hidden.contains("no log buffer") || hidden.contains("not collected"));
+        assert!(!hidden.contains("Alex"));
+        assert!(hidden.contains("Workspace: hidden (not included)"));
+
+        let shown = build_bug_report(
+            &app,
+            Some(workspace),
+            "Saving a task fails",
+            "Open a list and press Save.",
+            DiagnosticOptions {
+                include_workspace: true,
+                include_logs: true,
+            },
+        );
+        assert!(shown.contains(r"C:\Users\Alex\Maham"));
+        assert!(shown.contains("no log lines to include"));
+    }
+
+    #[test]
+    fn display_paths_drop_the_windows_verbatim_prefix() {
+        assert_eq!(
+            display_local_path(Path::new(r"\\?\C:\Users\Alex\Maham")),
+            r"C:\Users\Alex\Maham"
+        );
+        assert_eq!(
+            display_local_path(Path::new(r"C:\Users\Alex\Maham")),
+            r"C:\Users\Alex\Maham"
+        );
+    }
+
+    #[test]
+    fn diagnostics_say_when_no_workspace_is_open() {
+        let app = AppDiagnostics::current();
+        let text = build_diagnostics(&app, None, DiagnosticOptions::default());
+        assert!(text.contains(CURRENT_VERSION));
+        assert!(text.contains("Workspace: no workspace open"));
+        assert!(text.contains("No telemetry or Maham server"));
+    }
+
+    #[test]
+    fn whats_new_preferences_round_trip_and_normalize() {
+        let prefs = Preferences::from_json(r#"{"whats_new_seen_version": " 0.5.0 "}"#)
+            .expect("preferences load");
+        assert_eq!(prefs.whats_new_seen_version, "0.5.0");
+        assert_eq!(
+            Preferences::from_json(&prefs.to_json().expect("preferences serialize")),
+            Some(prefs)
         );
     }
 

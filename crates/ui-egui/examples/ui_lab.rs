@@ -54,6 +54,19 @@ impl Platform for LabPlatform {
         Some(PathBuf::from("target/ui-lab/backups-export"))
     }
 
+    fn supports_text_save(&self) -> bool {
+        true
+    }
+
+    fn save_text_file(&mut self, suggested_name: &str, contents: &str) -> Option<PathBuf> {
+        let path = PathBuf::from("target/ui-lab").join(suggested_name);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&path, contents).ok()?;
+        Some(path)
+    }
+
     fn last_workspace(&mut self) -> Option<PathBuf> {
         self.workspace.take()
     }

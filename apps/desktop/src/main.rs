@@ -61,6 +61,45 @@ impl Platform for DesktopPlatform {
         }
     }
 
+    fn open_external_url(&mut self, url: &str) -> bool {
+        // Only the fixed documentation and release addresses reach this hook.
+        if !url.starts_with("https://") {
+            return false;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            std::process::Command::new("cmd")
+                .args(["/C", "start", "", url])
+                .spawn()
+                .is_ok()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open").arg(url).spawn().is_ok()
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(url)
+                .spawn()
+                .is_ok()
+        }
+    }
+
+    fn supports_text_save(&self) -> bool {
+        true
+    }
+
+    fn save_text_file(&mut self, suggested_name: &str, contents: &str) -> Option<PathBuf> {
+        let path = rfd::FileDialog::new()
+            .set_title("Save bug report")
+            .set_file_name(suggested_name)
+            .add_filter("Text", &["txt"])
+            .save_file()?;
+        std::fs::write(&path, contents).ok()?;
+        Some(path)
+    }
+
     fn last_workspace(&mut self) -> Option<PathBuf> {
         self.initial_workspace.take().or_else(read_last_workspace)
     }

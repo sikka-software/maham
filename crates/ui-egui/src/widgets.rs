@@ -858,17 +858,34 @@ pub fn switch(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> Re
 /// check mark when selected, followed by a 12 px label. The whole row is the
 /// hit target so the label is as easy to click as the box.
 pub fn checkbox(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> Response {
+    checkbox_enabled(ui, tokens, label, value, true)
+}
+
+/// [`checkbox`] with a disabled state for options this build cannot offer.
+pub fn checkbox_enabled(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    label: &str,
+    value: &mut bool,
+    enabled: bool,
+) -> Response {
     let box_size = 16.0;
     let gap = 8.0;
     let galley =
         ui.painter()
             .layout_no_wrap(label.to_owned(), fonts::regular(12.0), tokens.text_muted);
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(box_size + gap + galley.size().x, 24.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(box_size + gap + galley.size().x, 24.0),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
     let checked = *value;
-    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, checked, label));
-    let hovered = ui.rect_contains_pointer(rect);
-    if response.clicked() {
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, checked, label));
+    let hovered = enabled && ui.rect_contains_pointer(rect);
+    if enabled && response.clicked() {
         *value = !*value;
     }
 
@@ -877,7 +894,9 @@ pub fn checkbox(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> 
         vec2(box_size, box_size),
     );
     let fill = if *value {
-        if hovered {
+        if !enabled {
+            tokens.panel_alt
+        } else if hovered {
             tokens.accent_hover
         } else {
             tokens.accent
@@ -887,6 +906,8 @@ pub fn checkbox(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> 
     };
     let stroke = if *value {
         Stroke::new(1.0, fill)
+    } else if !enabled {
+        Stroke::new(1.0, tokens.border)
     } else if hovered {
         Stroke::new(1.0, tokens.text_muted)
     } else {
@@ -900,7 +921,14 @@ pub fn checkbox(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> 
         StrokeKind::Inside,
     );
     if *value {
-        let check = Stroke::new(1.7, tokens.on_accent);
+        let check = Stroke::new(
+            1.7,
+            if enabled {
+                tokens.on_accent
+            } else {
+                tokens.text_faint
+            },
+        );
         let start = pos2(box_rect.left() + 4.0, box_rect.center().y + 0.5);
         let elbow = pos2(box_rect.left() + 6.8, box_rect.bottom() - 4.5);
         let end = pos2(box_rect.right() - 3.8, box_rect.top() + 4.2);
@@ -913,7 +941,9 @@ pub fn checkbox(ui: &mut Ui, tokens: &Tokens, label: &str, value: &mut bool) -> 
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        if hovered || *value {
+        if !enabled {
+            tokens.text_faint
+        } else if hovered || *value {
             tokens.text
         } else {
             tokens.text_muted

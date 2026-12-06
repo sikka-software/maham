@@ -1,0 +1,26 @@
+# Report a bug: fill the local form, include the workspace path, and capture
+# the generated diagnostic preview. Nothing is copied, saved, or sent by the
+# scenario itself.
+#
+#   mkdir target\ui-lab\help-workspace
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/help-workspace \
+#       --script docs/ui-lab/bug-report.txt \
+#       --out target/ui-lab/help
+resize 1440x1100
+hotkey ctrl+k
+type "settings"
+key Enter
+
+click "Report a bug"
+scroll "Report a bug" -120
+click "Bug summary"
+type "Status change does not stick"
+click "Bug details"
+type "1. Open a list\n2. Change a task status\n3. Reopen the task"
+click "Include workspace path"
+
+# The preview follows the fields and toggles.
+click "Diagnostic preview"
+scroll "Diagnostic preview" -40
+shot bug-report-preview

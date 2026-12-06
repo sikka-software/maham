@@ -1,0 +1,22 @@
+# About and What's new: open Settings, scroll to the About card, capture the
+# build facts and local-first statement, then open the one-time release notes
+# window from About. Run from the repository root with a scratch workspace:
+#
+#   mkdir target\ui-lab\help-workspace
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/help-workspace \
+#       --script docs/ui-lab/about-and-whats-new.txt \
+#       --out target/ui-lab/help
+resize 1440x1100
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# About sits after Workspace at the bottom of the page.
+click "About"
+scroll "About" -120
+shot about
+
+# Help also has a What's new button; use the one in About.
+click_nth "What's new" 1
+shot about-and-whats-new

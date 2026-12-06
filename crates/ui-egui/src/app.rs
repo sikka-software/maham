@@ -28,7 +28,10 @@ use crate::palette::{
 };
 use crate::people::{PeoplePage, PeoplePageAction};
 use crate::platform::{Platform, WebPlatform};
-use crate::settings::{Preferences, SettingsAction, SettingsPage, WeekStart};
+use crate::settings::{
+    Preferences, SettingsAction, SettingsCapabilities, SettingsPage, WeekStart, WhatsNewDialog,
+    RELEASE_NOTES_URL, USER_GUIDE_URL,
+};
 use crate::shortcuts::{self, ShortcutAction};
 use crate::statuses::StatusManager;
 use crate::table;
@@ -215,6 +218,7 @@ pub struct MahamApp {
     new_task: NewTaskState,
     list_editor: ListEditorState,
     settings: SettingsPage,
+    whats_new: WhatsNewDialog,
     status_manager: StatusManager,
     task_type_manager: TaskTypeManager,
     tag_manager: TagManager,
@@ -614,6 +618,9 @@ impl MahamApp {
             new_task: NewTaskState::default(),
             list_editor: ListEditorState::default(),
             settings: SettingsPage::default(),
+            // The UI lab must not open the window on its own; a scenario can
+            // click What's new when it wants the screenshot.
+            whats_new: WhatsNewDialog::new(&prefs, !cfg!(feature = "ui-lab")),
             status_manager: StatusManager::new(),
             task_type_manager: TaskTypeManager::new(),
             tag_manager: TagManager::new(),
@@ -1146,6 +1153,15 @@ impl MahamApp {
         // The shortcut editor listens for the next combination itself. Global
         // actions stay out of the way until it saves or cancels.
         if self.settings.is_capturing_shortcut() {
+            return;
+        }
+
+        // The release notes window is non-blocking, but Escape should dismiss
+        // it before it reaches the Settings page behind it.
+        if self.whats_new.is_open()
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.whats_new.dismiss(&mut self.prefs);
             return;
         }
 
@@ -19096,8 +19112,11 @@ impl MahamApp {
             &self.tokens,
             &self.engine,
             &mut self.prefs,
-            self.platform.supports_folder_picking(),
-            self.platform.supports_file_export(),
+            SettingsCapabilities {
+                can_pick_folder: self.platform.supports_folder_picking(),
+                can_export: self.platform.supports_file_export(),
+                can_save_text: self.platform.supports_text_save(),
+            },
         );
         if let Some(action) = action {
             self.handle_settings_action(action);
@@ -19219,6 +19238,29 @@ impl MahamApp {
             SettingsAction::WorkspaceProfileSaved => {
                 self.toast.success("Workspace profile saved");
             }
+            SettingsAction::OpenUserGuide => self.open_external_link(USER_GUIDE_URL),
+            SettingsAction::OpenReleaseNotes => self.open_external_link(RELEASE_NOTES_URL),
+            SettingsAction::OpenWhatsNew => self.whats_new.open(),
+            SettingsAction::SaveDiagnostics(text) => {
+                match self.platform.save_text_file("maham-bug-report.txt", &text) {
+                    Some(path) => self
+                        .toast
+                        .success(format!("Bug report saved to {}", path.display())),
+                    None => self
+                        .toast
+                        .info("Saving a bug report is only available in the desktop app"),
+                }
+            }
+        }
+    }
+
+    /// Opens a documentation or release page through the host shell. The
+    /// browser build has no browser hand-off hook, so it explains the
+    /// limitation instead of navigating away from the workspace.
+    fn open_external_link(&mut self, url: &str) {
+        if !self.platform.open_external_url(url) {
+            self.toast
+                .info("Opening links is only available in the desktop app");
         }
     }
 
@@ -19515,6 +19557,10 @@ impl eframe::App for MahamApp {
         }
 
         self.show_modals(&ctx);
+        self.whats_new.show(&ctx, &self.tokens, &mut self.prefs);
+        // Settings and the release notes window can change preferences after
+        // the frame-start sync; persist those changes before the app closes.
+        self.sync_preferences(&ctx);
         self.status_manager
             .show(&ctx, &self.tokens, &mut self.engine);
         self.task_type_manager
