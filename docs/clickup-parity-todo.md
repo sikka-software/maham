@@ -1240,11 +1240,14 @@ Implement every non-AI ClickUp field type:
 Implement every non-AI ClickUp card:
 
 - [x] Assigned and unassigned task counts.
-- [ ] Tasks by assignee (bar/pie/battery).
+- [x] **Partial:** Tasks by assignee as stacked status bars with counts,
+      ordering, inactive-with-tasks handling, and drill-down. Pie/battery
+      variants remain.
 - [x] **Partial:** Completed this week stat card with a weekly window and a
       filtered-task comparison. Custom periods remain.
 - [ ] Custom charts and calculations.
-- [ ] Bar, line, pie, battery, and calculation cards.
+- [x] **Partial:** bar, stacked-bar, donut, and line chart cards. Battery and
+      custom calculation cards remain.
 - [ ] Portfolio card across Lists/Folders.
 - [x] Bookmark card.
 - [ ] Embed cards for web pages and supported services.
@@ -1252,8 +1255,11 @@ Implement every non-AI ClickUp card:
       Typeform, X, InVision, Loom, Miro, Airtable embeds.
 - [x] **Partial:** plain-text Notes card saved with preferences; rich text,
       images, and multiple notes remain.
-- [ ] Priority breakdown and priority over time.
-- [ ] Status breakdown, status over time, and time in status.
+- [x] **Partial:** Priority breakdown bars with colours, counts, percentages,
+      and drill-down. Priority over time remains.
+- [x] **Partial:** Status breakdown donut with legend and drill-down, plus a
+      30-day status-over-time line chart with sparse-data fallback. Time in
+      status remains.
 - [ ] Tasks in progress/closed/completed.
 - [x] Workload by status.
 - [ ] Table card with ready-made task lists.
@@ -1263,11 +1269,11 @@ Implement every non-AI ClickUp card:
 - [ ] Worked-on card.
 - [ ] Workspace points card.
 - [ ] Discussion card.
-- [ ] Time tracked, time estimated, billable report, timesheet, and time
-      reporting cards.
+- [x] **Partial:** Time tracked vs estimated card with billable amount and
+      progress bar. Full time reports, timesheets, and billable reports remain.
 - [ ] Goal card and Goal Folder card.
 - [ ] Task list card, activity card, and search card.
-- [ ] Chart legends, tooltips, colours, empty states, and accessible labels.
+- [x] Chart legends, tooltips, colours, empty states, and accessible labels.
 
 ## 11. Goals
 

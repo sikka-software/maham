@@ -647,6 +647,11 @@ still TODO.
   filtered tasks with key, title, status, priority, assignee, due date, and
   list, and the header shows a live indicator because cards recompute from the
   task store every frame.
+  Chart cards add a status donut, priority bars, stacked tasks-by-assignee
+  bars, a 30-day status-over-time line, and time tracked vs estimated with
+  billable amount using the currency preference and an editable rate. They share
+  a frame with Remove, responsive two/one-column layout, hover tooltips,
+  legend drill-down, and honest sparse-data/empty states.
   Reference: `target/ui-lab/dashboard-goals2/dashboard-goals-visible.png`,
   `target/ui-lab/dashboard-goals/dashboard-default.png`,
   `target/ui-lab/dashboard-filter/dashboard-filtered.png`,
