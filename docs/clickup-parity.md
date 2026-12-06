@@ -677,6 +677,14 @@ still TODO.
   an 18% wider task inspector, and theme-aware weekend tinting in Calendar week
   view, with Reset Labs. Reference: `target/ui-lab/labs/labs-on.png`,
   `task-panel-wide.png`, and `calendar-weekends.png`.
+- Settings → Appearance exposes **List density** (Compact/Medium/Tall) and
+  **Board card density** (Compact/Medium/Large) with descriptions, plus a
+  persisted **High contrast** switch. High contrast strengthens text, borders,
+  panel separation, selection fills, overlays, and focus outlines through
+  theme tokens in both light and dark palettes. Reference:
+  `target/ui-lab/density-and-contrast/appearance-density.png`,
+  `rows-compact.png`, `rows-tall.png`,
+  `high-contrast-dark-list.png`, and `high-contrast-light-list.png`.
 - List keyboard navigation: arrow keys move the selected row, Shift+arrow
   extends the bulk selection, and editors/menus keep their own keys.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column

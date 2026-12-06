@@ -1519,8 +1519,8 @@ Implement every non-AI ClickUp card:
       as such; the CLI `--json` mode is the local API.
 - [x] **Partial:** personal settings profile (name, title, email, colour),
       theme, accent, scale, start of week, date/time formats, time zones,
-      currency, and in-app notifications. Density, high contrast, language,
-      shortcuts, Labs, and bug report remain.
+      currency, list/board density, high contrast, in-app notifications,
+      shortcuts, Labs, help, and bug report. Language and avatar uploads remain.
 - [x] **Partial:** in-app notification settings per event, mentions, and quiet
       hours. Desktop, browser, and email channels remain.
 - [x] Keyboard shortcut editor with per-row and reset-all, duplicate blocking,
@@ -1711,7 +1711,8 @@ Implement every non-AI ClickUp card:
       widgets.
 - [ ] Focus order and focus trapping in modals/menus.
 - [ ] Visible focus indicators.
-- [ ] High-contrast theme and system contrast support.
+- [x] High-contrast theme and system contrast support for app palettes; OS
+      contrast APIs remain.
 - [ ] Reduced-motion mode.
 - [ ] Zoom up to 200% without clipping.
 - [ ] Colour is never the only signal (status, priority, errors, capacity).
