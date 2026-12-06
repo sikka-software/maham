@@ -29,6 +29,80 @@ pub(crate) fn wrap_markdown(
     (inner_start, inner_start + inner.chars().count())
 }
 
+/// True when the selection sits between one `marker` on each side and not a
+/// doubled pair. Typing the same marker again promotes it to the doubled form.
+pub(crate) fn wrapped_by_single(text: &str, start: usize, end: usize, marker: char) -> bool {
+    let (start_char, end_char) = clamped_range(text, start, end);
+    if start_char == end_char {
+        return false;
+    }
+    let start_byte = char_to_byte(text, start_char);
+    let end_byte = char_to_byte(text, end_char);
+    let single = marker.to_string();
+    let double = format!("{marker}{marker}");
+    text[..start_byte].ends_with(&single)
+        && !text[..start_byte].ends_with(&double)
+        && text[end_byte..].starts_with(&single)
+        && !text[end_byte..].starts_with(&double)
+}
+
+/// Toggles an inline delimiter around the selected characters.
+///
+/// A bare selection is wrapped. When it is already wrapped, the delimiter is
+/// removed again. Typing `*` twice promotes `*text*` to `**text**`, and a third
+/// press returns it to italics instead of stacking another pair. An empty
+/// selection returns `None`, so ordinary typing is never intercepted.
+pub(crate) fn toggle_inline_delimiters(
+    text: &mut String,
+    start: usize,
+    end: usize,
+    delimiter: &str,
+) -> Option<(usize, usize)> {
+    let (start_char, end_char) = clamped_range(text, start, end);
+    if start_char == end_char || delimiter.is_empty() {
+        return None;
+    }
+    let start_byte = char_to_byte(text, start_char);
+    let end_byte = char_to_byte(text, end_char);
+    let delimiter_chars = delimiter.chars().count();
+    let exact_before = text[..start_byte].ends_with(delimiter);
+    let exact_after = text[end_byte..].starts_with(delimiter);
+
+    if matches!(delimiter, "*" | "~") {
+        let doubled = format!("{delimiter}{delimiter}");
+        if text[..start_byte].ends_with(&doubled) && text[end_byte..].starts_with(&doubled) {
+            // Shrink a double wrap back to a single one.
+            text.replace_range(end_byte..end_byte + 2, delimiter);
+            text.replace_range(start_byte - 2..start_byte, delimiter);
+            return Some((start_char - 1, end_char - 1));
+        }
+    }
+    if matches!(delimiter, "**" | "~~") {
+        let single = &delimiter[..1];
+        if text[..start_byte].ends_with(single)
+            && text[end_byte..].starts_with(single)
+            && !exact_before
+            && !exact_after
+        {
+            // Grow the single wrap from the previous key press.
+            text.replace_range(end_byte..end_byte + 1, delimiter);
+            text.replace_range(start_byte - 1..start_byte, delimiter);
+            return Some((start_char + 1, end_char + 1));
+        }
+    }
+    if exact_before && exact_after {
+        text.replace_range(end_byte..end_byte + delimiter.len(), "");
+        text.replace_range(start_byte - delimiter.len()..start_byte, "");
+        return Some((
+            start_char.saturating_sub(delimiter_chars),
+            end_char.saturating_sub(delimiter_chars),
+        ));
+    }
+
+    let range = wrap_markdown(text, start_char, end_char, delimiter, delimiter, "");
+    Some(range)
+}
+
 /// Prefixes every selected non-blank line that does not already start with
 /// `prefix`. When every selected line is already prefixed, the prefix is
 /// removed again, matching the Docs toolbar's toggle. Headings replace an
@@ -263,5 +337,76 @@ mod tests {
         let mut text = "1. alpha\n2. beta".to_owned();
         number_markdown_lines(&mut text, 0, 9);
         assert_eq!(text, "alpha\nbeta");
+    }
+
+    #[test]
+    fn inline_delimiter_wraps_and_toggles_the_selection() {
+        let mut text = "hello world".to_owned();
+        let selection =
+            toggle_inline_delimiters(&mut text, 6, 11, "*").expect("wrap starts an italic run");
+        assert_eq!(text, "hello *world*");
+        assert_eq!(selection, (7, 12));
+
+        let selection =
+            toggle_inline_delimiters(&mut text, 7, 12, "*").expect("second press removes italics");
+        assert_eq!(text, "hello world");
+        assert_eq!(selection, (6, 11));
+    }
+
+    #[test]
+    fn a_second_asterisk_promotes_italics_to_bold() {
+        let mut text = "hello *world*".to_owned();
+        let selection = toggle_inline_delimiters(&mut text, 7, 12, "**").expect("upgrade to bold");
+        assert_eq!(text, "hello **world**");
+        assert_eq!(selection, (8, 13));
+
+        let selection =
+            toggle_inline_delimiters(&mut text, 8, 13, "*").expect("downgrade to italics");
+        assert_eq!(text, "hello *world*");
+        assert_eq!(selection, (7, 12));
+
+        let selection = toggle_inline_delimiters(&mut text, 7, 12, "**").expect("bold again");
+        assert_eq!(text, "hello **world**");
+        assert_eq!(selection, (8, 13));
+    }
+
+    #[test]
+    fn inline_delimiter_toggles_code_and_strike() {
+        let mut text = "run now".to_owned();
+        let selection = toggle_inline_delimiters(&mut text, 4, 7, "`").expect("wrap code");
+        assert_eq!(text, "run `now`");
+        assert_eq!(selection, (5, 8));
+        toggle_inline_delimiters(&mut text, 5, 8, "`").expect("unwrap code");
+        assert_eq!(text, "run now");
+
+        let selection = toggle_inline_delimiters(&mut text, 0, 3, "~~").expect("wrap strike");
+        assert_eq!(text, "~~run~~ now");
+        assert_eq!(selection, (2, 5));
+    }
+
+    #[test]
+    fn inline_delimiter_keeps_multibyte_offsets_intact() {
+        let mut text = "café".to_owned();
+        let selection = toggle_inline_delimiters(&mut text, 3, 4, "*").expect("wrap");
+        assert_eq!(text, "caf*é*");
+        assert_eq!(selection, (4, 5));
+        let selection = toggle_inline_delimiters(&mut text, 4, 5, "*").expect("unwrap");
+        assert_eq!(text, "café");
+        assert_eq!(selection, (3, 4));
+    }
+
+    #[test]
+    fn inline_delimiter_leaves_an_empty_selection_alone() {
+        let mut text = "plain".to_owned();
+        assert_eq!(toggle_inline_delimiters(&mut text, 2, 2, "*"), None);
+        assert_eq!(text, "plain");
+    }
+
+    #[test]
+    fn single_wrap_detection_ignores_doubled_markers() {
+        assert!(wrapped_by_single("a *b* c", 3, 4, '*'));
+        assert!(!wrapped_by_single("a **b** c", 4, 5, '*'));
+        assert!(!wrapped_by_single("ab", 0, 2, '*'));
+        assert!(wrapped_by_single("héllo *wörld*", 7, 12, '*'));
     }
 }

@@ -25,6 +25,7 @@ use crate::doc_history::{DocHistoryAction, DocHistoryState};
 use crate::doc_icons::{self, IconPickerAction};
 use crate::docs_format::FormatAction;
 use crate::docs_media::{self, AssetPickerAction, MediaHost, PreviewAction};
+use crate::docs_slash::{self, SlashCommand, SlashResult};
 use crate::editor::{EditorOptions, EditorState};
 use crate::fonts;
 use crate::gallery::{self, GalleryCard, GalleryCardAction, GalleryCardCover, GallerySize};
@@ -394,6 +395,18 @@ pub struct MahamApp {
     doc_title_focus: bool,
     collapsed_docs: HashSet<String>,
     doc_selection: Option<(usize, usize)>,
+    doc_slash_open: bool,
+    doc_slash_start: Option<usize>,
+    doc_slash_query: String,
+    doc_slash_selected: usize,
+    /// Row rectangles from the last menu frame, used to resolve clicks before
+    /// the editor moves the caret away from the slash query.
+    doc_slash_rows: Vec<(Rect, SlashCommand)>,
+    doc_mention_open: bool,
+    doc_mention_selected: usize,
+    doc_mention_at: Option<usize>,
+    doc_mention_rows: Vec<(Rect, String)>,
+    doc_caret_anchor: Option<egui::Pos2>,
     doc_last_edit: Option<Instant>,
     doc_history: DocHistoryState,
     last_reminder_check: Option<Instant>,
@@ -695,6 +708,11 @@ struct DocsMediaHost<'a> {
     assets: &'a HashSet<String>,
 }
 
+/// The caret position when the text selection is empty.
+fn collapsed_selection(selection: Option<(usize, usize)>) -> Option<usize> {
+    selection.and_then(|(start, end)| (start == end).then_some(start))
+}
+
 impl MediaHost for DocsMediaHost<'_> {
     fn has_asset(&self, path: &str) -> bool {
         self.assets.contains(path)
@@ -884,6 +902,16 @@ impl MahamApp {
             doc_title_focus: false,
             collapsed_docs: HashSet::new(),
             doc_selection: None,
+            doc_slash_open: false,
+            doc_slash_start: None,
+            doc_slash_query: String::new(),
+            doc_slash_selected: 0,
+            doc_slash_rows: Vec::new(),
+            doc_mention_open: false,
+            doc_mention_selected: 0,
+            doc_mention_at: None,
+            doc_mention_rows: Vec::new(),
+            doc_caret_anchor: None,
             doc_last_edit: None,
             doc_history: DocHistoryState::default(),
             last_reminder_check: None,
@@ -6958,6 +6986,8 @@ impl MahamApp {
     }
 
     fn open_docs(&mut self) {
+        self.doc_slash_open = false;
+        self.doc_mention_open = false;
         self.task_expanded = false;
         self.editor.set_expanded(false);
         self.home_view = false;
@@ -6998,6 +7028,16 @@ impl MahamApp {
         self.doc_dirty = false;
         self.doc_preview = false;
         self.doc_selection = None;
+        self.doc_slash_open = false;
+        self.doc_slash_start = None;
+        self.doc_slash_query.clear();
+        self.doc_slash_selected = 0;
+        self.doc_slash_rows.clear();
+        self.doc_mention_open = false;
+        self.doc_mention_selected = 0;
+        self.doc_mention_at = None;
+        self.doc_mention_rows.clear();
+        self.doc_caret_anchor = None;
         self.doc_last_edit = None;
         self.doc_body_focus = false;
         self.doc_icon_picker_open = false;
@@ -7426,6 +7466,377 @@ impl MahamApp {
         self.set_doc_text(ctx, body, (start, end));
     }
 
+    /// Toggles a Markdown delimiter around the current selection, falling back
+    /// to the toolbar action when there is nothing selected.
+    fn apply_doc_toggle(&mut self, ctx: &egui::Context, delimiter: &str, fallback: FormatAction) {
+        let Some((start, end)) = self.doc_selection else {
+            self.apply_doc_format(ctx, fallback);
+            return;
+        };
+        if start == end {
+            self.apply_doc_format(ctx, fallback);
+            return;
+        }
+        let mut body = self.doc_body.clone();
+        if let Some(range) =
+            crate::markdown_format::toggle_inline_delimiters(&mut body, start, end, delimiter)
+        {
+            self.set_doc_text(ctx, body, range);
+        } else {
+            self.apply_doc_format(ctx, fallback);
+        }
+    }
+
+    /// Handles caret-adjacent keyboard shortcuts while the Doc body is focused.
+    ///
+    /// Slash and mention menus run before the TextEdit so their arrow and Enter
+    /// keys never leak into the Markdown source. Inline delimiters and the
+    /// familiar Ctrl/Cmd+B/I/U combinations edit the selection before egui
+    /// inserts the typed character.
+    fn handle_doc_editing_keys(&mut self, ctx: &egui::Context) {
+        if self.doc_preview {
+            self.doc_slash_open = false;
+            self.doc_mention_open = false;
+            return;
+        }
+        // Menus act even if focus moved for a frame; consuming their keys keeps
+        // Escape from making the text editor surrender focus.
+        if self.doc_slash_open {
+            self.handle_doc_slash_keys(ctx);
+        }
+        if self.doc_mention_open {
+            self.handle_doc_mention_keys(ctx);
+        }
+        let Some(id) = self.doc_body_id else {
+            return;
+        };
+        if !ctx.memory(|memory| memory.has_focus(id)) {
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::B)) {
+            self.apply_doc_toggle(ctx, "**", FormatAction::Bold);
+        }
+        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::I)) {
+            self.apply_doc_toggle(ctx, "*", FormatAction::Italic);
+        }
+        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::U)) {
+            self.apply_doc_format(ctx, FormatAction::Underline);
+        }
+
+        let Some((start, end)) = self.doc_selection else {
+            return;
+        };
+        if start == end {
+            return;
+        }
+        let typed = ctx.input_mut(|input| {
+            let mut typed = None;
+            let mut kept = Vec::with_capacity(input.events.len());
+            for event in input.events.drain(..) {
+                if typed.is_none() {
+                    if let Event::Text(text) = &event {
+                        if matches!(text.as_str(), "*" | "`" | "~") {
+                            typed = Some(text.clone());
+                            continue;
+                        }
+                    }
+                }
+                kept.push(event);
+            }
+            input.events = kept;
+            typed
+        });
+        if let Some(typed) = typed {
+            let delimiter = match typed.as_str() {
+                "*" if crate::markdown_format::wrapped_by_single(
+                    &self.doc_body,
+                    start,
+                    end,
+                    '*',
+                ) =>
+                {
+                    "**"
+                }
+                "*" => "*",
+                "`" => "`",
+                "~" => "~~",
+                _ => return,
+            };
+            let mut body = self.doc_body.clone();
+            if let Some(range) =
+                crate::markdown_format::toggle_inline_delimiters(&mut body, start, end, delimiter)
+            {
+                self.set_doc_text(ctx, body, range);
+            }
+        }
+    }
+
+    fn handle_doc_slash_keys(&mut self, ctx: &egui::Context) {
+        let commands = docs_slash::filtered(&self.doc_slash_query);
+        if commands.is_empty() {
+            if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.doc_slash_open = false;
+            }
+            return;
+        }
+        let mut selected = self.doc_slash_selected.min(commands.len() - 1);
+        let mut choose = false;
+        let mut close = false;
+        ctx.input_mut(|input| {
+            let mut kept = Vec::with_capacity(input.events.len());
+            for event in input.events.drain(..) {
+                match &event {
+                    Event::Key {
+                        key: Key::ArrowDown,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => {
+                        selected = (selected + 1) % commands.len();
+                    }
+                    Event::Key {
+                        key: Key::ArrowUp,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => {
+                        selected = (selected + commands.len() - 1) % commands.len();
+                    }
+                    Event::Key {
+                        key: Key::Enter,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => choose = true,
+                    Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        ..
+                    } => close = true,
+                    _ => kept.push(event),
+                }
+            }
+            input.events = kept;
+        });
+        self.doc_slash_selected = selected;
+        if close {
+            self.doc_slash_open = false;
+            self.doc_slash_rows.clear();
+            self.doc_body_focus = true;
+            return;
+        }
+        if choose {
+            let command = commands[selected];
+            self.execute_doc_slash_command(ctx, command);
+        }
+    }
+
+    fn handle_doc_mention_keys(&mut self, ctx: &egui::Context) {
+        let people: Vec<String> = self
+            .engine
+            .people()
+            .iter()
+            .filter(|person| person.is_active())
+            .map(|person| person.name.clone())
+            .collect();
+        if people.is_empty() {
+            if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.doc_mention_open = false;
+            }
+            return;
+        }
+        let mut selected = self.doc_mention_selected.min(people.len() - 1);
+        let mut choose = false;
+        let mut close = false;
+        let mut typed = false;
+        ctx.input_mut(|input| {
+            let mut kept = Vec::with_capacity(input.events.len());
+            for event in input.events.drain(..) {
+                match &event {
+                    Event::Key {
+                        key: Key::ArrowDown,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => {
+                        selected = (selected + 1) % people.len();
+                    }
+                    Event::Key {
+                        key: Key::ArrowUp,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => {
+                        selected = (selected + people.len() - 1) % people.len();
+                    }
+                    Event::Key {
+                        key: Key::Enter,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => choose = true,
+                    Event::Key {
+                        key: Key::Escape,
+                        pressed: true,
+                        ..
+                    } => close = true,
+                    Event::Text(_) => typed = true,
+                    _ => kept.push(event),
+                }
+            }
+            input.events = kept;
+        });
+        self.doc_mention_selected = selected;
+        if close || typed {
+            self.doc_mention_open = false;
+            self.doc_mention_at = None;
+            self.doc_mention_rows.clear();
+            self.doc_body_focus = true;
+            return;
+        }
+        if choose {
+            let name = people[selected].clone();
+            self.insert_doc_mention(ctx, &name);
+        }
+    }
+
+    fn execute_doc_slash_command(&mut self, ctx: &egui::Context, command: SlashCommand) {
+        let start = self
+            .doc_slash_start
+            .unwrap_or_else(|| self.doc_selection.map_or(0, |(_, end)| end));
+        let end = start + 1 + self.doc_slash_query.chars().count();
+        let result = docs_slash::apply_slash_command(
+            &self.doc_body,
+            start,
+            end,
+            command,
+            chrono::Local::now().date_naive(),
+            self.prefs.formats().date_format,
+        );
+        self.doc_slash_open = false;
+        self.doc_slash_start = None;
+        self.doc_slash_query.clear();
+        self.doc_slash_selected = 0;
+        self.doc_slash_rows.clear();
+        match result {
+            SlashResult::Insert { body, selection } => self.set_doc_text(ctx, body, selection),
+            SlashResult::Image { body, selection } => {
+                self.set_doc_text(ctx, body, selection);
+                self.open_doc_media_picker(true);
+            }
+            SlashResult::File { body, selection } => {
+                self.set_doc_text(ctx, body, selection);
+                self.open_doc_media_picker(false);
+            }
+            SlashResult::Mention { body, selection } => {
+                self.set_doc_text(ctx, body, selection);
+                self.doc_mention_open = true;
+                self.doc_mention_selected = 0;
+                self.doc_mention_at = Some(selection.0);
+            }
+        }
+    }
+
+    fn insert_doc_mention(&mut self, ctx: &egui::Context, name: &str) {
+        let snippet = format!("@{name}");
+        let selection = self
+            .doc_mention_at
+            .map(|at| (at, at))
+            .or(self.doc_selection);
+        let (body, selection) = docs_slash::insert_inline(&self.doc_body, selection, &snippet);
+        self.doc_mention_open = false;
+        self.doc_mention_at = None;
+        self.doc_mention_rows.clear();
+        self.set_doc_text(ctx, body, selection);
+    }
+
+    /// Resolves a click on a menu row from the previous frame before the editor
+    /// can move the caret away from the slash query and close the menu.
+    fn handle_doc_menu_pointer(&mut self, ctx: &egui::Context) {
+        let Some(pos) = ctx.input(|input| {
+            if input.pointer.button_clicked(egui::PointerButton::Primary) {
+                input.pointer.interact_pos()
+            } else {
+                None
+            }
+        }) else {
+            return;
+        };
+        if self.doc_slash_open {
+            let command = self
+                .doc_slash_rows
+                .iter()
+                .find(|(rect, _)| rect.contains(pos))
+                .map(|(_, command)| *command);
+            if let Some(command) = command {
+                self.execute_doc_slash_command(ctx, command);
+                return;
+            }
+        }
+        if self.doc_mention_open {
+            let name = self
+                .doc_mention_rows
+                .iter()
+                .find(|(rect, _)| rect.contains(pos))
+                .map(|(_, name)| name.clone());
+            if let Some(name) = name {
+                self.insert_doc_mention(ctx, &name);
+            }
+        }
+    }
+
+    fn show_doc_slash_menu(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+        if !self.doc_slash_open || self.doc_preview {
+            return;
+        }
+        let matches = docs_slash::filtered(&self.doc_slash_query);
+        let selected = if matches.is_empty() {
+            0
+        } else {
+            self.doc_slash_selected.min(matches.len() - 1)
+        };
+        self.doc_slash_selected = selected;
+        let (chosen, rows) = docs_slash::show_slash_menu(
+            ctx,
+            tokens,
+            self.doc_caret_anchor,
+            &self.doc_slash_query,
+            selected,
+        );
+        self.doc_slash_rows = rows;
+        if let Some(command) = chosen {
+            self.execute_doc_slash_command(ctx, command);
+        }
+    }
+
+    fn show_doc_mention_menu(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+        if !self.doc_mention_open || self.doc_preview {
+            return;
+        }
+        let people: Vec<docs_slash::Mention> = self
+            .engine
+            .people()
+            .iter()
+            .filter(|person| person.is_active())
+            .map(|person| docs_slash::Mention {
+                name: person.name.clone(),
+                color: person.color.clone(),
+            })
+            .collect();
+        let selected = if people.is_empty() {
+            0
+        } else {
+            self.doc_mention_selected.min(people.len() - 1)
+        };
+        self.doc_mention_selected = selected;
+        let (chosen, rows) =
+            docs_slash::show_mention_menu(ctx, tokens, self.doc_caret_anchor, &people, selected);
+        self.doc_mention_rows = rows;
+        if let Some(name) = chosen {
+            self.insert_doc_mention(ctx, &name);
+        }
+    }
+
     /// Replaces the Markdown body and puts the caret on the returned range.
     fn set_doc_text(&mut self, ctx: &egui::Context, body: String, selection: (usize, usize)) {
         let (start, end) = selection;
@@ -7489,15 +7900,21 @@ impl MahamApp {
         self.set_doc_text(ctx, body, (start, end));
     }
 
-    fn show_doc_media_picker(
-        &mut self,
-        ctx: &egui::Context,
-        tokens: &Tokens,
-        anchor: Option<Response>,
-    ) {
+    fn show_doc_media_picker(&mut self, ui: &mut Ui, tokens: &Tokens, anchor: Option<Response>) {
         if !self.doc_media_picker_open {
             return;
         }
+        let ctx = ui.ctx().clone();
+        let anchor = anchor.or_else(|| {
+            self.doc_caret_anchor.map(|pos| {
+                let rect = Rect::from_min_size(pos, egui::vec2(1.0, 1.0));
+                ui.interact(
+                    rect,
+                    ui.make_persistent_id("doc-media-caret-anchor"),
+                    Sense::hover(),
+                )
+            })
+        });
         let Some(anchor) = anchor else {
             self.doc_media_picker_open = false;
             return;
@@ -7542,7 +7959,7 @@ impl MahamApp {
         self.doc_media_picker_open = open;
         match action {
             Some(AssetPickerAction::Insert { path, image }) => {
-                self.insert_doc_media_reference(ctx, &path, image);
+                self.insert_doc_media_reference(&ctx, &path, image);
             }
             Some(AssetPickerAction::Close) | None => {}
         }
@@ -7618,6 +8035,7 @@ impl MahamApp {
 
     fn show_docs(&mut self, ui: &mut Ui, tokens: &Tokens) {
         self.handle_doc_paste(ui.ctx());
+        self.handle_doc_editing_keys(ui.ctx());
         let mut doc_format_action: Option<FormatAction> = None;
         let mut doc_media_anchor: Option<Response> = None;
         let docs: Vec<DocTreeItem> = self
@@ -8402,6 +8820,8 @@ impl MahamApp {
                                                     {
                                                         self.doc_preview = true;
                                                         self.doc_media_picker_open = false;
+                                                        self.doc_slash_open = false;
+                                                        self.doc_mention_open = false;
                                                         self.refresh_doc_assets();
                                                     }
                                                     ui.label(
@@ -8423,6 +8843,16 @@ impl MahamApp {
                                     }
                                     ui.add_space(6.0);
                                     if self.doc_preview {
+                                        let mentions: Vec<docs_slash::Mention> = self
+                                            .engine
+                                            .people()
+                                            .iter()
+                                            .filter(|person| person.is_active())
+                                            .map(|person| docs_slash::Mention {
+                                                name: person.name.clone(),
+                                                color: person.color.clone(),
+                                            })
+                                            .collect();
                                         let mut actions = Vec::new();
                                         {
                                             let mut host = DocsMediaHost {
@@ -8437,44 +8867,132 @@ impl MahamApp {
                                                 &self.doc_body,
                                                 &mut host,
                                                 &mut actions,
+                                                &mentions,
                                             );
                                         }
                                         for action in actions {
                                             self.handle_doc_media_action(action);
                                         }
                                     } else {
-                                        let response = ui
-                                            .add(
-                                                egui::TextEdit::multiline(&mut self.doc_body)
-                                                    .font(fonts::regular(13.0))
-                                                    .text_color(tokens.text_muted)
-                                                    .frame(Frame::NONE)
-                                                    .desired_width(f32::INFINITY)
-                                                    .desired_rows(24)
-                                                    .hint_text("Write in Markdown…")
-                                                    .id_salt("doc-body"),
-                                            )
-                                            .accessible_name("Doc body");
+                                        let output = egui::TextEdit::multiline(&mut self.doc_body)
+                                            .font(fonts::regular(13.0))
+                                            .text_color(tokens.text_muted)
+                                            .frame(Frame::NONE)
+                                            .desired_width(f32::INFINITY)
+                                            .desired_rows(24)
+                                            .hint_text("Write in Markdown…")
+                                            .id_salt("doc-body")
+                                            .show(ui);
+                                        let mut response = output.response.response.clone();
                                         if self.doc_body_focus {
                                             response.request_focus();
                                             self.doc_body_focus = false;
                                         }
+                                        response = response.accessible_name("Doc body");
                                         self.doc_body_id = Some(response.id);
-                                        self.doc_selection =
-                                            egui::TextEdit::load_state(ui.ctx(), response.id)
-                                                .and_then(|state| state.cursor.char_range())
-                                                .map(|range| {
-                                                    (range.primary.index.0, range.secondary.index.0)
-                                                });
-                                        if response.changed() {
+                                        self.doc_selection = output.cursor_range.map(|range| {
+                                            (range.primary.index.0, range.secondary.index.0)
+                                        });
+                                        if let Some(range) = output.cursor_range {
+                                            let caret = output
+                                                .galley
+                                                .pos_from_cursor(range.primary)
+                                                .translate(output.galley_pos.to_vec2());
+                                            self.doc_caret_anchor = Some(caret.left_bottom());
+                                        }
+                                        let changed = response.changed();
+                                        if changed {
                                             self.doc_dirty = true;
                                             self.doc_last_edit = Some(Instant::now());
                                         }
+
+                                        let space_typed = ui.input(|input| {
+                                            input.events.iter().any(|event| {
+                                                matches!(event, Event::Text(text) if text.contains(' '))
+                                            })
+                                        });
+                                        let backtick_typed = ui.input(|input| {
+                                            input.events.iter().any(|event| {
+                                                matches!(event, Event::Text(text) if text.contains('`'))
+                                            })
+                                        });
+                                        if changed {
+                                            if let Some(cursor) = collapsed_selection(
+                                                self.doc_selection,
+                                            ) {
+                                                if let Some((body, selection)) =
+                                                    docs_slash::apply_markdown_shortcut(
+                                                        &self.doc_body,
+                                                        cursor,
+                                                        space_typed,
+                                                        backtick_typed,
+                                                    )
+                                                {
+                                                    self.set_doc_text(
+                                                        ui.ctx(),
+                                                        body,
+                                                        selection,
+                                                    );
+                                                }
+                                            }
+                                        }
+
+                                        self.handle_doc_menu_pointer(ui.ctx());
+                                        let slash_typed = ui.input(|input| {
+                                            input.events.iter().any(|event| {
+                                                matches!(event, Event::Text(text) if text.contains('/'))
+                                            })
+                                        });
+                                        let collapsed =
+                                            collapsed_selection(self.doc_selection);
+                                        if self.doc_slash_open {
+                                            match collapsed.and_then(|cursor| {
+                                                docs_slash::slash_query(&self.doc_body, cursor)
+                                            }) {
+                                                Some(query)
+                                                    if Some(query.start)
+                                                        == self.doc_slash_start =>
+                                                {
+                                                    self.doc_slash_query = query.query;
+                                                    let count = docs_slash::filtered(
+                                                        &self.doc_slash_query,
+                                                    )
+                                                    .len();
+                                                    self.doc_slash_selected = if count == 0 {
+                                                        0
+                                                    } else {
+                                                        self.doc_slash_selected
+                                                            .min(count - 1)
+                                                    };
+                                                }
+                                                _ => {
+                                                    self.doc_slash_open = false;
+                                                    self.doc_slash_start = None;
+                                                    self.doc_slash_query.clear();
+                                                }
+                                            }
+                                        }
+                                        if !self.doc_slash_open && slash_typed && changed {
+                                            if let Some(cursor) = collapsed {
+                                                if let Some(query) = docs_slash::slash_query(
+                                                    &self.doc_body,
+                                                    cursor,
+                                                ) {
+                                                    self.doc_slash_open = true;
+                                                    self.doc_slash_start =
+                                                        Some(query.start);
+                                                    self.doc_slash_query = query.query;
+                                                    self.doc_slash_selected = 0;
+                                                }
+                                            }
+                                        }
                                     }
                                 });
-                            self.show_doc_media_picker(ui.ctx(), tokens, doc_media_anchor);
+                            self.show_doc_media_picker(ui, tokens, doc_media_anchor);
                             self.show_doc_icon_picker(tokens, icon_anchor, icon_action);
                             self.show_doc_cover_picker(tokens, cover_anchor, cover_action);
+                            self.show_doc_slash_menu(ui.ctx(), tokens);
+                            self.show_doc_mention_menu(ui.ctx(), tokens);
                         });
                 },
             );

@@ -153,6 +153,20 @@ Seed `tasks/.maham/assets/launch.png`, `tasks/.maham/assets/brief.pdf`, and
 the Doc itself. Nothing is fetched: the preview shows file cards, a bookmark card
 with provider name, and placeholder cards for missing assets.
 
+[`docs-slash.txt`](ui-lab/docs-slash.txt) creates a page, types `/head` to filter
+the floating slash menu, inserts a callout, picks a person with the Mention
+command, captures the full block menu near the caret, and renders the callout
+with a highlighted mention in Preview:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/docs-slash-workspace \
+    --script docs/ui-lab/docs-slash.txt --out target/ui-lab/docs-slash
+```
+
+The scratch workspace folder must exist first. A fresh workspace ships with one
+person (You), so `click "Mention You"` resolves without extra setup.
+
 [`workspace-personal-profiles.txt`](ui-lab/workspace-personal-profiles.txt) opens
 Settings and saves a workspace display name, description, slug, and colour, then
 saves the current person's local profile. It captures the saved sections and the

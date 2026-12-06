@@ -1,0 +1,41 @@
+# Docs slash commands: type a filter after "/", insert a callout, pick a person
+# for a mention, then capture the full block menu near the caret and the
+# rendered callout with a highlighted mention.
+#
+# The scratch workspace folder must exist first; the script creates the Doc.
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-slash-workspace \
+#       --script docs/ui-lab/docs-slash.txt --out target/ui-lab/docs-slash
+resize 1440x900
+click "Docs"
+click "New Doc"
+click "Doc title"
+hotkey ctrl+a
+type "Slash commands"
+click "Doc body"
+type "Launch notes\n\n"
+type "/head"
+shot docs-slash-filtered
+key Escape
+key Backspace
+key Backspace
+key Backspace
+key Backspace
+key Backspace
+type "/callout"
+key Enter
+type "Ship the local editor. Thanks "
+type "/mention"
+key Enter
+shot docs-slash-mention
+click "Mention You"
+type " for the review."
+hotkey ctrl+end
+type "\n\n"
+type "/"
+shot docs-slash-block-menu
+key Escape
+key Backspace
+click "Preview"
+shot docs-slash-preview

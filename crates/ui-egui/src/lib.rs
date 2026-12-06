@@ -14,6 +14,7 @@ mod doc_history;
 mod doc_icons;
 mod docs_format;
 mod docs_media;
+mod docs_slash;
 mod editor;
 mod fonts;
 mod formats;

@@ -9,6 +9,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CornerRadius, FontId, Frame, Margin, RichText, Stroke, Ui};
 
 use crate::docs_media::{self, MediaHost, NoMediaHost, PreviewAction};
+use crate::docs_slash::{self, CalloutKind, Mention};
 use crate::fonts;
 use crate::markdown_format::{
     number_markdown_lines, numbered_prefix, prefix_markdown_lines, wrap_markdown,
@@ -202,16 +203,20 @@ pub fn insert_block(
 pub fn render(ui: &mut Ui, tokens: &Tokens, body: &str) {
     let mut host = NoMediaHost;
     let mut actions = Vec::new();
-    render_with_media(ui, tokens, body, &mut host, &mut actions);
+    render_with_media(ui, tokens, body, &mut host, &mut actions, &[]);
 }
 
 /// Renders the preview with workspace asset and media support.
+///
+/// Mentions carry the local People registry so a known `@Full Name` can be
+/// painted in that person's avatar colour. Unknown `@text` stays plain.
 pub fn render_with_media(
     ui: &mut Ui,
     tokens: &Tokens,
     body: &str,
     host: &mut dyn MediaHost,
     actions: &mut Vec<PreviewAction>,
+    mentions: &[Mention],
 ) {
     let mut lines = body.lines().peekable();
     while let Some(line) = lines.next() {
@@ -255,6 +260,19 @@ pub fn render_with_media(
         if trimmed == "---" || trimmed == "***" || trimmed == "___" {
             ui.add(egui::Separator::default());
             ui.add_space(SPACE_2);
+            continue;
+        }
+        if let Some((kind, title)) = docs_slash::parse_callout(trimmed) {
+            let mut body_lines = Vec::new();
+            while let Some(next) = lines.peek() {
+                let next = next.trim();
+                if !next.starts_with('>') || docs_slash::parse_callout(next).is_some() {
+                    break;
+                }
+                let next = lines.next().unwrap_or_default();
+                body_lines.push(next.trim().trim_start_matches('>').trim_start().to_owned());
+            }
+            render_callout(ui, tokens, kind, title, &body_lines.join("\n"), mentions);
             continue;
         }
         if let Some(image) = docs_media::standalone_image(trimmed) {
@@ -329,14 +347,14 @@ pub fn render_with_media(
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
-            task_line(ui, tokens, false, rest);
+            task_line(ui, tokens, false, rest, mentions);
             continue;
         }
         if let Some(rest) = trimmed
             .strip_prefix("- [x] ")
             .or_else(|| trimmed.strip_prefix("- [X] "))
         {
-            task_line(ui, tokens, true, rest);
+            task_line(ui, tokens, true, rest, mentions);
             continue;
         }
         if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
@@ -348,7 +366,7 @@ pub fn render_with_media(
                         .font(fonts::regular(13.0))
                         .color(tokens.accent),
                 );
-                inline_label(ui, tokens, text, 13.0, tokens.text_muted, false);
+                inline_label(ui, tokens, text, 13.0, tokens.text_muted, false, mentions);
             });
             continue;
         }
@@ -363,7 +381,7 @@ pub fn render_with_media(
                         .font(fonts::regular(12.0))
                         .color(tokens.accent),
                 );
-                inline_label(ui, tokens, rest, 13.0, tokens.text_muted, false);
+                inline_label(ui, tokens, rest, 13.0, tokens.text_muted, false, mentions);
             });
             continue;
         }
@@ -373,22 +391,38 @@ pub fn render_with_media(
                 ui.painter()
                     .rect_filled(bar, CornerRadius::same(2), tokens.accent);
                 ui.add_space(8.0);
-                inline_label(ui, tokens, text, 13.0, tokens.text_muted, true);
+                inline_label(ui, tokens, text, 13.0, tokens.text_muted, true, mentions);
             });
             ui.add_space(4.0);
             continue;
         }
         if trimmed.starts_with('[') && trimmed.contains("](") {
-            inline_label(ui, tokens, trimmed, 13.0, tokens.text_muted, false);
+            inline_label(
+                ui,
+                tokens,
+                trimmed,
+                13.0,
+                tokens.text_muted,
+                false,
+                mentions,
+            );
             ui.add_space(4.0);
             continue;
         }
-        inline_label(ui, tokens, trimmed, 13.5, tokens.text_muted, false);
+        inline_label(
+            ui,
+            tokens,
+            trimmed,
+            13.5,
+            tokens.text_muted,
+            false,
+            mentions,
+        );
         ui.add_space(6.0);
     }
 }
 
-fn task_line(ui: &mut Ui, tokens: &Tokens, checked: bool, text: &str) {
+fn task_line(ui: &mut Ui, tokens: &Tokens, checked: bool, text: &str, mentions: &[Mention]) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(egui::vec2(15.0, 15.0), egui::Sense::hover());
         ui.painter().rect(
@@ -423,7 +457,7 @@ fn task_line(ui: &mut Ui, tokens: &Tokens, checked: bool, text: &str) {
         } else {
             tokens.text_muted
         };
-        let job = inline_job(text, 13.0, color, tokens);
+        let job = inline_job(text, 13.0, color, tokens, mentions);
         let label = ui.add(egui::Label::new(job).wrap());
         if checked {
             let _ = label;
@@ -431,10 +465,82 @@ fn task_line(ui: &mut Ui, tokens: &Tokens, checked: bool, text: &str) {
     });
 }
 
-fn inline_label(ui: &mut Ui, tokens: &Tokens, text: &str, size: f32, color: Color32, quote: bool) {
-    let mut job = inline_job(text, size, color, tokens);
+fn inline_label(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    text: &str,
+    size: f32,
+    color: Color32,
+    quote: bool,
+    mentions: &[Mention],
+) {
+    let mut job = inline_job(text, size, color, tokens, mentions);
     job.wrap.max_width = (ui.available_width() - if quote { 20.0 } else { 0.0 }).max(80.0);
     ui.add(egui::Label::new(job).wrap());
+}
+
+fn render_callout(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    kind: CalloutKind,
+    title: &str,
+    body: &str,
+    mentions: &[Mention],
+) {
+    let color = match kind {
+        CalloutKind::Note => tokens.info,
+        CalloutKind::Tip => tokens.success,
+        CalloutKind::Important => tokens.accent,
+        CalloutKind::Warning => tokens.warning,
+    };
+    let tint = if tokens.dark { 34 } else { 22 };
+    let border = if tokens.dark { 110 } else { 80 };
+    let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), tint);
+    let stroke = Stroke::new(
+        1.0,
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), border),
+    );
+    Frame::NONE
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width().max(220.0));
+            ui.horizontal_top(|ui| {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                ui.painter().circle_filled(rect.center(), 11.0, color);
+                let icon_color = if matches!(kind, CalloutKind::Warning) {
+                    tokens.bg
+                } else {
+                    tokens.on_accent
+                };
+                widgets::paint_icon(
+                    ui.painter(),
+                    rect.shrink(6.0),
+                    kind.icon(),
+                    icon_color,
+                    Color32::TRANSPARENT,
+                );
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(if title.is_empty() {
+                            kind.label()
+                        } else {
+                            title
+                        })
+                        .font(fonts::semibold(12.0))
+                        .color(color),
+                    );
+                    if !body.is_empty() {
+                        inline_label(ui, tokens, body, 12.5, tokens.text_muted, false, mentions);
+                    }
+                });
+            });
+        });
+    ui.add_space(SPACE_2);
 }
 
 fn inline_plain(text: &str) -> String {
@@ -444,11 +550,35 @@ fn inline_plain(text: &str) -> String {
         .replace('`', "")
 }
 
-fn inline_job(text: &str, size: f32, color: Color32, tokens: &Tokens) -> LayoutJob {
+fn inline_job(
+    text: &str,
+    size: f32,
+    color: Color32,
+    tokens: &Tokens,
+    mentions: &[Mention],
+) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
     let mut rest = text;
+    let mut previous: Option<char> = None;
     while !rest.is_empty() {
+        if rest.starts_with('@') && docs_slash::mention_boundary(previous) {
+            if let Some(hit) = docs_slash::mention_at(rest, mentions) {
+                let mention_color = crate::theme::parse_color(&hit.color).unwrap_or(tokens.accent);
+                job.append(
+                    &rest[..hit.byte_len],
+                    0.0,
+                    TextFormat {
+                        font_id: fonts::semibold(size),
+                        color: mention_color,
+                        ..Default::default()
+                    },
+                );
+                previous = rest[..hit.byte_len].chars().next_back();
+                rest = &rest[hit.byte_len..];
+                continue;
+            }
+        }
         let mut formatted = false;
         for (marker, bold, italic, strike, code) in [
             ("**", true, false, false, false),
@@ -479,6 +609,7 @@ fn inline_job(text: &str, size: f32, color: Color32, tokens: &Tokens) -> LayoutJ
                             format.background = tokens.panel_alt;
                         }
                         job.append(content, 0.0, format);
+                        previous = content.chars().next_back();
                         rest = &stripped[end + marker.len()..];
                         formatted = true;
                         break;
@@ -500,6 +631,7 @@ fn inline_job(text: &str, size: f32, color: Color32, tokens: &Tokens) -> LayoutJ
                         ..Default::default()
                     };
                     job.append(label, 0.0, format);
+                    previous = label.chars().next_back();
                     rest = &stripped[close + 2 + url_end + 1..];
                     continue;
                 }
@@ -513,6 +645,7 @@ fn inline_job(text: &str, size: f32, color: Color32, tokens: &Tokens) -> LayoutJ
             ..Default::default()
         };
         job.append(plain, 0.0, format);
+        previous = plain.chars().next_back();
         rest = tail;
     }
     job

@@ -654,6 +654,24 @@ still TODO.
   Docs/Sheets/Slides, Loom, Miro, Airtable) that never load remote embeds.
   Reference: `target/ui-lab/docs-media/docs-media-preview.png` and
   `docs-media-image-picker.png`.
+- Docs has a floating slash menu at the start of a line or after whitespace.
+  Typing filters the sixteen block and inline commands, arrow keys navigate,
+  Enter or a click inserts, and Esc closes. The menu never opens inside a code
+  fence, inline code, a URL, or mid-word. Insertion edits the Markdown source:
+  headings, lists, checklists, quotes, fenced code, dividers, a 3×3 table,
+  `> [!NOTE]` callouts, links, today's date in the configured format, and the
+  Image/File pickers. Preview renders Note, Tip, Important, and Warning callouts
+  with tinted backgrounds and icons. The Mention command opens the local people
+  picker and inserts `@Full Name`; Preview colours known people by avatar colour
+  and leaves unknown `@text` plain. Typing shortcuts normalise `[] ` to
+  `- [ ] `, `* ` to `- `, and a typed triple backtick to a closed fenced block.
+  Selecting text and typing an inline delimiter (or Ctrl/Cmd+B/I) toggles
+  emphasis without leaving Markdown. Task descriptions share the Markdown
+  wrap/prefix helpers and their existing toolbar, but the floating slash menu is
+  Docs-only for now.
+  Reference: `target/ui-lab/docs-slash/docs-slash-filtered.png`,
+  `docs-slash-block-menu.png`, `docs-slash-mention.png`, and
+  `docs-slash-preview.png`.
 - The nav rail Dashboard now opens a live workspace dashboard with
   total/open/completed/overdue cards, status and priority bars, assignee
   workload, recent activity, and a Goals card. **Manage cards** adds, removes,
