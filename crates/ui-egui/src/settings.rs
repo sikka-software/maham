@@ -169,6 +169,9 @@ pub struct Preferences {
     /// Board card density: compact, medium, or large.
     #[serde(default = "default_board_card_size")]
     pub board_card_size: String,
+    /// Strengthen text, borders, and selection outlines in either theme.
+    #[serde(default)]
+    pub high_contrast: bool,
     /// Show subtasks nested under their parent in the list.
     pub show_subtasks: bool,
     /// Pre-fill the new-task dialog with the list currently being viewed.
@@ -459,6 +462,7 @@ impl Default for Preferences {
             show_empty_groups: false,
             row_height: "medium".to_owned(),
             board_card_size: default_board_card_size(),
+            high_contrast: false,
             show_subtasks: true,
             new_tasks_in_current_list: true,
             absolute_dates: false,
@@ -602,6 +606,11 @@ impl Preferences {
             self.scale = 1.0;
         }
         self.scale = self.scale.clamp(0.8, 1.4);
+        self.row_height = match self.row_height.trim() {
+            "compact" => "compact".to_owned(),
+            "tall" => "tall".to_owned(),
+            _ => "medium".to_owned(),
+        };
         self.board_card_size = match self.board_card_size.trim() {
             "compact" => "compact".to_owned(),
             "large" => "large".to_owned(),
@@ -1990,6 +1999,95 @@ fn profile_avatar(ui: &mut Ui, name: &str, color: Color32, size: f32) {
     );
 }
 
+/// One choice in a density segmented control and its explanatory legend.
+struct DensityOption {
+    value: &'static str,
+    label: &'static str,
+    description: &'static str,
+}
+
+const LIST_DENSITY: [DensityOption; 3] = [
+    DensityOption {
+        value: "compact",
+        label: "Compact",
+        description: "32 px rows. Fits the most tasks on screen.",
+    },
+    DensityOption {
+        value: "medium",
+        label: "Medium",
+        description: "36 px rows. The balanced default.",
+    },
+    DensityOption {
+        value: "tall",
+        label: "Tall",
+        description: "44 px rows. Roomier and easier to scan.",
+    },
+];
+
+const BOARD_DENSITY: [DensityOption; 3] = [
+    DensityOption {
+        value: "compact",
+        label: "Compact",
+        description: "Tight padding and small text. Fits more cards.",
+    },
+    DensityOption {
+        value: "medium",
+        label: "Medium",
+        description: "Balanced padding and text. The default.",
+    },
+    DensityOption {
+        value: "large",
+        label: "Large",
+        description: "Roomy padding and larger text. Easiest to read.",
+    },
+];
+
+/// Renders a segmented density control and a short description of every option.
+fn density_control(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    salt: &str,
+    options: &[DensityOption; 3],
+    value: &str,
+) -> Option<&'static str> {
+    let selected = options.iter().position(|option| option.value == value);
+    let labels: Vec<(&str, Option<Color32>)> =
+        options.iter().map(|option| (option.label, None)).collect();
+    let mut clicked = None;
+    ui.allocate_ui_with_layout(
+        vec2(360.0, CONTROL_HEIGHT),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            clicked = widgets::segmented(ui, tokens, salt, &labels, selected);
+        },
+    );
+    ui.add_space(SPACE_2);
+    ui.columns(options.len(), |columns| {
+        for (index, (column, option)) in columns.iter_mut().zip(options).enumerate() {
+            let current = selected == Some(index);
+            column.label(
+                RichText::new(option.label)
+                    .font(fonts::medium(11.0))
+                    .color(if current {
+                        tokens.text
+                    } else {
+                        tokens.text_muted
+                    }),
+            );
+            column.label(
+                RichText::new(option.description)
+                    .font(fonts::regular(10.5))
+                    .color(if current {
+                        tokens.text_muted
+                    } else {
+                        tokens.text_faint
+                    }),
+            );
+        }
+    });
+    clicked.map(|index| options[index].value)
+}
+
 fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
     section(
         ui,
@@ -2029,6 +2127,15 @@ fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
             );
 
             ui.add_space(SPACE_4);
+            toggle_row(
+                ui,
+                tokens,
+                "High contrast",
+                "Strengthen text, borders, and focus and selection outlines. Works with both themes.",
+                &mut prefs.high_contrast,
+            );
+
+            ui.add_space(SPACE_4);
             setting_label(
                 ui,
                 tokens,
@@ -2052,6 +2159,44 @@ fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
                     }
                 }
             });
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "List density",
+                "Controls how much vertical space each list and table row uses.",
+            );
+            ui.add_space(SPACE_2);
+            let list_density = prefs.row_height.clone();
+            if let Some(value) = density_control(
+                ui,
+                tokens,
+                "settings-list-density",
+                &LIST_DENSITY,
+                &list_density,
+            ) {
+                prefs.row_height = value.to_owned();
+            }
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Board card density",
+                "Controls the padding and text size of cards on the board.",
+            );
+            ui.add_space(SPACE_2);
+            let board_density = prefs.board_card_size.clone();
+            if let Some(value) = density_control(
+                ui,
+                tokens,
+                "settings-board-density",
+                &BOARD_DENSITY,
+                &board_density,
+            ) {
+                prefs.board_card_size = value.to_owned();
+            }
 
             ui.add_space(SPACE_4);
             setting_label(
@@ -4886,6 +5031,7 @@ mod tests {
             show_empty_groups: true,
             row_height: "compact".to_owned(),
             board_card_size: "large".to_owned(),
+            high_contrast: true,
             show_subtasks: false,
             new_tasks_in_current_list: false,
             absolute_dates: true,
@@ -5024,7 +5170,9 @@ mod tests {
         assert_eq!(prefs.theme, Theme::Dark);
         assert_eq!(prefs.accent, AccentScheme::Violet);
         assert!(prefs.group_completed);
+        assert_eq!(prefs.row_height, "medium");
         assert_eq!(prefs.board_card_size, "medium");
+        assert!(!prefs.high_contrast);
         assert!(prefs.recent_searches.is_empty());
         assert!(prefs.saved_searches.is_empty());
         assert!(prefs.dashboard_note.is_empty());
@@ -5088,6 +5236,31 @@ mod tests {
         let prefs = Preferences::from_json(r#"{"board_card_size": " compact "}"#)
             .expect("preferences load");
         assert_eq!(prefs.board_card_size, "compact");
+    }
+
+    #[test]
+    fn preferences_normalize_list_density() {
+        let prefs = Preferences::from_json(r#"{"row_height": "micro"}"#).expect("preferences load");
+        assert_eq!(prefs.row_height, "medium");
+
+        let prefs =
+            Preferences::from_json(r#"{"row_height": " compact "}"#).expect("preferences load");
+        assert_eq!(prefs.row_height, "compact");
+
+        let prefs = Preferences::from_json(r#"{"row_height": "tall"}"#).expect("preferences load");
+        assert_eq!(prefs.row_height, "tall");
+    }
+
+    #[test]
+    fn high_contrast_preference_round_trip_and_default_off() {
+        let prefs = Preferences::default();
+        assert!(!prefs.high_contrast);
+
+        let prefs = Preferences::from_json(r#"{"high_contrast": true}"#).expect("preferences load");
+        assert!(prefs.high_contrast);
+
+        let json = prefs.to_json().expect("preferences serialize");
+        assert_eq!(Preferences::from_json(&json), Some(prefs));
     }
 
     #[test]

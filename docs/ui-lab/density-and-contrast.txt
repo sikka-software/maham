@@ -1,0 +1,49 @@
+# Density and high contrast: capture Appearance with both density controls, show
+# compact and tall list rows, then turn on high contrast in both themes.
+# Run from the repository root (demo data, no workspace folder):
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/density-and-contrast.txt \
+#       --out target/ui-lab/density-and-contrast
+resize 1440x1100
+
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# The default row is Medium. Clicking a segmented option scrolls the density
+# controls into view without changing the preference.
+click "Medium"
+shot appearance-density
+
+# Compact list rows keep more tasks on screen.
+click "Compact"
+click "Done"
+click "All Tasks"
+shot rows-compact
+
+# Tall rows are roomier and easier to scan.
+hotkey ctrl+k
+type "settings"
+key Enter
+click "Tall"
+click "Done"
+shot rows-tall
+
+# The reference label is exposed before the switch, so the switch is the second
+# match for its name. High contrast works with both themes.
+hotkey ctrl+k
+type "settings"
+key Enter
+click_nth "High contrast" 1
+shot high-contrast-dark-settings
+click "Done"
+shot high-contrast-dark-list
+
+hotkey ctrl+k
+type "settings"
+key Enter
+click "Light"
+shot high-contrast-light-settings
+click "Done"
+shot high-contrast-light-list

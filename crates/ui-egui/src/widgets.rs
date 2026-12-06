@@ -618,7 +618,7 @@ pub fn search_input(
         child.painter().rect_stroke(
             outer,
             radius,
-            Stroke::new(1.0, tokens.accent),
+            Stroke::new(tokens.outline_width, tokens.accent),
             StrokeKind::Inside,
         );
     }
@@ -686,7 +686,7 @@ pub fn segmented(
                 segment,
                 CornerRadius::same(4),
                 tokens.card,
-                Stroke::new(1.0, tokens.border_strong),
+                Stroke::new(tokens.outline_width, tokens.border_strong),
                 StrokeKind::Inside,
             );
         } else if hovered {
@@ -802,7 +802,7 @@ pub fn paint_focus_ring(ui: &Ui, tokens: &Tokens, rect: Rect) {
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(RADIUS_SM),
-        Stroke::new(1.0, tokens.accent),
+        Stroke::new(tokens.outline_width, tokens.accent),
         StrokeKind::Inside,
     );
 }
@@ -1167,7 +1167,7 @@ pub fn board_card(
             tokens.card
         })
         .stroke(Stroke::new(
-            1.0,
+            if selected { tokens.outline_width } else { 1.0 },
             if selected {
                 tokens.accent_border
             } else {

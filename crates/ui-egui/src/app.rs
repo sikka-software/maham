@@ -228,7 +228,7 @@ pub struct MahamApp {
     cell_editor: Option<CellEditorState>,
     prefs: Preferences,
     saved_prefs: Preferences,
-    applied: Option<(Theme, AccentScheme, f32)>,
+    applied: Option<(Theme, AccentScheme, f32, bool)>,
     toast: ToastState,
     tokens: Tokens,
     search_draft: String,
@@ -596,7 +596,7 @@ impl MahamApp {
             .and_then(|raw| Preferences::from_json(&raw))
             .unwrap_or_default();
         let _ = engine.execute(Command::SetTheme { theme: prefs.theme });
-        theme::apply(&cc.egui_ctx, prefs.theme, prefs.accent);
+        theme::apply(&cc.egui_ctx, prefs.theme, prefs.accent, prefs.high_contrast);
         cc.egui_ctx.set_zoom_factor(prefs.scale);
 
         let last_workspace = if engine.has_workspace() {
@@ -605,14 +605,14 @@ impl MahamApp {
             platform.last_workspace()
         };
 
-        let tokens = Tokens::for_theme(prefs.theme, prefs.accent);
+        let tokens = Tokens::for_theme(prefs.theme, prefs.accent, prefs.high_contrast);
         let last_git_status = engine.git_status().clone();
         let search_draft = engine.query().to_owned();
         let app_lock = AppLock::new(&prefs, Instant::now());
         let saved_prefs = prefs.clone();
         let collapsed_spaces: HashSet<String> = prefs.collapsed_spaces.iter().cloned().collect();
         let collapsed_folders: HashSet<String> = prefs.collapsed_folders.iter().cloned().collect();
-        let applied = Some((prefs.theme, prefs.accent, prefs.scale));
+        let applied = Some((prefs.theme, prefs.accent, prefs.scale, prefs.high_contrast));
         let mut app = Self {
             engine,
             platform,
@@ -19660,13 +19660,27 @@ impl MahamApp {
             });
         }
 
-        let applied = (self.prefs.theme, self.prefs.accent, self.prefs.scale);
+        let applied = (
+            self.prefs.theme,
+            self.prefs.accent,
+            self.prefs.scale,
+            self.prefs.high_contrast,
+        );
         if self.applied != Some(applied) {
-            theme::apply(ctx, self.prefs.theme, self.prefs.accent);
+            theme::apply(
+                ctx,
+                self.prefs.theme,
+                self.prefs.accent,
+                self.prefs.high_contrast,
+            );
             ctx.set_zoom_factor(self.prefs.scale);
             self.applied = Some(applied);
         }
-        self.tokens = Tokens::for_theme(self.prefs.theme, self.prefs.accent);
+        self.tokens = Tokens::for_theme(
+            self.prefs.theme,
+            self.prefs.accent,
+            self.prefs.high_contrast,
+        );
 
         if self.prefs != self.saved_prefs {
             if let Some(json) = self.prefs.to_json() {

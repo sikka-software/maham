@@ -182,6 +182,16 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/keyboard-shortcuts.txt --out target/ui-lab/keyboard-shortcuts
 ```
 
+[`density-and-contrast.txt`](ui-lab/density-and-contrast.txt) opens Settings →
+Appearance, captures both density controls with every option described, shows
+compact and tall list rows, then turns on high contrast in the dark and light
+themes for both Settings and the task list:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --script docs/ui-lab/density-and-contrast.txt --out target/ui-lab/density-and-contrast
+```
+
 [`app-lock.txt`](ui-lab/app-lock.txt) sets a local passcode in Settings → App
 lock, captures the settings section, locks the window, shows the wrong-passcode
 error, and unlocks with Enter:

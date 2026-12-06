@@ -2018,7 +2018,11 @@ mod tests {
     }
 
     fn palette_tokens() -> Tokens {
-        Tokens::dark(crate::theme::AccentScheme::default())
+        Tokens::for_theme(
+            maham_engine::Theme::Dark,
+            crate::theme::AccentScheme::default(),
+            false,
+        )
     }
 
     #[test]

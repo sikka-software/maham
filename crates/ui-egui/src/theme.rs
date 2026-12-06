@@ -120,6 +120,10 @@ fn rgb(r: u8, g: u8, b: u8) -> Color32 {
 #[derive(Debug, Clone, Copy)]
 pub struct Tokens {
     pub dark: bool,
+    /// Whether the palette was strengthened for low-vision use.
+    pub high_contrast: bool,
+    /// Stroke width for focus rings and selection outlines.
+    pub outline_width: f32,
     /// The application canvas.
     pub bg: Color32,
     /// The custom title bar above the menu.
@@ -163,18 +167,20 @@ pub struct Tokens {
 }
 
 impl Tokens {
-    pub fn for_theme(theme: AppTheme, accent: AccentScheme) -> Self {
+    pub fn for_theme(theme: AppTheme, accent: AccentScheme, high_contrast: bool) -> Self {
         match theme {
-            AppTheme::Dark => Self::dark(accent),
-            AppTheme::Light => Self::light(accent),
+            AppTheme::Dark => Self::dark_palette(accent, high_contrast),
+            AppTheme::Light => Self::light_palette(accent, high_contrast),
         }
     }
 
-    pub fn dark(accent: AccentScheme) -> Self {
+    fn dark_palette(accent: AccentScheme, high_contrast: bool) -> Self {
         let scheme = accent;
         let (accent, accent_hover) = scheme.colors(true);
-        Self {
+        let mut tokens = Self {
             dark: true,
+            high_contrast: false,
+            outline_width: 1.0,
             bg: Color32::from_rgb(17, 17, 17),
             chrome_title: Color32::BLACK,
             chrome_menu: Color32::from_rgb(31, 31, 31),
@@ -206,14 +212,20 @@ impl Tokens {
             info_soft: Color32::from_rgba_unmultiplied(95, 95, 255, 26),
             overlay: Color32::from_black_alpha(176),
             shadow: Color32::from_black_alpha(120),
+        };
+        if high_contrast {
+            tokens.apply_high_contrast();
         }
+        tokens
     }
 
-    pub fn light(accent: AccentScheme) -> Self {
+    fn light_palette(accent: AccentScheme, high_contrast: bool) -> Self {
         let scheme = accent;
         let (accent, accent_hover) = scheme.colors(false);
-        Self {
+        let mut tokens = Self {
             dark: false,
+            high_contrast: false,
+            outline_width: 1.0,
             bg: Color32::WHITE,
             chrome_title: Color32::from_rgb(243, 243, 243),
             chrome_menu: Color32::WHITE,
@@ -245,6 +257,69 @@ impl Tokens {
             info_soft: Color32::from_rgba_unmultiplied(79, 70, 229, 16),
             overlay: Color32::from_black_alpha(88),
             shadow: Color32::from_black_alpha(36),
+        };
+        if high_contrast {
+            tokens.apply_high_contrast();
+        }
+        tokens
+    }
+
+    /// Strengthens the shared palette without changing the hue family.
+    ///
+    /// Every surface, border, text tone, and selection fill moves further from
+    /// its neighbour, so the shell, table, board, task panel, menus, modals,
+    /// inputs, and disabled states all inherit the change from the same tokens.
+    fn apply_high_contrast(&mut self) {
+        self.high_contrast = true;
+        self.outline_width = 2.0;
+        if self.dark {
+            self.bg = Color32::BLACK;
+            self.chrome_title = Color32::BLACK;
+            self.chrome_menu = Color32::from_rgb(12, 12, 12);
+            self.panel = Color32::from_rgb(22, 22, 22);
+            self.card = Color32::from_rgb(28, 28, 28);
+            self.panel_alt = Color32::from_rgb(44, 44, 44);
+            self.panel_hover = Color32::from_rgb(60, 60, 60);
+            self.input = Color32::from_rgb(52, 52, 52);
+            self.pill = Color32::from_rgb(44, 44, 44);
+            self.pill_border = Color32::from_rgb(110, 110, 110);
+            self.border = Color32::from_rgb(100, 100, 100);
+            self.border_strong = Color32::from_rgb(150, 150, 150);
+            self.text = Color32::WHITE;
+            self.text_muted = Color32::from_rgb(226, 226, 226);
+            self.text_faint = Color32::from_rgb(178, 178, 178);
+            self.accent_soft = Self::with_alpha(self.accent, 64);
+            self.accent_border = Self::with_alpha(self.accent, 180);
+            self.warning_soft = Self::with_alpha(self.warning, 48);
+            self.danger_soft = Self::with_alpha(self.danger, 48);
+            self.danger_border = Self::with_alpha(self.danger, 160);
+            self.info_soft = Self::with_alpha(self.info, 48);
+            self.overlay = Color32::from_black_alpha(220);
+            self.shadow = Color32::from_black_alpha(160);
+        } else {
+            self.bg = Color32::WHITE;
+            self.chrome_title = Color32::from_rgb(235, 235, 235);
+            self.chrome_menu = Color32::WHITE;
+            self.panel = Color32::from_rgb(234, 234, 234);
+            self.card = Color32::WHITE;
+            self.panel_alt = Color32::from_rgb(226, 226, 226);
+            self.panel_hover = Color32::from_rgb(214, 214, 214);
+            self.input = Color32::from_rgb(224, 224, 224);
+            self.pill = Color32::from_rgb(226, 226, 226);
+            self.pill_border = Color32::from_rgb(140, 140, 140);
+            self.border = Color32::from_rgb(156, 156, 156);
+            self.border_strong = Color32::from_rgb(110, 110, 110);
+            self.text = Color32::BLACK;
+            self.text_muted = Color32::from_rgb(40, 40, 40);
+            self.text_faint = Color32::from_rgb(80, 80, 80);
+            self.accent_soft = Self::with_alpha(self.accent, 52);
+            self.accent_border = Self::with_alpha(self.accent, 150);
+            self.warning_soft = Self::with_alpha(self.warning, 32);
+            self.danger_soft = Self::with_alpha(self.danger, 32);
+            self.danger_border = Self::with_alpha(self.danger, 140);
+            self.info_soft = Self::with_alpha(self.info, 32);
+            self.overlay = Color32::from_black_alpha(130);
+            self.shadow = Color32::from_black_alpha(60);
         }
     }
 
@@ -291,7 +366,7 @@ impl Tokens {
 }
 
 /// Installs both theme styles and switches egui to the requested one.
-pub fn apply(ctx: &Context, theme: AppTheme, accent: AccentScheme) {
+pub fn apply(ctx: &Context, theme: AppTheme, accent: AccentScheme, high_contrast: bool) {
     let preference = match theme {
         AppTheme::Dark => ThemePreference::Dark,
         AppTheme::Light => ThemePreference::Light,
@@ -302,7 +377,7 @@ pub fn apply(ctx: &Context, theme: AppTheme, accent: AccentScheme) {
         (EguiTheme::Dark, AppTheme::Dark),
         (EguiTheme::Light, AppTheme::Light),
     ] {
-        let tokens = Tokens::for_theme(app_theme, accent);
+        let tokens = Tokens::for_theme(app_theme, accent, high_contrast);
         ctx.set_visuals_of(egui_theme, visuals(&tokens));
         ctx.style_mut_of(egui_theme, |style| configure_style(style, &tokens));
     }
@@ -314,12 +389,13 @@ fn visuals(t: &Tokens) -> Visuals {
     } else {
         Visuals::light()
     };
+    let line = if t.high_contrast { 1.5 } else { 1.0 };
 
     visuals.dark_mode = t.dark;
     visuals.override_text_color = Some(t.text);
     visuals.panel_fill = t.bg;
     visuals.window_fill = t.card;
-    visuals.window_stroke = Stroke::new(1.0, t.border_strong);
+    visuals.window_stroke = Stroke::new(line, t.border_strong);
     visuals.window_corner_radius = CornerRadius::same(RADIUS_LG);
     visuals.window_shadow = Shadow {
         offset: [0, 12],
@@ -342,30 +418,30 @@ fn visuals(t: &Tokens) -> Visuals {
     visuals.warn_fg_color = t.warning;
     visuals.error_fg_color = t.danger;
     visuals.selection.bg_fill = t.accent_soft;
-    visuals.selection.stroke = Stroke::new(1.0, t.accent);
+    visuals.selection.stroke = Stroke::new(t.outline_width, t.accent);
 
     let widgets = &mut visuals.widgets;
     widgets.noninteractive.bg_fill = t.panel;
     widgets.noninteractive.weak_bg_fill = t.panel;
-    widgets.noninteractive.bg_stroke = Stroke::new(1.0, t.border);
+    widgets.noninteractive.bg_stroke = Stroke::new(line, t.border);
     widgets.noninteractive.fg_stroke = Stroke::new(1.0, t.text_muted);
     widgets.noninteractive.corner_radius = CornerRadius::same(RADIUS_SM);
 
     widgets.inactive.bg_fill = t.card;
     widgets.inactive.weak_bg_fill = t.panel_alt;
-    widgets.inactive.bg_stroke = Stroke::new(1.0, t.border);
+    widgets.inactive.bg_stroke = Stroke::new(line, t.border);
     widgets.inactive.fg_stroke = Stroke::new(1.0, t.text);
     widgets.inactive.corner_radius = CornerRadius::same(RADIUS_SM);
 
     widgets.hovered.bg_fill = t.panel_alt;
     widgets.hovered.weak_bg_fill = t.panel_hover;
-    widgets.hovered.bg_stroke = Stroke::new(1.0, t.border_strong);
+    widgets.hovered.bg_stroke = Stroke::new(line, t.border_strong);
     widgets.hovered.fg_stroke = Stroke::new(1.0, t.text);
     widgets.hovered.corner_radius = CornerRadius::same(RADIUS_SM);
 
     widgets.active.bg_fill = t.panel_alt;
     widgets.active.weak_bg_fill = t.panel_hover;
-    widgets.active.bg_stroke = Stroke::new(1.0, t.accent_border);
+    widgets.active.bg_stroke = Stroke::new(t.outline_width, t.accent_border);
     widgets.active.fg_stroke = Stroke::new(1.0, t.text);
     widgets.active.corner_radius = CornerRadius::same(RADIUS_SM);
 
@@ -428,4 +504,78 @@ fn parse_hex_color(raw: &str) -> Option<Color32> {
         ((value >> 8) & 0xFF) as u8,
         (value & 0xFF) as u8,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG relative luminance for an opaque sRGB colour.
+    fn luminance(color: Color32) -> f32 {
+        fn channel(value: u8) -> f32 {
+            let value = value as f32 / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+    }
+
+    fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+        let (lighter, darker) = {
+            let (a, b) = (luminance(a), luminance(b));
+            if a >= b {
+                (a, b)
+            } else {
+                (b, a)
+            }
+        };
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    #[test]
+    fn high_contrast_strengthens_both_palettes() {
+        for theme in [AppTheme::Light, AppTheme::Dark] {
+            let normal = Tokens::for_theme(theme, AccentScheme::Violet, false);
+            let contrast = Tokens::for_theme(theme, AccentScheme::Violet, true);
+
+            assert!(!normal.high_contrast);
+            assert!(contrast.high_contrast);
+            assert!(contrast.outline_width > normal.outline_width);
+            assert!(
+                contrast_ratio(contrast.text, contrast.bg) > contrast_ratio(normal.text, normal.bg),
+                "text contrast should increase in {theme:?}"
+            );
+            assert!(
+                contrast_ratio(contrast.text_muted, contrast.bg)
+                    > contrast_ratio(normal.text_muted, normal.bg),
+                "muted text contrast should increase in {theme:?}"
+            );
+            assert!(
+                contrast_ratio(contrast.border, contrast.card)
+                    > contrast_ratio(normal.border, normal.card),
+                "border contrast should increase in {theme:?}"
+            );
+            assert!(
+                contrast_ratio(contrast.border_strong, contrast.card)
+                    > contrast_ratio(normal.border_strong, normal.card),
+                "strong border contrast should increase in {theme:?}"
+            );
+            assert!(
+                contrast_ratio(contrast.panel, contrast.bg)
+                    > contrast_ratio(normal.panel, normal.bg),
+                "panel separation should increase in {theme:?}"
+            );
+            assert!(
+                contrast.accent_border.a() > normal.accent_border.a(),
+                "selection outline should be more opaque in {theme:?}"
+            );
+            assert!(
+                contrast.accent_soft.a() > normal.accent_soft.a(),
+                "selection fill should be more opaque in {theme:?}"
+            );
+        }
+    }
 }
