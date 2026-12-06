@@ -4,7 +4,7 @@
 //! never touch engine state. Sizes deliberately follow the token scale in
 //! [`crate::theme`] so panels line up across the app.
 
-use chrono::{Datelike, Local, NaiveDate};
+use chrono::{Local, NaiveDate};
 use egui::{
     epaint::{Shadow, Shape},
     pos2, vec2, Align, Align2, Color32, CornerRadius, CursorIcon, Frame, Layout, Margin, Painter,
@@ -14,6 +14,7 @@ use egui::{
 use maham_engine::{list_name, Priority, Task};
 
 use crate::fonts;
+use crate::formats::{self, DateFormat, Formats};
 use crate::theme::{
     Tokens, CONTROL_HEIGHT, ICON_BUTTON_SIZE, RADIUS_MD, RADIUS_SM, SPACE_1, SPACE_4,
 };
@@ -1126,7 +1127,7 @@ pub fn board_card(
     task: &Task,
     task_type: BoardCardType<'_>,
     size: BoardCardSize,
-    absolute_dates: bool,
+    formats: Formats,
     selected: bool,
 ) -> TaskRowResponse {
     let metrics = size.metrics();
@@ -1209,11 +1210,7 @@ pub fn board_card(
                         } else {
                             tokens.text_faint
                         };
-                        due_chip(
-                            ui,
-                            &relative_date_label_with(due, today, absolute_dates),
-                            color,
-                        );
+                        due_chip(ui, &formats.relative_date(due, today), color);
                     }
                 });
             });
@@ -1395,26 +1392,19 @@ pub fn tag_pill(ui: &mut Ui, tokens: &Tokens, tag: &str) {
 /// ClickUp-style date label for dates near `today`.
 ///
 /// The current week is named ("Today", "Tomorrow", "Yesterday", "Mon") and
-/// dates further away keep the compact absolute form. The year appears only
-/// when it differs from `today`, so a label never loses information.
+/// dates further away keep the compact absolute form for the chosen date
+/// format. The year appears only when it differs from `today`, so a label never
+/// loses information.
 ///
-/// When `force_absolute` is set, every date uses `Dec 8` (or `Dec 8, 2027`
-/// across a year boundary) instead of the relative words.
-pub fn relative_date_label_with(date: NaiveDate, today: NaiveDate, force_absolute: bool) -> String {
-    if !force_absolute {
-        match (date - today).num_days() {
-            0 => return "Today".to_owned(),
-            1 => return "Tomorrow".to_owned(),
-            -1 => return "Yesterday".to_owned(),
-            -6..=-2 | 2..=6 => return date.format("%a").to_string(),
-            _ => {}
-        }
-    }
-    if date.year() == today.year() {
-        date.format("%b %-d").to_string()
-    } else {
-        date.format("%b %-d, %Y").to_string()
-    }
+/// When `force_absolute` is set, every date uses the absolute form instead of
+/// the relative words.
+pub fn relative_date_label_with(
+    date: NaiveDate,
+    today: NaiveDate,
+    force_absolute: bool,
+    date_format: DateFormat,
+) -> String {
+    formats::relative_date_label(date, today, force_absolute, date_format)
 }
 
 /// A compact tag filter chip for the sidebar.
@@ -2086,6 +2076,7 @@ mod tests {
     use chrono::NaiveDate;
 
     use super::relative_date_label_with;
+    use crate::formats::DateFormat;
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).expect("valid test date")
@@ -2093,7 +2084,7 @@ mod tests {
 
     /// The default relative mode, used by the near-week tests.
     fn relative(date: NaiveDate, today: NaiveDate) -> String {
-        relative_date_label_with(date, today, false)
+        relative_date_label_with(date, today, false, DateFormat::Mdy)
     }
 
     #[test]
@@ -2128,27 +2119,27 @@ mod tests {
         let today = date(2026, 12, 5);
 
         assert_eq!(
-            relative_date_label_with(today, today, true),
+            relative_date_label_with(today, today, true, DateFormat::Mdy),
             "Dec 5",
             "today should be absolute"
         );
         assert_eq!(
-            relative_date_label_with(date(2026, 12, 6), today, true),
+            relative_date_label_with(date(2026, 12, 6), today, true, DateFormat::Mdy),
             "Dec 6",
             "tomorrow should be absolute"
         );
         assert_eq!(
-            relative_date_label_with(date(2026, 12, 4), today, true),
+            relative_date_label_with(date(2026, 12, 4), today, true, DateFormat::Mdy),
             "Dec 4",
             "yesterday should be absolute"
         );
         assert_eq!(
-            relative_date_label_with(date(2026, 12, 7), today, true),
+            relative_date_label_with(date(2026, 12, 7), today, true, DateFormat::Mdy),
             "Dec 7",
             "weekdays should be absolute"
         );
         assert_eq!(
-            relative_date_label_with(date(2026, 12, 12), today, true),
+            relative_date_label_with(date(2026, 12, 12), today, true, DateFormat::Mdy),
             "Dec 12",
             "far dates should keep the compact form"
         );
@@ -2160,15 +2151,15 @@ mod tests {
         let today = date(2026, 12, 5);
 
         assert_eq!(
-            relative_date_label_with(date(2027, 1, 15), today, true),
+            relative_date_label_with(date(2027, 1, 15), today, true, DateFormat::Mdy),
             "Jan 15, 2027"
         );
         assert_eq!(
-            relative_date_label_with(date(2025, 12, 20), today, true),
+            relative_date_label_with(date(2025, 12, 20), today, true, DateFormat::Mdy),
             "Dec 20, 2025"
         );
         assert_eq!(
-            relative_date_label_with(date(2027, 1, 1), today, false),
+            relative_date_label_with(date(2027, 1, 1), today, false, DateFormat::Mdy),
             "Jan 1, 2027"
         );
     }

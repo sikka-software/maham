@@ -8,13 +8,14 @@ use std::collections::BTreeMap;
 
 use chrono::{Datelike, NaiveDate};
 use egui::{
-    vec2, Align, Align2, CentralPanel, Color32, CornerRadius, Frame, Layout, Margin, RichText,
-    ScrollArea, Sense, Stroke, TextEdit, Ui,
+    vec2, Align, Align2, CentralPanel, Color32, ComboBox, CornerRadius, Frame, Layout, Margin,
+    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
 };
 use maham_engine::{Engine, Person, Theme};
 use serde::{Deserialize, Serialize};
 
 use crate::fonts;
+use crate::formats::{self, Currency, DateFormat, Formats, TimeFormat, TimeZone};
 use crate::theme::{
     AccentScheme, Tokens, CONTROL_HEIGHT, RADIUS_LG, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
     SPACE_5,
@@ -158,6 +159,18 @@ pub struct Preferences {
     /// Show absolute due dates instead of Today, Tomorrow, and weekdays.
     #[serde(default)]
     pub absolute_dates: bool,
+    /// Absolute date order: `"mdy"`, `"dmy"`, or `"iso"`.
+    #[serde(default = "default_date_format")]
+    pub date_format: String,
+    /// Clock style: `"12h"` or `"24h"`.
+    #[serde(default = "default_time_format")]
+    pub time_format: String,
+    /// Display zone: empty for the system zone, or a curated IANA-ish name.
+    #[serde(default)]
+    pub timezone: String,
+    /// Currency used by currency fields, goals, and billable time.
+    #[serde(default = "default_currency")]
+    pub currency: String,
     /// First day of the week: `"sunday"` or `"monday"`.
     #[serde(default = "default_week_start")]
     pub week_start: String,
@@ -218,6 +231,18 @@ fn default_board_card_size() -> String {
 
 fn default_week_start() -> String {
     WeekStart::Sunday.preference().to_owned()
+}
+
+fn default_date_format() -> String {
+    DateFormat::Mdy.preference().to_owned()
+}
+
+fn default_time_format() -> String {
+    TimeFormat::H12.preference().to_owned()
+}
+
+fn default_currency() -> String {
+    Currency::Usd.preference().to_owned()
 }
 
 /// Trims text into a workspace slug of lowercase letters, numbers, and
@@ -286,6 +311,10 @@ impl Default for Preferences {
             show_subtasks: true,
             new_tasks_in_current_list: true,
             absolute_dates: false,
+            date_format: default_date_format(),
+            time_format: default_time_format(),
+            timezone: String::new(),
+            currency: default_currency(),
             week_start: default_week_start(),
             collapsed_spaces: Vec::new(),
             collapsed_folders: Vec::new(),
@@ -325,6 +354,17 @@ impl Preferences {
         WeekStart::from_preference(&self.week_start)
     }
 
+    /// The shared date, time, zone, and currency formatters for this profile.
+    pub fn formats(&self) -> Formats {
+        Formats {
+            date_format: DateFormat::from_preference(&self.date_format),
+            time_format: TimeFormat::from_preference(&self.time_format),
+            time_zone: TimeZone::from_preference(&self.timezone),
+            currency: Currency::from_preference(&self.currency),
+            absolute_dates: self.absolute_dates,
+        }
+    }
+
     /// The workspace name shown in chrome: the saved display name when set,
     /// otherwise the label derived from the opened folder.
     pub fn workspace_name(&self, folder_label: &str) -> String {
@@ -347,6 +387,18 @@ impl Preferences {
             _ => "medium".to_owned(),
         };
         self.week_start = WeekStart::from_preference(&self.week_start)
+            .preference()
+            .to_owned();
+        self.date_format = DateFormat::from_preference(&self.date_format)
+            .preference()
+            .to_owned();
+        self.time_format = TimeFormat::from_preference(&self.time_format)
+            .preference()
+            .to_owned();
+        self.timezone = TimeZone::from_preference(&self.timezone)
+            .preference()
+            .to_owned();
+        self.currency = Currency::from_preference(&self.currency)
             .preference()
             .to_owned();
         self.workspace_display_name = self.workspace_display_name.trim().to_owned();
@@ -681,6 +733,7 @@ impl SettingsPage {
                             workspace_profile(ui, tokens, prefs, &mut workspace_draft, &mut action);
                             personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
                             appearance(ui, tokens, prefs);
+                            date_time(ui, tokens, prefs);
                             tasks(ui, tokens, prefs);
                             task_templates(ui, tokens, engine, &mut action);
                             workspace(ui, tokens, engine, can_pick_folder, &mut action);
@@ -1232,6 +1285,153 @@ fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
     );
 }
 
+fn date_time(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
+    section(
+        ui,
+        tokens,
+        "Date & time",
+        "How dates, clock times, time zones, and currency are shown.",
+        |ui| {
+            setting_label(
+                ui,
+                tokens,
+                "Date format",
+                "Used by due dates, the task panel, and date pickers.",
+            );
+            ui.add_space(SPACE_2);
+            let current_date = DateFormat::from_preference(&prefs.date_format);
+            let date_selected = DateFormat::ALL
+                .iter()
+                .position(|option| *option == current_date);
+            let date_options: Vec<(&str, Option<Color32>)> = DateFormat::ALL
+                .iter()
+                .map(|format| (format.example(), None))
+                .collect();
+            ui.allocate_ui_with_layout(
+                vec2(480.0, CONTROL_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    if let Some(index) = widgets::segmented(
+                        ui,
+                        tokens,
+                        "settings-date-format",
+                        &date_options,
+                        date_selected,
+                    ) {
+                        prefs.date_format = DateFormat::ALL[index].preference().to_owned();
+                    }
+                },
+            );
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Time format",
+                "Used by time entries and the timesheet.",
+            );
+            ui.add_space(SPACE_2);
+            let current_time = TimeFormat::from_preference(&prefs.time_format);
+            let time_selected = TimeFormat::ALL
+                .iter()
+                .position(|option| *option == current_time);
+            let time_options: Vec<(&str, Option<Color32>)> = TimeFormat::ALL
+                .iter()
+                .map(|format| {
+                    (
+                        match format {
+                            TimeFormat::H12 => "12-hour · 3:05 PM",
+                            TimeFormat::H24 => "24-hour · 15:05",
+                        },
+                        None,
+                    )
+                })
+                .collect();
+            ui.allocate_ui_with_layout(
+                vec2(340.0, CONTROL_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    if let Some(index) = widgets::segmented(
+                        ui,
+                        tokens,
+                        "settings-time-format",
+                        &time_options,
+                        time_selected,
+                    ) {
+                        prefs.time_format = TimeFormat::ALL[index].preference().to_owned();
+                    }
+                },
+            );
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Time zone",
+                "Clock times use fixed offsets for the curated zones, so no daylight-saving rules are invented. Local follows your system clock.",
+            );
+            ui.add_space(SPACE_2);
+            let current_zone = TimeZone::from_preference(&prefs.timezone);
+            let mut zone = current_zone;
+            ui.horizontal(|ui| {
+                let combo = ComboBox::from_id_salt("settings-timezone")
+                    .selected_text(zone.label())
+                    .width(240.0)
+                    .show_ui(ui, |ui| {
+                        for option in TimeZone::ALL {
+                            ui.selectable_value(&mut zone, option, option.label());
+                        }
+                    });
+                combo.response.accessible_name("Time zone");
+                ui.add_space(SPACE_3);
+                ui.label(
+                    RichText::new(format!(
+                        "Your local zone is {}",
+                        formats::local_zone_label()
+                    ))
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_faint),
+                );
+            });
+            if zone != current_zone {
+                prefs.timezone = zone.preference().to_owned();
+            }
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Currency",
+                "Used by currency fields, goal targets, and billable time.",
+            );
+            ui.add_space(SPACE_2);
+            let current_currency = Currency::from_preference(&prefs.currency);
+            let currency_selected = Currency::ALL
+                .iter()
+                .position(|option| *option == current_currency);
+            let currency_options: Vec<(&str, Option<Color32>)> = Currency::ALL
+                .iter()
+                .map(|currency| (currency.code(), None))
+                .collect();
+            ui.allocate_ui_with_layout(
+                vec2(480.0, CONTROL_HEIGHT),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    if let Some(index) = widgets::segmented(
+                        ui,
+                        tokens,
+                        "settings-currency",
+                        &currency_options,
+                        currency_selected,
+                    ) {
+                        prefs.currency = Currency::ALL[index].preference().to_owned();
+                    }
+                },
+            );
+        },
+    );
+}
+
 fn tasks(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
     section(
         ui,
@@ -1576,6 +1776,10 @@ mod tests {
             show_subtasks: false,
             new_tasks_in_current_list: false,
             absolute_dates: true,
+            date_format: "iso".to_owned(),
+            time_format: "24h".to_owned(),
+            timezone: "Asia/Tokyo".to_owned(),
+            currency: "EUR".to_owned(),
             week_start: "monday".to_owned(),
             collapsed_spaces: vec!["Work".to_owned()],
             collapsed_folders: vec!["Work/Website".to_owned()],
@@ -1617,6 +1821,10 @@ mod tests {
         assert!(prefs.dashboard_note.is_empty());
         assert_eq!(prefs.dashboard_bookmark, DashboardBookmark::default());
         assert!(!prefs.absolute_dates);
+        assert_eq!(prefs.date_format, "mdy");
+        assert_eq!(prefs.time_format, "12h");
+        assert!(prefs.timezone.is_empty());
+        assert_eq!(prefs.currency, "USD");
         assert_eq!(prefs.week_start, "sunday");
         assert!(prefs.workspace_display_name.is_empty());
         assert!(prefs.workspace_description.is_empty());
@@ -1649,6 +1857,48 @@ mod tests {
 
         let prefs = Preferences::from_json("{}").expect("preferences load");
         assert_eq!(prefs.week_start_day(), WeekStart::Sunday);
+    }
+
+    #[test]
+    fn preferences_normalize_date_time_and_currency() {
+        let prefs = Preferences::from_json(
+            r#"{
+                "date_format": " DMY ",
+                "time_format": "24H",
+                "timezone": "asia/tokyo",
+                "currency": " eur "
+            }"#,
+        )
+        .expect("preferences load");
+
+        assert_eq!(prefs.date_format, "dmy");
+        assert_eq!(prefs.time_format, "24h");
+        assert_eq!(prefs.timezone, "Asia/Tokyo");
+        assert_eq!(prefs.currency, "EUR");
+
+        let formats = prefs.formats();
+        assert_eq!(formats.date_format, DateFormat::Dmy);
+        assert_eq!(formats.time_format, TimeFormat::H24);
+        assert_eq!(formats.time_zone, TimeZone::Tokyo);
+        assert_eq!(formats.currency, Currency::Eur);
+    }
+
+    #[test]
+    fn unknown_date_time_currency_preferences_fall_back_to_defaults() {
+        let prefs = Preferences::from_json(
+            r#"{
+                "date_format": "someday",
+                "time_format": "clock",
+                "timezone": "America/New_York",
+                "currency": "BTC"
+            }"#,
+        )
+        .expect("preferences load");
+
+        assert_eq!(prefs.date_format, "mdy");
+        assert_eq!(prefs.time_format, "12h");
+        assert!(prefs.timezone.is_empty());
+        assert_eq!(prefs.currency, "USD");
     }
 
     #[test]

@@ -1,0 +1,34 @@
+# Date, time, time zone, and currency preferences. Opens Settings, picks an ISO
+# date, a 24-hour clock, UTC, and euros, then captures the formatted table,
+# task Dates row, and time-entry ranges. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/date-time-currency-workspace \
+#       --script docs/ui-lab/date-time-currency.txt \
+#       --out target/ui-lab/date-time-currency
+resize 1440x1000
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# Clicking a format option scrolls the new Date & time section into view.
+click "2026-12-08"
+click "24-hour · 15:05"
+click_nth "Time zone" 1
+click "UTC"
+click "EUR"
+scroll "Time format" 220
+shot settings-date-time-currency
+
+# Absolute due dates make the table and task panel show the ISO form instead of
+# Today/Tomorrow. Then the table Due cell and currency field follow the prefs.
+click_nth "Use absolute due dates" 1
+click "Done"
+click "All Tasks"
+shot table-iso-24h-eur
+
+# The task Dates row and the Time tab clock ranges.
+click "Draft the Q4 roadmap"
+shot task-dates-iso
+click "Time tab"
+shot task-time-24h-utc

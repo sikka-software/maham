@@ -5860,7 +5860,12 @@ impl MahamApp {
                                 }
                             }
                             maham_engine::GoalTargetKind::Currency => {
-                                format!("${current:.0}/${total:.0}")
+                                let currency = self.prefs.formats().currency;
+                                format!(
+                                    "{}/{}",
+                                    currency.format_whole(current),
+                                    currency.format_whole(total)
+                                )
                             }
                             maham_engine::GoalTargetKind::Number => {
                                 format!("{current:.0}/{total:.0}")
@@ -6236,7 +6241,7 @@ impl MahamApp {
                                 ui.horizontal(|ui| {
                                     if target.kind == maham_engine::GoalTargetKind::Currency {
                                         ui.label(
-                                            RichText::new("$")
+                                            RichText::new(self.prefs.formats().currency.symbol())
                                                 .font(fonts::medium(11.0))
                                                 .color(tokens.text_faint),
                                         );
@@ -11960,7 +11965,7 @@ impl MahamApp {
                                             task,
                                             &people,
                                             today,
-                                            self.prefs.absolute_dates,
+                                            self.prefs.formats(),
                                             selected.as_deref() == Some(key.as_str())
                                                 || bulk_selected,
                                             bulk_selected,
@@ -12012,7 +12017,7 @@ impl MahamApp {
                                     task,
                                     &people,
                                     today,
-                                    self.prefs.absolute_dates,
+                                    self.prefs.formats(),
                                     selected.as_deref() == Some(key.as_str()) || bulk_selected,
                                     bulk_selected,
                                     table::RowTree {
@@ -14467,7 +14472,7 @@ impl MahamApp {
                                                         task,
                                                         task_type,
                                                         card_size,
-                                                        self.prefs.absolute_dates,
+                                                        self.prefs.formats(),
                                                         selected.as_deref()
                                                             == Some(task.key().as_str()),
                                                     );
@@ -18672,7 +18677,7 @@ impl MahamApp {
                                 &tokens,
                                 &mut self.engine,
                                 &mut self.toast,
-                                self.prefs.absolute_dates,
+                                self.prefs.formats(),
                                 self.prefs.week_start_day(),
                             );
                         },
@@ -18758,7 +18763,7 @@ impl MahamApp {
                     &tokens,
                     &mut self.engine,
                     &mut self.toast,
-                    self.prefs.absolute_dates,
+                    self.prefs.formats(),
                     self.prefs.week_start_day(),
                 );
                 self.handle_editor_attach_request();

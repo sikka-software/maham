@@ -17,6 +17,7 @@ use maham_engine::{
 };
 
 use crate::fonts;
+use crate::formats::{DateFormat, Formats};
 use crate::markdown_format::{number_markdown_lines, prefix_markdown_lines, wrap_markdown};
 use crate::settings::WeekStart;
 use crate::theme::{Tokens, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
@@ -76,6 +77,8 @@ pub struct EditorState {
     date_picker_month: Option<NaiveDate>,
     /// First day of the week from preferences; set by [`EditorState::show`].
     week_start: WeekStart,
+    /// Date, clock, zone, and currency presentation; set by [`EditorState::show`].
+    formats: Formats,
     tab: EditorTab,
 }
 
@@ -385,10 +388,11 @@ impl EditorState {
         tokens: &Tokens,
         engine: &mut Engine,
         toast: &mut ToastState,
-        absolute_dates: bool,
+        formats: Formats,
         week_start: WeekStart,
     ) {
         self.week_start = week_start;
+        self.formats = formats;
         let Some(task) = engine.selected_task().cloned() else {
             widgets::empty_inspector(ui, tokens);
             return;
@@ -441,7 +445,7 @@ impl EditorState {
                 Layout::top_down(Align::Min),
                 |ui| match self.tab {
                     EditorTab::Properties => {
-                        self.show_properties_tab(ui, tokens, engine, toast, &task, absolute_dates)
+                        self.show_properties_tab(ui, tokens, engine, toast, &task)
                     }
                     EditorTab::Activity => self.show_activity_tab(ui, tokens, &task),
                     EditorTab::Comments => self.show_comments_tab(ui, tokens, engine, toast, &task),
@@ -468,7 +472,6 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
         task: &Task,
-        absolute_dates: bool,
     ) {
         egui::ScrollArea::vertical()
             .id_salt("inspector-scroll")
@@ -483,7 +486,7 @@ impl EditorState {
                 ui.add_space(16.0);
                 self.show_status(ui, tokens, engine, toast);
                 self.show_assignees(ui, tokens, engine, toast);
-                self.show_due_date(ui, tokens, engine, toast, absolute_dates);
+                self.show_due_date(ui, tokens, engine, toast);
                 self.show_priority(ui, tokens, engine, toast);
                 self.show_time_estimate(ui, tokens, engine, toast);
                 self.show_tags(ui, tokens, engine, toast);
@@ -2673,7 +2676,6 @@ impl EditorState {
         tokens: &Tokens,
         engine: &mut Engine,
         toast: &mut ToastState,
-        absolute_dates: bool,
     ) {
         let invalid = self.due_invalid || self.start_invalid;
         property_row(ui, tokens, Icon::Calendar, "Dates", |ui| {
@@ -2684,14 +2686,13 @@ impl EditorState {
             let base = match (start, due) {
                 (Some(start), Some(due)) => format!(
                     "{} – {}",
-                    widgets::relative_date_label_with(start, today, absolute_dates),
-                    widgets::relative_date_label_with(due, today, absolute_dates)
+                    self.formats.relative_date(start, today),
+                    self.formats.relative_date(due, today)
                 ),
-                (Some(start), None) => format!(
-                    "Starts {}",
-                    widgets::relative_date_label_with(start, today, absolute_dates)
-                ),
-                (None, Some(due)) => widgets::relative_date_label_with(due, today, absolute_dates),
+                (Some(start), None) => {
+                    format!("Starts {}", self.formats.relative_date(start, today))
+                }
+                (None, Some(due)) => self.formats.relative_date(due, today),
                 (None, None) => "Start → Due".to_owned(),
             };
             let label = match recurrence.as_ref() {
@@ -2752,6 +2753,7 @@ impl EditorState {
             start,
             self.start_invalid,
             Icon::CalendarDays,
+            self.formats.date_format,
         ) {
             self.date_picker_month = Some(start.unwrap_or_else(|| Local::now().date_naive()));
             self.dates_page = DatesPage::StartDate;
@@ -2764,6 +2766,7 @@ impl EditorState {
             due,
             self.due_invalid,
             Icon::Calendar,
+            self.formats.date_format,
         ) {
             self.date_picker_month = Some(due.unwrap_or_else(|| Local::now().date_naive()));
             self.dates_page = DatesPage::DueDate;
@@ -2908,7 +2911,7 @@ impl EditorState {
                                 egui::Role::Button,
                                 true,
                                 current == Some(date),
-                                date.format("%B %-d, %Y").to_string(),
+                                self.formats.date_format.format(date),
                             )
                         });
                         if response.hovered() {
@@ -2988,8 +2991,9 @@ impl EditorState {
                 self.dates_page = DatesPage::Main;
             }
         });
+        let date_hint = self.formats.date_format.input_hint();
         ui.label(
-            RichText::new("Or type YYYY-MM-DD")
+            RichText::new(format!("Or type {date_hint}"))
                 .font(fonts::regular(10.0))
                 .color(tokens.text_faint),
         );
@@ -3002,7 +3006,7 @@ impl EditorState {
             .add(
                 TextEdit::singleline(text)
                     .font(fonts::regular(12.0))
-                    .hint_text("")
+                    .hint_text(date_hint)
                     .desired_width(180.0)
                     .id_salt(if start {
                         "editor-start-manual"
@@ -3439,8 +3443,10 @@ impl EditorState {
                 | FieldKind::Phone
                 | FieldKind::Url
                 | FieldKind::Progress => {
+                    let currency_hint = format!("Amount in {}", self.formats.currency.code());
                     let hint = match field.kind {
-                        FieldKind::Number | FieldKind::Currency => "Number",
+                        FieldKind::Number => "Number",
+                        FieldKind::Currency => currency_hint.as_str(),
                         FieldKind::Date => "YYYY-MM-DD",
                         FieldKind::Email => "name@example.com",
                         FieldKind::Phone => "Phone number",
@@ -3718,8 +3724,8 @@ impl EditorState {
             );
             return;
         }
-        match NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
-            Ok(date) => {
+        match self.formats.date_format.parse_date(raw) {
+            Some(date) => {
                 self.due_invalid = false;
                 self.dispatch_meta_patch(
                     engine,
@@ -3730,7 +3736,7 @@ impl EditorState {
                     },
                 );
             }
-            Err(_) => {
+            None => {
                 self.due_invalid = true;
             }
         }
@@ -3750,8 +3756,8 @@ impl EditorState {
             );
             return;
         }
-        match NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
-            Ok(date) => {
+        match self.formats.date_format.parse_date(raw) {
+            Some(date) => {
                 self.start_invalid = false;
                 self.dispatch_meta_patch(
                     engine,
@@ -3762,7 +3768,7 @@ impl EditorState {
                     },
                 );
             }
-            Err(_) => {
+            None => {
                 self.start_invalid = true;
             }
         }
@@ -4632,13 +4638,11 @@ impl EditorState {
                         .color(tokens.accent),
                 );
                 ui.label(
-                    RichText::new(
-                        entry
-                            .start
-                            .with_timezone(&Local)
-                            .format("since %-I:%M %p")
-                            .to_string(),
-                    )
+                    RichText::new(format!(
+                        "since {} · {}",
+                        self.formats.clock(entry.start),
+                        self.formats.time_zone.label()
+                    ))
                     .font(fonts::regular(10.5))
                     .color(tokens.text_faint),
                 );
@@ -4660,7 +4664,7 @@ impl EditorState {
             show_timesheet_summary(ui, tokens, &sheet);
             for day in &sheet.days {
                 ui.add_space(SPACE_3);
-                show_timesheet_day_header(ui, tokens, day, today);
+                show_timesheet_day_header(ui, tokens, day, today, self.formats.date_format);
                 for entry in &day.entries {
                     ui.add_space(5.0);
                     ui.horizontal(|ui| {
@@ -4682,13 +4686,13 @@ impl EditorState {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 ui.label(
-                                    RichText::new(timesheet_time_range(entry))
+                                    RichText::new(timesheet_time_range(entry, self.formats))
                                         .font(fonts::regular(9.5))
                                         .color(tokens.text_faint),
                                 );
                                 if entry.billable {
                                     ui.label(
-                                        RichText::new("$")
+                                        RichText::new(self.formats.currency.symbol())
                                             .font(fonts::semibold(9.5))
                                             .color(tokens.success),
                                     )
@@ -5188,33 +5192,26 @@ fn time_sheet<'a>(
 }
 
 /// "Today" and "Yesterday" for the two most recent days; otherwise the weekday
-/// and date, with the year only when it differs from `today`.
-fn timesheet_day_label(date: NaiveDate, today: NaiveDate) -> String {
-    let label = date.format("%a, %b %-d").to_string();
+/// and date in the chosen format, with the year only when it differs from
+/// `today`.
+fn timesheet_day_label(date: NaiveDate, today: NaiveDate, date_format: DateFormat) -> String {
+    let label = format!(
+        "{}, {}",
+        date.format("%a"),
+        date_format.format_compact(date)
+    );
     match (date - today).num_days() {
         0 => format!("Today · {label}"),
         -1 => format!("Yesterday · {label}"),
         _ if date.year() == today.year() => label,
-        _ => date.format("%a, %b %-d, %Y").to_string(),
+        _ => format!("{}, {}", date.format("%a"), date_format.format(date)),
     }
 }
 
-/// The entry's local clock range. An end on another day carries its date so a
-/// segment that crosses midnight stays unambiguous.
-fn timesheet_time_range(entry: &TimeEntry) -> String {
-    let start = entry.start.with_timezone(&Local);
-    let start_time = start.format("%-I:%M %p").to_string();
-    match entry.end {
-        Some(end) => {
-            let end = end.with_timezone(&Local);
-            if end.date_naive() == start.date_naive() {
-                format!("{start_time} – {}", end.format("%-I:%M %p"))
-            } else {
-                format!("{start_time} – {}", end.format("%b %-d, %-I:%M %p"))
-            }
-        }
-        None => format!("{start_time} – now"),
-    }
+/// The entry's clock range in the preferred zone. An end on another day carries
+/// its date so a segment that crosses midnight stays unambiguous.
+fn timesheet_time_range(entry: &TimeEntry, formats: Formats) -> String {
+    formats.time_range(entry.start, entry.end)
 }
 
 fn show_timesheet_summary(ui: &mut Ui, tokens: &Tokens, sheet: &TimeSheet<'_>) {
@@ -5264,6 +5261,7 @@ fn show_timesheet_day_header(
     tokens: &Tokens,
     day: &TimeSheetDay<'_>,
     today: NaiveDate,
+    date_format: DateFormat,
 ) {
     ui.horizontal(|ui| {
         ui.add_space(14.0);
@@ -5276,7 +5274,7 @@ fn show_timesheet_day_header(
             Color32::TRANSPARENT,
         );
         ui.label(
-            RichText::new(timesheet_day_label(day.date, today))
+            RichText::new(timesheet_day_label(day.date, today, date_format))
                 .font(fonts::semibold(11.0))
                 .color(tokens.text),
         );
@@ -5437,6 +5435,7 @@ fn date_value_field(
     value: Option<NaiveDate>,
     invalid: bool,
     icon: Icon,
+    date_format: DateFormat,
 ) -> bool {
     ui.label(
         RichText::new(label)
@@ -5451,10 +5450,7 @@ fn date_value_field(
             true,
             format!(
                 "{label}: {}",
-                value.map_or_else(
-                    || "Empty".to_owned(),
-                    |date| date.format("%b %-d, %Y").to_string()
-                )
+                value.map_or_else(|| "Empty".to_owned(), |date| date_format.format(date))
             ),
         )
     });
@@ -5485,7 +5481,7 @@ fn date_value_field(
         Color32::TRANSPARENT,
     );
     let text = value
-        .map(|date| date.format("%b %-d, %Y").to_string())
+        .map(|date| date_format.format(date))
         .unwrap_or_else(|| "Empty".to_owned());
     ui.painter().text(
         pos2(rect.left() + 30.0, rect.center().y),
@@ -6536,20 +6532,24 @@ mod tests {
         let today = date(2026, 12, 2);
 
         assert_eq!(
-            timesheet_day_label(date(2026, 12, 2), today),
+            timesheet_day_label(date(2026, 12, 2), today, DateFormat::Mdy),
             "Today · Wed, Dec 2"
         );
         assert_eq!(
-            timesheet_day_label(date(2026, 12, 1), today),
+            timesheet_day_label(date(2026, 12, 1), today, DateFormat::Mdy),
             "Yesterday · Tue, Dec 1"
         );
         assert_eq!(
-            timesheet_day_label(date(2026, 11, 29), today),
+            timesheet_day_label(date(2026, 11, 29), today, DateFormat::Mdy),
             "Sun, Nov 29"
         );
         assert_eq!(
-            timesheet_day_label(date(2025, 1, 1), today),
+            timesheet_day_label(date(2025, 1, 1), today, DateFormat::Mdy),
             "Wed, Jan 1, 2025"
+        );
+        assert_eq!(
+            timesheet_day_label(date(2026, 12, 2), today, DateFormat::Iso),
+            "Today · Wed, 2026-12-02"
         );
     }
 

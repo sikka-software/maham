@@ -18,6 +18,7 @@ use maham_engine::{
 };
 
 use crate::fonts;
+use crate::formats::{Currency, Formats};
 use crate::theme::{Tokens, RADIUS_SM};
 use crate::widgets::{self, Icon};
 
@@ -797,7 +798,7 @@ pub fn row(
     task: &Task,
     people: &[(String, Color32)],
     today: chrono::NaiveDate,
-    absolute_dates: bool,
+    formats: Formats,
     selected: bool,
     bulk_selected: bool,
     tree: RowTree,
@@ -1242,7 +1243,7 @@ pub fn row(
                 }
             }
             COL_DUE_DATE => {
-                draw_due(&clip, tokens, inner, task, today, absolute_dates);
+                draw_due(&clip, tokens, inner, task, today, formats);
                 if cell_response.clicked() {
                     result.edit = Some(CellEditRequest {
                         key: task.key(),
@@ -1289,11 +1290,8 @@ pub fn row(
                 }
             }
             COL_CREATED_AT => {
-                let label = task
-                    .created_at
-                    .with_timezone(&Local)
-                    .format("%b %-d")
-                    .to_string();
+                let date = task.created_at.with_timezone(&Local).date_naive();
+                let label = formats.date_format.format_compact(date);
                 clip.text(
                     pos2(inner.left(), cell.center().y),
                     Align2::LEFT_CENTER,
@@ -1375,6 +1373,7 @@ pub fn row(
                         cell,
                         task,
                         field,
+                        formats.currency,
                         cell_response.clicked(),
                         &mut result,
                     );
@@ -1631,7 +1630,7 @@ fn draw_due(
     inner: Rect,
     task: &Task,
     today: chrono::NaiveDate,
-    absolute_dates: bool,
+    formats: Formats,
 ) {
     let Some(due) = task.due_date else {
         widgets::paint_icon(
@@ -1644,7 +1643,8 @@ fn draw_due(
         return;
     };
     let overdue = due < today && !task.is_done();
-    let label = widgets::relative_date_label_with(due, today, absolute_dates);
+    let label =
+        widgets::relative_date_label_with(due, today, formats.absolute_dates, formats.date_format);
     let color = if overdue {
         tokens.danger
     } else if due == today || due == today + chrono::Days::new(1) {
@@ -1789,6 +1789,7 @@ fn draw_field(
     cell: Rect,
     task: &Task,
     field: &FieldDef,
+    currency: Currency,
     clicked: bool,
     result: &mut RowResponse,
 ) {
@@ -1836,7 +1837,7 @@ fn draw_field(
                 .and_then(FieldValue::as_number)
                 .map(|number| {
                     if field.kind == FieldKind::Currency {
-                        format!("${number:.2}")
+                        currency.format(number)
                     } else {
                         format_number(number)
                     }
