@@ -36,6 +36,22 @@ pub struct EditorOptions {
     pub natural_language_dates: bool,
 }
 
+/// A closed-status choice collected by the inspector. The app applies the
+/// close-warning gate before any status write, so the editor never bypasses it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingStatusChange {
+    pub key: String,
+    pub status: String,
+}
+
+/// A due-date move collected by the inspector, in whole days. The app offers to
+/// shift dependent tasks once the primary update has been written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueShiftRequest {
+    pub key: String,
+    pub days: i64,
+}
+
 #[derive(Default)]
 pub struct EditorState {
     task_key: Option<String>,
@@ -87,6 +103,10 @@ pub struct EditorState {
     time_dialog: Option<TimeEntryDialog>,
     dates_page: DatesPage,
     date_picker_month: Option<NaiveDate>,
+    /// A closed-status click waiting for the app's completion warning.
+    pending_status: Option<PendingStatusChange>,
+    /// A due-date move waiting for the app's dependent-reschedule prompt.
+    pending_due_shift: Option<DueShiftRequest>,
     /// First day of the week from preferences; set by [`EditorState::show`].
     week_start: WeekStart,
     /// Local date injected by the app, so Labs date phrases stay deterministic.
@@ -183,6 +203,16 @@ enum EditorTab {
 impl EditorState {
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Hands a closed-status click to the app, which owns the warning dialog.
+    pub fn take_pending_status(&mut self) -> Option<PendingStatusChange> {
+        self.pending_status.take()
+    }
+
+    /// Hands a due-date move to the app, which owns the dependent prompt.
+    pub fn take_due_shift(&mut self) -> Option<DueShiftRequest> {
+        self.pending_due_shift.take()
     }
 
     pub fn load(&mut self, task: &Task) {
@@ -378,11 +408,22 @@ impl EditorState {
         let Some(key) = self.task_key.clone() else {
             return false;
         };
+        let previous_due = engine.task(&key).and_then(|task| task.due_date);
+        let requested_due = patch.due_date;
         match engine.execute(Command::UpdateTask {
             key: key.clone(),
             patch,
         }) {
             Ok(_) => {
+                if let (Some(previous), Some(Some(next))) = (previous_due, requested_due) {
+                    let days = maham_engine::day_delta(previous, next);
+                    if days != 0 {
+                        self.pending_due_shift = Some(DueShiftRequest {
+                            key: key.clone(),
+                            days,
+                        });
+                    }
+                }
                 if let Some(task) = engine.task(&key) {
                     self.base = Some(task.clone());
                     self.tags = task.tags.clone();
@@ -2246,14 +2287,26 @@ impl EditorState {
             }
         });
         if let Some(status) = next {
-            self.dispatch_meta_patch(
-                engine,
-                toast,
-                TaskPatch {
-                    status: Some(status),
-                    ..Default::default()
-                },
-            );
+            let closes = statuses
+                .iter()
+                .find(|candidate| candidate.id == status)
+                .is_some_and(|candidate| candidate.kind.is_done());
+            if closes && !current_def.kind.is_done() {
+                // The app checks unresolved work and may ask for confirmation
+                // before it writes the closed status.
+                if let Some(key) = self.task_key.clone() {
+                    self.pending_status = Some(PendingStatusChange { key, status });
+                }
+            } else {
+                self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        status: Some(status),
+                        ..Default::default()
+                    },
+                );
+            }
         }
     }
 
@@ -4002,6 +4055,7 @@ impl EditorState {
             .into_iter()
             .map(|task| (task.key(), task.title.clone()))
             .collect();
+        let unresolved = engine.unresolved_dependencies(&key);
 
         ui.add_space(SPACE_4);
         ui.horizontal(|ui| {
@@ -4037,14 +4091,11 @@ impl EditorState {
                 {
                     let mut next = task.waiting_on.clone();
                     next.retain(|existing| existing != dependency_key);
-                    if engine
-                        .execute(Command::SetDependencies {
-                            key: key.clone(),
-                            waiting_on: next,
-                        })
-                        .is_err()
-                    {
-                        toast.error("Could not remove dependency");
+                    if let Err(err) = engine.execute(Command::SetDependencies {
+                        key: key.clone(),
+                        waiting_on: next,
+                    }) {
+                        toast.error(format!("Could not remove dependency: {err}"));
                     }
                 }
             });
@@ -4057,6 +4108,24 @@ impl EditorState {
                         .font(fonts::regular(12.0))
                         .color(tokens.text_faint),
                 );
+            });
+        }
+        if unresolved > 0 {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new(format!(
+                        "{unresolved} unresolved {}",
+                        if unresolved == 1 {
+                            "dependency"
+                        } else {
+                            "dependencies"
+                        }
+                    ))
+                    .font(fonts::regular(11.5))
+                    .color(tokens.warning),
+                )
+                .on_hover_text("The linked task was moved or deleted. The link stays in the file.");
             });
         }
 
@@ -4088,14 +4157,11 @@ impl EditorState {
                     {
                         let mut next = task.waiting_on.clone();
                         next.push(candidate_key.clone());
-                        if engine
-                            .execute(Command::SetDependencies {
-                                key: key.clone(),
-                                waiting_on: next,
-                            })
-                            .is_err()
-                        {
-                            toast.error("Could not add dependency");
+                        if let Err(err) = engine.execute(Command::SetDependencies {
+                            key: key.clone(),
+                            waiting_on: next,
+                        }) {
+                            toast.error(format!("Could not add dependency: {err}"));
                         }
                         ui.close();
                     }
@@ -4207,7 +4273,12 @@ impl EditorState {
                     .find(|status| status.kind == target_kind)
                     .map(|status| status.id.clone());
                 if let Some(status) = status {
-                    if engine
+                    if done {
+                        self.pending_status = Some(PendingStatusChange {
+                            key: key.clone(),
+                            status,
+                        });
+                    } else if engine
                         .execute(Command::UpdateTask {
                             key,
                             patch: TaskPatch {

@@ -87,6 +87,23 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/palette-task-actions.txt --out target/ui-lab/task-actions
 ```
 
+[`dependency-safety.txt`](ui-lab/dependency-safety.txt) opens a task with open
+subtasks, unchecked checklist items, and an open dependency, captures the close
+warning for one task and for a bulk selection, then drags a dated task in Gantt
+to capture the dependent-reschedule prompt:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/dependency-safety-workspace \
+    --script docs/ui-lab/dependency-safety.txt \
+    --out target/ui-lab/dependency-safety
+```
+
+Seed that scratch workspace with one in-progress task named "Launch the website"
+that has an open subtask, two unchecked checklist items, a dependency on "Write
+the copy", and two dated transitive dependents. The workspace folder must exist
+first.
+
 [`docs-toolbar.txt`](ui-lab/docs-toolbar.txt) creates a Doc in a scratch
 workspace, bolds a selected word through the Docs toolbar, and captures both the
 plain selection and the formatted result:

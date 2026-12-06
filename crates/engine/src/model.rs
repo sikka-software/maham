@@ -76,6 +76,43 @@ impl Status {
     }
 }
 
+/// Unresolved work that a task still carries when it is closed.
+///
+/// The counts feed the close-warning dialog. They cover direct open subtasks,
+/// unchecked checklist items, and dependencies whose task is still open.
+/// Dangling dependency ids are not tasks, so they are reported separately by
+/// [`crate::Engine::unresolved_dependencies`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CompletionWarnings {
+    pub open_subtasks: usize,
+    pub open_checklist_items: usize,
+    pub unfinished_dependencies: usize,
+}
+
+impl CompletionWarnings {
+    pub fn is_empty(&self) -> bool {
+        self.open_subtasks == 0
+            && self.open_checklist_items == 0
+            && self.unfinished_dependencies == 0
+    }
+
+    pub fn total(&self) -> usize {
+        self.open_subtasks + self.open_checklist_items + self.unfinished_dependencies
+    }
+}
+
+/// Shifts a calendar date by whole days, keeping any time-of-day semantics at
+/// the caller. Dates use `NaiveDate`, so there is no clock component to lose.
+pub fn shift_date(date: NaiveDate, days: i64) -> NaiveDate {
+    date.checked_add_signed(chrono::Duration::days(days))
+        .unwrap_or(date)
+}
+
+/// Whole-day distance from `from` to `to`; negative when `to` is earlier.
+pub fn day_delta(from: NaiveDate, to: NaiveDate) -> i64 {
+    (to - from).num_days()
+}
+
 /// One user-defined status in a workspace or list catalogue.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StatusDef {

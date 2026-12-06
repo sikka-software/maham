@@ -28,10 +28,10 @@ use crate::model::Attachment;
 use crate::model::{
     doc_copy_title, doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name,
     list_space, slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry,
-    Automation, AutomationAction, AutomationRun, AutomationTrigger, Comment, Doc, DocPatch,
-    DocVersion, DocVersionContent, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind,
-    GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef,
-    TrashEntry, Whiteboard,
+    Automation, AutomationAction, AutomationRun, AutomationTrigger, Comment, CompletionWarnings,
+    Doc, DocPatch, DocVersion, DocVersionContent, FieldValue, Goal, GoalPatch, GoalTarget,
+    GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate,
+    TaskTypeDef, TrashEntry, Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -3300,11 +3300,20 @@ impl Engine {
         let mut seen = std::collections::BTreeSet::new();
         let mut next = Vec::new();
         for dependency in waiting_on {
-            if dependency == key || !seen.insert(dependency.clone()) {
+            let dependency = dependency.trim().to_owned();
+            if dependency.is_empty() {
                 continue;
             }
-            if !self.tasks.iter().any(|task| task.key() == dependency) {
-                return Err(EngineError::TaskNotFound(dependency));
+            if dependency == key {
+                return Err(EngineError::SelfDependency);
+            }
+            if !seen.insert(dependency.clone()) {
+                continue;
+            }
+            // Dangling ids are kept: files can be edited outside Maham, and the
+            // dependency may reappear when the missing task is restored.
+            if self.dependency_chain_reaches(&dependency, key) {
+                return Err(EngineError::DependencyCycle(dependency));
             }
             next.push(dependency);
         }
@@ -3315,6 +3324,25 @@ impl Engine {
         store.write_task(&task)?;
         self.tasks[index] = task;
         Ok(Outcome::updated(key))
+    }
+
+    /// True when following `waiting_on` links from `from` reaches `target`.
+    /// Dangling links are skipped, so an imported file cannot fake a cycle.
+    fn dependency_chain_reaches(&self, from: &str, target: &str) -> bool {
+        let mut pending = vec![from.to_owned()];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(current) = pending.pop() {
+            if current == target {
+                return true;
+            }
+            if !seen.insert(current.clone()) {
+                continue;
+            }
+            if let Some(task) = self.task(&current) {
+                pending.extend(task.waiting_on.iter().cloned());
+            }
+        }
+        false
     }
 
     fn duplicate_task(&mut self, key: &str) -> Result<Outcome, EngineError> {
@@ -3775,12 +3803,143 @@ impl Engine {
         total
     }
 
-    /// Tasks that cannot be completed until `key` is done.
+    /// Tasks that cannot be completed until `key` is done. A dangling key has
+    /// no real task, so no dependency can resolve to it.
     pub fn blocking(&self, key: &str) -> Vec<&Task> {
+        if self.task(key).is_none() {
+            return Vec::new();
+        }
         self.tasks
             .iter()
             .filter(|task| task.waiting_on.iter().any(|dependency| dependency == key))
             .collect()
+    }
+
+    /// Tasks that directly or transitively wait on `key`.
+    ///
+    /// The set is derived from `waiting_on` links, so it stays correct when a
+    /// file is edited outside Maham. Dangling links are ignored and cycles in
+    /// imported files cannot loop forever.
+    pub fn dependent_tasks(&self, key: &str) -> Vec<&Task> {
+        if self.task(key).is_none() {
+            return Vec::new();
+        }
+        let mut queue: Vec<&Task> = self
+            .tasks
+            .iter()
+            .filter(|task| task.waiting_on.iter().any(|dependency| dependency == key))
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut found = Vec::new();
+        let mut cursor = 0;
+        while cursor < queue.len() {
+            let task = queue[cursor];
+            cursor += 1;
+            let task_key = task.key();
+            if task_key == key || !seen.insert(task_key.clone()) {
+                continue;
+            }
+            found.push(task);
+            for candidate in &self.tasks {
+                if candidate
+                    .waiting_on
+                    .iter()
+                    .any(|dependency| dependency == &task_key)
+                {
+                    queue.push(candidate);
+                }
+            }
+        }
+        found
+    }
+
+    /// Dependents that can be shifted immediately because they have a due
+    /// date. Tasks without dates are skipped and stay put.
+    pub fn reschedule_targets(&self, key: &str) -> Vec<&Task> {
+        self.dependent_tasks(key)
+            .into_iter()
+            .filter(|task| task.due_date.is_some())
+            .collect()
+    }
+
+    /// Dependency links whose task no longer exists. These stay in the file so
+    /// an externally moved or restored task can reconnect later.
+    pub fn unresolved_dependencies(&self, key: &str) -> usize {
+        self.task(key).map_or(0, |task| {
+            task.waiting_on
+                .iter()
+                .filter(|dependency| self.task(dependency).is_none())
+                .count()
+        })
+    }
+
+    /// Unresolved work that closing `key` would leave behind.
+    pub fn completion_warnings(&self, key: &str) -> CompletionWarnings {
+        let Some(task) = self.task(key) else {
+            return CompletionWarnings::default();
+        };
+        let open_subtasks = self
+            .tasks
+            .iter()
+            .filter(|candidate| candidate.parent.as_deref() == Some(key) && !candidate.is_done())
+            .count();
+        let open_checklist_items = task
+            .checklists
+            .iter()
+            .flat_map(|checklist| &checklist.items)
+            .filter(|item| !item.done)
+            .count();
+        let unfinished_dependencies = task
+            .waiting_on
+            .iter()
+            .filter(|dependency| {
+                self.task(dependency)
+                    .is_some_and(|dependency| !dependency.is_done())
+            })
+            .count();
+        CompletionWarnings {
+            open_subtasks,
+            open_checklist_items,
+            unfinished_dependencies,
+        }
+    }
+
+    /// The status a checkbox toggle would apply, using the same catalogue as
+    /// [`Command::ToggleStatus`]. `None` when the task is missing.
+    pub fn toggle_target_status(&self, key: &str) -> Option<StatusDef> {
+        let task = self.task(key)?;
+        let statuses = self.config.statuses_for_list(task.list.as_deref());
+        let target = if task.is_done() {
+            statuses
+                .iter()
+                .find(|status| status.kind == Status::Todo)
+                .or_else(|| {
+                    statuses
+                        .iter()
+                        .find(|status| status.kind == Status::InProgress)
+                })
+                .or_else(|| statuses.iter().find(|status| status.id != task.status))
+                .unwrap_or_else(|| self.config.default_status_for_list(task.list.as_deref()))
+        } else {
+            statuses
+                .iter()
+                .find(|status| status.kind == Status::Done)
+                .or_else(|| statuses.iter().find(|status| status.id != task.status))
+                .unwrap_or_else(|| self.config.default_status_for_list(task.list.as_deref()))
+        };
+        Some(target.clone())
+    }
+
+    /// Resolves a status id or display name for a task's list catalogue.
+    pub fn status_definition(&self, list: Option<&str>, requested: &str) -> Option<&StatusDef> {
+        let requested = requested.trim();
+        let canonical = crate::model::canonical_status_key(requested);
+        self.config.statuses_for_list(list).iter().find(|status| {
+            status.id == requested
+                || status.id.eq_ignore_ascii_case(requested)
+                || status.name.eq_ignore_ascii_case(requested)
+                || status.id == canonical
+        })
     }
 
     fn update_task(&mut self, key: &str, patch: TaskPatch) -> Result<Outcome, EngineError> {
@@ -3821,17 +3980,8 @@ impl Engine {
         }
         if patch.status.is_some() {
             let requested = task.status.trim().to_owned();
-            let canonical = crate::model::canonical_status_key(&requested);
             let status_def = self
-                .config
-                .statuses_for_list(task.list.as_deref())
-                .iter()
-                .find(|status| {
-                    status.id == requested
-                        || status.id.eq_ignore_ascii_case(&requested)
-                        || status.name.eq_ignore_ascii_case(&requested)
-                        || status.id == canonical
-                })
+                .status_definition(task.list.as_deref(), &requested)
                 .cloned();
             match status_def {
                 Some(status) => {
@@ -4126,26 +4276,13 @@ impl Engine {
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
         let mut task = self.tasks[index].clone();
         let was_done = task.is_done();
-        let statuses = self.config.statuses_for_list(task.list.as_deref());
-        let target = if task.is_done() {
-            statuses
-                .iter()
-                .find(|status| status.kind == crate::model::Status::Todo)
-                .or_else(|| {
-                    statuses
-                        .iter()
-                        .find(|status| status.kind == crate::model::Status::InProgress)
-                })
-                .or_else(|| statuses.iter().find(|status| status.id != task.status))
-                .unwrap_or_else(|| self.config.default_status_for_list(task.list.as_deref()))
-        } else {
-            statuses
-                .iter()
-                .find(|status| status.kind == crate::model::Status::Done)
-                .or_else(|| statuses.iter().find(|status| status.id != task.status))
-                .unwrap_or_else(|| self.config.default_status_for_list(task.list.as_deref()))
-        };
+        let target = self
+            .toggle_target_status(&task.key())
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
         task.status = target.id.clone();
+        task.status_kind = target.kind;
+        task.status_name = target.name;
+        task.status_color = target.color;
         let key = task.key();
         let recurring_occurrence = (!was_done
             && target.kind == crate::model::Status::Done
@@ -8613,6 +8750,358 @@ mod tests {
         assert!(engine
             .task(&second)
             .is_some_and(|task| task.waiting_on.is_empty()));
+    }
+
+    #[test]
+    fn rejects_self_dependencies() {
+        let mut engine = Engine::sample();
+        let key = engine.tasks()[0].key();
+        let error = engine
+            .execute(Command::SetDependencies {
+                key: key.clone(),
+                waiting_on: vec![key.clone()],
+            })
+            .unwrap_err();
+        assert!(matches!(error, EngineError::SelfDependency));
+        assert!(engine.task(&key).unwrap().waiting_on.is_empty());
+    }
+
+    #[test]
+    fn rejects_direct_dependency_cycles() {
+        let mut engine = Engine::sample();
+        let first = engine.tasks()[0].key();
+        let second = engine.tasks()[1].key();
+        engine
+            .execute(Command::SetDependencies {
+                key: first.clone(),
+                waiting_on: vec![second.clone()],
+            })
+            .unwrap();
+        let error = engine
+            .execute(Command::SetDependencies {
+                key: second.clone(),
+                waiting_on: vec![first.clone()],
+            })
+            .unwrap_err();
+        assert!(matches!(error, EngineError::DependencyCycle(_)));
+        assert!(engine.task(&second).unwrap().waiting_on.is_empty());
+    }
+
+    #[test]
+    fn rejects_transitive_dependency_cycles() {
+        let mut engine = Engine::sample();
+        let first = engine.tasks()[0].key();
+        let second = engine.tasks()[1].key();
+        let third = engine.tasks()[2].key();
+        engine
+            .execute(Command::SetDependencies {
+                key: first.clone(),
+                waiting_on: vec![second.clone()],
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetDependencies {
+                key: second.clone(),
+                waiting_on: vec![third.clone()],
+            })
+            .unwrap();
+        let error = engine
+            .execute(Command::SetDependencies {
+                key: third.clone(),
+                waiting_on: vec![first.clone()],
+            })
+            .unwrap_err();
+        assert!(matches!(error, EngineError::DependencyCycle(_)));
+        assert!(engine.task(&third).unwrap().waiting_on.is_empty());
+    }
+
+    #[test]
+    fn accepts_valid_dependency_chains() {
+        let mut engine = Engine::sample();
+        let first = engine.tasks()[0].key();
+        let second = engine.tasks()[1].key();
+        let third = engine.tasks()[2].key();
+        engine
+            .execute(Command::SetDependencies {
+                key: second.clone(),
+                waiting_on: vec![first.clone()],
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetDependencies {
+                key: third.clone(),
+                waiting_on: vec![second.clone()],
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&third).unwrap().waiting_on,
+            vec![second.clone()]
+        );
+        assert_eq!(
+            engine.task(&second).unwrap().waiting_on,
+            vec![first.clone()]
+        );
+        assert_eq!(
+            engine
+                .dependent_tasks(&first)
+                .iter()
+                .map(|task| task.key())
+                .collect::<Vec<_>>()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn keeps_dangling_dependencies_and_ignores_them() {
+        let mut engine = Engine::sample();
+        let key = engine.tasks()[0].key();
+        let dangling = "Archive/Old/missing-task".to_owned();
+        engine
+            .execute(Command::SetDependencies {
+                key: key.clone(),
+                waiting_on: vec![dangling.clone()],
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().waiting_on,
+            vec![dangling.clone()]
+        );
+        assert_eq!(engine.unresolved_dependencies(&key), 1);
+        assert!(engine.blocking(&dangling).is_empty());
+        assert!(engine.dependent_tasks(&dangling).is_empty());
+        assert_eq!(engine.completion_warnings(&key).unfinished_dependencies, 0);
+    }
+
+    #[test]
+    fn completion_warnings_count_unresolved_work() {
+        let mut engine = Engine::sample();
+        let parent = engine
+            .tasks()
+            .iter()
+            .find(|task| !task.is_done())
+            .map(Task::key)
+            .expect("an open sample task");
+        let blocker = engine
+            .tasks()
+            .iter()
+            .find(|task| !task.is_done() && task.key() != parent)
+            .map(Task::key)
+            .expect("a second open sample task");
+        let clean = engine
+            .execute(Command::CreateTask {
+                title: "Clean task".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let child = engine
+            .execute(Command::CreateSubtask {
+                parent: parent.clone(),
+                title: "Open subtask".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let done_child = engine
+            .execute(Command::CreateSubtask {
+                parent: parent.clone(),
+                title: "Done subtask".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: done_child,
+                patch: TaskPatch {
+                    status: Some(Status::Done.as_str().to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let mut checklist = crate::model::Checklist::new("Launch");
+        let mut first = crate::model::ChecklistItem::new("Write copy");
+        first.done = true;
+        checklist.items.push(first);
+        checklist
+            .items
+            .push(crate::model::ChecklistItem::new("Take screenshots"));
+        checklist
+            .items
+            .push(crate::model::ChecklistItem::new("Publish"));
+        engine
+            .execute(Command::UpdateTask {
+                key: parent.clone(),
+                patch: TaskPatch {
+                    checklists: Some(vec![checklist]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetDependencies {
+                key: parent.clone(),
+                waiting_on: vec![blocker.clone()],
+            })
+            .unwrap();
+
+        let warnings = engine.completion_warnings(&parent);
+        assert_eq!(warnings.open_subtasks, 1);
+        assert_eq!(warnings.open_checklist_items, 2);
+        assert_eq!(warnings.unfinished_dependencies, 1);
+        assert_eq!(warnings.total(), 4);
+        assert!(!warnings.is_empty());
+        let _ = child;
+
+        assert!(engine.completion_warnings(&clean).is_empty());
+        engine
+            .execute(Command::UpdateTask {
+                key: blocker,
+                patch: TaskPatch {
+                    status: Some(Status::Done.as_str().to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            engine.completion_warnings(&parent).unfinished_dependencies,
+            0
+        );
+    }
+
+    #[test]
+    fn completion_warnings_ignore_resolved_work() {
+        let mut engine = Engine::sample();
+        let parent = engine
+            .tasks()
+            .iter()
+            .find(|task| !task.is_done())
+            .map(Task::key)
+            .expect("an open sample task");
+        let child = engine
+            .execute(Command::CreateSubtask {
+                parent: parent.clone(),
+                title: "Done subtask".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: child,
+                patch: TaskPatch {
+                    status: Some(Status::Done.as_str().to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let mut checklist = crate::model::Checklist::new("Done");
+        let mut item = crate::model::ChecklistItem::new("Finished");
+        item.done = true;
+        checklist.items.push(item);
+        engine
+            .execute(Command::UpdateTask {
+                key: parent.clone(),
+                patch: TaskPatch {
+                    checklists: Some(vec![checklist]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(engine.completion_warnings(&parent).is_empty());
+    }
+
+    #[test]
+    fn reschedule_targets_are_transitive_and_need_due_dates() {
+        let mut engine = Engine::sample();
+        let first = engine.tasks()[0].key();
+        let second = engine.tasks()[1].key();
+        let third = engine.tasks()[2].key();
+        let undated = engine
+            .execute(Command::CreateTask {
+                title: "Undated dependent".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        for (key, year, month, day) in [
+            (&first, 2026, 12, 10),
+            (&second, 2026, 12, 12),
+            (&third, 2026, 12, 15),
+        ] {
+            engine
+                .execute(Command::UpdateTask {
+                    key: key.clone(),
+                    patch: TaskPatch {
+                        due_date: Some(Some(NaiveDate::from_ymd_opt(year, month, day).unwrap())),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::SetDependencies {
+                key: second.clone(),
+                waiting_on: vec![first.clone()],
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetDependencies {
+                key: third.clone(),
+                waiting_on: vec![second.clone()],
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetDependencies {
+                key: undated.clone(),
+                waiting_on: vec![first.clone()],
+            })
+            .unwrap();
+
+        let targets = engine.reschedule_targets(&first);
+        let keys: Vec<String> = targets.iter().map(|task| task.key()).collect();
+        assert_eq!(keys, vec![second.clone(), third.clone()]);
+        assert!(!keys.contains(&undated));
+        assert_eq!(engine.dependent_tasks(&first).len(), 3);
+    }
+
+    #[test]
+    fn shift_dates_handles_negative_and_year_boundaries() {
+        use crate::model::{day_delta, shift_date};
+        let start = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+        assert_eq!(
+            shift_date(start, -1),
+            NaiveDate::from_ymd_opt(2025, 12, 31).unwrap()
+        );
+        assert_eq!(
+            shift_date(start, 31),
+            NaiveDate::from_ymd_opt(2026, 2, 1).unwrap()
+        );
+        assert_eq!(
+            shift_date(NaiveDate::from_ymd_opt(2026, 3, 1).unwrap(), -1),
+            NaiveDate::from_ymd_opt(2026, 2, 28).unwrap()
+        );
+        assert_eq!(
+            shift_date(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(), 1),
+            NaiveDate::from_ymd_opt(2027, 1, 1).unwrap()
+        );
+        assert_eq!(
+            day_delta(
+                NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(),
+                NaiveDate::from_ymd_opt(2026, 12, 8).unwrap()
+            ),
+            -2
+        );
+        assert_eq!(
+            day_delta(
+                NaiveDate::from_ymd_opt(2026, 2, 28).unwrap(),
+                NaiveDate::from_ymd_opt(2026, 3, 1).unwrap()
+            ),
+            1
+        );
     }
 
     #[test]

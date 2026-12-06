@@ -12,9 +12,10 @@ use egui::{
     StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo,
 };
 use maham_engine::{
-    list_folder, list_name, list_space, ColumnConfig, Command, DueFilter, Engine, FieldValue,
-    Filter, GitStatus, ListFilter, Priority, SearchFilters, SearchHit, SearchKind, Status,
-    StatusDef, Task, TaskPatch, TaskTypeDef, Theme, ViewKind, ViewSettings, COL_TITLE,
+    day_delta, list_folder, list_name, list_space, shift_date, ColumnConfig, Command,
+    CompletionWarnings, DueFilter, Engine, FieldValue, Filter, GitStatus, ListFilter, Priority,
+    SearchFilters, SearchHit, SearchKind, Status, StatusDef, Task, TaskPatch, TaskTypeDef, Theme,
+    ViewKind, ViewSettings, COL_TITLE,
 };
 
 use crate::app_lock::AppLock;
@@ -27,7 +28,7 @@ use crate::doc_icons::{self, IconPickerAction};
 use crate::docs_format::FormatAction;
 use crate::docs_media::{self, AssetPickerAction, MediaHost, PreviewAction};
 use crate::docs_slash::{self, SlashCommand, SlashResult};
-use crate::editor::{EditorOptions, EditorState};
+use crate::editor::{DueShiftRequest, EditorOptions, EditorState, PendingStatusChange};
 use crate::fonts;
 use crate::gallery::{self, GalleryCard, GalleryCardAction, GalleryCardCover, GallerySize};
 use crate::map::{self, MapAction, MapState};
@@ -204,6 +205,61 @@ struct GanttResizeDrag {
     moved: f32,
 }
 
+/// What should happen after a close-warning dialog is confirmed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CompletionIntent {
+    Status { key: String, status: String },
+    Toggle { key: String },
+    BulkStatus { keys: Vec<String>, status: String },
+}
+
+/// A pending close warning. `summary` carries the aggregate reason counts, and
+/// `warned_tasks` is the number of tasks with at least one reason.
+struct CompletionPrompt {
+    intent: CompletionIntent,
+    summary: CompletionWarnings,
+    warned_tasks: usize,
+    total_tasks: usize,
+    title: Option<String>,
+    success_message: Option<String>,
+}
+
+/// Aggregated unresolved work for a bulk close action.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct BulkCompletionWarnings {
+    closing_tasks: usize,
+    warned_tasks: usize,
+    open_subtasks: usize,
+    open_checklist_items: usize,
+    unfinished_dependencies: usize,
+}
+
+impl BulkCompletionWarnings {
+    fn add(&mut self, warnings: CompletionWarnings) {
+        if warnings.is_empty() {
+            return;
+        }
+        self.warned_tasks += 1;
+        self.open_subtasks += warnings.open_subtasks;
+        self.open_checklist_items += warnings.open_checklist_items;
+        self.unfinished_dependencies += warnings.unfinished_dependencies;
+    }
+
+    fn summary(&self) -> CompletionWarnings {
+        CompletionWarnings {
+            open_subtasks: self.open_subtasks,
+            open_checklist_items: self.open_checklist_items,
+            unfinished_dependencies: self.unfinished_dependencies,
+        }
+    }
+}
+
+/// A non-blocking offer to move direct and transitive dependents with a task.
+struct ReschedulePrompt {
+    targets: Vec<String>,
+    days: i64,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CommentPage {
     Assigned,
@@ -325,6 +381,10 @@ pub struct MahamApp {
     status_menu_search: String,
     status_menu_tab: StatusMenuTab,
     status_menu_focus: bool,
+    /// Close-warning dialog waiting for Complete anyway or Cancel.
+    completion_prompt: Option<CompletionPrompt>,
+    /// Dependent reschedule offer after a due-date change.
+    reschedule_prompt: Option<ReschedulePrompt>,
     bulk_assignee: String,
     bulk_date: String,
     bulk_tag: String,
@@ -844,6 +904,8 @@ impl MahamApp {
             status_menu_search: String::new(),
             status_menu_tab: StatusMenuTab::Status,
             status_menu_focus: false,
+            completion_prompt: None,
+            reschedule_prompt: None,
             bulk_assignee: String::new(),
             bulk_date: String::new(),
             bulk_tag: String::new(),
@@ -1649,11 +1711,12 @@ impl MahamApp {
         match action {
             TaskAction::ToggleStatus => {
                 let was_done = task.is_done();
-                match self.engine.execute(Command::ToggleStatus { key }) {
-                    Ok(_) if was_done => self.toast.success("Task reopened"),
-                    Ok(_) => self.toast.success("Task completed"),
-                    Err(err) => self.toast.error(format!("Could not update task: {err}")),
-                }
+                let message = if was_done {
+                    "Task reopened".to_owned()
+                } else {
+                    "Task completed".to_owned()
+                };
+                self.request_toggle(&key, Some(message));
             }
             TaskAction::AssignToMe => {
                 let Some(person) = self.engine.active_current_person().map(|p| p.name.clone())
@@ -1765,6 +1828,436 @@ impl MahamApp {
                 // it, so a single Enter in the palette can never delete a task.
                 self.editor.request_delete();
             }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Completion safety
+
+    /// Applies a close action only after any unresolved work was acknowledged.
+    fn request_status_change(
+        &mut self,
+        key: String,
+        status: String,
+        success_message: Option<String>,
+    ) {
+        let task = self.engine.task(&key).cloned();
+        let closes = task.as_ref().is_some_and(|task| {
+            !task.is_done()
+                && self
+                    .engine
+                    .status_definition(task.list.as_deref(), &status)
+                    .is_some_and(|definition| definition.kind.is_done())
+        });
+        if closes {
+            let warnings = self.engine.completion_warnings(&key);
+            if !warnings.is_empty() {
+                self.completion_prompt = Some(CompletionPrompt {
+                    intent: CompletionIntent::Status { key, status },
+                    summary: warnings,
+                    warned_tasks: 1,
+                    total_tasks: 1,
+                    title: task.map(|task| task.title),
+                    success_message,
+                });
+                return;
+            }
+        }
+        self.apply_completion(CompletionIntent::Status { key, status }, success_message);
+    }
+
+    /// Checkbox and palette completion. Reopening never warns.
+    fn request_toggle(&mut self, key: &str, success_message: Option<String>) {
+        let Some(task) = self.engine.task(key).cloned() else {
+            return;
+        };
+        if !task.is_done() {
+            let closes = self
+                .engine
+                .toggle_target_status(key)
+                .is_some_and(|status| status.kind.is_done());
+            if closes {
+                let warnings = self.engine.completion_warnings(key);
+                if !warnings.is_empty() {
+                    self.completion_prompt = Some(CompletionPrompt {
+                        intent: CompletionIntent::Toggle {
+                            key: key.to_owned(),
+                        },
+                        summary: warnings,
+                        warned_tasks: 1,
+                        total_tasks: 1,
+                        title: Some(task.title),
+                        success_message,
+                    });
+                    return;
+                }
+            }
+        }
+        self.apply_completion(
+            CompletionIntent::Toggle {
+                key: key.to_owned(),
+            },
+            success_message,
+        );
+    }
+
+    /// Bulk status picker. One dialog covers every warned task.
+    fn request_bulk_status(&mut self, keys: Vec<String>, status: String) {
+        let warnings = bulk_completion_warnings(&self.engine, &keys, &status);
+        if warnings.warned_tasks > 0 {
+            self.completion_prompt = Some(CompletionPrompt {
+                intent: CompletionIntent::BulkStatus { keys, status },
+                summary: warnings.summary(),
+                warned_tasks: warnings.warned_tasks,
+                total_tasks: warnings.closing_tasks,
+                title: None,
+                success_message: None,
+            });
+            return;
+        }
+        self.apply_completion(CompletionIntent::BulkStatus { keys, status }, None);
+    }
+
+    fn apply_completion(&mut self, intent: CompletionIntent, success_message: Option<String>) {
+        match intent {
+            CompletionIntent::Status { key, status } => {
+                match self.engine.execute(Command::UpdateTask {
+                    key,
+                    patch: TaskPatch {
+                        status: Some(status),
+                        ..Default::default()
+                    },
+                }) {
+                    Ok(_) => {
+                        if let Some(message) = success_message {
+                            self.toast.success(message);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not change status: {err}")),
+                }
+            }
+            CompletionIntent::Toggle { key } => {
+                match self.engine.execute(Command::ToggleStatus { key }) {
+                    Ok(_) => {
+                        if let Some(message) = success_message {
+                            self.toast.success(message);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not update task: {err}")),
+                }
+            }
+            CompletionIntent::BulkStatus { keys, status } => {
+                let mut first_error = None;
+                for key in keys {
+                    if let Err(err) = self.engine.execute(Command::UpdateTask {
+                        key,
+                        patch: TaskPatch {
+                            status: Some(status.clone()),
+                            ..Default::default()
+                        },
+                    }) {
+                        first_error.get_or_insert(err);
+                    }
+                }
+                self.selected_tasks.clear();
+                if let Some(err) = first_error {
+                    self.toast
+                        .error(format!("Could not update some tasks: {err}"));
+                }
+            }
+        }
+    }
+
+    /// Drains closed-status and due-date choices made inside the inspector.
+    fn handle_editor_requests(&mut self) {
+        if let Some(PendingStatusChange { key, status }) = self.editor.take_pending_status() {
+            self.request_status_change(key, status, None);
+        }
+        if let Some(shift) = self.editor.take_due_shift() {
+            self.open_reschedule_prompt(shift);
+        }
+    }
+
+    /// Offers to move dependents only once, and only when the primary due-date
+    /// write already succeeded.
+    fn open_reschedule_prompt(&mut self, request: DueShiftRequest) {
+        if request.days == 0 || self.reschedule_prompt.is_some() || self.completion_prompt.is_some()
+        {
+            return;
+        }
+        let targets: Vec<String> = self
+            .engine
+            .reschedule_targets(&request.key)
+            .iter()
+            .map(|task| task.key())
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        self.reschedule_prompt = Some(ReschedulePrompt {
+            targets,
+            days: request.days,
+        });
+    }
+
+    /// Queues a dependent prompt after a Gantt drag moved a task's due date.
+    fn offer_dependent_reschedule(
+        &mut self,
+        key: &str,
+        previous_due: NaiveDate,
+        next_due: NaiveDate,
+    ) {
+        let days = day_delta(previous_due, next_due);
+        self.open_reschedule_prompt(DueShiftRequest {
+            key: key.to_owned(),
+            days,
+        });
+    }
+
+    fn show_completion_warning(&mut self, ctx: &egui::Context) {
+        let Some(prompt) = self.completion_prompt.take() else {
+            return;
+        };
+        let tokens = self.tokens;
+        let mut close = false;
+        let mut confirm = false;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::ZERO)
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 18],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        let response = egui::Modal::new(egui::Id::unique("completion-warning"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(400.0);
+                ui.add_space(18.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    let title = match &prompt.title {
+                        Some(title) => format!("Complete \"{title}\"?"),
+                        None => format!("Complete {} tasks?", prompt.total_tasks),
+                    };
+                    ui.label(
+                        RichText::new(title)
+                            .font(fonts::semibold(15.0))
+                            .color(tokens.text),
+                    );
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    let subtitle = if prompt.title.is_some() {
+                        "This task still has unresolved work.".to_owned()
+                    } else if prompt.warned_tasks >= prompt.total_tasks {
+                        format!(
+                            "All {} tasks still have unresolved work.",
+                            prompt.total_tasks
+                        )
+                    } else {
+                        format!(
+                            "{} of {} tasks still have unresolved work.",
+                            prompt.warned_tasks, prompt.total_tasks
+                        )
+                    };
+                    ui.label(
+                        RichText::new(subtitle)
+                            .font(fonts::regular(12.0))
+                            .color(tokens.text_muted),
+                    );
+                });
+                ui.add_space(14.0);
+                for (label, count) in [
+                    ("Open subtasks", prompt.summary.open_subtasks),
+                    (
+                        "Unresolved checklist items",
+                        prompt.summary.open_checklist_items,
+                    ),
+                    (
+                        "Unfinished dependencies",
+                        prompt.summary.unfinished_dependencies,
+                    ),
+                ] {
+                    if count == 0 {
+                        continue;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add_space(18.0);
+                        ui.label(
+                            RichText::new(label)
+                                .font(fonts::regular(12.5))
+                                .color(tokens.text),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add_space(18.0);
+                            ui.label(
+                                RichText::new(count.to_string())
+                                    .font(fonts::semibold(12.5))
+                                    .color(tokens.warning),
+                            );
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    if widgets::button(ui, &tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(18.0);
+                        if widgets::button(
+                            ui,
+                            &tokens,
+                            "Complete anyway",
+                            ButtonStyle::Primary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            confirm = true;
+                        }
+                    });
+                });
+                ui.add_space(18.0);
+            });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+        if confirm {
+            self.apply_completion(prompt.intent, prompt.success_message);
+        } else if !close {
+            self.completion_prompt = Some(prompt);
+        }
+    }
+
+    fn show_reschedule_prompt(&mut self, ctx: &egui::Context) {
+        let Some(prompt) = self.reschedule_prompt.take() else {
+            return;
+        };
+        let tokens = self.tokens;
+        let mut close = false;
+        let mut shift = false;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+        let count = prompt.targets.len();
+        let title = format!(
+            "Shift {count} dependent {} by {} {}?",
+            if count == 1 { "task" } else { "tasks" },
+            prompt.days,
+            if prompt.days.abs() == 1 {
+                "day"
+            } else {
+                "days"
+            }
+        );
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::ZERO)
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 18],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        let response = egui::Modal::new(egui::Id::unique("reschedule-dependents"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.add_space(18.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    ui.label(
+                        RichText::new(&title)
+                            .font(fonts::semibold(15.0))
+                            .color(tokens.text),
+                    );
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    ui.label(
+                        RichText::new(
+                            "Due dates move with the task. Start dates move too when they are set.",
+                        )
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_muted),
+                    );
+                });
+                ui.add_space(18.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    if widgets::button(ui, &tokens, "Keep dates", ButtonStyle::Ghost, false)
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(18.0);
+                        if widgets::button(ui, &tokens, "Shift", ButtonStyle::Primary, false)
+                            .clicked()
+                        {
+                            shift = true;
+                        }
+                    });
+                });
+                ui.add_space(18.0);
+            });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+        if shift {
+            let mut shifted = 0;
+            let mut first_error = None;
+            for key in &prompt.targets {
+                let Some(task) = self.engine.task(key).cloned() else {
+                    continue;
+                };
+                let mut patch = TaskPatch::default();
+                if let Some(due) = task.due_date {
+                    patch.due_date = Some(Some(shift_date(due, prompt.days)));
+                }
+                if let Some(start) = task.start_date {
+                    patch.start_date = Some(Some(shift_date(start, prompt.days)));
+                }
+                if patch.is_empty() {
+                    continue;
+                }
+                match self.engine.execute(Command::UpdateTask {
+                    key: key.clone(),
+                    patch,
+                }) {
+                    Ok(_) => shifted += 1,
+                    Err(err) => {
+                        first_error.get_or_insert(err);
+                    }
+                }
+            }
+            if let Some(err) = first_error {
+                self.toast
+                    .error(format!("Could not shift every dependent: {err}"));
+            } else if shifted > 0 {
+                self.toast.success(format!(
+                    "Shifted {shifted} dependent {}",
+                    if shifted == 1 { "task" } else { "tasks" }
+                ));
+            }
+        } else if !close {
+            self.reschedule_prompt = Some(prompt);
         }
     }
 
@@ -2408,7 +2901,7 @@ impl MahamApp {
             Some(ChromeAction::DebugInspector) => self.debug_inspector = true,
             Some(ChromeAction::ToggleDone) => {
                 if let Some(key) = self.engine.selected_key().map(str::to_owned) {
-                    let _ = self.engine.execute(Command::ToggleStatus { key });
+                    self.request_toggle(&key, None);
                 } else {
                     self.toast.info("Select a task first");
                 }
@@ -13527,16 +14020,7 @@ impl MahamApp {
 
         match action {
             Some(BulkAction::Status(status)) => {
-                for key in &keys {
-                    let _ = self.engine.execute(Command::UpdateTask {
-                        key: key.clone(),
-                        patch: TaskPatch {
-                            status: Some(status.clone()),
-                            ..Default::default()
-                        },
-                    });
-                }
-                self.selected_tasks.clear();
+                self.request_bulk_status(keys.clone(), status);
             }
             Some(BulkAction::Priority(priority)) => {
                 for key in &keys {
@@ -14949,15 +15433,7 @@ impl MahamApp {
             });
 
         if let Some(status) = chosen {
-            if let Err(err) = self.engine.execute(Command::UpdateTask {
-                key: key.clone(),
-                patch: TaskPatch {
-                    status: Some(status),
-                    ..Default::default()
-                },
-            }) {
-                self.toast.error(format!("Could not change status: {err}"));
-            }
+            self.request_status_change(key.clone(), status, None);
             close = true;
         }
         if let Some(task_type) = chosen_type {
@@ -16002,9 +16478,7 @@ impl MahamApp {
             }
         }
         if response.toggle {
-            let _ = self
-                .engine
-                .execute(Command::ToggleStatus { key: task.key() });
+            self.request_toggle(&key, None);
         }
         if let Some(status) = response.status_menu {
             self.status_menu_target = Some(key.clone());
@@ -16103,9 +16577,7 @@ impl MahamApp {
                     ("Mark as done", Icon::CheckCircle, tokens.success)
                 };
                 if widgets::menu_item(ui, &tokens, icon, toggle, tint).clicked() {
-                    let _ = self
-                        .engine
-                        .execute(Command::ToggleStatus { key: key.clone() });
+                    self.request_toggle(&key, None);
                     ui.close();
                 }
                 if widgets::menu_item(ui, &tokens, Icon::Panel, "Open details", tokens.text_muted)
@@ -16194,9 +16666,7 @@ impl MahamApp {
                     ("Mark as done", Icon::CheckCircle, tokens.success)
                 };
                 if widgets::menu_item(ui, &tokens, icon, toggle, tint).clicked() {
-                    let _ = self
-                        .engine
-                        .execute(Command::ToggleStatus { key: key.clone() });
+                    self.request_toggle(&key, None);
                     ui.close();
                 }
                 if widgets::menu_item(ui, &tokens, Icon::Panel, "Open details", tokens.text_muted)
@@ -16466,9 +16936,7 @@ impl MahamApp {
     }
     fn handle_task_response(&mut self, task: &Task, response: widgets::TaskRowResponse) {
         if response.toggle {
-            let _ = self
-                .engine
-                .execute(Command::ToggleStatus { key: task.key() });
+            self.request_toggle(&task.key(), None);
         }
         if response.select {
             let _ = self.engine.execute(Command::SelectTask {
@@ -16486,9 +16954,7 @@ impl MahamApp {
                 ("Mark as done", Icon::CheckCircle, tokens.success)
             };
             if widgets::menu_item(ui, &tokens, icon, toggle, tint).clicked() {
-                let _ = self
-                    .engine
-                    .execute(Command::ToggleStatus { key: task.key() });
+                self.request_toggle(&task.key(), None);
                 ui.close();
             }
             if widgets::menu_item(ui, &tokens, Icon::Panel, "Open details", tokens.text_muted)
@@ -17174,15 +17640,16 @@ impl MahamApp {
             });
 
         for (key, action) in actions {
+            if matches!(&action, GalleryCardAction::Toggle) {
+                self.request_toggle(&key, None);
+                continue;
+            }
             let result = match action {
                 GalleryCardAction::Open => self
                     .engine
                     .execute(Command::SelectTask { key: Some(key) })
                     .map(|_| ()),
-                GalleryCardAction::Toggle => self
-                    .engine
-                    .execute(Command::ToggleStatus { key })
-                    .map(|_| ()),
+                GalleryCardAction::Toggle => Ok(()),
                 GalleryCardAction::Archive => self
                     .engine
                     .execute(Command::SetTaskArchived {
@@ -18428,28 +18895,19 @@ impl MahamApp {
             });
 
         if let Some(drop) = pending_drop {
-            let result = match drop {
+            match drop {
                 BoardDrop::Status { key, status } => {
-                    let patch = TaskPatch {
-                        status: Some(status),
-                        ..Default::default()
-                    };
-                    self.engine
-                        .execute(Command::UpdateTask { key, patch })
-                        .map_err(|err| format!("Could not move task: {err}"))
+                    self.request_status_change(key, status, None);
                 }
                 BoardDrop::Reorder { key, order } => {
                     let patch = TaskPatch {
                         order: Some(order),
                         ..Default::default()
                     };
-                    self.engine
-                        .execute(Command::UpdateTask { key, patch })
-                        .map_err(|err| format!("Could not reorder task: {err}"))
+                    if let Err(err) = self.engine.execute(Command::UpdateTask { key, patch }) {
+                        self.toast.error(format!("Could not reorder task: {err}"));
+                    }
                 }
-            };
-            if let Err(message) = result {
-                self.toast.error(message);
             }
         }
     }
@@ -22210,8 +22668,18 @@ impl MahamApp {
             }
         }
         if let Some((key, patch)) = reschedule {
-            if let Err(err) = self.engine.execute(Command::UpdateTask { key, patch }) {
-                self.toast.error(format!("Could not move the task: {err}"));
+            let previous_due = self.engine.task(&key).and_then(|task| task.due_date);
+            let next_due = patch.due_date.flatten();
+            match self.engine.execute(Command::UpdateTask {
+                key: key.clone(),
+                patch,
+            }) {
+                Ok(_) => {
+                    if let (Some(previous), Some(next)) = (previous_due, next_due) {
+                        self.offer_dependent_reschedule(&key, previous, next);
+                    }
+                }
+                Err(err) => self.toast.error(format!("Could not move the task: {err}")),
             }
         }
         for task in &rows {
@@ -23055,6 +23523,8 @@ impl MahamApp {
     }
 
     fn show_modals(&mut self, ctx: &egui::Context) {
+        self.show_completion_warning(ctx);
+        self.show_reschedule_prompt(ctx);
         self.show_doc_comments(ctx);
         self.show_doc_history(ctx);
         self.show_mind_map_dialogs(ctx);
@@ -23584,7 +24054,21 @@ impl MahamApp {
         match action {
             CellEditorAction::Close => {}
             CellEditorAction::UpdateTask { key, patch } => {
-                if let Err(err) = self.engine.execute(Command::UpdateTask { key, patch }) {
+                if let Some(status) = patch.status.clone() {
+                    self.request_status_change(key.clone(), status, None);
+                    let rest = TaskPatch {
+                        status: None,
+                        ..patch
+                    };
+                    if !rest.is_empty() {
+                        if let Err(err) = self
+                            .engine
+                            .execute(Command::UpdateTask { key, patch: rest })
+                        {
+                            self.toast.error(format!("Could not update task: {err}"));
+                        }
+                    }
+                } else if let Err(err) = self.engine.execute(Command::UpdateTask { key, patch }) {
                     self.toast.error(format!("Could not update task: {err}"));
                 }
             }
@@ -23877,6 +24361,7 @@ impl eframe::App for MahamApp {
             self.show_welcome(ui);
         }
 
+        self.handle_editor_requests();
         self.show_modals(&ctx);
         self.whats_new.show(&ctx, &self.tokens, &mut self.prefs);
         // Settings and the release notes window can change preferences after
@@ -27549,12 +28034,142 @@ fn user_input_this_frame(ctx: &egui::Context) -> bool {
     })
 }
 
+/// Aggregates unresolved work for one bulk close action. Already-closed tasks
+/// and tasks whose target status is not closed are ignored.
+fn bulk_completion_warnings(
+    engine: &Engine,
+    keys: &[String],
+    status: &str,
+) -> BulkCompletionWarnings {
+    let mut summary = BulkCompletionWarnings::default();
+    for key in keys {
+        let Some(task) = engine.task(key) else {
+            continue;
+        };
+        if task.is_done() {
+            continue;
+        }
+        let closes = engine
+            .status_definition(task.list.as_deref(), status)
+            .is_some_and(|definition| definition.kind.is_done());
+        if !closes {
+            continue;
+        }
+        summary.closing_tasks += 1;
+        summary.add(engine.completion_warnings(key));
+    }
+    summary
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).expect("valid test date")
+    }
+
+    #[test]
+    fn bulk_completion_warnings_are_aggregated_once() {
+        let mut engine = Engine::sample();
+        let warned_a = engine
+            .execute(Command::CreateTask {
+                title: "Warned A".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let warned_b = engine
+            .execute(Command::CreateTask {
+                title: "Warned B".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let clean = engine
+            .execute(Command::CreateTask {
+                title: "Clean".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let blocker = engine
+            .execute(Command::CreateTask {
+                title: "Blocker".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::SetDependencies {
+                key: warned_a.clone(),
+                waiting_on: vec![blocker],
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateSubtask {
+                parent: warned_b.clone(),
+                title: "Open child".to_owned(),
+            })
+            .unwrap();
+        let mut checklist = maham_engine::Checklist::new("Launch");
+        checklist
+            .items
+            .push(maham_engine::ChecklistItem::new("Write copy"));
+        checklist
+            .items
+            .push(maham_engine::ChecklistItem::new("Publish"));
+        engine
+            .execute(Command::UpdateTask {
+                key: warned_b.clone(),
+                patch: TaskPatch {
+                    checklists: Some(vec![checklist]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        let summary = bulk_completion_warnings(
+            &engine,
+            &[warned_a.clone(), warned_b, clean.clone()],
+            Status::Done.as_str(),
+        );
+        assert_eq!(summary.closing_tasks, 3);
+        assert_eq!(summary.warned_tasks, 2);
+        assert_eq!(summary.open_subtasks, 1);
+        assert_eq!(summary.open_checklist_items, 2);
+        assert_eq!(summary.unfinished_dependencies, 1);
+        assert_eq!(summary.summary().total(), 4);
+
+        let done = engine
+            .execute(Command::CreateTask {
+                title: "Already done".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: done.clone(),
+                patch: TaskPatch {
+                    status: Some(Status::Done.as_str().to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let summary = bulk_completion_warnings(&engine, &[warned_a, done], Status::Done.as_str());
+        assert_eq!(summary.closing_tasks, 1);
+        assert_eq!(summary.warned_tasks, 1);
+        assert_eq!(summary.unfinished_dependencies, 1);
+
+        let clean_summary = bulk_completion_warnings(&engine, &[clean], Status::Done.as_str());
+        assert_eq!(clean_summary.warned_tasks, 0);
+        assert!(clean_summary.summary().is_empty());
     }
 
     fn task(tags: &[&str], created: NaiveDate) -> Task {

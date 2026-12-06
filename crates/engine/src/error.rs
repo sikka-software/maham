@@ -6,6 +6,10 @@ pub enum EngineError {
     NoWorkspace,
     #[error("Task '{0}' was not found")]
     TaskNotFound(String),
+    #[error("A task cannot depend on itself")]
+    SelfDependency,
+    #[error("This dependency would create a cycle through '{0}'")]
+    DependencyCycle(String),
     #[error("{0}")]
     InvalidTask(String),
     #[error("{0}")]

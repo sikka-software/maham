@@ -1,0 +1,37 @@
+# Dependency safety and close warnings. Point this script at a scratch workspace
+# whose "Launch the website" task is in progress, has one open subtask, two
+# unchecked checklist items, an open dependency, and two dated transitive
+# dependents. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/dependency-safety-workspace \
+#       --script docs/ui-lab/dependency-safety.txt \
+#       --out target/ui-lab/dependency-safety
+resize 1440x1000
+click "All Tasks"
+click "Launch the website"
+
+# A closed status collects every unresolved reason and count before writing.
+click "In progress"
+click "Done"
+shot close-warning
+click "Cancel"
+click "Close task panel"
+
+# A bulk close shows one dialog for every warned task, not one dialog per task.
+click "Select Launch the website"
+click "Select Publish release notes"
+click "Select Book the venue"
+click "Status"
+click "Done"
+shot bulk-warning
+click "Cancel"
+click "Deselect all"
+
+# Dragging a dated task offers to move its transitive dependents by the same
+# whole-day delta. Keep dates leaves them untouched.
+click "+ View"
+click "Gantt"
+drag "Launch the website bar" 60 0
+shot reschedule-prompt
+click "Keep dates"
