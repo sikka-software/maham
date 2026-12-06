@@ -1007,10 +1007,16 @@ Implement every non-AI ClickUp field type:
 
 #### Box / Team
 
-- [ ] One box per assignee with their tasks, completed work, and capacity.
+- [x] **Partial:** one box per active person, plus an Unassigned box, with
+      initials, title, open/completed counts, a 40-hour capacity line, a
+      completion bar, up to six due-date-ordered rows, and `+N more`. Filters,
+      search, task type, and closed visibility drive rows and counts; Show
+      completed is saved per view and starts off. A workload chart inside the
+      view, grouping boxes by another field, drag-to-reassign, and custom
+      per-box sorting remain.
 - [ ] Workload chart inside the view.
 - [ ] Group by any field, not only assignee.
-- [ ] Filters, sorting, and drill-down.
+- [ ] Drag tasks between boxes and custom sorting.
 
 #### Activity
 

@@ -4696,6 +4696,11 @@ impl Engine {
         let name = next_view_name(&self.config.views, kind);
         let mut view = ViewConfig::new(&id, name, kind);
         view.private = private;
+        if kind == ViewKind::Team {
+            // Team boxes lead with open work and capacity, so completed tasks
+            // start hidden until the view's Show completed toggle is on.
+            view.settings.show_closed = false;
+        }
         let mut next = self.config.clone();
         if pinned {
             next.views.insert(0, view);
@@ -7129,6 +7134,45 @@ mod tests {
             .execute(Command::DeleteView { id: id.clone() })
             .unwrap();
         assert!(!reopened.config().views.iter().any(|view| view.id == id));
+    }
+
+    #[test]
+    fn team_views_start_with_completed_hidden() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let id = engine
+            .execute(Command::AddView {
+                kind: ViewKind::Team,
+                pinned: false,
+                private: false,
+            })
+            .unwrap()
+            .view
+            .unwrap();
+        let view = engine
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .expect("team view");
+        assert_eq!(view.name, "Team");
+        assert!(!view.settings.show_closed);
+
+        let board_id = engine
+            .execute(Command::AddView {
+                kind: ViewKind::Board,
+                pinned: false,
+                private: false,
+            })
+            .unwrap()
+            .view
+            .unwrap();
+        let board = engine
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == board_id)
+            .expect("board view");
+        assert!(board.settings.show_closed);
     }
 
     #[test]

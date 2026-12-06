@@ -401,6 +401,25 @@ still TODO.
   `target/ui-lab/mind-map/mind-map-expanded.png`,
   `target/ui-lab/mind-map/mind-map-collapsed.png`, and
   `target/ui-lab/mind-map/mind-map-empty.png`.
+- The **Team** view is a saved view kind available from `+ View` and the View
+  menu. It shows one box per active person, in the People registry order; ad-hoc
+  assignee names follow alphabetically and the Unassigned box is always last.
+  Each box has the person's initials in their registry colour, name, title,
+  open/completed counts, a capacity line, and a completion bar. Capacity sums
+  the open tasks' time estimates against the same 40-hour week for everyone
+  (`Xh of 40h estimated`), because Maham does not invent per-person working
+  hours; open tasks without an estimate are counted separately. Boxes show up to
+  six task rows ordered by due date then creation, and `+N more` opens the
+  filtered task list for that person or Unassigned. Tasks with several
+  assignees appear in every relevant box. Show completed starts off and is
+  stored in the view's existing `show_closed` setting, so filters, search, task
+  type, and closed visibility all drive the rows and counts. The Group control
+  stays available, but Team is inherently assignee-grouped: changing the saved
+  group field never replaces the person boxes. With no tasks the view shows an
+  empty state and Add task; when the registry has no active people it points to
+  the People page. Reference:
+  `target/ui-lab/team/team.png`, `target/ui-lab/team/team-more.png`, and
+  `target/ui-lab/team/team-empty.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its
   own tab, active underline, and window title. A 36 px gutter before the

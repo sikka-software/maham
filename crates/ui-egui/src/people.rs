@@ -1131,7 +1131,7 @@ fn person_task_summary<'a>(tasks: &'a [Task], name: &str) -> PersonTaskSummary<'
     }
 }
 
-fn person_initials(name: &str) -> String {
+pub(crate) fn person_initials(name: &str) -> String {
     let mut parts = name.split_whitespace();
     let first = parts.next().unwrap_or("");
     let last = parts.last().unwrap_or("");

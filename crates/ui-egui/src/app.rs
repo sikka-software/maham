@@ -40,6 +40,7 @@ use crate::statuses::StatusManager;
 use crate::table;
 use crate::tags::TagManager;
 use crate::task_types::TaskTypeManager;
+use crate::team::{self, TeamAction};
 use crate::theme::{
     self, AccentScheme, Tokens, CONTROL_HEIGHT, INSPECTOR_WIDTH, INSPECTOR_WIDTH_WIDE,
     MENU_BAR_HEIGHT, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_XL, RAIL_WIDTH, RECENT_STRIP_HEIGHT,
@@ -200,6 +201,7 @@ enum ChromeAction {
     ActivityView,
     GalleryView,
     MindMapView,
+    TeamView,
     ToggleGrouping,
     SyncGit,
     Minimize,
@@ -304,6 +306,8 @@ pub struct MahamApp {
     mind_map: MindMapState,
     mind_map_rename: Option<MindMapDialogState>,
     mind_map_subtask: Option<MindMapDialogState>,
+    /// Team box whose `+N more` task list is open.
+    team_more: Option<TeamMoreState>,
     /// Task selected by the Mind Map Delete action; the inspector opens the
     /// existing delete confirmation on the next frame.
     mind_map_pending_delete: Option<String>,
@@ -372,6 +376,13 @@ struct MindMapDialogState {
     key: String,
     draft: String,
     focus: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct TeamMoreState {
+    /// `None` is the Unassigned box.
+    assignee: Option<String>,
+    name: String,
 }
 
 #[derive(Debug, Default)]
@@ -713,6 +724,7 @@ impl MahamApp {
             mind_map: MindMapState::default(),
             mind_map_rename: None,
             mind_map_subtask: None,
+            team_more: None,
             mind_map_pending_delete: None,
             dashboard_filters: DashboardFilters::default(),
             dashboard_drill: None,
@@ -791,6 +803,7 @@ impl MahamApp {
             app.prefs.calendar_view = false;
             app.prefs.gallery_view = false;
             app.prefs.mind_map_view = false;
+            app.prefs.team_view = false;
             let _ = app.engine.execute(Command::SetFilter {
                 filter: Filter::All,
             });
@@ -1824,6 +1837,8 @@ impl MahamApp {
                     "Gallery"
                 } else if self.prefs.mind_map_view {
                     "Mind Map"
+                } else if self.prefs.team_view {
+                    "Team"
                 } else if self.prefs.gantt_view {
                     "Gantt"
                 } else if self.prefs.workload_view {
@@ -2100,6 +2115,10 @@ impl MahamApp {
                             action = Some(ChromeAction::MindMapView);
                             ui.close();
                         }
+                        if ui.button("Team").clicked() {
+                            action = Some(ChromeAction::TeamView);
+                            ui.close();
+                        }
                         ui.separator();
                         if widgets::menu_item_selected(
                             ui,
@@ -2236,6 +2255,7 @@ impl MahamApp {
                 self.prefs.timeline_view = false;
                 self.prefs.gallery_view = false;
                 self.prefs.mind_map_view = false;
+                self.prefs.team_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2250,6 +2270,7 @@ impl MahamApp {
                 self.prefs.timeline_view = false;
                 self.prefs.gallery_view = false;
                 self.prefs.mind_map_view = false;
+                self.prefs.team_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2267,6 +2288,7 @@ impl MahamApp {
                 self.prefs.timeline_view = false;
                 self.prefs.gallery_view = false;
                 self.prefs.mind_map_view = false;
+                self.prefs.team_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2281,6 +2303,7 @@ impl MahamApp {
                 self.prefs.timeline_view = false;
                 self.prefs.gallery_view = false;
                 self.prefs.mind_map_view = false;
+                self.prefs.team_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2294,6 +2317,7 @@ impl MahamApp {
                 self.prefs.timeline_view = false;
                 self.prefs.gallery_view = false;
                 self.prefs.mind_map_view = false;
+                self.prefs.team_view = false;
                 self.prefs.activity_view = true;
                 self.home_view = false;
                 self.inbox_view = false;
@@ -2308,6 +2332,7 @@ impl MahamApp {
                 self.prefs.timeline_view = true;
                 self.prefs.gallery_view = false;
                 self.prefs.mind_map_view = false;
+                self.prefs.team_view = false;
                 self.prefs.activity_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
@@ -2323,6 +2348,7 @@ impl MahamApp {
                 self.prefs.activity_view = false;
                 self.prefs.gallery_view = true;
                 self.prefs.mind_map_view = false;
+                self.prefs.team_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2341,6 +2367,36 @@ impl MahamApp {
                 self.inbox_view = false;
                 self.dashboard_view = false;
                 self.docs_view = false;
+            }
+            Some(ChromeAction::TeamView) => {
+                self.home_view = false;
+                self.inbox_view = false;
+                self.dashboard_view = false;
+                self.docs_view = false;
+                self.column_manager.close();
+                let existing = self
+                    .engine
+                    .config()
+                    .views
+                    .iter()
+                    .find(|view| view.kind == ViewKind::Team)
+                    .map(|view| view.id.clone());
+                if let Some(id) = existing {
+                    self.prefs.board_view = false;
+                    self.prefs.calendar_view = false;
+                    self.prefs.workload_view = false;
+                    self.prefs.gantt_view = false;
+                    self.prefs.timeline_view = false;
+                    self.prefs.activity_view = false;
+                    self.prefs.gallery_view = false;
+                    self.prefs.mind_map_view = false;
+                    self.prefs.team_view = true;
+                    self.prefs.active_view = id;
+                } else {
+                    // The View menu opens the saved kind, creating its first
+                    // tab when the workspace has none yet.
+                    self.add_view(ViewKind::Team, false, false);
+                }
             }
             Some(ChromeAction::ToggleGrouping) => {
                 self.prefs.group_by = if self.prefs.group_by == "none" {
@@ -2643,6 +2699,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -3380,6 +3437,7 @@ impl MahamApp {
                             self.prefs.timeline_view = false;
                             self.prefs.gallery_view = false;
                             self.prefs.mind_map_view = false;
+                            self.prefs.team_view = false;
                             self.home_view = true;
                             self.inbox_view = false;
                             self.dashboard_view = false;
@@ -3789,6 +3847,7 @@ impl MahamApp {
                             self.prefs.timeline_view = false;
                             self.prefs.gallery_view = false;
                             self.prefs.mind_map_view = false;
+                            self.prefs.team_view = false;
                             self.home_view = true;
                             self.inbox_view = false;
                             self.dashboard_view = false;
@@ -4985,6 +5044,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -5221,6 +5281,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         let _ = self.engine.execute(Command::SetFilter {
             filter: Filter::All,
         });
@@ -5248,6 +5309,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -5283,6 +5345,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -5316,6 +5379,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -5348,6 +5412,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -6719,6 +6784,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -7504,6 +7570,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -8715,7 +8782,7 @@ impl MahamApp {
                                 true,
                                 Some(ViewKind::MindMap),
                             ),
-                            ("Team", Icon::Users, MENU_PURPLE, false, None),
+                            ("Team", Icon::Users, MENU_PURPLE, true, Some(ViewKind::Team)),
                             ("Map", Icon::Planet, MENU_ORANGE, false, None),
                             (
                                 "Gallery",
@@ -9454,6 +9521,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -9481,6 +9549,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -9501,6 +9570,7 @@ impl MahamApp {
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
         self.prefs.mind_map_view = false;
+        self.prefs.team_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -10501,6 +10571,7 @@ impl MahamApp {
             || self.prefs.activity_view
             || self.prefs.gallery_view
             || self.prefs.mind_map_view
+            || self.prefs.team_view
             || self.prefs.timeline_view
             || self.column_manager.is_open()
             || egui::Popup::is_any_open(ui.ctx())
@@ -10596,6 +10667,7 @@ impl MahamApp {
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
                 || self.prefs.mind_map_view
+                || self.prefs.team_view
                 || self.prefs.timeline_view)
         {
             self.comment_page = None;
@@ -10610,6 +10682,7 @@ impl MahamApp {
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
                 || self.prefs.mind_map_view
+                || self.prefs.team_view
                 || self.prefs.timeline_view)
         {
             self.save_doc();
@@ -10633,6 +10706,7 @@ impl MahamApp {
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
                 || self.prefs.mind_map_view
+                || self.prefs.team_view
                 || self.prefs.timeline_view)
         {
             self.goals_view = false;
@@ -10655,6 +10729,7 @@ impl MahamApp {
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
                 || self.prefs.mind_map_view
+                || self.prefs.team_view
                 || self.prefs.timeline_view)
         {
             self.people_view = false;
@@ -10677,6 +10752,7 @@ impl MahamApp {
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
                 || self.prefs.mind_map_view
+                || self.prefs.team_view
                 || self.prefs.timeline_view)
         {
             self.whiteboards_view = false;
@@ -10699,6 +10775,7 @@ impl MahamApp {
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
                 || self.prefs.mind_map_view
+                || self.prefs.team_view
                 || self.prefs.timeline_view)
         {
             self.automations_view = false;
@@ -10713,6 +10790,7 @@ impl MahamApp {
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
                 || self.prefs.mind_map_view
+                || self.prefs.team_view
                 || self.prefs.timeline_view)
         {
             self.dashboard_view = false;
@@ -10728,6 +10806,7 @@ impl MahamApp {
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
                 || self.prefs.mind_map_view
+                || self.prefs.team_view
                 || self.prefs.timeline_view)
         {
             self.inbox_view = false;
@@ -10877,6 +10956,11 @@ impl MahamApp {
                 }
                 if self.prefs.mind_map_view {
                     self.show_mind_map(ui, &tokens, &visible);
+                    self.show_bulk_bar(ui.ctx(), &tokens);
+                    return;
+                }
+                if self.prefs.team_view {
+                    self.show_team(ui, &tokens, &visible);
                     self.show_bulk_bar(ui.ctx(), &tokens);
                     return;
                 }
@@ -15172,6 +15256,452 @@ impl MahamApp {
         });
     }
 
+    fn show_team(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        let people = self.engine.config().people.clone();
+        let active_people = people.iter().filter(|person| person.is_active()).count();
+        if active_people == 0 || visible.is_empty() {
+            self.show_team_empty(ui, tokens, active_people == 0);
+            return;
+        }
+        let boxes = team::build_team_boxes(&people, visible);
+        if boxes.is_empty() {
+            self.show_team_empty(ui, tokens, false);
+            return;
+        }
+        let selected = self.engine.selected_key().map(str::to_owned);
+        let today = self.engine.today();
+        let formats = self.prefs.formats();
+        let action = team::show_boxes(ui, tokens, &boxes, selected.as_deref(), today, formats);
+        match action {
+            Some(TeamAction::Open(key)) => {
+                let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+            }
+            Some(TeamAction::More { assignee, name }) => {
+                self.team_more = Some(TeamMoreState { assignee, name });
+            }
+            None => {}
+        }
+    }
+
+    fn show_team_toolbar(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 37.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let group_button = toolbar_pill(
+                    ui,
+                    tokens,
+                    Icon::Layers,
+                    &format!("Group: {}", self.group_label()),
+                    self.prefs.group_by != "none",
+                    false,
+                );
+                if group_button.clicked() {
+                    self.group_panel_open = !self.group_panel_open;
+                    self.group_panel_anchor = Some(group_button.rect);
+                    self.group_field_menu = false;
+                }
+                group_button.on_hover_text("Team always shows one box per assignee");
+                self.show_group_builder(ui, tokens);
+                if toolbar_pill(
+                    ui,
+                    tokens,
+                    Icon::Layers,
+                    "Subtasks",
+                    self.prefs.show_subtasks,
+                    false,
+                )
+                .clicked()
+                {
+                    self.prefs.show_subtasks = !self.prefs.show_subtasks;
+                }
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let (add_task, add_task_options) = add_task_split(ui, tokens);
+                    if add_task.clicked() {
+                        self.open_new_task();
+                    }
+                    egui::Popup::menu(&add_task_options).show(|ui| {
+                        widgets::menu_ui(ui, tokens);
+                        if widgets::menu_item(ui, tokens, Icon::Plus, "New task", tokens.text_muted)
+                            .clicked()
+                        {
+                            self.open_new_task();
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Layers,
+                            "New list",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            self.open_new_list(None);
+                            ui.close();
+                        }
+                    });
+
+                    let customize =
+                        toolbar_pill(ui, tokens, Icon::Sliders, "Customize", false, false);
+                    if customize.clicked() {
+                        self.customize_view_open = !self.customize_view_open;
+                        if self.customize_view_open {
+                            self.column_manager.close();
+                        }
+                    }
+
+                    let filter_active = self.engine.filter() != Filter::All
+                        || self.engine.status_filter().is_some()
+                        || self.engine.priority_filter().is_some()
+                        || self.engine.due_filter().is_some()
+                        || self.engine.assignee_filter().is_some()
+                        || self.engine.tag_filter().is_some()
+                        || self.engine.task_type_filter().is_some();
+                    let filter_button =
+                        toolbar_pill(ui, tokens, Icon::Sliders, "Filter", filter_active, false);
+                    if filter_button.clicked() {
+                        self.filter_panel_open = !self.filter_panel_open;
+                        if !self.filter_panel_open {
+                            self.filter_saved_rename = None;
+                        }
+                        self.filter_anchor = Some(filter_button.rect);
+                        self.filter_search.clear();
+                        self.filter_focus = self.filter_panel_open;
+                        self.filter_add_open = false;
+                    }
+
+                    let show_completed = self.engine.show_closed();
+                    let completed = toolbar_pill(
+                        ui,
+                        tokens,
+                        Icon::CheckCircle,
+                        "Show completed",
+                        show_completed,
+                        false,
+                    );
+                    if completed
+                        .on_hover_text("Include completed tasks in boxes and counts")
+                        .clicked()
+                    {
+                        let _ = self.engine.execute(Command::SetShowClosed {
+                            show: !show_completed,
+                        });
+                    }
+                });
+            },
+        );
+    }
+
+    fn show_team_empty(&mut self, ui: &mut Ui, tokens: &Tokens, no_people: bool) {
+        let has_tasks = self.engine.tasks().iter().any(|task| !task.archived);
+        let clearable = self.engine.filter() != Filter::All
+            || self.engine.status_filter().is_some()
+            || self.engine.priority_filter().is_some()
+            || self.engine.due_filter().is_some()
+            || self.engine.assignee_filter().is_some()
+            || !self.engine.query().trim().is_empty()
+            || self.engine.tag_filter().is_some()
+            || self.engine.task_type_filter().is_some()
+            || self.engine.list_filter().is_active();
+        let no_match = !no_people && has_tasks && clearable;
+        ui.add_space((ui.available_height() * 0.16).clamp(20.0, 120.0));
+        ui.vertical_centered(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), Sense::hover());
+            ui.painter().rect(
+                rect,
+                CornerRadius::same(RADIUS_LG),
+                tokens.panel_alt,
+                Stroke::new(1.0, tokens.border),
+                egui::StrokeKind::Inside,
+            );
+            widgets::paint_icon(
+                ui.painter(),
+                rect.shrink(14.0),
+                Icon::Users,
+                tokens.text_faint,
+                tokens.panel_alt,
+            );
+            ui.add_space(SPACE_4);
+            ui.label(
+                RichText::new(if no_people {
+                    "No people yet"
+                } else if no_match {
+                    "No tasks match"
+                } else {
+                    "No team tasks"
+                })
+                .font(fonts::semibold(16.0))
+                .color(tokens.text),
+            );
+            ui.add_space(SPACE_1);
+            ui.label(
+                RichText::new(if no_people {
+                    "The People page supplies the team registry. Add people there to see their boxes and capacity."
+                } else if no_match {
+                    "Try a different filter or clear your search."
+                } else {
+                    "Add a task and it will appear under its assignee."
+                })
+                .font(fonts::regular(12.5))
+                .color(tokens.text_muted),
+            );
+            ui.add_space(SPACE_4);
+            let buttons_width = if no_people || no_match { 236.0 } else { 110.0 };
+            ui.allocate_ui_with_layout(
+                egui::vec2(buttons_width, 30.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if no_people
+                        && widgets::button(
+                            ui,
+                            tokens,
+                            "Open people",
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                    {
+                        self.open_people();
+                    }
+                    if no_match
+                        && widgets::button(
+                            ui,
+                            tokens,
+                            "Clear filters",
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                    {
+                        let _ = self.engine.execute(Command::SetFilter {
+                            filter: Filter::All,
+                        });
+                        let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+                        let _ = self
+                            .engine
+                            .execute(Command::SetTaskTypeFilter { task_type: None });
+                        let _ = self
+                            .engine
+                            .execute(Command::SetPriorityFilter { priority: None });
+                        let _ = self.engine.execute(Command::SetDueFilter { due: None });
+                        let _ = self
+                            .engine
+                            .execute(Command::SetStatusFilter { status: None });
+                        let _ = self
+                            .engine
+                            .execute(Command::SetAssigneeFilter { assignee: None });
+                        let _ = self.engine.execute(Command::SetListFilter {
+                            list: ListFilter::Any,
+                        });
+                        let _ = self.engine.execute(Command::SetQuery {
+                            query: String::new(),
+                        });
+                        self.search_draft.clear();
+                    }
+                    if widgets::button(ui, tokens, "Add task", ButtonStyle::Primary, false)
+                        .clicked()
+                    {
+                        self.open_new_task();
+                    }
+                },
+            );
+        });
+    }
+
+    /// The `+N more` drill-down: a filtered list of every task in one Team box.
+    /// It reads the same visible set as the boxes, so box and list ordering and
+    /// visibility stay in sync without changing the saved view filters.
+    fn show_team_more(&mut self, ctx: &egui::Context) {
+        if !self.prefs.team_view {
+            self.team_more = None;
+            return;
+        }
+        let Some(state) = self.team_more.clone() else {
+            return;
+        };
+        let include_subtasks = self.prefs.show_subtasks;
+        let visible: Vec<Task> = if include_subtasks {
+            self.engine
+                .visible_tasks_with_subtasks()
+                .into_iter()
+                .cloned()
+                .collect()
+        } else {
+            self.engine.visible_tasks().into_iter().cloned().collect()
+        };
+        let people = self.engine.config().people.clone();
+        let boxes = team::build_team_boxes(&people, &visible);
+        let Some(team_box) = boxes
+            .iter()
+            .find(|team_box| team_box.assignee() == state.assignee)
+        else {
+            self.team_more = None;
+            return;
+        };
+        let tasks = team_box.tasks.clone();
+        let title = if state.assignee.is_some() {
+            format!("{}'s tasks", state.name)
+        } else {
+            "Unassigned tasks".to_owned()
+        };
+        let tokens = self.tokens;
+        let formats = self.prefs.formats();
+        let today = self.engine.today();
+        let mut close = false;
+        let mut chosen: Option<String> = None;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::ZERO)
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 18],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        let modal = egui::Modal::new(egui::Id::unique("team-more"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .area(
+                egui::Modal::default_area(egui::Id::unique("team-more"))
+                    .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO),
+            );
+        let response = modal.show(ctx, |ui| {
+            ui.set_width(520.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(18.0);
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                ui.label(
+                    RichText::new(title)
+                        .font(fonts::semibold(17.0))
+                        .color(tokens.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(14.0);
+                    if widgets::icon_button(ui, &tokens, Icon::Close, "Close", false).clicked() {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                ui.label(
+                    RichText::new(format!(
+                        "{} task{}",
+                        tasks.len(),
+                        if tasks.len() == 1 { "" } else { "s" }
+                    ))
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+                );
+            });
+            ui.add_space(12.0);
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt("team-more-scroll")
+                .max_height(420.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for task in &tasks {
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 34.0),
+                            Sense::click(),
+                        );
+                        response
+                            .widget_info(|| WidgetInfo::labeled(Role::Button, true, &task.title));
+                        if response.hovered() {
+                            ui.painter().rect_filled(
+                                rect.shrink2(egui::vec2(6.0, 1.0)),
+                                CornerRadius::same(RADIUS_SM),
+                                tokens.panel_hover,
+                            );
+                        }
+                        let status_color = theme::parse_color(&task.status_color)
+                            .unwrap_or_else(|| tokens.status_color(task.status_kind));
+                        ui.painter().circle_filled(
+                            egui::pos2(rect.left() + 22.0, rect.center().y),
+                            4.0,
+                            status_color,
+                        );
+                        let due_width = task.due_date.map_or(0.0, |date| {
+                            let text = formats.relative_date(date, today);
+                            let width = ui
+                                .painter()
+                                .layout_no_wrap(text, fonts::regular(10.5), tokens.text_faint)
+                                .size()
+                                .x;
+                            width + 30.0
+                        });
+                        let mut clip = ui.painter().clone();
+                        clip.set_clip_rect(Rect::from_min_max(
+                            egui::pos2(rect.left() + 32.0, rect.top()),
+                            egui::pos2(
+                                (rect.right() - due_width).max(rect.left() + 48.0),
+                                rect.bottom(),
+                            ),
+                        ));
+                        clip.text(
+                            egui::pos2(rect.left() + 32.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            &task.title,
+                            fonts::regular(12.5),
+                            if task.done {
+                                tokens.text_faint
+                            } else {
+                                tokens.text
+                            },
+                        );
+                        if let Some(date) = task.due_date {
+                            ui.painter().text(
+                                egui::pos2(rect.right() - 24.0, rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                formats.relative_date(date, today),
+                                fonts::regular(10.5),
+                                if !task.done && date < today {
+                                    tokens.danger
+                                } else {
+                                    tokens.text_faint
+                                },
+                            );
+                        }
+                        if response.clicked() {
+                            chosen = Some(task.key.clone());
+                        }
+                    }
+                });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.add_space(20.0);
+                if widgets::button(ui, &tokens, "Close", ButtonStyle::Ghost, false).clicked() {
+                    close = true;
+                }
+            });
+            ui.add_space(14.0);
+        });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+        if let Some(key) = chosen {
+            let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+            self.team_more = None;
+        } else if close {
+            self.team_more = None;
+        }
+    }
+
     fn show_board(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
         enum BoardDrop {
             Status { key: String, status: String },
@@ -15621,6 +16151,8 @@ impl MahamApp {
             ViewKind::Gallery
         } else if self.prefs.mind_map_view {
             ViewKind::MindMap
+        } else if self.prefs.team_view {
+            ViewKind::Team
         } else if self.prefs.gantt_view {
             ViewKind::Gantt
         } else if self.prefs.workload_view {
@@ -15780,6 +16312,7 @@ impl MahamApp {
                     self.prefs.timeline_view = kind == ViewKind::Timeline;
                     self.prefs.gallery_view = kind == ViewKind::Gallery;
                     self.prefs.mind_map_view = kind == ViewKind::MindMap;
+                    self.prefs.team_view = kind == ViewKind::Team;
                     self.mind_map.fit_requested = true;
                     if kind != ViewKind::List {
                         self.column_manager.close();
@@ -16405,11 +16938,15 @@ impl MahamApp {
         let has_timeline = views.iter().any(|view| view.kind == ViewKind::Timeline);
         let has_gallery = views.iter().any(|view| view.kind == ViewKind::Gallery);
         let has_mind_map = views.iter().any(|view| view.kind == ViewKind::MindMap);
+        let has_team = views.iter().any(|view| view.kind == ViewKind::Team);
         if self.prefs.gallery_view && !has_gallery {
             self.prefs.gallery_view = false;
         }
         if self.prefs.mind_map_view && !has_mind_map {
             self.prefs.mind_map_view = false;
+        }
+        if self.prefs.team_view && !has_team {
+            self.prefs.team_view = false;
         }
         if self.prefs.timeline_view && !has_timeline {
             self.prefs.timeline_view = false;
@@ -16714,6 +17251,7 @@ impl MahamApp {
                         ViewKind::Activity => (Icon::Clock, Some(Color32::from_rgb(249, 217, 0))),
                         ViewKind::Gallery => (Icon::Grid, Some(Color32::from_rgb(168, 85, 247))),
                         ViewKind::MindMap => (Icon::Layers, Some(Color32::from_rgb(168, 85, 247))),
+                        ViewKind::Team => (Icon::Users, Some(Color32::from_rgb(76, 209, 160))),
                         ViewKind::Table => (Icon::Grid, Some(Color32::from_rgb(74, 158, 255))),
                         ViewKind::List => (Icon::List, None),
                     };
@@ -16734,6 +17272,7 @@ impl MahamApp {
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
                                 self.prefs.mind_map_view = false;
+                                self.prefs.team_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16750,6 +17289,7 @@ impl MahamApp {
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
                                 self.prefs.mind_map_view = false;
+                                self.prefs.team_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16765,6 +17305,7 @@ impl MahamApp {
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
                                 self.prefs.mind_map_view = false;
+                                self.prefs.team_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16781,6 +17322,7 @@ impl MahamApp {
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
                                 self.prefs.mind_map_view = false;
+                                self.prefs.team_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16797,6 +17339,7 @@ impl MahamApp {
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
                                 self.prefs.mind_map_view = false;
+                                self.prefs.team_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16812,6 +17355,7 @@ impl MahamApp {
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
                                 self.prefs.mind_map_view = false;
+                                self.prefs.team_view = false;
                                 self.prefs.activity_view = true;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
@@ -16828,6 +17372,7 @@ impl MahamApp {
                                 self.prefs.timeline_view = true;
                                 self.prefs.gallery_view = false;
                                 self.prefs.mind_map_view = false;
+                                self.prefs.team_view = false;
                                 self.prefs.activity_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
@@ -16845,6 +17390,7 @@ impl MahamApp {
                                 self.prefs.activity_view = false;
                                 self.prefs.gallery_view = true;
                                 self.prefs.mind_map_view = false;
+                                self.prefs.team_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16861,6 +17407,24 @@ impl MahamApp {
                                 self.prefs.activity_view = false;
                                 self.prefs.gallery_view = false;
                                 self.prefs.mind_map_view = true;
+                                self.prefs.team_view = false;
+                                self.prefs.active_view = view.id.clone();
+                                self.home_view = false;
+                                self.inbox_view = false;
+                                self.dashboard_view = false;
+                                self.docs_view = false;
+                                self.column_manager.close();
+                            }
+                            ViewKind::Team => {
+                                self.prefs.board_view = false;
+                                self.prefs.calendar_view = false;
+                                self.prefs.workload_view = false;
+                                self.prefs.gantt_view = false;
+                                self.prefs.timeline_view = false;
+                                self.prefs.activity_view = false;
+                                self.prefs.gallery_view = false;
+                                self.prefs.mind_map_view = false;
+                                self.prefs.team_view = true;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16953,6 +17517,8 @@ impl MahamApp {
             self.show_activity_toolbar(ui, tokens);
         } else if self.prefs.mind_map_view {
             self.show_mind_map_toolbar(ui, tokens);
+        } else if self.prefs.team_view {
+            self.show_team_toolbar(ui, tokens);
         } else {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -17229,6 +17795,7 @@ impl MahamApp {
                     }
                     if !self.prefs.gallery_view
                         && !self.prefs.mind_map_view
+                        && !self.prefs.team_view
                         && toolbar_pill(ui, tokens, Icon::Grid, "Columns", false, false).clicked()
                     {
                         self.column_manager.toggle();
@@ -17535,6 +18102,8 @@ impl MahamApp {
                                 Icon::Grid
                             } else if self.prefs.mind_map_view {
                                 Icon::Layers
+                            } else if self.prefs.team_view {
+                                Icon::Users
                             } else {
                                 Icon::List
                             },
@@ -17550,6 +18119,8 @@ impl MahamApp {
                                 "Gallery"
                             } else if self.prefs.mind_map_view {
                                 "Mind Map"
+                            } else if self.prefs.team_view {
+                                "Team"
                             } else {
                                 "List"
                             },
@@ -17592,7 +18163,12 @@ impl MahamApp {
                             self.apply_columns(config.columns);
                         }
                         let mut closed = self.engine.show_closed();
-                        if customize_toggle_row(ui, tokens, "Show closed tasks", &mut closed) {
+                        let closed_label = if self.prefs.team_view {
+                            "Show completed"
+                        } else {
+                            "Show closed tasks"
+                        };
+                        if customize_toggle_row(ui, tokens, closed_label, &mut closed) {
                             let _ = self.engine.execute(Command::SetShowClosed { show: closed });
                         }
 
@@ -20119,6 +20695,7 @@ impl MahamApp {
 
     fn show_modals(&mut self, ctx: &egui::Context) {
         self.show_mind_map_dialogs(ctx);
+        self.show_team_more(ctx);
         if self.list_editor.is_open() {
             if let Some(action) = self.list_editor.show(ctx, &self.tokens) {
                 self.run_list_action(action);

@@ -241,6 +241,28 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/mind-map-empty.txt --out target/ui-lab/mind-map
 ```
 
+[`team.txt`](ui-lab/team.txt) opens a Team view, turns on completed work, and
+captures the person boxes, capacity lines, and the unassigned box, then opens a
+box's `+N more` task list:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/team-workspace \
+    --script docs/ui-lab/team.txt --out target/ui-lab/team
+```
+
+The workspace needs an active person registry in `tasks/.maham.yaml` and tasks
+assigned to those people; include at least one unassigned task.
+
+[`team-empty.txt`](ui-lab/team-empty.txt) opens the same view in a scratch
+workspace with no tasks to capture the empty state. Create the folder first:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/team-empty-workspace \
+    --script docs/ui-lab/team-empty.txt --out target/ui-lab/team
+```
+
 [`app-lock.txt`](ui-lab/app-lock.txt) sets a local passcode in Settings → App
 lock, captures the settings section, locks the window, shows the wrong-passcode
 error, and unlocks with Enter:

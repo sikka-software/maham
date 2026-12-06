@@ -1,0 +1,10 @@
+# Open a Team view with three people, completed work, and an unassigned box.
+click "All Tasks"
+click "+ View"
+click "Team"
+click "Show completed"
+shot team
+
+# Open the filtered task list behind one box's +N more link.
+click "+1 more for Layla Haddad"
+shot team-more

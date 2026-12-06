@@ -24,6 +24,7 @@ mod statuses;
 mod table;
 mod tags;
 mod task_types;
+mod team;
 mod theme;
 mod whiteboards;
 mod widgets;
