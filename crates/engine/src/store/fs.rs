@@ -812,6 +812,18 @@ impl TaskStore for FsTaskStore {
         fs::read(&full).map_err(|err| StoreError::io(full.display().to_string(), err))
     }
 
+    fn asset_size(&self, path: &str) -> Result<u64, StoreError> {
+        if !path.starts_with(".maham/assets/") || path.contains("..") {
+            return Err(StoreError::Unsupported(
+                "Attachment path is outside the asset store".to_owned(),
+            ));
+        }
+        let full = self.tasks_dir.join(path);
+        let metadata =
+            fs::metadata(&full).map_err(|err| StoreError::io(full.display().to_string(), err))?;
+        Ok(metadata.len())
+    }
+
     fn list_assets(&self) -> Result<Vec<String>, StoreError> {
         let dir = self.tasks_dir.join(".maham").join("assets");
         let Ok(entries) = fs::read_dir(&dir) else {

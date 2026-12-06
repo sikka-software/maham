@@ -40,6 +40,12 @@ pub trait Platform: 'static {
         false
     }
 
+    /// Hands a local file to the operating system's default application. The
+    /// browser build returns false because there is no local file to open.
+    fn open_local_path(&mut self, _path: &Path) -> bool {
+        false
+    }
+
     /// Whether the shell can write a generated text file chosen by the user.
     fn supports_text_save(&self) -> bool {
         false

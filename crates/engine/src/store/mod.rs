@@ -187,6 +187,12 @@ pub trait TaskStore: Send {
         Ok(Vec::new())
     }
 
+    /// Size of one stored asset, used by Docs file cards without reading the
+    /// bytes into the UI.
+    fn asset_size(&self, path: &str) -> Result<u64, StoreError> {
+        Ok(self.read_asset(path)?.len() as u64)
+    }
+
     fn delete_asset(&mut self, _path: &str) -> Result<(), StoreError> {
         Err(StoreError::Unsupported(
             "This store does not support attachments".to_owned(),

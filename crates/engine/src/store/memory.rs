@@ -576,6 +576,13 @@ impl TaskStore for MemoryTaskStore {
         Ok(self.assets.keys().cloned().collect())
     }
 
+    fn asset_size(&self, path: &str) -> Result<u64, StoreError> {
+        self.assets
+            .get(path)
+            .map(|bytes| bytes.len() as u64)
+            .ok_or_else(|| StoreError::Unsupported(format!("Attachment '{path}' was not found")))
+    }
+
     fn delete_asset(&mut self, path: &str) -> Result<(), StoreError> {
         self.assets.remove(path);
         Ok(())

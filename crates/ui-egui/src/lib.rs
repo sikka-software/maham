@@ -13,6 +13,7 @@ mod doc_covers;
 mod doc_history;
 mod doc_icons;
 mod docs_format;
+mod docs_media;
 mod editor;
 mod fonts;
 mod formats;

@@ -62,14 +62,17 @@ impl Platform for DesktopPlatform {
     }
 
     fn open_external_url(&mut self, url: &str) -> bool {
-        // Only the fixed documentation and release addresses reach this hook.
-        if !url.starts_with("https://") {
+        // Only http and https addresses reach the operating system.
+        if !url.starts_with("https://") && !url.starts_with("http://") {
             return false;
         }
         #[cfg(target_os = "windows")]
         {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", url])
+            // Pass the address as one argument; `cmd /C start` would treat
+            // query-string ampersands as command separators.
+            std::process::Command::new("rundll32")
+                .args(["url.dll,FileProtocolHandler"])
+                .arg(url)
                 .spawn()
                 .is_ok()
         }
@@ -81,6 +84,30 @@ impl Platform for DesktopPlatform {
         {
             std::process::Command::new("xdg-open")
                 .arg(url)
+                .spawn()
+                .is_ok()
+        }
+    }
+
+    fn open_local_path(&mut self, path: &Path) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            // FileProtocolHandler hands the path to ShellExecute without a
+            // shell, so an asset name with `&` cannot become another command.
+            std::process::Command::new("rundll32")
+                .args(["url.dll,FileProtocolHandler"])
+                .arg(path)
+                .spawn()
+                .is_ok()
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::process::Command::new("open").arg(path).spawn().is_ok()
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            std::process::Command::new("xdg-open")
+                .arg(path)
                 .spawn()
                 .is_ok()
         }

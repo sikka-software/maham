@@ -1,0 +1,39 @@
+# Docs media and embeds: create a page, insert a local image and files through
+# the toolbar pickers, add a missing image and a provider link, then capture the
+# safe preview cards.
+#
+# Seed a scratch workspace with three files before running:
+#   tasks/.maham/assets/launch.png      (any PNG)
+#   tasks/.maham/assets/brief.pdf       (any file bytes)
+#   tasks/.maham/assets/walkthrough.mp4 (any file bytes)
+# The script creates the Doc itself and never writes preferences.
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-media-workspace \
+#       --script docs/ui-lab/docs-media.txt --out target/ui-lab/docs-media
+resize 1440x1520
+click "Docs"
+click "New Doc"
+click "Doc title"
+hotkey ctrl+a
+type "Launch media"
+click "Doc body"
+type "# Launch media\n\nEverything stays local. Images and files are linked from the workspace asset store, and remote embeds are never loaded.\n\n"
+click "Insert image"
+click "Search assets"
+type "launch"
+shot docs-media-image-picker
+click "Insert launch.png"
+click "Insert file"
+click "Search assets"
+type "brief"
+click "Insert brief.pdf"
+click "Insert file"
+click "Search assets"
+type "walkthrough"
+click "Insert walkthrough.mp4"
+click "Doc body"
+hotkey ctrl+end
+type "\n\n![Missing cover](.maham/assets/missing.png)\n\n[Open the design file](https://www.figma.com/file/abc123/Launch)\n"
+click "Preview"
+shot docs-media-preview

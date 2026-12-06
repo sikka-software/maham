@@ -3420,6 +3420,12 @@ impl Engine {
         Ok(store.list_assets()?)
     }
 
+    /// Size of a stored asset without reading its bytes into memory.
+    pub fn asset_size(&self, path: &str) -> Result<u64, EngineError> {
+        let store = self.store.as_ref().ok_or(EngineError::NoWorkspace)?;
+        Ok(store.asset_size(path)?)
+    }
+
     fn start_timer(&mut self, key: &str) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let index = self
@@ -8382,6 +8388,7 @@ mod tests {
             engine.read_asset(&task.attachments[0].path).unwrap(),
             b"hello attachment"
         );
+        assert_eq!(engine.asset_size(&task.attachments[0].path).unwrap(), 16);
         assert!(engine
             .list_assets()
             .unwrap()

@@ -138,6 +138,21 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 
 Both workspaces must exist before the run.
 
+[`docs-media.txt`](ui-lab/docs-media.txt) creates a page, inserts a workspace
+image and two files through the Docs toolbar pickers, adds a missing image and a
+Figma link, then captures the picker and the safe preview cards:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/docs-media-workspace \
+    --script docs/ui-lab/docs-media.txt --out target/ui-lab/docs-media
+```
+
+Seed `tasks/.maham/assets/launch.png`, `tasks/.maham/assets/brief.pdf`, and
+`tasks/.maham/assets/walkthrough.mp4` in that workspace first. The script creates
+the Doc itself. Nothing is fetched: the preview shows file cards, a bookmark card
+with provider name, and placeholder cards for missing assets.
+
 [`workspace-personal-profiles.txt`](ui-lab/workspace-personal-profiles.txt) opens
 Settings and saves a workspace display name, description, slug, and colour, then
 saves the current person's local profile. It captures the saved sections and the

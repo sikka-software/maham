@@ -8,6 +8,7 @@
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CornerRadius, FontId, Frame, Margin, RichText, Stroke, Ui};
 
+use crate::docs_media::{self, MediaHost, NoMediaHost, PreviewAction};
 use crate::fonts;
 use crate::markdown_format::{
     number_markdown_lines, numbered_prefix, prefix_markdown_lines, wrap_markdown,
@@ -164,8 +165,54 @@ fn replace_block(
     (next, (start_char, end_char))
 }
 
+/// Inserts a media reference on its own block and returns the new cursor.
+///
+/// Selecting media in the toolbar should not glue `![alt](path)` onto the end
+/// of a sentence, where Markdown would treat it as inline text.
+pub fn insert_block(
+    body: &str,
+    selection: Option<(usize, usize)>,
+    snippet: &str,
+) -> (String, (usize, usize)) {
+    let char_len = body.chars().count();
+    let (start_char, end_char) = selection
+        .map(|(start, end)| (start.min(end).min(char_len), end.max(start).min(char_len)))
+        .unwrap_or((char_len, char_len));
+    let start = byte_index(body, start_char);
+    let end = byte_index(body, end_char);
+    let needs_before = start > 0 && !body[..start].ends_with('\n');
+    let needs_after = end < body.len() && !body[end..].starts_with('\n');
+    let mut insert = String::new();
+    if needs_before {
+        insert.push_str("\n\n");
+    }
+    insert.push_str(snippet.trim());
+    if needs_after {
+        insert.push_str("\n\n");
+    }
+    let mut next = String::with_capacity(body.len() + insert.len());
+    next.push_str(&body[..start]);
+    next.push_str(&insert);
+    next.push_str(&body[end..]);
+    let cursor = body[..start].chars().count() + insert.chars().count();
+    (next, (cursor, cursor))
+}
+
 /// Renders the Markdown body used by the Doc editor preview.
 pub fn render(ui: &mut Ui, tokens: &Tokens, body: &str) {
+    let mut host = NoMediaHost;
+    let mut actions = Vec::new();
+    render_with_media(ui, tokens, body, &mut host, &mut actions);
+}
+
+/// Renders the preview with workspace asset and media support.
+pub fn render_with_media(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    body: &str,
+    host: &mut dyn MediaHost,
+    actions: &mut Vec<PreviewAction>,
+) {
     let mut lines = body.lines().peekable();
     while let Some(line) = lines.next() {
         if line.starts_with("```") {
@@ -209,6 +256,22 @@ pub fn render(ui: &mut Ui, tokens: &Tokens, body: &str) {
             ui.add(egui::Separator::default());
             ui.add_space(SPACE_2);
             continue;
+        }
+        if let Some(image) = docs_media::standalone_image(trimmed) {
+            let target =
+                docs_media::classify_target(image.target, true, |path| host.has_asset(path));
+            if !target.is_plain() {
+                docs_media::render_target(ui, tokens, host, &target, image.label, actions);
+                continue;
+            }
+        }
+        if let Some(link) = docs_media::standalone_link(trimmed) {
+            let target =
+                docs_media::classify_target(link.target, false, |path| host.has_asset(path));
+            if !target.is_plain() {
+                docs_media::render_target(ui, tokens, host, &target, link.label, actions);
+                continue;
+            }
         }
         if trimmed.starts_with('|') && trimmed.ends_with('|') && trimmed.matches('|').count() > 2 {
             let mut rows = vec![parse_table_row(trimmed)];
@@ -495,5 +558,27 @@ mod tests {
         let (body, selection) = apply("café", Some((3, 4)), FormatAction::Italic);
         assert_eq!(body, "caf*é*");
         assert_eq!(selection, (4, 5));
+    }
+
+    #[test]
+    fn media_inserts_start_a_new_block() {
+        let (body, cursor) = insert_block("Plan", Some((4, 4)), "![Cover](.maham/assets/a.png)");
+        assert_eq!(body, "Plan\n\n![Cover](.maham/assets/a.png)");
+        assert_eq!(cursor, (body.chars().count(), body.chars().count()));
+
+        let (body, cursor) = insert_block("Intro\n", Some((6, 6)), "[Brief](.maham/assets/b.pdf)");
+        assert_eq!(body, "Intro\n[Brief](.maham/assets/b.pdf)");
+        assert_eq!(cursor, (body.chars().count(), body.chars().count()));
+    }
+
+    #[test]
+    fn media_insert_replaces_a_selection() {
+        let (body, cursor) = insert_block(
+            "before REPLACE after",
+            Some((7, 14)),
+            "![Cover](.maham/assets/a.png)",
+        );
+        assert_eq!(body, "before \n\n![Cover](.maham/assets/a.png)\n\n after");
+        assert!(cursor.0 > 0);
     }
 }

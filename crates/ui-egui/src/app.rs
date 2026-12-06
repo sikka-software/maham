@@ -24,6 +24,7 @@ use crate::doc_covers::{self, CoverPickerAction, CoverSpec};
 use crate::doc_history::{DocHistoryAction, DocHistoryState};
 use crate::doc_icons::{self, IconPickerAction};
 use crate::docs_format::FormatAction;
+use crate::docs_media::{self, AssetPickerAction, MediaHost, PreviewAction};
 use crate::editor::{EditorOptions, EditorState};
 use crate::fonts;
 use crate::gallery::{self, GalleryCard, GalleryCardAction, GalleryCardCover, GallerySize};
@@ -375,8 +376,18 @@ pub struct MahamApp {
     doc_icon_picker_open: bool,
     doc_cover_picker_open: bool,
     doc_cover_assets_open: bool,
-    /// Decoded Docs cover images, keyed by asset path.
+    /// Decoded Docs images and cover images, keyed by asset path.
     doc_textures: HashMap<String, Option<egui::TextureHandle>>,
+    /// Cached asset sizes for Docs media cards; bytes are never held here.
+    doc_asset_sizes: HashMap<String, u64>,
+    /// Workspace assets present when the preview opened, for missing checks.
+    doc_assets: HashSet<String>,
+    doc_media_picker_open: bool,
+    doc_media_picker_images_only: bool,
+    doc_media_picker_search: String,
+    doc_media_picker_path: String,
+    doc_media_picker_error: Option<String>,
+    doc_media_picker_assets: Vec<docs_media::AssetEntry>,
     doc_preview: bool,
     doc_body_id: Option<egui::Id>,
     doc_body_focus: bool,
@@ -675,6 +686,51 @@ struct TreeEditState {
     description: String,
 }
 
+/// Docs preview media bridge. The renderer asks for existence, size, and a
+/// texture; this type reads through the engine and caches decoded images.
+struct DocsMediaHost<'a> {
+    engine: &'a Engine,
+    textures: &'a mut HashMap<String, Option<egui::TextureHandle>>,
+    sizes: &'a mut HashMap<String, u64>,
+    assets: &'a HashSet<String>,
+}
+
+impl MediaHost for DocsMediaHost<'_> {
+    fn has_asset(&self, path: &str) -> bool {
+        self.assets.contains(path)
+    }
+
+    fn asset_size(&mut self, path: &str) -> Option<u64> {
+        if let Some(size) = self.sizes.get(path) {
+            return Some(*size);
+        }
+        let size = self.engine.asset_size(path).ok();
+        if let Some(size) = size {
+            self.sizes.insert(path.to_owned(), size);
+        }
+        size
+    }
+
+    fn texture(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
+        if let Some(cached) = self.textures.get(path) {
+            return cached.clone();
+        }
+        let texture = self
+            .engine
+            .read_asset(path)
+            .ok()
+            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+            .map(|image| {
+                let rgba = image.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                ctx.load_texture(path.to_owned(), color, egui::TextureOptions::LINEAR)
+            });
+        self.textures.insert(path.to_owned(), texture.clone());
+        texture
+    }
+}
+
 impl MahamApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -814,6 +870,14 @@ impl MahamApp {
             doc_cover_picker_open: false,
             doc_cover_assets_open: false,
             doc_textures: HashMap::new(),
+            doc_asset_sizes: HashMap::new(),
+            doc_assets: HashSet::new(),
+            doc_media_picker_open: false,
+            doc_media_picker_images_only: false,
+            doc_media_picker_search: String::new(),
+            doc_media_picker_path: String::new(),
+            doc_media_picker_error: None,
+            doc_media_picker_assets: Vec::new(),
             doc_preview: false,
             doc_body_id: None,
             doc_body_focus: false,
@@ -6939,6 +7003,7 @@ impl MahamApp {
         self.doc_icon_picker_open = false;
         self.doc_cover_picker_open = false;
         self.doc_cover_assets_open = false;
+        self.doc_media_picker_open = false;
         self.doc_icon_custom.clear();
         self.doc_history.close();
     }
@@ -7356,29 +7421,205 @@ impl MahamApp {
     }
 
     fn apply_doc_format(&mut self, ctx: &egui::Context, action: FormatAction) {
-        let Some(id) = self.doc_body_id else {
-            return;
-        };
         let selection = self.doc_selection;
         let (body, (start, end)) = crate::docs_format::apply(&self.doc_body, selection, action);
+        self.set_doc_text(ctx, body, (start, end));
+    }
+
+    /// Replaces the Markdown body and puts the caret on the returned range.
+    fn set_doc_text(&mut self, ctx: &egui::Context, body: String, selection: (usize, usize)) {
+        let (start, end) = selection;
         self.doc_body = body;
         self.doc_selection = Some((start, end));
         self.doc_dirty = true;
         self.doc_last_edit = Some(Instant::now());
-        if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
-            state
-                .cursor
-                .set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(start),
-                    egui::text::CCursor::new(end),
-                )));
-            state.store(ctx, id);
+        if let Some(id) = self.doc_body_id {
+            if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(start),
+                        egui::text::CCursor::new(end),
+                    )));
+                state.store(ctx, id);
+            }
         }
         self.doc_body_focus = true;
     }
 
+    fn refresh_doc_assets(&mut self) {
+        self.doc_assets = self
+            .engine
+            .list_assets()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+    }
+
+    fn open_doc_media_picker(&mut self, images_only: bool) {
+        self.doc_media_picker_open = true;
+        self.doc_media_picker_images_only = images_only;
+        self.doc_media_picker_search.clear();
+        self.doc_media_picker_path.clear();
+        self.doc_media_picker_error = None;
+        let all_assets = self.engine.list_assets().unwrap_or_default();
+        self.doc_assets = all_assets.iter().cloned().collect();
+        let engine = &self.engine;
+        let sizes = &mut self.doc_asset_sizes;
+        self.doc_media_picker_assets = all_assets
+            .into_iter()
+            .filter(|path| !images_only || docs_media::media_kind(path).is_image())
+            .map(|path| {
+                let size = sizes.get(&path).copied().or_else(|| {
+                    let size = engine.asset_size(&path).ok();
+                    if let Some(size) = size {
+                        sizes.insert(path.clone(), size);
+                    }
+                    size
+                });
+                docs_media::AssetEntry::new(path, size)
+            })
+            .collect();
+    }
+
+    fn insert_doc_media_reference(&mut self, ctx: &egui::Context, path: &str, image: bool) {
+        let snippet = docs_media::media_markdown(path, image);
+        let (body, (start, end)) =
+            crate::docs_format::insert_block(&self.doc_body, self.doc_selection, &snippet);
+        self.set_doc_text(ctx, body, (start, end));
+    }
+
+    fn show_doc_media_picker(
+        &mut self,
+        ctx: &egui::Context,
+        tokens: &Tokens,
+        anchor: Option<Response>,
+    ) {
+        if !self.doc_media_picker_open {
+            return;
+        }
+        let Some(anchor) = anchor else {
+            self.doc_media_picker_open = false;
+            return;
+        };
+        let mut state = docs_media::AssetPickerState {
+            images_only: self.doc_media_picker_images_only,
+            search: std::mem::take(&mut self.doc_media_picker_search),
+            path_input: std::mem::take(&mut self.doc_media_picker_path),
+            error: self.doc_media_picker_error.take(),
+            assets: std::mem::take(&mut self.doc_media_picker_assets),
+        };
+        let mut open = true;
+        let mut action = None;
+        egui::Popup::from_response(&anchor)
+            .open_bool(&mut open)
+            .gap(6.0)
+            .frame(Frame::NONE)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(12))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 8],
+                        blur: 24,
+                        spread: 0,
+                        color: tokens.shadow,
+                    })
+                    .show(ui, |ui| {
+                        action = docs_media::asset_picker(ui, tokens, &mut state);
+                    });
+            });
+        self.doc_media_picker_search = state.search;
+        self.doc_media_picker_path = state.path_input;
+        self.doc_media_picker_error = state.error;
+        self.doc_media_picker_assets = state.assets;
+        if action.is_some() {
+            open = false;
+        }
+        self.doc_media_picker_open = open;
+        match action {
+            Some(AssetPickerAction::Insert { path, image }) => {
+                self.insert_doc_media_reference(ctx, &path, image);
+            }
+            Some(AssetPickerAction::Close) | None => {}
+        }
+    }
+
+    /// Converts a pasted absolute path inside the asset store to Markdown.
+    ///
+    /// Paths elsewhere stay as pasted text and explain the restriction; normal
+    /// prose is untouched.
+    fn handle_doc_paste(&mut self, ctx: &egui::Context) {
+        let Some(id) = self.doc_body_id else {
+            return;
+        };
+        if self.doc_preview || !ctx.memory(|memory| memory.has_focus(id)) {
+            return;
+        }
+        let root = self
+            .engine
+            .workspace()
+            .and_then(|workspace| workspace.root.clone());
+        let mut converted = None;
+        let mut unsupported = false;
+        ctx.input_mut(|input| {
+            let mut kept = Vec::with_capacity(input.events.len());
+            for event in input.events.drain(..) {
+                if let Event::Paste(text) = &event {
+                    if docs_media::looks_like_local_path(text) {
+                        if let Some(path) =
+                            docs_media::asset_from_absolute_path(text, root.as_deref())
+                        {
+                            converted = Some(path);
+                        } else {
+                            unsupported = true;
+                            kept.push(event);
+                        }
+                        continue;
+                    }
+                }
+                kept.push(event);
+            }
+            input.events = kept;
+        });
+        if let Some(path) = converted {
+            let image = docs_media::media_kind(&path).is_image();
+            self.insert_doc_media_reference(ctx, &path, image);
+        } else if unsupported {
+            self.toast
+                .info("Only files in tasks/.maham/assets can be linked from a path");
+        }
+    }
+
+    fn handle_doc_media_action(&mut self, action: PreviewAction) {
+        match action {
+            PreviewAction::OpenUrl(url) => self.open_external_link(&url),
+            PreviewAction::OpenAsset(path) => {
+                let Some(root) = self
+                    .engine
+                    .workspace()
+                    .and_then(|workspace| workspace.root.clone())
+                else {
+                    self.toast
+                        .info("Opening files is only available in the desktop app");
+                    return;
+                };
+                let full = root.join("tasks").join(&path);
+                if !self.platform.open_local_path(&full) {
+                    self.toast
+                        .info("Opening files is only available in the desktop app");
+                }
+            }
+        }
+    }
+
     fn show_docs(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        self.handle_doc_paste(ui.ctx());
         let mut doc_format_action: Option<FormatAction> = None;
+        let mut doc_media_anchor: Option<Response> = None;
         let docs: Vec<DocTreeItem> = self
             .engine
             .docs()
@@ -8122,6 +8363,31 @@ impl MahamApp {
                                                     doc_format_action = Some(action);
                                                 }
                                             }
+                                            let mut image_anchor = None;
+                                            let mut file_anchor = None;
+                                            for (label, tooltip, images_only) in [
+                                                ("Image", "Insert image", true),
+                                                ("File", "Insert file", false),
+                                            ] {
+                                                let response = doc_tool(ui, tokens, label, tooltip);
+                                                if images_only {
+                                                    image_anchor = Some(response.clone());
+                                                } else {
+                                                    file_anchor = Some(response.clone());
+                                                }
+                                                if response.clicked() {
+                                                    self.open_doc_media_picker(images_only);
+                                                    doc_media_anchor = Some(response);
+                                                }
+                                            }
+                                            if self.doc_media_picker_open {
+                                                doc_media_anchor =
+                                                    if self.doc_media_picker_images_only {
+                                                        image_anchor
+                                                    } else {
+                                                        file_anchor
+                                                    };
+                                            }
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
                                                 |ui| {
@@ -8135,6 +8401,8 @@ impl MahamApp {
                                                     .clicked()
                                                     {
                                                         self.doc_preview = true;
+                                                        self.doc_media_picker_open = false;
+                                                        self.refresh_doc_assets();
                                                     }
                                                     ui.label(
                                                         RichText::new(format!(
@@ -8155,7 +8423,25 @@ impl MahamApp {
                                     }
                                     ui.add_space(6.0);
                                     if self.doc_preview {
-                                        crate::docs_format::render(ui, tokens, &self.doc_body);
+                                        let mut actions = Vec::new();
+                                        {
+                                            let mut host = DocsMediaHost {
+                                                engine: &self.engine,
+                                                textures: &mut self.doc_textures,
+                                                sizes: &mut self.doc_asset_sizes,
+                                                assets: &self.doc_assets,
+                                            };
+                                            crate::docs_format::render_with_media(
+                                                ui,
+                                                tokens,
+                                                &self.doc_body,
+                                                &mut host,
+                                                &mut actions,
+                                            );
+                                        }
+                                        for action in actions {
+                                            self.handle_doc_media_action(action);
+                                        }
                                     } else {
                                         let response = ui
                                             .add(
@@ -8186,6 +8472,7 @@ impl MahamApp {
                                         }
                                     }
                                 });
+                            self.show_doc_media_picker(ui.ctx(), tokens, doc_media_anchor);
                             self.show_doc_icon_picker(tokens, icon_anchor, icon_action);
                             self.show_doc_cover_picker(tokens, cover_anchor, cover_action);
                         });
