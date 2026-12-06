@@ -373,11 +373,15 @@ still TODO.
   without group headers, so tasks read as one spreadsheet-like table. It has its
   own tab, active underline, and window title. A 36 px gutter before the
   checkbox/Name column shows muted 1-based row numbers, counting visible subtask
-  rows; List and Board stay gutter-free. Frozen columns, range copy/paste, and
-  fill-down remain. Reference:
+  rows; List and Board stay gutter-free. The row-number gutter, selection cell,
+  and Name column stay frozen while other columns scroll horizontally, with a
+  divider/shadow only while scrolled and synchronized vertical scrolling.
+  Range copy/paste and fill-down remain. Reference:
   `target/ui-lab/row-numbers/row-numbers-list.png`,
-  `target/ui-lab/row-numbers/row-numbers-table.png`, and
-  `target/ui-lab/table-view/table-view.png`.
+  `target/ui-lab/row-numbers/row-numbers-table.png`,
+  `target/ui-lab/table-view/table-view.png`,
+  `target/ui-lab/frozen-columns/frozen-name-row-numbers.png`, and
+  `frozen-name-no-row-numbers.png`.
 - List toolbar: `Group: <field>` purple pill with layers glyph, `Subtasks`,
   `Me Mode` quick assignee toggle with the current user, then Columns / Filter /
   Closed / Assignee / Customize / Add Task on the right. Me Mode uses the normal

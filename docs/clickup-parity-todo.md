@@ -895,7 +895,7 @@ Implement every non-AI ClickUp field type:
       rating/date-specific calculations remain.
 - [ ] Copy-down/copy-paste cell values.
 - [x] Row numbers in Table view.
-- [ ] Frozen columns in Table view.
+- [x] Frozen columns in Table view (row-number gutter, selection, and Name).
 - [ ] **Partial:** inline edit for title, status, priority, assignee, due date,
       tags, list, time estimate, and custom fields. Every field type and view is
       not covered yet.
@@ -984,7 +984,8 @@ Implement every non-AI ClickUp field type:
 
 - [x] **Partial:** full-width table grid without group headers, saved as its own
       Table view with active tab/title and a 36 px row-number gutter that
-      includes visible subtask rows. Frozen columns remain.
+      includes visible subtask rows, with the gutter, selection, and Name
+      frozen during horizontal scroll. Copy/paste ranges and fill-down remain.
 - [ ] Copy/paste ranges, fill down, multi-cell edit, and keyboard navigation.
 - [ ] Inline field editors for every field type.
 - [ ] Sort, filter, group, hide columns, and export.
