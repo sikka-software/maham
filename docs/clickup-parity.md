@@ -672,6 +672,11 @@ still TODO.
   The **API and webhooks** section states there is no hosted API and points to
   the CLI `--json` mode instead of fake tokens. Reference:
   `target/ui-lab/audit-log/audit-log.png`.
+- Settings → **Labs** gates three default-off experiments: natural-language
+  Dates input (`today`, `tomorrow`, `next week`, `next monday`, `+3d`, `+2w`),
+  an 18% wider task inspector, and theme-aware weekend tinting in Calendar week
+  view, with Reset Labs. Reference: `target/ui-lab/labs/labs-on.png`,
+  `task-panel-wide.png`, and `calendar-weekends.png`.
 - List keyboard navigation: arrow keys move the selected row, Shift+arrow
   extends the bulk selection, and editors/menus keep their own keys.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column

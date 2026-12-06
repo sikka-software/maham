@@ -1525,7 +1525,7 @@ Implement every non-AI ClickUp card:
       hours. Desktop, browser, and email channels remain.
 - [x] Keyboard shortcut editor with per-row and reset-all, duplicate blocking,
       capture/unbind, and default fallback.
-- [ ] Labs/beta feature toggles.
+- [x] Labs/beta feature toggles with three real experiments and Reset Labs.
 - [x] **Partial:** “What's new” with the last three releases and per-version
       dismissal, plus an in-app help center with six topics and the live
       shortcut reference.
@@ -1696,7 +1696,8 @@ Implement every non-AI ClickUp card:
       remain.
 - [x] **Partial:** feedback/bug report flow with a diagnostics preview; logs and
       screenshots are not collected.
-- [ ] Labs/beta feature flags.
+- [x] Labs/beta feature flags with natural-language dates, a wide task
+      panel, and highlighted weekends.
 - [ ] Workspace templates and import suggestions.
 - [ ] "Invite people" flow using local workspace sharing.
 - [ ] Onboarding analytics only if opt-in (no default telemetry).
