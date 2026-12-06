@@ -649,6 +649,14 @@ still TODO.
   invalid or duplicate bindings fall back to defaults per action. Reference:
   `target/ui-lab/keyboard-shortcuts/shortcuts-table.png`,
   `shortcuts-capture.png`, and `shortcuts-duplicate.png`.
+- Settings → **About** shows version, debug/release build, OS/arch, workspace
+  path, the local-first guarantee, guide/release links, and Copy diagnostics.
+  **What's new** embeds the last three releases and auto-opens once per version
+  with a persisted dismissal. **Help** holds six topics and a shortcut reference
+  read from the live registry. **Report a bug** builds a redacted diagnostic
+  report (workspace path opt-in, logs explicitly not collected) with preview,
+  clipboard copy, and native save. Reference: `target/ui-lab/help/about.png`,
+  `about-and-whats-new.png`, and `bug-report-preview.png`.
 - List keyboard navigation: arrow keys move the selected row, Shift+arrow
   extends the bulk selection, and editors/menus keep their own keys.
 - Assignees are real: `assignees` in frontmatter, a built-in Assignee column

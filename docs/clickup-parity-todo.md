@@ -1521,8 +1521,12 @@ Implement every non-AI ClickUp card:
 - [x] Keyboard shortcut editor with per-row and reset-all, duplicate blocking,
       capture/unbind, and default fallback.
 - [ ] Labs/beta feature toggles.
-- [ ] "What's new" and help center.
-- [ ] Report a bug with logs/screenshot.
+- [x] **Partial:** “What's new” with the last three releases and per-version
+      dismissal, plus an in-app help center with six topics and the live
+      shortcut reference.
+- [x] **Partial:** bug report form with diagnostics preview, clipboard copy, and
+      native save; workspace path is opt-in and logs are explicitly not
+      collected. Screenshot capture remains.
 - [ ] Session/sign-on settings are not applicable locally; provide app lock and
       workspace access controls instead.
 
@@ -1681,10 +1685,12 @@ Implement every non-AI ClickUp card:
 - [ ] Sample workspace with representative data, or an option to start empty.
 - [ ] Guided tours for Home, tasks, views, Docs, and automations.
 - [ ] In-app tips and empty-state coaching.
-- [ ] Keyboard shortcut cheat sheet.
-- [ ] What's new / changelog panel.
-- [ ] Help center links and searchable docs.
-- [ ] Feedback/bug report flow with logs and screenshots.
+- [x] Keyboard shortcut cheat sheet.
+- [x] What's new / changelog panel.
+- [x] **Partial:** help center links and in-app topics; searchable external docs
+      remain.
+- [x] **Partial:** feedback/bug report flow with a diagnostics preview; logs and
+      screenshots are not collected.
 - [ ] Labs/beta feature flags.
 - [ ] Workspace templates and import suggestions.
 - [ ] "Invite people" flow using local workspace sharing.
