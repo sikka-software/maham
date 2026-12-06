@@ -1028,10 +1028,11 @@ Implement every non-AI ClickUp field type:
 
 #### Mind Map
 
-- [ ] Render tasks as connected nodes.
-- [ ] Create, rename, indent, outdent, collapse, expand, and delete nodes.
+- [x] Render tasks as connected nodes.
+- [x] Create, rename, collapse, expand, and delete nodes. Indent, outdent, and
+      drag-to-reparent remain.
 - [ ] Convert nodes into tasks and tasks into nodes.
-- [ ] Layout, zoom, pan, and export.
+- [x] Tree layout, zoom, pan, and fit. Export remains.
 - [ ] Public Mind Map.
 
 #### Everything, Me Mode, Overview, and embedded views

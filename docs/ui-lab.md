@@ -218,6 +218,29 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/gallery-empty.txt --out target/ui-lab/gallery
 ```
 
+[`mind-map.txt`](ui-lab/mind-map.txt) opens a Mind Map view in a workspace with
+nested tasks, captures the expanded tree, then collapses a branch to show its
+hidden-descendant count:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/mind-map-workspace \
+    --script docs/ui-lab/mind-map.txt --out target/ui-lab/mind-map
+```
+
+The workspace needs at least one list with a parent task and two levels of
+subtasks so the screenshot shows a nested map.
+
+[`mind-map-empty.txt`](ui-lab/mind-map-empty.txt) opens the same view in a
+scratch workspace with no tasks to capture the empty state. Create the folders
+first:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/mind-map-empty-workspace \
+    --script docs/ui-lab/mind-map-empty.txt --out target/ui-lab/mind-map
+```
+
 [`app-lock.txt`](ui-lab/app-lock.txt) sets a local passcode in Settings → App
 lock, captures the settings section, locks the window, shows the wrong-passcode
 error, and unlocks with Enter:

@@ -45,6 +45,7 @@ pub enum ViewKind {
     Timeline,
     Activity,
     Gallery,
+    MindMap,
 }
 
 impl ViewKind {
@@ -59,6 +60,7 @@ impl ViewKind {
             ViewKind::Timeline => "Timeline",
             ViewKind::Activity => "Activity",
             ViewKind::Gallery => "Gallery",
+            ViewKind::MindMap => "Mind Map",
         }
     }
 }
@@ -1210,6 +1212,7 @@ pub fn next_view_id(views: &[ViewConfig], kind: ViewKind) -> String {
         ViewKind::Timeline => "view-timeline",
         ViewKind::Activity => "view-activity",
         ViewKind::Gallery => "view-gallery",
+        ViewKind::MindMap => "view-mind-map",
     };
     if !views.iter().any(|view| view.id == base) {
         return base.to_owned();
@@ -1465,6 +1468,22 @@ views:
         let parsed: ViewConfig = serde_yaml_ng::from_str(&yaml).expect("view reloads");
         assert_eq!(parsed.kind, ViewKind::Gallery);
         assert_eq!(parsed.settings.gallery_size, "medium");
+    }
+
+    #[test]
+    fn mind_map_view_kind_has_a_stable_id() {
+        assert_eq!(ViewKind::MindMap.label(), "Mind Map");
+        assert_eq!(
+            next_view_id(&[], ViewKind::MindMap),
+            "view-mind-map".to_owned()
+        );
+
+        let view = ViewConfig::new("view-mind-map", "Mind Map", ViewKind::MindMap);
+        let yaml = serde_yaml_ng::to_string(&view).expect("view serializes");
+        assert!(yaml.contains("kind: mind_map"));
+
+        let parsed: ViewConfig = serde_yaml_ng::from_str(&yaml).expect("view reloads");
+        assert_eq!(parsed.kind, ViewKind::MindMap);
     }
 
     #[test]

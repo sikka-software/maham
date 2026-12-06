@@ -2133,6 +2133,7 @@ impl EditorState {
 
     /// Opens the delete confirmation for the selected task. Used by the menu.
     pub fn request_delete(&mut self) {
+        self.tab = EditorTab::Properties;
         self.confirm_delete = true;
     }
 

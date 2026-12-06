@@ -14,6 +14,7 @@ mod fonts;
 mod formats;
 mod gallery;
 mod markdown_format;
+mod mind_map;
 mod palette;
 mod people;
 mod platform;

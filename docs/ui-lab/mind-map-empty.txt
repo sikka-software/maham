@@ -1,0 +1,5 @@
+# Open a Mind Map view in a workspace with no tasks.
+click "All Tasks"
+click "+ View"
+click "Mind Map"
+shot mind-map-empty

@@ -302,9 +302,9 @@ still TODO.
   and a 690 px three-column grid of view tiles (List, Gantt, Calendar / Board,
   Dashboard, Table / Timeline, Activity, Workload / Mind Map, Team, Map /
   Gallery) plus Files (Doc, Whiteboard, Sheet / Form, Embed, Collection).
-  Dashboard, Mind Map, Team, Map, Sheet, Form, Embed, and Collection stay
-  visible but disabled. The sheet starts 52 px below the tab rule; the section
-  label sits 38 px below the bar; tiles are 30 px rows on
+  Dashboard, Team, Map, Sheet, Form, Embed, and Collection stay visible but
+  disabled. The sheet starts 52 px below the tab rule; the section label sits
+  38 px below the bar; tiles are 30 px rows on
   a 32 px pitch with 230 px columns. Private and pinned views persist in the
   workspace config, and search filters both sections. Reference:
   `target/ui-lab/view-picker/view-picker.png`,
@@ -386,6 +386,21 @@ still TODO.
   `target/ui-lab/gallery/gallery-medium.png`,
   `target/ui-lab/gallery/gallery-large.png`, and
   `target/ui-lab/gallery/gallery-empty.png`.
+- The **Mind Map** view is a saved view kind available from `+ View` and the
+  View menu. It turns the current filtered task set into a left-to-right tree:
+  tasks without a visible parent become roots, visible subtasks nest under
+  their parent, and children filtered out of the set are promoted to roots.
+  Rounded cards show a status dot and pill, title, assignee initials, and a
+  direct subtask count, joined by curved status-coloured connectors. Drag
+  empty canvas to pan, Ctrl/Cmd + scroll to zoom (40–200%), and use Fit or
+  Reset with the live zoom percentage. Click selects a node, double-click or
+  the node menu opens the task panel, and the chevron badge collapses a branch
+  and reports the number of hidden descendants for the session. Every node is
+  a real task and the menu can add a subtask, rename in a small dialog, or
+  request the inspector's existing delete confirmation. Reference:
+  `target/ui-lab/mind-map/mind-map-expanded.png`,
+  `target/ui-lab/mind-map/mind-map-collapsed.png`, and
+  `target/ui-lab/mind-map/mind-map-empty.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its
   own tab, active underline, and window title. A 36 px gutter before the

@@ -1,0 +1,7 @@
+# Create a Mind Map view and capture nested nodes, then collapse one branch.
+click "All Tasks"
+click "+ View"
+click "Mind Map"
+shot mind-map-expanded
+click "Collapse Launch the beta"
+shot mind-map-collapsed

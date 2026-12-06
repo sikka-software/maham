@@ -24,6 +24,7 @@ use crate::docs_format::FormatAction;
 use crate::editor::{EditorOptions, EditorState};
 use crate::fonts;
 use crate::gallery::{self, GalleryCard, GalleryCardAction, GalleryCardCover, GallerySize};
+use crate::mind_map::{self, MindMapAction, MindMapState, MindMapTask};
 use crate::palette::{
     ListEditAction, ListEditorState, NewTaskDraft, NewTaskOutcome, NewTaskState, PaletteAction,
     PaletteState, TaskAction,
@@ -198,6 +199,7 @@ enum ChromeAction {
     TimelineView,
     ActivityView,
     GalleryView,
+    MindMapView,
     ToggleGrouping,
     SyncGit,
     Minimize,
@@ -298,6 +300,13 @@ pub struct MahamApp {
     view_picker_search: String,
     view_picker_private: bool,
     view_picker_pin: bool,
+    /// Mind Map canvas pan, zoom, selection, and collapsed nodes.
+    mind_map: MindMapState,
+    mind_map_rename: Option<MindMapDialogState>,
+    mind_map_subtask: Option<MindMapDialogState>,
+    /// Task selected by the Mind Map Delete action; the inspector opens the
+    /// existing delete confirmation on the next frame.
+    mind_map_pending_delete: Option<String>,
     dashboard_filters: DashboardFilters,
     dashboard_drill: Option<DashboardDrill>,
     goal_editor: Option<GoalEditor>,
@@ -356,6 +365,13 @@ pub struct MahamApp {
 struct RenameViewState {
     id: String,
     name: String,
+}
+
+#[derive(Debug, Clone, Default)]
+struct MindMapDialogState {
+    key: String,
+    draft: String,
+    focus: bool,
 }
 
 #[derive(Debug, Default)]
@@ -694,6 +710,10 @@ impl MahamApp {
             view_picker_search: String::new(),
             view_picker_private: false,
             view_picker_pin: false,
+            mind_map: MindMapState::default(),
+            mind_map_rename: None,
+            mind_map_subtask: None,
+            mind_map_pending_delete: None,
             dashboard_filters: DashboardFilters::default(),
             dashboard_drill: None,
             goal_editor: None,
@@ -770,6 +790,7 @@ impl MahamApp {
             app.prefs.board_view = false;
             app.prefs.calendar_view = false;
             app.prefs.gallery_view = false;
+            app.prefs.mind_map_view = false;
             let _ = app.engine.execute(Command::SetFilter {
                 filter: Filter::All,
             });
@@ -1801,6 +1822,8 @@ impl MahamApp {
                     "Activity"
                 } else if self.prefs.gallery_view {
                     "Gallery"
+                } else if self.prefs.mind_map_view {
+                    "Mind Map"
                 } else if self.prefs.gantt_view {
                     "Gantt"
                 } else if self.prefs.workload_view {
@@ -2073,6 +2096,10 @@ impl MahamApp {
                             action = Some(ChromeAction::GalleryView);
                             ui.close();
                         }
+                        if ui.button("Mind Map").clicked() {
+                            action = Some(ChromeAction::MindMapView);
+                            ui.close();
+                        }
                         ui.separator();
                         if widgets::menu_item_selected(
                             ui,
@@ -2208,6 +2235,7 @@ impl MahamApp {
                 self.prefs.activity_view = false;
                 self.prefs.timeline_view = false;
                 self.prefs.gallery_view = false;
+                self.prefs.mind_map_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2221,6 +2249,7 @@ impl MahamApp {
                 self.prefs.activity_view = false;
                 self.prefs.timeline_view = false;
                 self.prefs.gallery_view = false;
+                self.prefs.mind_map_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2237,6 +2266,7 @@ impl MahamApp {
                 self.prefs.activity_view = false;
                 self.prefs.timeline_view = false;
                 self.prefs.gallery_view = false;
+                self.prefs.mind_map_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2250,6 +2280,7 @@ impl MahamApp {
                 self.prefs.activity_view = false;
                 self.prefs.timeline_view = false;
                 self.prefs.gallery_view = false;
+                self.prefs.mind_map_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2262,6 +2293,7 @@ impl MahamApp {
                 self.prefs.gantt_view = false;
                 self.prefs.timeline_view = false;
                 self.prefs.gallery_view = false;
+                self.prefs.mind_map_view = false;
                 self.prefs.activity_view = true;
                 self.home_view = false;
                 self.inbox_view = false;
@@ -2275,6 +2307,7 @@ impl MahamApp {
                 self.prefs.gantt_view = false;
                 self.prefs.timeline_view = true;
                 self.prefs.gallery_view = false;
+                self.prefs.mind_map_view = false;
                 self.prefs.activity_view = false;
                 self.home_view = false;
                 self.inbox_view = false;
@@ -2289,6 +2322,21 @@ impl MahamApp {
                 self.prefs.timeline_view = false;
                 self.prefs.activity_view = false;
                 self.prefs.gallery_view = true;
+                self.prefs.mind_map_view = false;
+                self.home_view = false;
+                self.inbox_view = false;
+                self.dashboard_view = false;
+                self.docs_view = false;
+            }
+            Some(ChromeAction::MindMapView) => {
+                self.prefs.board_view = false;
+                self.prefs.calendar_view = false;
+                self.prefs.workload_view = false;
+                self.prefs.gantt_view = false;
+                self.prefs.timeline_view = false;
+                self.prefs.activity_view = false;
+                self.prefs.gallery_view = false;
+                self.prefs.mind_map_view = true;
                 self.home_view = false;
                 self.inbox_view = false;
                 self.dashboard_view = false;
@@ -2594,6 +2642,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -3330,6 +3379,7 @@ impl MahamApp {
                             self.prefs.activity_view = false;
                             self.prefs.timeline_view = false;
                             self.prefs.gallery_view = false;
+                            self.prefs.mind_map_view = false;
                             self.home_view = true;
                             self.inbox_view = false;
                             self.dashboard_view = false;
@@ -3738,6 +3788,7 @@ impl MahamApp {
                             self.prefs.activity_view = false;
                             self.prefs.timeline_view = false;
                             self.prefs.gallery_view = false;
+                            self.prefs.mind_map_view = false;
                             self.home_view = true;
                             self.inbox_view = false;
                             self.dashboard_view = false;
@@ -4933,6 +4984,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -5168,6 +5220,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         let _ = self.engine.execute(Command::SetFilter {
             filter: Filter::All,
         });
@@ -5194,6 +5247,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -5228,6 +5282,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -5260,6 +5315,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -5291,6 +5347,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -6661,6 +6718,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -7445,6 +7503,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -8649,7 +8708,13 @@ impl MahamApp {
                                 true,
                                 Some(ViewKind::Workload),
                             ),
-                            ("Mind Map", Icon::Layers, MENU_PURPLE, false, None),
+                            (
+                                "Mind Map",
+                                Icon::Layers,
+                                MENU_PURPLE,
+                                true,
+                                Some(ViewKind::MindMap),
+                            ),
                             ("Team", Icon::Users, MENU_PURPLE, false, None),
                             ("Map", Icon::Planet, MENU_ORANGE, false, None),
                             (
@@ -9388,6 +9453,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -9414,6 +9480,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -9433,6 +9500,7 @@ impl MahamApp {
         self.prefs.activity_view = false;
         self.prefs.timeline_view = false;
         self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
         self.column_manager.close();
         self.customize_view_open = false;
         self.group_panel_open = false;
@@ -10432,6 +10500,7 @@ impl MahamApp {
             || self.prefs.gantt_view
             || self.prefs.activity_view
             || self.prefs.gallery_view
+            || self.prefs.mind_map_view
             || self.prefs.timeline_view
             || self.column_manager.is_open()
             || egui::Popup::is_any_open(ui.ctx())
@@ -10526,6 +10595,7 @@ impl MahamApp {
                 || self.prefs.gantt_view
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
+                || self.prefs.mind_map_view
                 || self.prefs.timeline_view)
         {
             self.comment_page = None;
@@ -10539,6 +10609,7 @@ impl MahamApp {
                 || self.prefs.gantt_view
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
+                || self.prefs.mind_map_view
                 || self.prefs.timeline_view)
         {
             self.save_doc();
@@ -10561,6 +10632,7 @@ impl MahamApp {
                 || self.prefs.gantt_view
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
+                || self.prefs.mind_map_view
                 || self.prefs.timeline_view)
         {
             self.goals_view = false;
@@ -10582,6 +10654,7 @@ impl MahamApp {
                 || self.prefs.gantt_view
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
+                || self.prefs.mind_map_view
                 || self.prefs.timeline_view)
         {
             self.people_view = false;
@@ -10603,6 +10676,7 @@ impl MahamApp {
                 || self.prefs.gantt_view
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
+                || self.prefs.mind_map_view
                 || self.prefs.timeline_view)
         {
             self.whiteboards_view = false;
@@ -10624,6 +10698,7 @@ impl MahamApp {
                 || self.prefs.gantt_view
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
+                || self.prefs.mind_map_view
                 || self.prefs.timeline_view)
         {
             self.automations_view = false;
@@ -10637,6 +10712,7 @@ impl MahamApp {
                 || self.prefs.gantt_view
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
+                || self.prefs.mind_map_view
                 || self.prefs.timeline_view)
         {
             self.dashboard_view = false;
@@ -10651,6 +10727,7 @@ impl MahamApp {
                 || self.prefs.gantt_view
                 || self.prefs.activity_view
                 || self.prefs.gallery_view
+                || self.prefs.mind_map_view
                 || self.prefs.timeline_view)
         {
             self.inbox_view = false;
@@ -10795,6 +10872,11 @@ impl MahamApp {
                 }
                 if self.prefs.gallery_view {
                     self.show_gallery(ui, &tokens, &visible);
+                    self.show_bulk_bar(ui.ctx(), &tokens);
+                    return;
+                }
+                if self.prefs.mind_map_view {
+                    self.show_mind_map(ui, &tokens, &visible);
                     self.show_bulk_bar(ui.ctx(), &tokens);
                     return;
                 }
@@ -14359,6 +14441,419 @@ impl MahamApp {
         }
     }
 
+    fn show_mind_map(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        if visible.is_empty() {
+            self.show_mind_map_empty(ui, tokens);
+            return;
+        }
+
+        let tasks: Vec<MindMapTask> = visible
+            .iter()
+            .map(|task| MindMapTask {
+                key: task.key(),
+                parent: task.parent.clone(),
+                title: task.title.clone(),
+                status_name: task.status_label().to_owned(),
+                status_color: tokens.task_status_color(task),
+                done: task.is_done(),
+                assignees: task.assignees.clone(),
+                list_name: task.list.as_deref().map(list_name).map(str::to_owned),
+            })
+            .collect();
+        let forest = mind_map::build_forest(&tasks);
+        if forest.is_empty() {
+            self.show_mind_map_empty(ui, tokens);
+            return;
+        }
+
+        let actions = mind_map::show(ui, tokens, &forest, &mut self.mind_map);
+        for action in actions {
+            match action {
+                MindMapAction::Open(key) => {
+                    self.mind_map.selected = Some(key.clone());
+                    if let Err(err) = self.engine.execute(Command::SelectTask { key: Some(key) }) {
+                        self.toast.error(format!("Could not open the task: {err}"));
+                    }
+                }
+                MindMapAction::AddSubtask(parent) => {
+                    self.mind_map_subtask = Some(MindMapDialogState {
+                        key: parent,
+                        draft: String::new(),
+                        focus: true,
+                    });
+                }
+                MindMapAction::Rename(key) => {
+                    let title = self
+                        .engine
+                        .task(&key)
+                        .map(|task| task.title.clone())
+                        .unwrap_or_default();
+                    self.mind_map_rename = Some(MindMapDialogState {
+                        key,
+                        draft: title,
+                        focus: true,
+                    });
+                }
+                MindMapAction::Delete(key) => {
+                    if let Err(err) = self.engine.execute(Command::SelectTask {
+                        key: Some(key.clone()),
+                    }) {
+                        self.toast
+                            .error(format!("Could not select the task: {err}"));
+                    } else {
+                        self.mind_map_pending_delete = Some(key);
+                    }
+                }
+            }
+        }
+    }
+
+    fn show_mind_map_empty(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let has_tasks = !self.engine.tasks().is_empty();
+        let clearable = self.engine.filter() != Filter::All
+            || self.engine.status_filter().is_some()
+            || self.engine.priority_filter().is_some()
+            || self.engine.due_filter().is_some()
+            || self.engine.assignee_filter().is_some()
+            || !self.engine.query().trim().is_empty()
+            || self.engine.tag_filter().is_some()
+            || self.engine.task_type_filter().is_some()
+            || self.engine.list_filter().is_active();
+        let no_match = has_tasks && clearable;
+        ui.add_space((ui.available_height() * 0.16).clamp(20.0, 120.0));
+        ui.vertical_centered(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(52.0, 52.0), Sense::hover());
+            ui.painter().rect(
+                rect,
+                CornerRadius::same(RADIUS_LG),
+                tokens.panel_alt,
+                Stroke::new(1.0, tokens.border),
+                egui::StrokeKind::Inside,
+            );
+            widgets::paint_icon(
+                ui.painter(),
+                rect.shrink(14.0),
+                Icon::Layers,
+                tokens.text_faint,
+                tokens.panel_alt,
+            );
+            ui.add_space(SPACE_4);
+            ui.label(
+                RichText::new(if no_match {
+                    "No nodes match"
+                } else {
+                    "No mind map nodes"
+                })
+                .font(fonts::semibold(16.0))
+                .color(tokens.text),
+            );
+            ui.add_space(SPACE_1);
+            ui.label(
+                RichText::new(if no_match {
+                    "Try a different filter or clear your search."
+                } else {
+                    "Add a task and its node will appear here."
+                })
+                .font(fonts::regular(12.5))
+                .color(tokens.text_muted),
+            );
+            ui.add_space(SPACE_4);
+            let buttons_width = if no_match { 226.0 } else { 110.0 };
+            ui.allocate_ui_with_layout(
+                egui::vec2(buttons_width, 30.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if no_match
+                        && widgets::button(
+                            ui,
+                            tokens,
+                            "Clear filters",
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                    {
+                        let _ = self.engine.execute(Command::SetFilter {
+                            filter: Filter::All,
+                        });
+                        let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+                        let _ = self
+                            .engine
+                            .execute(Command::SetTaskTypeFilter { task_type: None });
+                        let _ = self
+                            .engine
+                            .execute(Command::SetPriorityFilter { priority: None });
+                        let _ = self.engine.execute(Command::SetDueFilter { due: None });
+                        let _ = self
+                            .engine
+                            .execute(Command::SetStatusFilter { status: None });
+                        let _ = self
+                            .engine
+                            .execute(Command::SetAssigneeFilter { assignee: None });
+                        let _ = self.engine.execute(Command::SetListFilter {
+                            list: ListFilter::Any,
+                        });
+                        let _ = self.engine.execute(Command::SetQuery {
+                            query: String::new(),
+                        });
+                        self.search_draft.clear();
+                    }
+                    if widgets::button(ui, tokens, "Add task", ButtonStyle::Primary, false)
+                        .clicked()
+                    {
+                        self.open_new_task();
+                    }
+                },
+            );
+        });
+    }
+
+    fn show_mind_map_toolbar(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let width = ui.available_width();
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 37.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if widgets::button(ui, tokens, "Fit", ButtonStyle::Ghost, false)
+                    .on_hover_text("Fit every node in the canvas")
+                    .clicked()
+                {
+                    self.mind_map.fit_requested = true;
+                }
+                if widgets::button(ui, tokens, "Reset", ButtonStyle::Ghost, false)
+                    .on_hover_text("Reset zoom and position")
+                    .clicked()
+                {
+                    self.mind_map.reset_requested = true;
+                }
+                ui.label(
+                    RichText::new(format!("{:.0}%", self.mind_map.zoom * 100.0))
+                        .font(fonts::medium(12.0))
+                        .color(tokens.text_muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        RichText::new("Drag to pan · Ctrl/Cmd + scroll to zoom")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                });
+            },
+        );
+    }
+
+    fn show_mind_map_dialogs(&mut self, ctx: &egui::Context) {
+        self.show_mind_map_rename(ctx);
+        self.show_mind_map_subtask(ctx);
+    }
+
+    fn show_mind_map_rename(&mut self, ctx: &egui::Context) {
+        let Some(mut state) = self.mind_map_rename.take() else {
+            return;
+        };
+        let tokens = self.tokens;
+        let mut submit = false;
+        let mut close = false;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::ZERO)
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 18],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        let response = egui::Modal::new(egui::Id::unique("mind-map-rename"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(360.0);
+                ui.add_space(18.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    ui.label(
+                        RichText::new("Rename task")
+                            .font(fonts::semibold(15.0))
+                            .color(tokens.text),
+                    );
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    let response = ui
+                        .add(
+                            TextEdit::singleline(&mut state.draft)
+                                .font(fonts::regular(13.0))
+                                .hint_text("Task title")
+                                .desired_width(324.0)
+                                .id_salt("mind-map-rename-input"),
+                        )
+                        .accessible_name("Task title");
+                    if state.focus {
+                        response.request_focus();
+                        state.focus = false;
+                    }
+                    if response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                        submit = true;
+                    }
+                });
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    if widgets::button(ui, &tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(18.0);
+                        if widgets::button(ui, &tokens, "Save", ButtonStyle::Primary, false)
+                            .clicked()
+                        {
+                            submit = true;
+                        }
+                    });
+                });
+                ui.add_space(18.0);
+            });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+
+        if submit {
+            let title = state.draft.trim().to_owned();
+            if title.is_empty() {
+                state.focus = true;
+            } else {
+                match self.engine.execute(Command::UpdateTask {
+                    key: state.key.clone(),
+                    patch: TaskPatch {
+                        title: Some(title),
+                        ..Default::default()
+                    },
+                }) {
+                    Ok(_) => self.toast.success("Task renamed"),
+                    Err(err) => self.toast.error(format!("Could not rename task: {err}")),
+                }
+                close = true;
+            }
+        }
+        if !close {
+            self.mind_map_rename = Some(state);
+        }
+    }
+
+    fn show_mind_map_subtask(&mut self, ctx: &egui::Context) {
+        let Some(mut state) = self.mind_map_subtask.take() else {
+            return;
+        };
+        let tokens = self.tokens;
+        let mut submit = false;
+        let mut close = false;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(12))
+            .inner_margin(Margin::ZERO)
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 18],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        let response = egui::Modal::new(egui::Id::unique("mind-map-subtask"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(360.0);
+                ui.add_space(18.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    ui.label(
+                        RichText::new("Add subtask")
+                            .font(fonts::semibold(15.0))
+                            .color(tokens.text),
+                    );
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    let response = ui
+                        .add(
+                            TextEdit::singleline(&mut state.draft)
+                                .font(fonts::regular(13.0))
+                                .hint_text("Subtask title")
+                                .desired_width(324.0)
+                                .id_salt("mind-map-subtask-input"),
+                        )
+                        .accessible_name("Subtask title");
+                    if state.focus {
+                        response.request_focus();
+                        state.focus = false;
+                    }
+                    if response.has_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                        submit = true;
+                    }
+                });
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(18.0);
+                    if widgets::button(ui, &tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(18.0);
+                        if widgets::button(
+                            ui,
+                            &tokens,
+                            "Create subtask",
+                            ButtonStyle::Primary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            submit = true;
+                        }
+                    });
+                });
+                ui.add_space(18.0);
+            });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+
+        if submit {
+            let title = state.draft.trim().to_owned();
+            if title.is_empty() {
+                state.focus = true;
+            } else {
+                let parent = state.key.clone();
+                match self.engine.execute(Command::CreateSubtask {
+                    parent: parent.clone(),
+                    title,
+                }) {
+                    Ok(_) => {
+                        self.mind_map.collapsed.remove(&parent);
+                        self.toast.success("Subtask added");
+                    }
+                    Err(err) => self.toast.error(format!("Could not add subtask: {err}")),
+                }
+                close = true;
+            }
+        }
+        if !close {
+            self.mind_map_subtask = Some(state);
+        }
+    }
+
     fn show_gallery(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
         if visible.is_empty() {
             self.show_gallery_empty(ui, tokens);
@@ -15124,6 +15619,8 @@ impl MahamApp {
             ViewKind::Activity
         } else if self.prefs.gallery_view {
             ViewKind::Gallery
+        } else if self.prefs.mind_map_view {
+            ViewKind::MindMap
         } else if self.prefs.gantt_view {
             ViewKind::Gantt
         } else if self.prefs.workload_view {
@@ -15282,6 +15779,8 @@ impl MahamApp {
                     self.prefs.activity_view = kind == ViewKind::Activity;
                     self.prefs.timeline_view = kind == ViewKind::Timeline;
                     self.prefs.gallery_view = kind == ViewKind::Gallery;
+                    self.prefs.mind_map_view = kind == ViewKind::MindMap;
+                    self.mind_map.fit_requested = true;
                     if kind != ViewKind::List {
                         self.column_manager.close();
                     }
@@ -15905,8 +16404,12 @@ impl MahamApp {
         let has_activity = views.iter().any(|view| view.kind == ViewKind::Activity);
         let has_timeline = views.iter().any(|view| view.kind == ViewKind::Timeline);
         let has_gallery = views.iter().any(|view| view.kind == ViewKind::Gallery);
+        let has_mind_map = views.iter().any(|view| view.kind == ViewKind::MindMap);
         if self.prefs.gallery_view && !has_gallery {
             self.prefs.gallery_view = false;
+        }
+        if self.prefs.mind_map_view && !has_mind_map {
+            self.prefs.mind_map_view = false;
         }
         if self.prefs.timeline_view && !has_timeline {
             self.prefs.timeline_view = false;
@@ -16210,6 +16713,7 @@ impl MahamApp {
                         }
                         ViewKind::Activity => (Icon::Clock, Some(Color32::from_rgb(249, 217, 0))),
                         ViewKind::Gallery => (Icon::Grid, Some(Color32::from_rgb(168, 85, 247))),
+                        ViewKind::MindMap => (Icon::Layers, Some(Color32::from_rgb(168, 85, 247))),
                         ViewKind::Table => (Icon::Grid, Some(Color32::from_rgb(74, 158, 255))),
                         ViewKind::List => (Icon::List, None),
                     };
@@ -16229,6 +16733,7 @@ impl MahamApp {
                                 self.prefs.activity_view = false;
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
+                                self.prefs.mind_map_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16244,6 +16749,7 @@ impl MahamApp {
                                 self.prefs.activity_view = false;
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
+                                self.prefs.mind_map_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16258,6 +16764,7 @@ impl MahamApp {
                                 self.prefs.activity_view = false;
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
+                                self.prefs.mind_map_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16273,6 +16780,7 @@ impl MahamApp {
                                 self.prefs.activity_view = false;
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
+                                self.prefs.mind_map_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16288,6 +16796,7 @@ impl MahamApp {
                                 self.prefs.activity_view = false;
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
+                                self.prefs.mind_map_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16302,6 +16811,7 @@ impl MahamApp {
                                 self.prefs.gantt_view = false;
                                 self.prefs.timeline_view = false;
                                 self.prefs.gallery_view = false;
+                                self.prefs.mind_map_view = false;
                                 self.prefs.activity_view = true;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
@@ -16317,6 +16827,7 @@ impl MahamApp {
                                 self.prefs.gantt_view = false;
                                 self.prefs.timeline_view = true;
                                 self.prefs.gallery_view = false;
+                                self.prefs.mind_map_view = false;
                                 self.prefs.activity_view = false;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
@@ -16333,6 +16844,23 @@ impl MahamApp {
                                 self.prefs.timeline_view = false;
                                 self.prefs.activity_view = false;
                                 self.prefs.gallery_view = true;
+                                self.prefs.mind_map_view = false;
+                                self.prefs.active_view = view.id.clone();
+                                self.home_view = false;
+                                self.inbox_view = false;
+                                self.dashboard_view = false;
+                                self.docs_view = false;
+                                self.column_manager.close();
+                            }
+                            ViewKind::MindMap => {
+                                self.prefs.board_view = false;
+                                self.prefs.calendar_view = false;
+                                self.prefs.workload_view = false;
+                                self.prefs.gantt_view = false;
+                                self.prefs.timeline_view = false;
+                                self.prefs.activity_view = false;
+                                self.prefs.gallery_view = false;
+                                self.prefs.mind_map_view = true;
                                 self.prefs.active_view = view.id.clone();
                                 self.home_view = false;
                                 self.inbox_view = false;
@@ -16423,6 +16951,8 @@ impl MahamApp {
             self.show_timeline_toolbar(ui, tokens);
         } else if self.prefs.activity_view {
             self.show_activity_toolbar(ui, tokens);
+        } else if self.prefs.mind_map_view {
+            self.show_mind_map_toolbar(ui, tokens);
         } else {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -16698,6 +17228,7 @@ impl MahamApp {
                         self.filter_add_open = false;
                     }
                     if !self.prefs.gallery_view
+                        && !self.prefs.mind_map_view
                         && toolbar_pill(ui, tokens, Icon::Grid, "Columns", false, false).clicked()
                     {
                         self.column_manager.toggle();
@@ -17002,6 +17533,8 @@ impl MahamApp {
                                 Icon::Board
                             } else if self.prefs.gallery_view {
                                 Icon::Grid
+                            } else if self.prefs.mind_map_view {
+                                Icon::Layers
                             } else {
                                 Icon::List
                             },
@@ -17015,6 +17548,8 @@ impl MahamApp {
                                 "Board"
                             } else if self.prefs.gallery_view {
                                 "Gallery"
+                            } else if self.prefs.mind_map_view {
+                                "Mind Map"
                             } else {
                                 "List"
                             },
@@ -19583,6 +20118,7 @@ impl MahamApp {
     }
 
     fn show_modals(&mut self, ctx: &egui::Context) {
+        self.show_mind_map_dialogs(ctx);
         if self.list_editor.is_open() {
             if let Some(action) = self.list_editor.show(ctx, &self.tokens) {
                 self.run_list_action(action);
@@ -20353,6 +20889,11 @@ impl eframe::App for MahamApp {
             }
         }
         self.editor.sync(&mut self.engine, &mut self.toast);
+        if let Some(key) = self.mind_map_pending_delete.take() {
+            if self.engine.selected_key() == Some(key.as_str()) {
+                self.editor.request_delete();
+            }
+        }
 
         self.show_chrome(ui);
         if !self.home_view

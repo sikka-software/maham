@@ -157,6 +157,9 @@ pub struct Preferences {
     /// Open the workspace in the gallery view.
     #[serde(default)]
     pub gallery_view: bool,
+    /// Open the workspace in the mind map view.
+    #[serde(default)]
+    pub mind_map_view: bool,
     /// Id of the saved view tab the user last selected.
     pub active_view: String,
     /// Show completed tasks under their own heading.
@@ -466,6 +469,7 @@ impl Default for Preferences {
             timeline_view: false,
             activity_view: false,
             gallery_view: false,
+            mind_map_view: false,
             active_view: String::new(),
             group_completed: true,
             group_by: "status".to_owned(),
@@ -5042,6 +5046,7 @@ mod tests {
             timeline_view: false,
             activity_view: false,
             gallery_view: true,
+            mind_map_view: false,
             active_view: "view-list".to_owned(),
             group_completed: false,
             group_by: "priority".to_owned(),
