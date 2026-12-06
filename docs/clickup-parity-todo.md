@@ -590,8 +590,11 @@ building more screens.
 - [x] Create/open/toggle/delete subtasks and delete with parent handling.
 - [x] Nested list and panel trees, collapse/expand, direct-child counts, and a
       toolbar show/hide toggle.
-- [ ] Show/hide subtasks in every view; show parent breadcrumbs.
-- [ ] Subtask progress and parent rollups (time rollup works).
+- [x] Show/hide subtasks in every view (Mind Map keeps its tree by design) and
+      show clickable parent breadcrumbs in the task panel.
+- [x] **Partial:** direct and nested subtask progress rollups in List, Table,
+      Board, Gallery, and the task panel, including archived/cycle handling;
+      time rolled up separately already.
 - [ ] Subtasks in multiple Lists.
 - [ ] **Partial:** multiple checklists with add/delete items, checkboxes, and
       progress are stored in frontmatter and shown in the task panel. Still
