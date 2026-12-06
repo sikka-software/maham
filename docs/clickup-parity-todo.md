@@ -123,7 +123,7 @@ re-plan them, not because they are at full ClickUp parity.
 | Home, navigation, command bar | Home/My Tasks, Inbox feed, Replies, Assigned Comments, live rail pages | Full ClickUp Home/My Tasks experience |
 | Spaces, folders, lists | Basic CRUD and drag | Metadata, privacy, permissions, templates, archive, multiple locations |
 | Tasks | Title, per-Space status catalogues, five priorities, due date, tags, body, comments, activity, files, time | Full ClickUp task model and every task panel action |
-| Custom fields | 13 common types with defaults, required flags, coloured options, and inline editing | ~12 specialised types, formulas, rollups, relationships, scope, permissions |
+| Custom fields | 14 common types with defaults, required flags, coloured options, and inline editing | ~12 specialised types, formulas, rollups, relationships, scope, permissions |
 | Views | Grouped List, Board, Calendar month/week/day, Docs, Dashboard, Goals | All 15+ views and the complete view engine |
 | Search | Workspace search overlay across tasks, Docs, Lists, Spaces, and Goals | Persistent index, saved searches, operators, detailed previews |
 | Communication | Comments, Inbox feed, Replies, Assigned Comments | Chat, Clips, email, meetings, notifications |
@@ -728,7 +728,9 @@ Implement every non-AI ClickUp field type:
 - [x] Email.
 - [x] Phone (stored as text; no country formatting yet).
 - [x] Website/URL.
-- [ ] Location/address with map coordinates.
+- [x] Location stored as canonical `lat,lng,label` text, with latitude,
+      longitude, and optional label inputs, range validation, and a local map
+      plot. Address search and geocoding remain intentionally absent.
 - [x] Rating (five-star display; configurable emoji and scale remain).
 - [x] Progress (manual, 0-100; start/end values and colour remain).
 - [ ] Progress (automatic) from subtasks, checklist items, or assigned comments.
@@ -1027,8 +1029,9 @@ Implement every non-AI ClickUp field type:
 
 #### Map
 
-- [ ] Plot tasks by Location custom field; markers, clustering, zoom, pan.
-- [ ] Task preview on marker click; open task from the map.
+- [x] Plot tasks by Location custom field; markers, clustering, zoom, pan.
+- [x] Task preview on marker click; open task from the map.
+- [x] Empty state and `N pinned · M without location` coverage dialog.
 - [ ] Geocoding and address search; fallback for missing coordinates.
 - [ ] Public Map view.
 

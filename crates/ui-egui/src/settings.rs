@@ -163,6 +163,9 @@ pub struct Preferences {
     /// Open the workspace in the team view.
     #[serde(default)]
     pub team_view: bool,
+    /// Open the workspace in the map view.
+    #[serde(default)]
+    pub map_view: bool,
     /// Id of the saved view tab the user last selected.
     pub active_view: String,
     /// Show completed tasks under their own heading.
@@ -474,6 +477,7 @@ impl Default for Preferences {
             gallery_view: false,
             mind_map_view: false,
             team_view: false,
+            map_view: false,
             active_view: String::new(),
             group_completed: true,
             group_by: "status".to_owned(),
@@ -5052,6 +5056,7 @@ mod tests {
             gallery_view: true,
             mind_map_view: false,
             team_view: true,
+            map_view: false,
             active_view: "view-list".to_owned(),
             group_completed: false,
             group_by: "priority".to_owned(),
@@ -5203,6 +5208,7 @@ mod tests {
         assert_eq!(prefs.board_card_size, "medium");
         assert_eq!(prefs.gallery_size, "medium");
         assert!(!prefs.team_view);
+        assert!(!prefs.map_view);
         assert!(!prefs.high_contrast);
         assert!(prefs.recent_searches.is_empty());
         assert!(prefs.saved_searches.is_empty());

@@ -263,6 +263,28 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/team-empty.txt --out target/ui-lab/team
 ```
 
+[`map.txt`](ui-lab/map.txt) opens a Map view with several tasks that carry
+Location values, captures the low-zoom count cluster, then clicks a marker to
+show the preview card:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/map-workspace \
+    --script docs/ui-lab/map.txt --out target/ui-lab/map
+```
+
+The workspace needs a Location field and tasks whose `fields:` map contains
+`lat,lng,label` values; several tasks close together produce the cluster.
+
+[`map-empty.txt`](ui-lab/map-empty.txt) opens the same view without a Location
+field to capture the empty state:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/map-empty-workspace \
+    --script docs/ui-lab/map-empty.txt --out target/ui-lab/map
+```
+
 [`app-lock.txt`](ui-lab/app-lock.txt) sets a local passcode in Settings → App
 lock, captures the settings section, locks the window, shows the wrong-passcode
 error, and unlocks with Enter:

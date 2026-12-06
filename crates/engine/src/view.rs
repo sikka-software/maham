@@ -47,6 +47,7 @@ pub enum ViewKind {
     Gallery,
     MindMap,
     Team,
+    Map,
 }
 
 impl ViewKind {
@@ -63,6 +64,7 @@ impl ViewKind {
             ViewKind::Gallery => "Gallery",
             ViewKind::MindMap => "Mind Map",
             ViewKind::Team => "Team",
+            ViewKind::Map => "Map",
         }
     }
 }
@@ -211,10 +213,11 @@ pub enum FieldKind {
     Url,
     Rating,
     Progress,
+    Location,
 }
 
 impl FieldKind {
-    pub const ALL: [FieldKind; 13] = [
+    pub const ALL: [FieldKind; 14] = [
         FieldKind::Text,
         FieldKind::LongText,
         FieldKind::Number,
@@ -228,6 +231,7 @@ impl FieldKind {
         FieldKind::Url,
         FieldKind::Rating,
         FieldKind::Progress,
+        FieldKind::Location,
     ];
 
     pub fn label(self) -> &'static str {
@@ -245,6 +249,7 @@ impl FieldKind {
             FieldKind::Url => "Website",
             FieldKind::Rating => "Rating",
             FieldKind::Progress => "Progress",
+            FieldKind::Location => "Location",
         }
     }
 
@@ -263,6 +268,7 @@ impl FieldKind {
             FieldKind::Url => 190.0,
             FieldKind::Rating => 110.0,
             FieldKind::Progress => 150.0,
+            FieldKind::Location => 180.0,
         }
     }
 
@@ -287,6 +293,7 @@ impl FieldKind {
                 | FieldKind::Email
                 | FieldKind::Phone
                 | FieldKind::Url
+                | FieldKind::Location
         )
     }
 }
@@ -1216,6 +1223,7 @@ pub fn next_view_id(views: &[ViewConfig], kind: ViewKind) -> String {
         ViewKind::Gallery => "view-gallery",
         ViewKind::MindMap => "view-mind-map",
         ViewKind::Team => "view-team",
+        ViewKind::Map => "view-map",
     };
     if !views.iter().any(|view| view.id == base) {
         return base.to_owned();
@@ -1500,6 +1508,39 @@ views:
 
         let parsed: ViewConfig = serde_yaml_ng::from_str(&yaml).expect("view reloads");
         assert_eq!(parsed.kind, ViewKind::Team);
+    }
+
+    #[test]
+    fn map_view_kind_serializes_and_reloads() {
+        assert_eq!(ViewKind::Map.label(), "Map");
+        assert_eq!(next_view_id(&[], ViewKind::Map), "view-map".to_owned());
+
+        let view = ViewConfig::new("view-map", "Map", ViewKind::Map);
+        let yaml = serde_yaml_ng::to_string(&view).expect("view serializes");
+        assert!(yaml.contains("kind: map"));
+
+        let parsed: ViewConfig = serde_yaml_ng::from_str(&yaml).expect("view reloads");
+        assert_eq!(parsed.kind, ViewKind::Map);
+    }
+
+    #[test]
+    fn location_field_kind_is_in_the_catalogue_and_serializes() {
+        assert!(FieldKind::ALL.contains(&FieldKind::Location));
+        assert_eq!(FieldKind::ALL.len(), 14);
+        assert_eq!(FieldKind::Location.label(), "Location");
+        assert!(FieldKind::Location.accepts_text());
+        assert!(!FieldKind::Location.is_numeric());
+        assert!(!FieldKind::Location.uses_options());
+        assert_eq!(FieldKind::Location.default_width(), 180.0);
+
+        let yaml = serde_yaml_ng::to_string(&FieldKind::Location).expect("field kind serializes");
+        assert_eq!(yaml.trim(), "location");
+        let parsed: FieldKind = serde_yaml_ng::from_str(&yaml).expect("field kind reloads");
+        assert_eq!(parsed, FieldKind::Location);
+
+        let field = FieldDef::new("place", "Location", FieldKind::Location);
+        let yaml = serde_yaml_ng::to_string(&field).expect("field definition serializes");
+        assert!(yaml.contains("kind: location"));
     }
 
     #[test]

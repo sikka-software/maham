@@ -11,9 +11,9 @@ use egui::{
     Stroke, StrokeKind, Ui, WidgetInfo,
 };
 use maham_engine::{
-    format_duration, FieldDef, FieldKind, FieldValue, Priority, Status, Task, TaskTypeDef,
-    WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST,
-    COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE,
+    format_duration, location_display, FieldDef, FieldKind, FieldValue, Priority, Status, Task,
+    TaskTypeDef, WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE,
+    COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE,
     COL_TRACKED_TIME, COL_WATCHERS,
 };
 
@@ -2168,6 +2168,30 @@ fn draw_field(
                     );
                 }
             }
+            if clicked {
+                result.edit = Some(CellEditRequest {
+                    key: task.key(),
+                    column: maham_engine::column_id_for_field(&field.id),
+                    rect: cell,
+                });
+            }
+        }
+        FieldKind::Location => {
+            let text = value
+                .map(location_display)
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or_else(|| "—".to_owned());
+            painter.text(
+                pos2(inner.left(), inner.center().y),
+                Align2::LEFT_CENTER,
+                text,
+                fonts::regular(11.5),
+                if value.is_some() {
+                    tokens.text_muted
+                } else {
+                    tokens.text_faint
+                },
+            );
             if clicked {
                 result.edit = Some(CellEditRequest {
                     key: task.key(),

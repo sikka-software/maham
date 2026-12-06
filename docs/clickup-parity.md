@@ -302,8 +302,8 @@ still TODO.
   and a 690 px three-column grid of view tiles (List, Gantt, Calendar / Board,
   Dashboard, Table / Timeline, Activity, Workload / Mind Map, Team, Map /
   Gallery) plus Files (Doc, Whiteboard, Sheet / Form, Embed, Collection).
-  Dashboard, Team, Map, Sheet, Form, Embed, and Collection stay visible but
-  disabled. The sheet starts 52 px below the tab rule; the section label sits
+  Dashboard, Sheet, Form, Embed, and Collection stay visible but disabled. The
+  sheet starts 52 px below the tab rule; the section label sits
   38 px below the bar; tiles are 30 px rows on
   a 32 px pitch with 230 px columns. Private and pinned views persist in the
   workspace config, and search filters both sections. Reference:
@@ -420,6 +420,20 @@ still TODO.
   the People page. Reference:
   `target/ui-lab/team/team.png`, `target/ui-lab/team/team-more.png`, and
   `target/ui-lab/team/team-empty.png`.
+- The **Map** view is a saved view kind available from `+ View` and the View
+  menu. It plots every visible task that has a readable Location custom field
+  once per value, so a task with two Location fields contributes two markers.
+  Marker colour follows the task status. The basemap is drawn locally with an
+  equirectangular projection, a graticule, and a small embedded continent
+  outline; there are no tiles, geocoding calls, or network requests. Wheel zoom
+  and drag-to-pan cover 1×–8×, with Reset and Fit controls and a zoom label.
+  Nearby markers collapse into count bubbles at low zoom; clicking a bubble
+  zooms in. Clicking a marker opens a compact preview with title, list, status,
+  location, and Open task. The toolbar reports `N pinned · M without location`
+  and lists unlocated visible tasks in a dialog. With no coordinates the view
+  explains how to add a Location field. Reference:
+  `target/ui-lab/map/map-cluster.png`, `target/ui-lab/map/map-preview.png`, and
+  `target/ui-lab/map/map-empty.png`.
 - The **Table** view is a saved view kind that reuses the full-width task grid
   without group headers, so tasks read as one spreadsheet-like table. It has its
   own tab, active underline, and window title. A 36 px gutter before the

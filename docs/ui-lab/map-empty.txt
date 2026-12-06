@@ -1,0 +1,4 @@
+# Map view empty state: a scratch workspace with tasks but no Location field.
+click "All Tasks"
+click "Map"
+shot map-empty

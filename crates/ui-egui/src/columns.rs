@@ -7,9 +7,9 @@ use egui::{
 };
 use maham_engine::{
     field_id_from_column, format_duration, parse_duration, ColumnConfig, Engine, FieldDef,
-    FieldKind, FieldSpec, FieldValue, Priority, TaskPatch, WorkspaceConfig, COL_ASSIGNEE,
-    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE,
-    COL_TIME_ESTIMATE, COL_TITLE, COL_WATCHERS,
+    FieldKind, FieldSpec, FieldValue, LocationValue, Priority, TaskPatch, WorkspaceConfig,
+    COL_ASSIGNEE, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
+    COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_WATCHERS,
 };
 
 use crate::fonts;
@@ -788,6 +788,7 @@ pub(crate) fn field_kind_icon(kind: FieldKind) -> Icon {
         FieldKind::Url => Icon::Planet,
         FieldKind::Rating => Icon::Star,
         FieldKind::Progress => Icon::Chart,
+        FieldKind::Location => Icon::MapPin,
     }
 }
 
@@ -813,6 +814,7 @@ fn default_hint(kind: FieldKind) -> &'static str {
         FieldKind::Date => "Default: YYYY-MM-DD",
         FieldKind::Email => "Default: name@example.com",
         FieldKind::Select => "Default option",
+        FieldKind::Location => "Default: 37.7749, -122.4194",
         kind if kind.is_numeric() => "Default number",
         _ => "Default value",
     }
@@ -838,6 +840,9 @@ fn parse_field_default(kind: FieldKind, raw: &str) -> Option<FieldValue> {
                 .collect();
             (!labels.is_empty()).then_some(FieldValue::List(labels))
         }
+        FieldKind::Location => LocationValue::parse(raw)
+            .ok()
+            .map(|location| FieldValue::Text(location.canonical())),
         _ => Some(FieldValue::Text(raw.to_owned())),
     }
 }
@@ -863,6 +868,10 @@ pub struct CellEditorState {
     column: String,
     pos: egui::Pos2,
     draft: String,
+    /// Location inputs; kept separately so each coordinate can be edited.
+    latitude: String,
+    longitude: String,
+    location_label: String,
     error: Option<String>,
     focus: bool,
 }
@@ -871,6 +880,10 @@ impl CellEditorState {
     pub fn open(engine: &Engine, request: &table::CellEditRequest) -> Option<Self> {
         let task = engine.task(&request.key)?;
         let field = field_id_from_column(&request.column).and_then(|id| engine.config().field(id));
+        let location = field
+            .filter(|field| field.kind == FieldKind::Location)
+            .and_then(|field| task.field(&field.id))
+            .and_then(LocationValue::from_field);
         let draft = match request.column.as_str() {
             COL_TITLE => task.title.clone(),
             COL_DUE_DATE => task
@@ -894,6 +907,17 @@ impl CellEditorState {
             column: request.column.clone(),
             pos: pos2(request.rect.left(), request.rect.bottom() + 4.0),
             draft,
+            latitude: location
+                .as_ref()
+                .map(LocationValue::latitude_text)
+                .unwrap_or_default(),
+            longitude: location
+                .as_ref()
+                .map(LocationValue::longitude_text)
+                .unwrap_or_default(),
+            location_label: location
+                .and_then(|location| location.label)
+                .unwrap_or_default(),
             error: None,
             focus: true,
         })
@@ -1403,6 +1427,7 @@ impl CellEditorState {
                     EditorButtons::None => None,
                 }
             }
+            FieldKind::Location => self.location_editor(ui, tokens, field),
             FieldKind::Select => {
                 if field.options.is_empty() {
                     ui.label(
@@ -1507,6 +1532,86 @@ impl CellEditorState {
                 }
                 None
             }
+        }
+    }
+
+    fn location_editor(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        field: &FieldDef,
+    ) -> Option<CellEditorAction> {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add(
+                TextEdit::singleline(&mut self.latitude)
+                    .hint_text("Latitude")
+                    .desired_width(88.0)
+                    .id_salt(("cell-location-lat", &field.id)),
+            )
+            .accessible_name("Latitude");
+            ui.add(
+                TextEdit::singleline(&mut self.longitude)
+                    .hint_text("Longitude")
+                    .desired_width(88.0)
+                    .id_salt(("cell-location-lng", &field.id)),
+            )
+            .accessible_name("Longitude");
+        });
+        ui.add_space(SPACE_1);
+        ui.add(
+            TextEdit::singleline(&mut self.location_label)
+                .hint_text("Label (optional)")
+                .desired_width(f32::INFINITY)
+                .id_salt(("cell-location-label", &field.id)),
+        )
+        .accessible_name("Location label");
+
+        if let Some((latitude, longitude, label)) = LocationValue::split_pasted(&self.latitude) {
+            self.latitude = latitude;
+            self.longitude = longitude;
+            if self.location_label.trim().is_empty() {
+                self.location_label = label.unwrap_or_default();
+            }
+        }
+
+        ui.label(
+            RichText::new("Paste lat,lng into latitude to split it.")
+                .font(fonts::regular(9.5))
+                .color(tokens.text_faint),
+        );
+        ui.add_space(SPACE_2);
+
+        match self.buttons(ui, tokens) {
+            EditorButtons::Save => {
+                if self.latitude.trim().is_empty()
+                    && self.longitude.trim().is_empty()
+                    && self.location_label.trim().is_empty()
+                {
+                    return Some(CellEditorAction::SetField {
+                        key: self.key.clone(),
+                        field: field.id.clone(),
+                        value: None,
+                    });
+                }
+                match LocationValue::from_parts(
+                    &self.latitude,
+                    &self.longitude,
+                    &self.location_label,
+                ) {
+                    Ok(location) => Some(CellEditorAction::SetField {
+                        key: self.key.clone(),
+                        field: field.id.clone(),
+                        value: Some(FieldValue::Text(location.canonical())),
+                    }),
+                    Err(error) => {
+                        self.error = Some(error.message().to_owned());
+                        None
+                    }
+                }
+            }
+            EditorButtons::Cancel => Some(CellEditorAction::Close),
+            EditorButtons::None => None,
         }
     }
 

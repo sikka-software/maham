@@ -12,8 +12,8 @@ use egui::{
 };
 use maham_engine::{
     format_duration, list_name, list_space, parse_duration, Checklist, ChecklistItem, Command,
-    Comment, Engine, FieldDef, FieldKind, FieldValue, Priority, Recurrence, RecurrenceFrequency,
-    Status, Task, TaskPatch, TimeEntry,
+    Comment, Engine, FieldDef, FieldKind, FieldValue, LocationValue, Priority, Recurrence,
+    RecurrenceFrequency, Status, Task, TaskPatch, TimeEntry,
 };
 
 use crate::fonts;
@@ -68,6 +68,7 @@ pub struct EditorState {
     title_error: bool,
     base: Option<Task>,
     field_drafts: BTreeMap<String, String>,
+    field_errors: BTreeMap<String, String>,
     comment_draft: String,
     comment_search_open: bool,
     comment_search_focus: bool,
@@ -228,6 +229,7 @@ impl EditorState {
             .iter()
             .map(|(id, value)| (id.clone(), field_value_text(value)))
             .collect();
+        self.field_errors.clear();
         self.comment_draft.clear();
         self.comment_search_open = false;
         self.comment_search_focus = false;
@@ -3518,6 +3520,91 @@ impl EditorState {
                         }
                     }
                 }
+                FieldKind::Location => {
+                    let (mut latitude, mut longitude, mut location_label) =
+                        self.location_drafts(&field);
+                    let lat_response = ui
+                        .add(
+                            TextEdit::singleline(&mut latitude)
+                                .font(fonts::regular(12.5))
+                                .hint_text("Latitude")
+                                .desired_width(88.0)
+                                .id_salt(("editor-location-lat", &field.id)),
+                        )
+                        .accessible_name("Latitude");
+                    let lng_response = ui
+                        .add(
+                            TextEdit::singleline(&mut longitude)
+                                .font(fonts::regular(12.5))
+                                .hint_text("Longitude")
+                                .desired_width(88.0)
+                                .id_salt(("editor-location-lng", &field.id)),
+                        )
+                        .accessible_name("Longitude");
+                    let label_response = ui
+                        .add(
+                            TextEdit::singleline(&mut location_label)
+                                .font(fonts::regular(12.5))
+                                .hint_text("Label (optional)")
+                                .desired_width(f32::INFINITY)
+                                .id_salt(("editor-location-label", &field.id)),
+                        )
+                        .accessible_name("Location label");
+                    if let Some((next_lat, next_lng, next_label)) =
+                        LocationValue::split_pasted(&latitude)
+                    {
+                        latitude = next_lat;
+                        longitude = next_lng;
+                        if location_label.trim().is_empty() {
+                            location_label = next_label.unwrap_or_default();
+                        }
+                    }
+                    self.set_location_drafts(&field.id, &latitude, &longitude, &location_label);
+                    if let Some(error) = self.field_errors.get(&field.id) {
+                        ui.label(
+                            RichText::new(error)
+                                .font(fonts::regular(10.0))
+                                .color(tokens.danger),
+                        );
+                    } else if latitude.trim().is_empty() && longitude.trim().is_empty() {
+                        ui.label(
+                            RichText::new("Paste lat,lng into latitude to split it.")
+                                .font(fonts::regular(9.5))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    let clear_draft = latitude.trim().is_empty()
+                        && longitude.trim().is_empty()
+                        && location_label.trim().is_empty();
+                    let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    let commit = enter
+                        || (lat_response.lost_focus() && !longitude.trim().is_empty())
+                        || (lng_response.lost_focus() && !latitude.trim().is_empty())
+                        || (label_response.lost_focus() && !clear_draft);
+                    if commit {
+                        if clear_draft {
+                            self.field_errors.remove(&field.id);
+                            self.dispatch_field(engine, toast, &field.id, None);
+                        } else {
+                            match LocationValue::from_parts(&latitude, &longitude, &location_label)
+                            {
+                                Ok(location) => {
+                                    self.field_errors.remove(&field.id);
+                                    self.dispatch_field(
+                                        engine,
+                                        toast,
+                                        &field.id,
+                                        Some(FieldValue::Text(location.canonical())),
+                                    );
+                                }
+                                Err(error) => {
+                                    self.field_errors
+                                        .insert(field.id.clone(), error.message().to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
                 FieldKind::Select => {
                     let current = self
                         .base
@@ -3701,6 +3788,60 @@ impl EditorState {
         }
     }
 
+    fn location_drafts(&mut self, field: &FieldDef) -> (String, String, String) {
+        let current = self
+            .base
+            .as_ref()
+            .and_then(|task| task.field(&field.id))
+            .and_then(LocationValue::from_field);
+        let latitude = self
+            .field_drafts
+            .entry(format!("{}:latitude", field.id))
+            .or_insert_with(|| {
+                current
+                    .as_ref()
+                    .map(LocationValue::latitude_text)
+                    .unwrap_or_default()
+            })
+            .clone();
+        let longitude = self
+            .field_drafts
+            .entry(format!("{}:longitude", field.id))
+            .or_insert_with(|| {
+                current
+                    .as_ref()
+                    .map(LocationValue::longitude_text)
+                    .unwrap_or_default()
+            })
+            .clone();
+        let label = self
+            .field_drafts
+            .entry(format!("{}:label", field.id))
+            .or_insert_with(|| {
+                current
+                    .as_ref()
+                    .and_then(|location| location.label.clone())
+                    .unwrap_or_default()
+            })
+            .clone();
+        (latitude, longitude, label)
+    }
+
+    fn set_location_drafts(
+        &mut self,
+        field_id: &str,
+        latitude: &str,
+        longitude: &str,
+        label: &str,
+    ) {
+        self.field_drafts
+            .insert(format!("{field_id}:latitude"), latitude.to_owned());
+        self.field_drafts
+            .insert(format!("{field_id}:longitude"), longitude.to_owned());
+        self.field_drafts
+            .insert(format!("{field_id}:label"), label.to_owned());
+    }
+
     fn dispatch_field(
         &mut self,
         engine: &mut Engine,
@@ -3724,6 +3865,7 @@ impl EditorState {
                         .iter()
                         .map(|(id, value)| (id.clone(), field_value_text(value)))
                         .collect();
+                    self.field_errors.remove(field_id);
                 }
                 true
             }
@@ -6427,6 +6569,9 @@ fn parse_field_input(field: &FieldDef, raw: &str) -> Result<Option<FieldValue>, 
                 .map_err(|_| format!("'{}' needs a date like 2026-12-01.", field.name))?;
             Ok(Some(FieldValue::Text(raw.to_owned())))
         }
+        FieldKind::Location => LocationValue::parse(raw)
+            .map(|location| Some(FieldValue::Text(location.canonical())))
+            .map_err(|error| format!("{}: {}", field.name, error.message())),
         FieldKind::Select | FieldKind::Labels | FieldKind::Checkbox => Ok(None),
     }
 }

@@ -19,6 +19,7 @@ use crate::command::{Command, Outcome};
 use crate::error::EngineError;
 use crate::filter::{compare_tasks, Counts, Filter, ListFilter};
 use crate::git::{GitRepoInfo, GitService, GitStatus};
+use crate::location::LocationValue;
 use crate::markdown::serialize_task;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::markdown::{parse_doc, serialize_doc};
@@ -6694,6 +6695,11 @@ fn normalize_field_value(
                         return Err(invalid_field_value(field, &value));
                     }
                 }
+                FieldKind::Location => {
+                    let location = LocationValue::parse(text)
+                        .map_err(|_| invalid_field_value(field, &value))?;
+                    Some(FieldValue::Text(location.canonical()))
+                }
                 _ => Some(FieldValue::Text(text.to_owned())),
             }
         }
@@ -9040,6 +9046,57 @@ mod tests {
             engine.task(&key).unwrap().field(&field_id),
             Some(&FieldValue::Number(5.0))
         );
+    }
+
+    #[test]
+    fn location_fields_store_a_canonical_value_and_reject_bad_coordinates() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddField {
+                field: FieldSpec {
+                    name: "Place".to_owned(),
+                    kind: FieldKind::Location,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let place = engine.fields()[0].id.clone();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Mapped".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: place.clone(),
+                value: Some(FieldValue::Text(
+                    " 51.5074123, -0.1278456, London ".to_owned(),
+                )),
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&key).unwrap().field(&place),
+            Some(&FieldValue::Text("51.507412,-0.127846,London".to_owned()))
+        );
+
+        assert!(engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: place.clone(),
+                value: Some(FieldValue::Text("91,0".to_owned())),
+            })
+            .is_err());
+        assert!(engine
+            .execute(Command::SetTaskField {
+                key,
+                field: place,
+                value: Some(FieldValue::Text("not a place".to_owned())),
+            })
+            .is_err());
     }
 
     #[test]

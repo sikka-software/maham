@@ -11,6 +11,7 @@ pub mod engine;
 pub mod error;
 pub mod filter;
 pub mod git;
+pub mod location;
 pub mod markdown;
 pub mod model;
 pub mod search;
@@ -27,6 +28,7 @@ pub use engine::{Engine, Theme, WorkspaceInfo};
 pub use error::EngineError;
 pub use filter::{Counts, DueFilter, Filter, ListFilter};
 pub use git::{GitRepoInfo, GitService, GitStatus, SyncReport};
+pub use location::{field_display as location_display, LocationError, LocationValue};
 pub use markdown::{parse_doc, parse_task, serialize_doc, serialize_task, MarkdownError};
 pub use model::{
     canonical_status_key, default_status_id, doc_id_for, format_duration, is_valid_list_key,

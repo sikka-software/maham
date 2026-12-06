@@ -13,6 +13,7 @@ mod editor;
 mod fonts;
 mod formats;
 mod gallery;
+mod map;
 mod markdown_format;
 mod mind_map;
 mod palette;

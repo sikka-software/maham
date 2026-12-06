@@ -339,8 +339,13 @@ fn task_haystack(task: &Task) -> String {
         }
     }
     for value in task.fields.values() {
+        let rendered = value.display_text();
         text.push('\n');
-        text.push_str(&value.display_text());
+        text.push_str(&rendered);
+        if let Some(location) = crate::location::LocationValue::from_field(value) {
+            text.push('\n');
+            text.push_str(&location.display());
+        }
     }
     if !task.status_name.is_empty() {
         text.push('\n');
@@ -527,5 +532,38 @@ mod tests {
             .hits
             .iter()
             .all(|hit| hit.subtitle.contains("Design") || hit.title.contains("Design")));
+    }
+
+    #[test]
+    fn location_fields_search_by_label_and_display_coordinates() {
+        let mut task = Task::new("paris", "Partner visit", Utc::now());
+        task.fields.insert(
+            "place".to_owned(),
+            crate::model::FieldValue::Text("48.8566,2.3522,Paris".to_owned()),
+        );
+        let label = search_workspace(
+            "paris",
+            std::slice::from_ref(&task),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &SearchFilters::default(),
+            10,
+        );
+        assert_eq!(label.count(SearchKind::Task), 1);
+        let coordinates = search_workspace(
+            "48.8566, 2.3522",
+            std::slice::from_ref(&task),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &SearchFilters::default(),
+            10,
+        );
+        assert_eq!(coordinates.count(SearchKind::Task), 1);
     }
 }

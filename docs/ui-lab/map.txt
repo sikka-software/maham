@@ -1,0 +1,7 @@
+# Map view screenshots: a low-zoom cluster, then several markers with one
+# preview card. The workspace is prepared by the reviewer.
+click "All Tasks"
+click "Map"
+shot map-cluster
+click "Location marker: Visit the New York studio"
+shot map-preview
