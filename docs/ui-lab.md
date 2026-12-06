@@ -87,6 +87,18 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/palette-task-actions.txt --out target/ui-lab/task-actions
 ```
 
+[`docs-toolbar.txt`](ui-lab/docs-toolbar.txt) creates a Doc in a scratch
+workspace, bolds a selected word through the Docs toolbar, and captures both the
+plain selection and the formatted result:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/docs-workspace \
+    --script docs/ui-lab/docs-toolbar.txt --out target/ui-lab/docs-toolbar
+```
+
+The workspace folder must exist first; the script creates the Doc inside it.
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

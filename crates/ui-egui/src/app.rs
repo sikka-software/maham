@@ -305,6 +305,7 @@ pub struct MahamApp {
     doc_search: String,
     doc_preview: bool,
     doc_body_id: Option<egui::Id>,
+    doc_body_focus: bool,
     doc_title_focus: bool,
     collapsed_docs: HashSet<String>,
     doc_selection: Option<(usize, usize)>,
@@ -692,6 +693,7 @@ impl MahamApp {
             doc_search: String::new(),
             doc_preview: false,
             doc_body_id: None,
+            doc_body_focus: false,
             doc_title_focus: false,
             collapsed_docs: HashSet::new(),
             doc_selection: None,
@@ -6560,6 +6562,7 @@ impl MahamApp {
         self.doc_preview = false;
         self.doc_selection = None;
         self.doc_last_edit = None;
+        self.doc_body_focus = false;
     }
 
     /// Expands the collapsed ancestors of a Doc so selecting it makes the row
@@ -6681,7 +6684,7 @@ impl MahamApp {
                 )));
             state.store(ctx, id);
         }
-        ctx.memory_mut(|memory| memory.request_focus(id));
+        self.doc_body_focus = true;
     }
 
     fn show_docs(&mut self, ui: &mut Ui, tokens: &Tokens) {
@@ -7212,57 +7215,25 @@ impl MahamApp {
                                         }
                                     });
                                 } else {
-                                    if doc_tool(ui, tokens, "B", "Bold").clicked() {
-                                        doc_format_action = Some(FormatAction::Bold);
-                                    }
-                                    if doc_tool(ui, tokens, "I", "Italic").clicked() {
-                                        doc_format_action = Some(FormatAction::Italic);
-                                    }
-                                    if doc_tool(ui, tokens, "S", "Strikethrough").clicked() {
-                                        doc_format_action = Some(FormatAction::Strike);
-                                    }
-                                    if doc_tool(ui, tokens, "`", "Inline code").clicked() {
-                                        doc_format_action = Some(FormatAction::InlineCode);
-                                    }
-                                    if doc_tool(ui, tokens, "{}", "Code block").clicked() {
-                                        doc_format_action = Some(FormatAction::CodeBlock);
-                                    }
-                                    let heading = doc_tool(ui, tokens, "H", "Heading");
-                                    egui::Popup::menu(&heading).show(|ui| {
-                                        widgets::menu_ui(ui, tokens);
-                                        for level in 1..=3u8 {
-                                            if widgets::menu_item(
-                                                ui,
-                                                tokens,
-                                                Icon::Doc,
-                                                &format!("Heading {level}"),
-                                                tokens.text_muted,
-                                            )
-                                            .clicked()
-                                            {
-                                                doc_format_action =
-                                                    Some(FormatAction::Heading(level));
-                                                ui.close();
-                                            }
+                                    for (label, tooltip, action) in [
+                                        ("B", "Bold", FormatAction::Bold),
+                                        ("I", "Italic", FormatAction::Italic),
+                                        ("U", "Underline", FormatAction::Underline),
+                                        ("S", "Strikethrough", FormatAction::Strike),
+                                        ("`", "Inline code", FormatAction::InlineCode),
+                                        ("H1", "Heading 1", FormatAction::Heading(1)),
+                                        ("H2", "Heading 2", FormatAction::Heading(2)),
+                                        ("•", "Bulleted list", FormatAction::Bullet),
+                                        ("1.", "Numbered list", FormatAction::Numbered),
+                                        ("❝", "Quote", FormatAction::Quote),
+                                        ("{}", "Code block", FormatAction::CodeBlock),
+                                        ("☑", "Checklist", FormatAction::Checklist),
+                                        ("—", "Divider", FormatAction::Divider),
+                                        ("Link", "Link", FormatAction::Link),
+                                    ] {
+                                        if doc_tool(ui, tokens, label, tooltip).clicked() {
+                                            doc_format_action = Some(action);
                                         }
-                                    });
-                                    if doc_tool(ui, tokens, "•", "Bulleted list").clicked() {
-                                        doc_format_action = Some(FormatAction::Bullet);
-                                    }
-                                    if doc_tool(ui, tokens, "1.", "Numbered list").clicked() {
-                                        doc_format_action = Some(FormatAction::Numbered);
-                                    }
-                                    if doc_tool(ui, tokens, "☑", "Checklist").clicked() {
-                                        doc_format_action = Some(FormatAction::Checklist);
-                                    }
-                                    if doc_tool(ui, tokens, "❝", "Quote").clicked() {
-                                        doc_format_action = Some(FormatAction::Quote);
-                                    }
-                                    if doc_tool(ui, tokens, "—", "Divider").clicked() {
-                                        doc_format_action = Some(FormatAction::Divider);
-                                    }
-                                    if doc_tool(ui, tokens, "Link", "Link").clicked() {
-                                        doc_format_action = Some(FormatAction::Link);
                                     }
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                         if widgets::button(
@@ -7310,6 +7281,10 @@ impl MahamApp {
                                                     .id_salt("doc-body"),
                                             )
                                             .accessible_name("Doc body");
+                                        if self.doc_body_focus {
+                                            response.request_focus();
+                                            self.doc_body_focus = false;
+                                        }
                                         self.doc_body_id = Some(response.id);
                                         self.doc_selection =
                                             egui::TextEdit::load_state(ui.ctx(), response.id)

@@ -9,6 +9,7 @@ mod columns;
 mod docs_format;
 mod editor;
 mod fonts;
+mod markdown_format;
 mod palette;
 mod people;
 mod platform;

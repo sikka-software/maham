@@ -17,6 +17,7 @@ use maham_engine::{
 };
 
 use crate::fonts;
+use crate::markdown_format::{number_markdown_lines, prefix_markdown_lines, wrap_markdown};
 use crate::theme::{Tokens, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 
@@ -5069,7 +5070,7 @@ impl EditorState {
         let (start, end) = self
             .body_selection
             .unwrap_or_else(|| (self.body.chars().count(), self.body.chars().count()));
-        match format {
+        let _ = match format {
             BodyFormat::Bold => wrap_markdown(&mut self.body, start, end, "**", "**", "bold"),
             BodyFormat::Italic => wrap_markdown(&mut self.body, start, end, "_", "_", "italic"),
             BodyFormat::Underline => {
@@ -5082,9 +5083,9 @@ impl EditorState {
             BodyFormat::Heading1 => prefix_markdown_lines(&mut self.body, start, end, "# "),
             BodyFormat::Heading2 => prefix_markdown_lines(&mut self.body, start, end, "## "),
             BodyFormat::Bullet => prefix_markdown_lines(&mut self.body, start, end, "- "),
-            BodyFormat::Numbered => prefix_markdown_lines(&mut self.body, start, end, "1. "),
+            BodyFormat::Numbered => number_markdown_lines(&mut self.body, start, end),
             BodyFormat::Quote => prefix_markdown_lines(&mut self.body, start, end, "> "),
-        }
+        };
         self.mark_edited();
     }
 
@@ -5563,58 +5564,6 @@ fn format_button(ui: &mut Ui, tokens: &Tokens, label: &str, tooltip: &str) -> bo
         },
     );
     response.on_hover_text(tooltip).clicked()
-}
-
-fn char_to_byte(text: &str, char_index: usize) -> usize {
-    text.char_indices()
-        .nth(char_index)
-        .map(|(byte, _)| byte)
-        .unwrap_or(text.len())
-}
-
-fn wrap_markdown(
-    text: &mut String,
-    start: usize,
-    end: usize,
-    prefix: &str,
-    suffix: &str,
-    placeholder: &str,
-) {
-    let start_byte = char_to_byte(text, start.min(end));
-    let end_byte = char_to_byte(text, start.max(end));
-    let selected = text[start_byte..end_byte].to_owned();
-    let inner = if selected.is_empty() {
-        placeholder.to_owned()
-    } else {
-        selected
-    };
-    text.replace_range(start_byte..end_byte, &format!("{prefix}{inner}{suffix}"));
-}
-
-fn prefix_markdown_lines(text: &mut String, start: usize, end: usize, prefix: &str) {
-    let start_byte = char_to_byte(text, start.min(end));
-    let end_byte = char_to_byte(text, start.max(end));
-    let line_start = text[..start_byte]
-        .rfind('\n')
-        .map(|index| index + 1)
-        .unwrap_or(0);
-    let line_end = text[end_byte..]
-        .find('\n')
-        .map(|index| end_byte + index)
-        .unwrap_or(text.len());
-    let block = text[line_start..line_end].to_owned();
-    let prefixed = block
-        .lines()
-        .map(|line| {
-            if line.trim().is_empty() || line.starts_with(prefix) {
-                line.to_owned()
-            } else {
-                format!("{prefix}{line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    text.replace_range(line_start..line_end, &prefixed);
 }
 
 fn inline_value(

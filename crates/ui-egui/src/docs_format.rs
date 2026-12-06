@@ -9,6 +9,9 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CornerRadius, FontId, Frame, Margin, RichText, Stroke, Ui};
 
 use crate::fonts;
+use crate::markdown_format::{
+    number_markdown_lines, numbered_prefix, prefix_markdown_lines, wrap_markdown,
+};
 use crate::theme::{Tokens, RADIUS_SM, SPACE_2};
 use crate::widgets::{self, Icon};
 
@@ -17,6 +20,7 @@ pub enum FormatAction {
     Heading(u8),
     Bold,
     Italic,
+    Underline,
     Strike,
     InlineCode,
     Link,
@@ -38,23 +42,25 @@ pub fn apply(
     let (start_char, end_char) = selection
         .map(|(start, end)| (start.min(end).min(char_len), end.max(start).min(char_len)))
         .unwrap_or((char_len, char_len));
-    let start = byte_index(body, start_char);
-    let end = byte_index(body, end_char);
 
     match action {
-        FormatAction::Bold => wrap(body, start, end, "**", "**", "bold text"),
-        FormatAction::Italic => wrap(body, start, end, "*", "*", "italic text"),
-        FormatAction::Strike => wrap(body, start, end, "~~", "~~", "struck text"),
-        FormatAction::InlineCode => wrap(body, start, end, "`", "`", "code"),
-        FormatAction::Link => wrap(body, start, end, "[", "](https://)", "label"),
-        FormatAction::CodeBlock => wrap(body, start, end, "```\n", "\n```", "code"),
+        FormatAction::Bold => wrapped(body, start_char, end_char, "**", "**", "bold text"),
+        FormatAction::Italic => wrapped(body, start_char, end_char, "*", "*", "italic text"),
+        FormatAction::Underline => wrapped(body, start_char, end_char, "<u>", "</u>", "underline"),
+        FormatAction::Strike => wrapped(body, start_char, end_char, "~~", "~~", "struck text"),
+        FormatAction::InlineCode => wrapped(body, start_char, end_char, "`", "`", "code"),
+        FormatAction::Link => wrapped(body, start_char, end_char, "[", "](https://)", "label"),
+        FormatAction::CodeBlock => wrapped(body, start_char, end_char, "```\n", "\n```", "code"),
         FormatAction::Heading(level) => {
             let prefix = format!("{} ", "#".repeat(level.clamp(1, 6) as usize));
-            prefix_selected_lines(body, start, end, &prefix, true)
+            prefixed(body, start_char, end_char, &prefix)
         }
-        FormatAction::Bullet => prefix_selected_lines(body, start, end, "- ", true),
-        FormatAction::Quote => prefix_selected_lines(body, start, end, "> ", true),
+        FormatAction::Bullet => prefixed(body, start_char, end_char, "- "),
+        FormatAction::Numbered => numbered(body, start_char, end_char),
+        FormatAction::Quote => prefixed(body, start_char, end_char, "> "),
         FormatAction::Checklist => {
+            let start = byte_index(body, start_char);
+            let end = byte_index(body, end_char);
             let (block, block_start, block_end) = selected_block(body, start, end);
             let lines: Vec<&str> = block.split('\n').collect();
             let has_all = lines.iter().all(|line| {
@@ -81,27 +87,9 @@ pub fn apply(
             let replacement = next.join("\n");
             replace_block(body, block_start, block_end, replacement)
         }
-        FormatAction::Numbered => {
-            let (block, block_start, block_end) = selected_block(body, start, end);
-            let lines: Vec<&str> = block.split('\n').collect();
-            let has_all = lines.iter().all(|line| numbered_prefix(line).is_some());
-            let mut next: Vec<String> = Vec::new();
-            for (index, line) in lines.iter().enumerate() {
-                let content = if has_all {
-                    numbered_prefix(line).map(|(_, rest)| rest).unwrap_or(line)
-                } else {
-                    line
-                };
-                if has_all {
-                    next.push(content.to_owned());
-                } else {
-                    next.push(format!("{}. {content}", index + 1));
-                }
-            }
-            let replacement = next.join("\n");
-            replace_block(body, block_start, block_end, replacement)
-        }
         FormatAction::Divider => {
+            let start = byte_index(body, start_char);
+            let end = byte_index(body, end_char);
             let insert = if start > 0 && !body[..start].ends_with('\n') {
                 "\n\n---\n\n"
             } else {
@@ -117,14 +105,7 @@ pub fn apply(
     }
 }
 
-fn byte_index(text: &str, char_index: usize) -> usize {
-    text.char_indices()
-        .nth(char_index)
-        .map(|(index, _)| index)
-        .unwrap_or(text.len())
-}
-
-fn wrap(
+fn wrapped(
     body: &str,
     start: usize,
     end: usize,
@@ -132,21 +113,28 @@ fn wrap(
     suffix: &str,
     placeholder: &str,
 ) -> (String, (usize, usize)) {
-    let selected = &body[start..end];
-    let content = if selected.is_empty() {
-        placeholder
-    } else {
-        selected
-    };
-    let mut next = String::with_capacity(body.len() + prefix.len() + suffix.len() + content.len());
-    next.push_str(&body[..start]);
-    next.push_str(prefix);
-    next.push_str(content);
-    next.push_str(suffix);
-    next.push_str(&body[end..]);
-    let start_char = body[..start].chars().count() + prefix.chars().count();
-    let end_char = start_char + content.chars().count();
-    (next, (start_char, end_char))
+    let mut next = body.to_owned();
+    let range = wrap_markdown(&mut next, start, end, prefix, suffix, placeholder);
+    (next, range)
+}
+
+fn prefixed(body: &str, start: usize, end: usize, prefix: &str) -> (String, (usize, usize)) {
+    let mut next = body.to_owned();
+    let range = prefix_markdown_lines(&mut next, start, end, prefix);
+    (next, range)
+}
+
+fn numbered(body: &str, start: usize, end: usize) -> (String, (usize, usize)) {
+    let mut next = body.to_owned();
+    let range = number_markdown_lines(&mut next, start, end);
+    (next, range)
+}
+
+fn byte_index(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map(|(index, _)| index)
+        .unwrap_or(text.len())
 }
 
 fn selected_block(body: &str, start: usize, end: usize) -> (String, usize, usize) {
@@ -174,56 +162,6 @@ fn replace_block(
     let start_char = body[..start].chars().count();
     let end_char = start_char + replacement.chars().count();
     (next, (start_char, end_char))
-}
-
-fn prefix_selected_lines(
-    body: &str,
-    start: usize,
-    end: usize,
-    prefix: &str,
-    toggle: bool,
-) -> (String, (usize, usize)) {
-    let (block, block_start, block_end) = selected_block(body, start, end);
-    let lines: Vec<&str> = block.split('\n').collect();
-    let has_all = lines
-        .iter()
-        .all(|line| line.trim().is_empty() || line.starts_with(prefix));
-    let mut next: Vec<String> = Vec::new();
-    for line in &lines {
-        if line.trim().is_empty() {
-            next.push((*line).to_owned());
-        } else if toggle && has_all {
-            next.push(line.strip_prefix(prefix).unwrap_or(line).to_owned());
-        } else {
-            let line = if prefix.starts_with('#') {
-                strip_heading(line)
-            } else {
-                line
-            };
-            next.push(format!("{prefix}{line}"));
-        }
-    }
-    let replacement = next.join("\n");
-    replace_block(body, block_start, block_end, replacement)
-}
-
-fn strip_heading(line: &str) -> &str {
-    let hashes = line.chars().take_while(|ch| *ch == '#').count();
-    if hashes > 0 && line.chars().nth(hashes) == Some(' ') {
-        &line[hashes + 1..]
-    } else {
-        line
-    }
-}
-
-fn numbered_prefix(line: &str) -> Option<(usize, &str)> {
-    let text = line.trim_start();
-    let digits = text.chars().take_while(|ch| ch.is_ascii_digit()).count();
-    if digits == 0 || text.chars().nth(digits) != Some('.') {
-        return None;
-    }
-    let rest = text[digits + 1..].strip_prefix(' ').unwrap_or("");
-    Some((digits, rest))
 }
 
 /// Renders the Markdown body used by the Doc editor preview.
@@ -531,4 +469,31 @@ fn parse_table_row(row: &str) -> Vec<String> {
         .split('|')
         .map(|cell| cell.trim().to_owned())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn underline_wraps_the_selection_in_html() {
+        let (body, selection) = apply("memo", Some((0, 4)), FormatAction::Underline);
+        assert_eq!(body, "<u>memo</u>");
+        assert_eq!(selection, (3, 7));
+    }
+
+    #[test]
+    fn heading_buttons_replace_an_existing_level() {
+        let (body, _) = apply("## Plan", Some((0, 0)), FormatAction::Heading(1));
+        assert_eq!(body, "# Plan");
+        let (body, _) = apply(&body, Some((0, 0)), FormatAction::Heading(2));
+        assert_eq!(body, "## Plan");
+    }
+
+    #[test]
+    fn formatting_keeps_multibyte_selections_intact() {
+        let (body, selection) = apply("café", Some((3, 4)), FormatAction::Italic);
+        assert_eq!(body, "caf*é*");
+        assert_eq!(selection, (4, 5));
+    }
 }

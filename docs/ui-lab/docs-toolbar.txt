@@ -1,0 +1,22 @@
+# Docs formatting toolbar: create a Doc, select a word, and bold it. The
+# screenshot shows the compact Markdown toolbar plus the formatted selection.
+# Run from the repository root with a scratch workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-workspace \
+#       --script docs/ui-lab/docs-toolbar.txt --out target/ui-lab/docs-toolbar
+resize 1440x900
+click "Docs"
+click "New Doc"
+click "Doc title"
+hotkey ctrl+a
+type "Product handbook"
+click "Doc body"
+type "Maham keeps every task in a Markdown file.\n\n## Documents\n\nDocs are Markdown too. Formatting edits the source directly.\n\n- One page per idea\n- Links stay portable"
+hotkey ctrl+home
+hotkey shift+ctrl+right
+shot docs-toolbar-selection
+click "Bold"
+hotkey ctrl+s
+hotkey ctrl+shift+left
+shot docs-toolbar-formatted
