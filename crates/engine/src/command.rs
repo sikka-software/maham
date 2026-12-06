@@ -383,6 +383,10 @@ pub enum Command {
     DeleteAutomation {
         id: String,
     },
+    /// Clears one automation's recorded run history.
+    ClearAutomationRuns {
+        id: String,
+    },
     /// Persists one view's grouping, filter, sort, column, and display state.
     SaveViewSettings {
         id: String,

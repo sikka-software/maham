@@ -3,6 +3,9 @@
 //! Each automation has exactly one trigger and one action, which keeps the
 //! recipe easy to reason about and safe to evaluate inside the engine.
 
+use std::collections::HashSet;
+
+use chrono::{DateTime, Local, Utc};
 use egui::{
     Align2, Color32, ComboBox, CornerRadius, Frame, Id, Modal, RichText, Stroke, TextEdit, Ui,
 };
@@ -159,6 +162,7 @@ pub struct AutomationsPage {
     editor: Option<AutomationEditor>,
     delete: Option<String>,
     error: Option<String>,
+    open_runs: HashSet<String>,
 }
 
 impl AutomationsPage {
@@ -248,6 +252,8 @@ impl AutomationsPage {
                 self.delete = None;
             }
         }
+
+        let mut clear_history = None;
 
         if automations.is_empty() {
             empty_state(ui, tokens);
@@ -348,9 +354,29 @@ impl AutomationsPage {
                                         },
                                     );
                                 });
+
+                                ui.add_space(SPACE_1);
+                                let expanded = self.open_runs.contains(&automation.id);
+                                if history_toggle(ui, tokens, automation, expanded).clicked() {
+                                    if expanded {
+                                        self.open_runs.remove(&automation.id);
+                                    } else {
+                                        self.open_runs.insert(automation.id.clone());
+                                    }
+                                }
+                                if expanded {
+                                    ui.add_space(SPACE_1);
+                                    if run_history(ui, tokens, automation) {
+                                        clear_history = Some(automation.id.clone());
+                                    }
+                                }
                             });
                     }
                 });
+        }
+
+        if let Some(id) = clear_history {
+            action = Some(PageAction::ClearHistory(id));
         }
 
         match action {
@@ -363,10 +389,19 @@ impl AutomationsPage {
             Some(PageAction::Delete(id)) => self.delete = Some(id),
             Some(PageAction::ConfirmDelete) => {
                 if let Some(id) = self.delete.take() {
-                    match engine.execute(Command::DeleteAutomation { id }) {
-                        Ok(_) => toast.success("Automation deleted"),
+                    match engine.execute(Command::DeleteAutomation { id: id.clone() }) {
+                        Ok(_) => {
+                            self.open_runs.remove(&id);
+                            toast.success("Automation deleted");
+                        }
                         Err(err) => toast.error(format!("Could not delete automation: {err}")),
                     }
+                }
+            }
+            Some(PageAction::ClearHistory(id)) => {
+                match engine.execute(Command::ClearAutomationRuns { id }) {
+                    Ok(_) => toast.success("Automation history cleared"),
+                    Err(err) => toast.error(format!("Could not clear history: {err}")),
                 }
             }
             Some(PageAction::CancelDelete) => self.delete = None,
@@ -740,7 +775,165 @@ enum PageAction {
     Edit(String),
     Delete(String),
     ConfirmDelete,
+    ClearHistory(String),
     CancelDelete,
+}
+
+/// A clickable disclosure row that opens one automation's run history.
+fn history_toggle(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    automation: &Automation,
+    expanded: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width().max(1.0), 24.0),
+        egui::Sense::click(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            true,
+            format!("Recent runs for {}", automation.name),
+        )
+    });
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(4), tokens.panel_alt);
+    }
+    let icon = if expanded {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    widgets::paint_icon(
+        ui.painter(),
+        egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 9.0, rect.center().y),
+            egui::vec2(12.0, 12.0),
+        ),
+        icon,
+        tokens.text_faint,
+        Color32::TRANSPARENT,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 20.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "Recent runs",
+        fonts::medium(11.0),
+        tokens.text_muted,
+    );
+    if !automation.runs.is_empty() {
+        ui.painter().text(
+            egui::pos2(rect.right() - 8.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            automation.runs.len().to_string(),
+            fonts::regular(10.5),
+            tokens.text_faint,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Paints the run list for one automation. Returns true when Clear history was
+/// clicked.
+fn run_history(ui: &mut Ui, tokens: &Tokens, automation: &Automation) -> bool {
+    let mut clear = false;
+    Frame::NONE
+        .fill(tokens.panel_alt)
+        .corner_radius(CornerRadius::same(RADIUS_SM))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = SPACE_1;
+            if automation.runs.is_empty() {
+                ui.label(
+                    RichText::new("No runs yet")
+                        .font(fonts::medium(11.5))
+                        .color(tokens.text_muted),
+                );
+                ui.label(
+                    RichText::new("Runs appear here whenever this automation fires.")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+                return;
+            }
+            for (index, run) in automation.runs.iter().enumerate() {
+                if index > 0 {
+                    widgets::divider(ui, tokens);
+                }
+                ui.horizontal(|ui| {
+                    let (icon_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    let (icon, color) = if run.error.is_some() {
+                        (Icon::Close, tokens.danger)
+                    } else {
+                        (Icon::CheckCircle, tokens.success)
+                    };
+                    widgets::paint_icon(ui.painter(), icon_rect, icon, color, Color32::TRANSPARENT);
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&run.task_title)
+                                    .font(fonts::medium(12.0))
+                                    .color(tokens.text),
+                            );
+                            if !run.task_key.is_empty() && run.task_key != run.task_title {
+                                ui.label(
+                                    RichText::new(&run.task_key)
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
+                                );
+                            }
+                        });
+                        ui.label(
+                            RichText::new(&run.action)
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_muted),
+                        );
+                        if let Some(error) = &run.error {
+                            ui.label(
+                                RichText::new(error)
+                                    .font(fonts::regular(11.0))
+                                    .color(tokens.danger),
+                            );
+                        }
+                        let time = ui.label(
+                            RichText::new(format!("{} · {}", run.trigger, relative_time(run.at)))
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                        );
+                        time.on_hover_text(
+                            run.at
+                                .with_timezone(&Local)
+                                .format("%b %-d, %Y at %H:%M")
+                                .to_string(),
+                        );
+                    });
+                });
+            }
+            ui.add_space(SPACE_1);
+            if widgets::button(ui, tokens, "Clear history", ButtonStyle::Ghost, false).clicked() {
+                clear = true;
+            }
+        });
+    clear
+}
+
+fn relative_time(at: DateTime<Utc>) -> String {
+    let delta = Utc::now().signed_duration_since(at);
+    if delta.num_seconds() < 60 {
+        "just now".to_owned()
+    } else if delta.num_minutes() < 60 {
+        format!("{}m ago", delta.num_minutes())
+    } else if delta.num_hours() < 24 {
+        format!("{}h ago", delta.num_hours())
+    } else if delta.num_days() < 7 {
+        format!("{}d ago", delta.num_days())
+    } else {
+        at.with_timezone(&Local).format("%b %-d").to_string()
+    }
 }
 
 fn automation_statuses(engine: &Engine) -> Vec<String> {

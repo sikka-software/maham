@@ -1342,7 +1342,9 @@ Implement every non-AI ClickUp card:
       subtask/checklist item; create Doc; move/copy task; archive/delete; send
       notification/email/chat actions.
 - [ ] Delay/wait steps, scheduled actions, loop protection, and timeouts.
-- [ ] Run history with trigger, conditions, actions, result, errors, and actor.
+- [x] **Partial:** up to 20 recent runs per rule with the trigger label, task,
+      action summary, success/error, persistence, and a Clear history action.
+      Conditions, actor, and full audit metadata remain.
 - [ ] Duplicate; export/import rules.
 - [ ] Suggested automations based on location data.
 - [ ] Task-level automations.

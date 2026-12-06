@@ -1,0 +1,25 @@
+# Automation run history: create an automation, fire it with a new task, then
+# open its Recent runs section. Run from the repository root against a scratch
+# workspace:
+#
+#   New-Item -ItemType Directory -Force target/ui-lab/automation-workspace
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/automation-workspace \
+#       --script docs/ui-lab/automation-runs.txt --out target/ui-lab/automation-runs
+resize 1440x900
+click "Automations"
+shot automations-empty
+click "New automation"
+type "High new tasks"
+click "Save"
+shot automation-created
+hotkey ctrl+k
+type "new task"
+key Enter
+type "Fix the login redirect"
+click "Create task"
+click "Automations"
+click "Recent runs for High new tasks"
+shot automation-run-history
+click "Clear history"
+shot automation-history-cleared

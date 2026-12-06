@@ -581,9 +581,12 @@ still TODO.
   assignee added, due date set, and comment added. Actions: set status, set
   priority, assign someone, add a tag, set a due date N days from today, and
   post a comment. Rules run in the engine and never overwrite fields the user
-  explicitly set in the new-task dialog. Reference:
-  `target/ui-lab/automations/automations-list.png` and
-  `target/ui-lab/automations3/automation-created2.png`.
+  explicitly set in the new-task dialog. Each rule keeps up to 20 recent runs
+  (trigger, task, action, and success or error) in `tasks/.maham.yaml`, with a
+  Recent runs disclosure and Clear history action. Reference:
+  `target/ui-lab/automations/automations-list.png`,
+  `target/ui-lab/automations3/automation-created2.png`, and
+  `target/ui-lab/automation-runs/automation-run-history.png`.
 - The nav rail **People** opens a local member directory backed by `people:`
   in `tasks/.maham.yaml`: add, edit, and remove people with a title, email,
   avatar colour, and per-person task count. Assignee avatars, chips, filter and

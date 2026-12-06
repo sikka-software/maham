@@ -25,9 +25,9 @@ use crate::model::Attachment;
 use crate::model::{
     doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name, list_space,
     slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry, Automation,
-    AutomationAction, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch, GoalTarget,
-    GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate,
-    Whiteboard,
+    AutomationAction, AutomationRun, AutomationTrigger, Doc, DocPatch, FieldValue, Goal, GoalPatch,
+    GoalTarget, GoalTargetKind, GoalUpdate, Person, Status, StatusDef, Task, TaskKey, TaskPatch,
+    TaskTemplate, Whiteboard,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
@@ -1045,6 +1045,7 @@ impl Engine {
                 self.set_automation_enabled(&id, enabled)
             }
             Command::DeleteAutomation { id } => self.delete_automation(&id),
+            Command::ClearAutomationRuns { id } => self.clear_automation_runs(&id),
             Command::AddField { field } => self.add_field(field),
             Command::UpdateField { id, field } => self.update_field(&id, field),
             Command::DeleteField { id } => self.delete_field(&id),
@@ -1170,7 +1171,7 @@ impl Engine {
         task.list = list.clone();
         task.activity
             .push(ActivityEntry::new("created", "created this task"));
-        self.run_automations(&mut task, &[AutomationEvent::Created]);
+        self.run_automations(&mut task, &[AutomationEvent::Created])?;
         let key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
@@ -1300,7 +1301,7 @@ impl Engine {
             "created",
             format!("created from the {} template", template.name),
         ));
-        self.run_automations(&mut task, &[AutomationEvent::Created]);
+        self.run_automations(&mut task, &[AutomationEvent::Created])?;
         let key = task.key();
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
@@ -2324,7 +2325,7 @@ impl Engine {
         if previous.due_date.is_none() && task.due_date.is_some() {
             events.push(AutomationEvent::DueDateSet);
         }
-        self.run_automations(&mut task, &events);
+        self.run_automations(&mut task, &events)?;
         let key = task.key();
         let recurring_occurrence =
             (!was_done && task.is_done() && task.recurrence.is_some() && task.due_date.is_some())
@@ -2371,7 +2372,7 @@ impl Engine {
         }
         task.activity
             .push(ActivityEntry::new("comment", "commented on this task"));
-        self.run_automations(&mut task, &[AutomationEvent::CommentAdded]);
+        self.run_automations(&mut task, &[AutomationEvent::CommentAdded])?;
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -2411,7 +2412,7 @@ impl Engine {
         {
             task.watchers.push(author);
         }
-        self.run_automations(&mut task, &[AutomationEvent::CommentAdded]);
+        self.run_automations(&mut task, &[AutomationEvent::CommentAdded])?;
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -4025,6 +4026,9 @@ impl Engine {
         let mut automation = automation;
         automation.id = id.clone();
         automation.name = name;
+        // Editing a definition never rewrites its run history; that is only
+        // cleared explicitly.
+        automation.runs = std::mem::take(&mut next.automations[position].runs);
         next.automations[position] = automation;
         self.replace_config(next)?;
         let mut outcome = Outcome::automation(id);
@@ -4063,16 +4067,37 @@ impl Engine {
         Ok(Outcome::notice("Automation deleted"))
     }
 
-    fn run_automations(&mut self, task: &mut Task, events: &[AutomationEvent]) {
+    fn clear_automation_runs(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let automation = next
+            .automations
+            .iter_mut()
+            .find(|automation| automation.id == id)
+            .ok_or_else(|| EngineError::InvalidField(format!("Automation '{id}' was not found")))?;
+        automation.runs.clear();
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Automation history cleared"))
+    }
+
+    /// Runs every enabled automation that matches the change and records one
+    /// history entry per fired automation. A failed action is recorded but
+    /// never stops the remaining automations.
+    fn run_automations(
+        &mut self,
+        task: &mut Task,
+        events: &[AutomationEvent],
+    ) -> Result<(), EngineError> {
         if events.is_empty() || self.config.automations.is_empty() {
-            return;
+            return Ok(());
         }
         let automations = self.config.automations.clone();
+        let mut recorded = Vec::new();
         for automation in automations {
             if !automation.enabled || !automation_matches(&automation, task, events) {
                 continue;
             }
-            let applied = match &automation.action {
+            let (applied, error) = match &automation.action {
                 AutomationAction::SetStatus { status } => {
                     let next = self
                         .config
@@ -4083,26 +4108,24 @@ impl Engine {
                                 || candidate.name.eq_ignore_ascii_case(status)
                         })
                         .cloned();
-                    if let Some(next) = next {
-                        if task.status != next.id {
+                    match next {
+                        Some(next) if task.status != next.id => {
                             task.status = next.id;
                             task.status_kind = next.kind;
                             task.status_name = next.name;
                             task.status_color = next.color;
-                            true
-                        } else {
-                            false
+                            (true, None)
                         }
-                    } else {
-                        false
+                        Some(_) => (false, None),
+                        None => (false, Some(format!("Status \"{status}\" was not found"))),
                     }
                 }
                 AutomationAction::SetPriority { priority } => {
                     if task.priority != *priority {
                         task.priority = *priority;
-                        true
+                        (true, None)
                     } else {
-                        false
+                        (false, None)
                     }
                 }
                 AutomationAction::AddAssignee { person } => {
@@ -4112,9 +4135,9 @@ impl Engine {
                         .any(|existing| existing.eq_ignore_ascii_case(person))
                     {
                         task.assignees.push(person.clone());
-                        true
+                        (true, None)
                     } else {
-                        false
+                        (false, None)
                     }
                 }
                 AutomationAction::AddTag { tag } => {
@@ -4124,27 +4147,29 @@ impl Engine {
                         .any(|existing| existing.eq_ignore_ascii_case(tag))
                     {
                         task.tags.push(tag.clone());
-                        true
+                        (true, None)
                     } else {
-                        false
+                        (false, None)
                     }
                 }
                 AutomationAction::SetDueDate { offset_days } => {
                     let next = self
                         .today()
                         .checked_add_signed(chrono::Duration::days(*offset_days));
-                    if next.is_some() && task.due_date != next {
-                        task.due_date = next;
-                        true
-                    } else {
-                        false
+                    match next {
+                        Some(next) if task.due_date != Some(next) => {
+                            task.due_date = Some(next);
+                            (true, None)
+                        }
+                        Some(_) => (false, None),
+                        None => (false, Some("Could not calculate the due date".to_owned())),
                     }
                 }
                 AutomationAction::AddComment { body } => {
                     let mut comment = crate::model::Comment::new(body);
                     comment.author = "Automation".to_owned();
                     task.comments.push(comment);
-                    true
+                    (true, None)
                 }
             };
             if applied {
@@ -4156,8 +4181,39 @@ impl Engine {
                         automation.action.label()
                     ),
                 ));
+            } else if let Some(error) = &error {
+                task.activity.push(ActivityEntry::new(
+                    "automation",
+                    format!("Automation '{}' failed: {error}", automation.name),
+                ));
+            }
+            recorded.push((
+                automation.id.clone(),
+                AutomationRun {
+                    at: Utc::now(),
+                    trigger: automation.trigger.label(),
+                    task_key: task.key(),
+                    task_title: task.title.clone(),
+                    action: automation.action.label(),
+                    error,
+                },
+            ));
+        }
+        if recorded.is_empty() {
+            return Ok(());
+        }
+        for (id, run) in recorded {
+            if let Some(automation) = self
+                .config
+                .automations
+                .iter_mut()
+                .find(|automation| automation.id == id)
+            {
+                automation.push_run(run);
             }
         }
+        self.save_config()?;
+        Ok(())
     }
 
     fn add_field(&mut self, spec: FieldSpec) -> Result<Outcome, EngineError> {
@@ -7251,6 +7307,132 @@ mod tests {
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         assert_eq!(reopened.automations().len(), 3);
         assert_eq!(reopened.task(&key).unwrap().comments.len(), 2);
+    }
+
+    #[test]
+    fn automation_runs_are_recorded_capped_and_persisted() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddAutomation {
+                name: "High new tasks".to_owned(),
+                trigger: AutomationTrigger::TaskCreated,
+                action: AutomationAction::SetPriority {
+                    priority: Priority::High,
+                },
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Automated task".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+
+        let automation = engine.automation("high-new-tasks").unwrap();
+        assert_eq!(automation.runs.len(), 1);
+        let run = &automation.runs[0];
+        assert_eq!(run.task_key, key);
+        assert_eq!(run.task_title, "Automated task");
+        assert_eq!(run.action, "Set priority to High");
+        assert_eq!(run.trigger, "Task created");
+        assert!(run.error.is_none());
+
+        // Editing the definition keeps the recorded run history.
+        let mut definition = automation.clone();
+        definition.name = "High priority new tasks".to_owned();
+        engine
+            .execute(Command::UpdateAutomation {
+                automation: definition,
+            })
+            .unwrap();
+        assert_eq!(engine.automation("high-new-tasks").unwrap().runs.len(), 1);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let automation = reopened.automation("high-new-tasks").unwrap();
+        assert_eq!(automation.runs.len(), 1);
+        assert_eq!(automation.runs[0].task_key, key);
+
+        // Every new task fires the automation; only the newest runs are kept.
+        let extra = crate::model::MAX_AUTOMATION_RUNS + 3;
+        for index in 1..=extra {
+            reopened
+                .execute(Command::CreateTask {
+                    title: format!("Run {index}"),
+                    list: None,
+                })
+                .unwrap();
+        }
+        let automation = reopened.automation("high-new-tasks").unwrap();
+        assert_eq!(automation.runs.len(), crate::model::MAX_AUTOMATION_RUNS);
+        assert_eq!(automation.runs[0].task_title, format!("Run {extra}"));
+        assert_eq!(
+            automation.runs.last().unwrap().task_title,
+            format!("Run {}", extra - crate::model::MAX_AUTOMATION_RUNS + 1)
+        );
+
+        let mut reloaded = Engine::new();
+        reloaded.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            reloaded.automation("high-new-tasks").unwrap().runs.len(),
+            crate::model::MAX_AUTOMATION_RUNS
+        );
+
+        reloaded
+            .execute(Command::ClearAutomationRuns {
+                id: "high-new-tasks".to_owned(),
+            })
+            .unwrap();
+        assert!(reloaded
+            .automation("high-new-tasks")
+            .unwrap()
+            .runs
+            .is_empty());
+
+        // A failing action is recorded and does not stop later automations.
+        reloaded
+            .execute(Command::AddAutomation {
+                name: "Broken status".to_owned(),
+                trigger: AutomationTrigger::StatusChanged {
+                    status: Some("done".to_owned()),
+                },
+                action: AutomationAction::SetStatus {
+                    status: "missing".to_owned(),
+                },
+            })
+            .unwrap();
+        reloaded
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    status: Some("done".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let failed = reloaded.automation("broken-status").unwrap();
+        assert_eq!(failed.runs.len(), 1);
+        let error = failed.runs[0]
+            .error
+            .as_deref()
+            .expect("failed action records an error");
+        assert!(error.contains("missing"));
+
+        let mut final_engine = Engine::new();
+        final_engine
+            .open_workspace(dir.path().to_path_buf())
+            .unwrap();
+        assert_eq!(
+            final_engine.automation("broken-status").unwrap().runs.len(),
+            1
+        );
+        assert!(final_engine
+            .automation("high-new-tasks")
+            .unwrap()
+            .runs
+            .is_empty());
     }
 
     #[test]

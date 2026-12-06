@@ -408,6 +408,27 @@ impl Whiteboard {
     }
 }
 
+/// How many runs each automation keeps. Newest runs are stored first.
+pub const MAX_AUTOMATION_RUNS: usize = 20;
+
+/// One recorded automation execution, kept for the automation's run history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomationRun {
+    /// When the automation fired, in UTC.
+    pub at: DateTime<Utc>,
+    /// The trigger label at the time of the run.
+    pub trigger: String,
+    /// Storage key of the task that triggered the automation.
+    pub task_key: String,
+    /// Title of the task that triggered the automation.
+    pub task_title: String,
+    /// Human-readable summary of the action that ran.
+    pub action: String,
+    /// Why the action could not be applied. `None` means the run succeeded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// One local automation: a single trigger and a single action.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Automation {
@@ -417,6 +438,9 @@ pub struct Automation {
     pub enabled: bool,
     pub trigger: AutomationTrigger,
     pub action: AutomationAction,
+    /// Recent runs, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<AutomationRun>,
 }
 
 fn default_true() -> bool {
@@ -500,7 +524,14 @@ impl Automation {
             enabled: true,
             trigger,
             action,
+            runs: Vec::new(),
         }
+    }
+
+    /// Records a run at the front of the history and drops the oldest entries.
+    pub fn push_run(&mut self, run: AutomationRun) {
+        self.runs.insert(0, run);
+        self.runs.truncate(MAX_AUTOMATION_RUNS);
     }
 }
 

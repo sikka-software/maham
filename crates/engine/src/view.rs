@@ -12,6 +12,7 @@ use crate::filter::{DueFilter, Filter};
 use crate::model::{
     list_space, slugify, Automation, AutomationAction, AutomationTrigger, FieldValue, Person,
     Priority, Status, StatusDef, TaskTemplate, TaskTypeDef, Whiteboard, WhiteboardNodeKind,
+    MAX_AUTOMATION_RUNS,
 };
 
 pub const COL_TITLE: &str = "title";
@@ -748,6 +749,20 @@ impl WorkspaceConfig {
                     }
                 }
             }
+            for run in &mut automation.runs {
+                run.trigger = run.trigger.trim().to_owned();
+                run.task_key = run.task_key.trim().to_owned();
+                run.task_title = run.task_title.trim().to_owned();
+                run.action = run.action.trim().to_owned();
+                if let Some(error) = &mut run.error {
+                    *error = error.trim().to_owned();
+                    if error.is_empty() {
+                        run.error = None;
+                    }
+                }
+            }
+            automation.runs.sort_by_key(|run| std::cmp::Reverse(run.at));
+            automation.runs.truncate(MAX_AUTOMATION_RUNS);
             true
         });
 
