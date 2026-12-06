@@ -8,6 +8,7 @@ mod app_lock;
 mod automations;
 mod changelog;
 mod columns;
+mod dashboard;
 mod docs_format;
 mod editor;
 mod fonts;

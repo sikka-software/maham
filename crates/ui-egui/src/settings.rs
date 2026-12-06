@@ -206,6 +206,9 @@ pub struct Preferences {
     /// Currency used by currency fields, goals, and billable time.
     #[serde(default = "default_currency")]
     pub currency: String,
+    /// Hourly rate applied to billable time entries. Zero hides the amount.
+    #[serde(default = "default_billable_rate")]
+    pub billable_rate: f64,
     /// First day of the week: `"sunday"` or `"monday"`.
     #[serde(default = "default_week_start")]
     pub week_start: String,
@@ -316,7 +319,13 @@ pub struct Preferences {
 
 fn default_dashboard_cards() -> Vec<String> {
     [
-        "stats", "status", "priority", "goals", "workload", "activity",
+        "stats",
+        "status_donut",
+        "priority_bars",
+        "assignee_stack",
+        "status_timeline",
+        "time_tracked",
+        "goals",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -357,6 +366,10 @@ fn default_time_format() -> String {
 
 fn default_currency() -> String {
     Currency::Usd.preference().to_owned()
+}
+
+fn default_billable_rate() -> f64 {
+    75.0
 }
 
 fn default_app_lock_idle_minutes() -> u32 {
@@ -494,6 +507,7 @@ impl Default for Preferences {
             time_format: default_time_format(),
             timezone: String::new(),
             currency: default_currency(),
+            billable_rate: default_billable_rate(),
             week_start: default_week_start(),
             collapsed_spaces: Vec::new(),
             collapsed_folders: Vec::new(),
@@ -660,6 +674,10 @@ impl Preferences {
         self.currency = Currency::from_preference(&self.currency)
             .preference()
             .to_owned();
+        if !self.billable_rate.is_finite() {
+            self.billable_rate = default_billable_rate();
+        }
+        self.billable_rate = self.billable_rate.clamp(0.0, 10_000.0);
         self.quiet_start =
             normalize_clock_time(&self.quiet_start).unwrap_or_else(default_quiet_start);
         self.quiet_end = normalize_clock_time(&self.quiet_end).unwrap_or_else(default_quiet_end);
@@ -3074,6 +3092,29 @@ fn date_time(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
                     }
                 },
             );
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Billable rate",
+                "Applied to billable time entries on the dashboard time card. Set it to zero to hide the amount.",
+            );
+            ui.add_space(SPACE_2);
+            let mut rate = prefs.billable_rate;
+            let response = ui.add(
+                egui::DragValue::new(&mut rate)
+                    .speed(1.0)
+                    .range(0.0..=10_000.0)
+                    .fixed_decimals(current_currency.decimals())
+                    .prefix(format!("{} ", current_currency.symbol()))
+                    .suffix("/h"),
+            );
+            let changed = response.changed();
+            response.accessible_name("Billable rate");
+            if changed {
+                prefs.billable_rate = rate;
+            }
         },
     );
 }
@@ -5073,6 +5114,7 @@ mod tests {
             time_format: "24h".to_owned(),
             timezone: "Asia/Tokyo".to_owned(),
             currency: "EUR".to_owned(),
+            billable_rate: 95.0,
             week_start: "monday".to_owned(),
             collapsed_spaces: vec!["Work".to_owned()],
             collapsed_folders: vec!["Work/Website".to_owned()],
@@ -5219,6 +5261,7 @@ mod tests {
         assert_eq!(prefs.time_format, "12h");
         assert!(prefs.timezone.is_empty());
         assert_eq!(prefs.currency, "USD");
+        assert_eq!(prefs.billable_rate, 75.0);
         assert_eq!(prefs.week_start, "sunday");
         assert!(prefs.workspace_display_name.is_empty());
         assert!(prefs.workspace_description.is_empty());
@@ -5769,6 +5812,62 @@ mod tests {
         assert!(
             scroll_height > 600.0,
             "settings scroll area was only {scroll_height}px tall"
+        );
+    }
+
+    #[test]
+    fn default_dashboard_cards_include_every_chart_card() {
+        let prefs = Preferences::default();
+        for id in [
+            "status_donut",
+            "priority_bars",
+            "assignee_stack",
+            "status_timeline",
+            "time_tracked",
+        ] {
+            assert!(
+                prefs.dashboard_cards.iter().any(|card| card == id),
+                "default dashboard cards are missing {id}"
+            );
+        }
+        let mut unique = prefs.dashboard_cards.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), prefs.dashboard_cards.len());
+    }
+
+    #[test]
+    fn dashboard_chart_cards_round_trip_through_preferences() {
+        let cards = vec![
+            "status_donut".to_owned(),
+            "priority_bars".to_owned(),
+            "assignee_stack".to_owned(),
+            "status_timeline".to_owned(),
+            "time_tracked".to_owned(),
+        ];
+        let json = serde_json::json!({ "dashboard_cards": cards }).to_string();
+        let prefs = Preferences::from_json(&json).expect("chart card preferences load");
+        let round_trip = Preferences::from_json(&prefs.to_json().expect("preferences serialize"))
+            .expect("round-trip preferences load");
+        assert_eq!(round_trip.dashboard_cards, cards);
+    }
+
+    #[test]
+    fn billable_rate_defaults_and_clamps() {
+        let prefs = Preferences::from_json(r#"{"billable_rate": -8}"#).expect("preferences load");
+        assert_eq!(prefs.billable_rate, 0.0);
+
+        let prefs =
+            Preferences::from_json(r#"{"billable_rate": 50000}"#).expect("preferences load");
+        assert_eq!(prefs.billable_rate, 10_000.0);
+
+        let prefs = Preferences::from_json(r#"{"billable_rate": 95.5}"#).expect("preferences load");
+        let json = prefs.to_json().expect("preferences serialize");
+        assert_eq!(
+            Preferences::from_json(&json)
+                .expect("round-trip")
+                .billable_rate,
+            95.5
         );
     }
 }
