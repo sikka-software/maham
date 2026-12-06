@@ -1491,7 +1491,9 @@ Implement every non-AI ClickUp card:
 
 ### 17.3 Workspace and personal settings
 
-- [ ] Workspace profile: name, avatar, colour, URL/slug, description.
+- [x] **Partial:** workspace profile with display name, description, local slug,
+      colour, and workspace pill/title branding. Stored in global preferences;
+      per-workspace storage and custom domains remain.
 - [ ] Workspace branding/white labeling for shared exports: logo, colours,
       custom domain where the web build supports it.
 - [ ] Workspace members and teams pages.
@@ -1501,9 +1503,10 @@ Implement every non-AI ClickUp card:
 - [ ] Templates, automations, forms, integrations, apps.
 - [ ] Trash, archive, retention, backups, export.
 - [ ] API tokens, webhooks, audit log.
-- [ ] Personal settings: profile, avatar, timezone, language, date/time format,
-      start of week, theme, accent, density, high contrast, notifications,
-      keyboard shortcuts, Labs, bug report.
+- [x] **Partial:** personal settings profile (name, title, email, colour),
+      theme, accent, scale, and start of week. Timezone, language, date/time
+      formats, density, high contrast, notifications, shortcuts, Labs, and bug
+      report remain.
 - [ ] Notification settings per channel and event.
 - [ ] Keyboard shortcut editor with reset.
 - [ ] Labs/beta feature toggles.
