@@ -998,6 +998,13 @@ Implement every non-AI ClickUp field type:
       rollups, and Today/previous/next navigation. Capacity settings, buckets by
       day/week/month, time-off, drag-to-reassign, and drill-down remain.
 
+#### Gallery
+
+- [x] **Partial:** responsive card grid with Small/Medium/Large sizes, status
+      covers, type glyph, list badge, status, assignees, due date, tag overflow,
+      subtask count, hover actions, and click/double-click/Enter opening.
+      Uploaded cover images, repositioning, and a public Gallery remain.
+
 #### Box / Team
 
 - [ ] One box per assignee with their tasks, completed work, and capacity.
