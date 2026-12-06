@@ -1,0 +1,45 @@
+# Labs settings: capture the experimental section with every toggle off, turn
+# all three on, then show the wide task panel and the weekend tint in the
+# calendar week view. Run from the repository root (demo data, no workspace):
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/labs.txt --out target/ui-lab/labs
+resize 1920x1080
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# Reset Labs also scrolls the section into view. Clicking it while everything
+# is already off keeps the default state.
+click "Reset Labs"
+scroll "Reset Labs" 200
+shot labs-default
+
+# Turn all three experiments on. The row text comes first in the accessible
+# tree, so the switch is the second match for each name.
+click_nth "Natural language dates" 1
+click_nth "Wide task panel" 1
+click_nth "Highlight weekends" 1
+scroll "Reset Labs" 200
+shot labs-on
+
+# With the wide panel on, selecting a task opens the inspector at the wider
+# default width (the panel id is separate from the standard inspector).
+click "Done"
+click "Draft the Q4 roadmap"
+shot task-panel-wide
+
+# Weekend columns get a theme-aware tint in the calendar week view.
+click "View"
+click "Calendar"
+click "Month"
+click "Week"
+shot calendar-weekends
+
+# Reset Labs turns all three experiments off without touching other settings.
+hotkey ctrl+k
+type "settings"
+key Enter
+click "Reset Labs"
+scroll "Reset Labs" 200
+shot labs-reset

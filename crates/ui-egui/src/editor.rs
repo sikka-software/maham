@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveDateTime, TimeZone, Utc, Weekday};
 use egui::{
     pos2, vec2, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense,
     Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
@@ -24,6 +24,17 @@ use crate::theme::{Tokens, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(650);
+
+/// Presentation values the app injects into the editor each frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EditorOptions {
+    pub formats: Formats,
+    pub week_start: WeekStart,
+    /// Local date supplied by the app; Labs phrases resolve against it.
+    pub today: NaiveDate,
+    /// Whether the Dates field accepts natural-language phrases.
+    pub natural_language_dates: bool,
+}
 
 #[derive(Default)]
 pub struct EditorState {
@@ -77,6 +88,10 @@ pub struct EditorState {
     date_picker_month: Option<NaiveDate>,
     /// First day of the week from preferences; set by [`EditorState::show`].
     week_start: WeekStart,
+    /// Local date injected by the app, so Labs date phrases stay deterministic.
+    today: NaiveDate,
+    /// Whether Labs natural-language date phrases are enabled.
+    natural_language_dates: bool,
     /// Date, clock, zone, and currency presentation; set by [`EditorState::show`].
     formats: Formats,
     tab: EditorTab,
@@ -388,11 +403,12 @@ impl EditorState {
         tokens: &Tokens,
         engine: &mut Engine,
         toast: &mut ToastState,
-        formats: Formats,
-        week_start: WeekStart,
+        options: EditorOptions,
     ) {
-        self.week_start = week_start;
-        self.formats = formats;
+        self.week_start = options.week_start;
+        self.today = options.today;
+        self.natural_language_dates = options.natural_language_dates;
+        self.formats = options.formats;
         let Some(task) = engine.selected_task().cloned() else {
             widgets::empty_inspector(ui, tokens);
             return;
@@ -450,7 +466,9 @@ impl EditorState {
                     EditorTab::Activity => self.show_activity_tab(ui, tokens, &task),
                     EditorTab::Comments => self.show_comments_tab(ui, tokens, engine, toast, &task),
                     EditorTab::Files => self.show_files_tab(ui, tokens, engine, toast),
-                    EditorTab::Time => self.show_time_tab(ui, tokens, engine, toast, week_start),
+                    EditorTab::Time => {
+                        self.show_time_tab(ui, tokens, engine, toast, self.week_start)
+                    }
                 },
             );
             ui.add_space(rail_gap);
@@ -2755,7 +2773,7 @@ impl EditorState {
             Icon::CalendarDays,
             self.formats.date_format,
         ) {
-            self.date_picker_month = Some(start.unwrap_or_else(|| Local::now().date_naive()));
+            self.date_picker_month = Some(start.unwrap_or(self.today));
             self.dates_page = DatesPage::StartDate;
         }
         ui.add_space(6.0);
@@ -2768,7 +2786,7 @@ impl EditorState {
             Icon::Calendar,
             self.formats.date_format,
         ) {
-            self.date_picker_month = Some(due.unwrap_or_else(|| Local::now().date_naive()));
+            self.date_picker_month = Some(due.unwrap_or(self.today));
             self.dates_page = DatesPage::DueDate;
         }
         ui.add_space(2.0);
@@ -2810,7 +2828,7 @@ impl EditorState {
         } else {
             self.base.as_ref().and_then(|task| task.due_date)
         };
-        let today = Local::now().date_naive();
+        let today = self.today;
         let month = self
             .date_picker_month
             .unwrap_or_else(|| current.unwrap_or(today));
@@ -2992,8 +3010,13 @@ impl EditorState {
             }
         });
         let date_hint = self.formats.date_format.input_hint();
+        let hint = if self.natural_language_dates {
+            format!("Or type {date_hint}, tomorrow, or +3d")
+        } else {
+            format!("Or type {date_hint}")
+        };
         ui.label(
-            RichText::new(format!("Or type {date_hint}"))
+            RichText::new(hint)
                 .font(fonts::regular(10.0))
                 .color(tokens.text_faint),
         );
@@ -3724,7 +3747,7 @@ impl EditorState {
             );
             return;
         }
-        match self.formats.date_format.parse_date(raw) {
+        match self.parse_manual_date(raw) {
             Some(date) => {
                 self.due_invalid = false;
                 self.dispatch_meta_patch(
@@ -3756,7 +3779,7 @@ impl EditorState {
             );
             return;
         }
-        match self.formats.date_format.parse_date(raw) {
+        match self.parse_manual_date(raw) {
             Some(date) => {
                 self.start_invalid = false;
                 self.dispatch_meta_patch(
@@ -3771,6 +3794,17 @@ impl EditorState {
             None => {
                 self.start_invalid = true;
             }
+        }
+    }
+
+    /// Parses the manual date field. The Labs toggle adds relative phrases;
+    /// the usual date formats, including ISO, stay accepted either way.
+    fn parse_manual_date(&self, raw: &str) -> Option<NaiveDate> {
+        if self.natural_language_dates {
+            parse_natural_language_date(raw, self.today)
+                .or_else(|| self.formats.date_format.parse_date(raw))
+        } else {
+            self.formats.date_format.parse_date(raw)
         }
     }
 
@@ -5529,6 +5563,67 @@ fn clear_row(ui: &mut Ui, tokens: &Tokens, label: &str, icon: Icon) -> bool {
     response.clicked()
 }
 
+/// Parses a Labs natural-language date phrase against an injected `today`.
+///
+/// Phrases are case-insensitive and ignore extra spaces. ISO and the user's
+/// chosen date format are handled by [`DateFormat::parse_date`] separately.
+fn parse_natural_language_date(raw: &str, today: NaiveDate) -> Option<NaiveDate> {
+    let normalized = raw
+        .trim()
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    match normalized.as_str() {
+        "today" => Some(today),
+        "tomorrow" => today.checked_add_days(Days::new(1)),
+        "yesterday" => today.checked_sub_days(Days::new(1)),
+        "next week" => today.checked_add_days(Days::new(7)),
+        _ => {
+            if let Some(name) = normalized.strip_prefix("next ") {
+                if let Some(weekday) = weekday_from_name(name) {
+                    // "Next Monday" is the coming Monday, never today, so the
+                    // same phrase always moves forward by at least one day.
+                    let days = (weekday.num_days_from_monday() + 7
+                        - today.weekday().num_days_from_monday())
+                        % 7;
+                    let days = if days == 0 { 7 } else { days };
+                    return today.checked_add_days(Days::new(days as u64));
+                }
+            }
+            parse_relative_day_offset(&normalized, today)
+        }
+    }
+}
+
+/// Parses `+3d` or `+2w` as a day or week offset from `today`.
+fn parse_relative_day_offset(raw: &str, today: NaiveDate) -> Option<NaiveDate> {
+    let rest = raw.strip_prefix('+')?;
+    let (digits, unit) = rest.split_at(rest.len().checked_sub(1)?);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let count: u64 = digits.parse().ok()?;
+    match unit {
+        "d" => today.checked_add_days(Days::new(count)),
+        "w" => today.checked_add_days(Days::new(count.checked_mul(7)?)),
+        _ => None,
+    }
+}
+
+fn weekday_from_name(name: &str) -> Option<Weekday> {
+    match name {
+        "monday" => Some(Weekday::Mon),
+        "tuesday" => Some(Weekday::Tue),
+        "wednesday" => Some(Weekday::Wed),
+        "thursday" => Some(Weekday::Thu),
+        "friday" => Some(Weekday::Fri),
+        "saturday" => Some(Weekday::Sat),
+        "sunday" => Some(Weekday::Sun),
+        _ => None,
+    }
+}
+
 fn shift_picker_month(first: NaiveDate, delta: i32) -> NaiveDate {
     let mut year = first.year();
     let mut month = first.month() as i32 + delta;
@@ -6388,6 +6483,175 @@ mod tests {
                 week_start.label()
             );
         }
+    }
+
+    #[test]
+    fn natural_language_phrases_use_the_injected_today() {
+        // 2026-12-08 is a Tuesday.
+        let today = date(2026, 12, 8);
+        assert_eq!(parse_natural_language_date("today", today), Some(today));
+        assert_eq!(
+            parse_natural_language_date("tomorrow", today),
+            Some(date(2026, 12, 9))
+        );
+        assert_eq!(
+            parse_natural_language_date("yesterday", today),
+            Some(date(2026, 12, 7))
+        );
+        assert_eq!(
+            parse_natural_language_date("next week", today),
+            Some(date(2026, 12, 15))
+        );
+
+        // "Next" weekdays are the coming ones, so Tuesday itself moves a week.
+        assert_eq!(
+            parse_natural_language_date("next monday", today),
+            Some(date(2026, 12, 14))
+        );
+        assert_eq!(
+            parse_natural_language_date("next tuesday", today),
+            Some(date(2026, 12, 15))
+        );
+        assert_eq!(
+            parse_natural_language_date("next wednesday", today),
+            Some(date(2026, 12, 9))
+        );
+        assert_eq!(
+            parse_natural_language_date("next thursday", today),
+            Some(date(2026, 12, 10))
+        );
+        assert_eq!(
+            parse_natural_language_date("next friday", today),
+            Some(date(2026, 12, 11))
+        );
+        assert_eq!(
+            parse_natural_language_date("next saturday", today),
+            Some(date(2026, 12, 12))
+        );
+        assert_eq!(
+            parse_natural_language_date("next sunday", today),
+            Some(date(2026, 12, 13))
+        );
+
+        // The same weekday moves a full week forward instead of standing still.
+        assert_eq!(
+            parse_natural_language_date("next monday", date(2026, 12, 7)),
+            Some(date(2026, 12, 14))
+        );
+    }
+
+    #[test]
+    fn natural_language_offsets_and_case_are_supported() {
+        let today = date(2026, 12, 8);
+        assert_eq!(
+            parse_natural_language_date("+3d", today),
+            Some(date(2026, 12, 11))
+        );
+        assert_eq!(
+            parse_natural_language_date("+2w", today),
+            Some(date(2026, 12, 22))
+        );
+        assert_eq!(parse_natural_language_date("  TODAY  ", today), Some(today));
+        assert_eq!(
+            parse_natural_language_date("Next    Monday", today),
+            Some(date(2026, 12, 14))
+        );
+        assert_eq!(
+            parse_natural_language_date("+3D", today),
+            Some(date(2026, 12, 11))
+        );
+        assert_eq!(
+            parse_natural_language_date("+2W", today),
+            Some(date(2026, 12, 22))
+        );
+    }
+
+    #[test]
+    fn invalid_natural_language_input_is_rejected() {
+        let today = date(2026, 12, 8);
+        for raw in [
+            "",
+            "   ",
+            "someday",
+            "next someday",
+            "nextweek",
+            "3d",
+            "+d",
+            "+3",
+            "+3m",
+            "+ 3d",
+            "-3d",
+            "next monday extra",
+        ] {
+            assert_eq!(
+                parse_natural_language_date(raw, today),
+                None,
+                "{raw:?} should not parse"
+            );
+        }
+    }
+
+    #[test]
+    fn natural_language_dates_cross_month_and_year_boundaries() {
+        let today = date(2026, 12, 31);
+        assert_eq!(
+            parse_natural_language_date("tomorrow", today),
+            Some(date(2027, 1, 1))
+        );
+        assert_eq!(
+            parse_natural_language_date("next week", today),
+            Some(date(2027, 1, 7))
+        );
+        assert_eq!(
+            parse_natural_language_date("+3d", today),
+            Some(date(2027, 1, 3))
+        );
+        assert_eq!(
+            parse_natural_language_date("next monday", today),
+            Some(date(2027, 1, 4))
+        );
+
+        // 2027-01-30 is a Saturday; both offsets cross into February.
+        let today = date(2027, 1, 30);
+        assert_eq!(
+            parse_natural_language_date("+3d", today),
+            Some(date(2027, 2, 2))
+        );
+        assert_eq!(
+            parse_natural_language_date("next monday", today),
+            Some(date(2027, 2, 1))
+        );
+    }
+
+    #[test]
+    fn natural_language_parsing_respects_the_labs_toggle() {
+        let today = date(2026, 12, 8);
+        let mut editor = EditorState {
+            today,
+            formats: Formats::default(),
+            ..EditorState::default()
+        };
+
+        assert_eq!(editor.parse_manual_date("tomorrow"), None);
+        assert_eq!(
+            editor.parse_manual_date("Dec 9, 2026"),
+            Some(date(2026, 12, 9))
+        );
+        assert_eq!(
+            editor.parse_manual_date("2026-12-09"),
+            Some(date(2026, 12, 9))
+        );
+
+        editor.natural_language_dates = true;
+        assert_eq!(
+            editor.parse_manual_date("tomorrow"),
+            Some(date(2026, 12, 9))
+        );
+        assert_eq!(
+            editor.parse_manual_date("2026-12-09"),
+            Some(date(2026, 12, 9))
+        );
+        assert_eq!(editor.parse_manual_date("not a date"), None);
     }
 
     fn at(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> DateTime<Utc> {

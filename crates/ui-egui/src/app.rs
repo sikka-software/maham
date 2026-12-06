@@ -21,7 +21,7 @@ use crate::app_lock::AppLock;
 use crate::automations::AutomationsPage;
 use crate::columns::{CellEditorAction, CellEditorState, ColumnManagerAction, ColumnManagerState};
 use crate::docs_format::FormatAction;
-use crate::editor::EditorState;
+use crate::editor::{EditorOptions, EditorState};
 use crate::fonts;
 use crate::palette::{
     ListEditAction, ListEditorState, NewTaskDraft, NewTaskOutcome, NewTaskState, PaletteAction,
@@ -39,10 +39,10 @@ use crate::table;
 use crate::tags::TagManager;
 use crate::task_types::TaskTypeManager;
 use crate::theme::{
-    self, AccentScheme, Tokens, CONTROL_HEIGHT, INSPECTOR_WIDTH, MENU_BAR_HEIGHT, RADIUS_LG,
-    RADIUS_MD, RADIUS_SM, RADIUS_XL, RAIL_WIDTH, RECENT_STRIP_HEIGHT, SIDEBAR_ROW_HEIGHT,
-    SIDEBAR_WIDTH, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6, TITLE_BAR_HEIGHT,
-    WORKSPACE_BAR_HEIGHT,
+    self, AccentScheme, Tokens, CONTROL_HEIGHT, INSPECTOR_WIDTH, INSPECTOR_WIDTH_WIDE,
+    MENU_BAR_HEIGHT, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_XL, RAIL_WIDTH, RECENT_STRIP_HEIGHT,
+    SIDEBAR_ROW_HEIGHT, SIDEBAR_WIDTH, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5, SPACE_6,
+    TITLE_BAR_HEIGHT, WORKSPACE_BAR_HEIGHT,
 };
 use crate::whiteboards::WhiteboardsPage;
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
@@ -16916,10 +16916,7 @@ impl MahamApp {
             .start_of_week(self.calendar_anchor);
         let days: Vec<NaiveDate> = (0..7)
             .map(|offset| start + chrono::Duration::days(offset))
-            .filter(|date| {
-                self.calendar_show_weekends
-                    || !matches!(date.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun)
-            })
+            .filter(|date| self.calendar_show_weekends || !is_weekend_day(*date))
             .collect();
         let width = ui.available_width();
         let height = ui.available_height().max(200.0);
@@ -16937,6 +16934,9 @@ impl MahamApp {
                 egui::pos2(grid.left() + col_w * index as f32, grid.top()),
                 egui::vec2(col_w, height),
             );
+            if self.prefs.labs_highlight_weekends && is_weekend_day(date) {
+                painter.rect_filled(cell, CornerRadius::ZERO, tokens.panel);
+            }
             painter.vline(cell.left(), cell.y_range(), Stroke::new(1.0, tokens.border));
             if date == today {
                 painter.rect_filled(
@@ -18844,13 +18844,18 @@ impl MahamApp {
                         egui::vec2(width, ui.available_height()),
                         Layout::top_down(Align::Min),
                         |ui| {
+                            let today = self.engine.today();
                             self.editor.show(
                                 ui,
                                 &tokens,
                                 &mut self.engine,
                                 &mut self.toast,
-                                self.prefs.formats(),
-                                self.prefs.week_start_day(),
+                                EditorOptions {
+                                    formats: self.prefs.formats(),
+                                    week_start: self.prefs.week_start_day(),
+                                    today,
+                                    natural_language_dates: self.prefs.labs_natural_language_dates,
+                                },
                             );
                         },
                     );
@@ -18900,13 +18905,23 @@ impl MahamApp {
 
     fn show_inspector(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
-        let inspector_width = (ui.available_width() * 0.5).clamp(360.0, INSPECTOR_WIDTH);
-        Panel::right("inspector")
+        let today = self.engine.today();
+        let wide = self.prefs.labs_wide_task_panel;
+        let max_inspector_width = if wide {
+            INSPECTOR_WIDTH_WIDE
+        } else {
+            INSPECTOR_WIDTH
+        };
+        let inspector_width = (ui.available_width() * 0.5).clamp(360.0, max_inspector_width);
+        // A separate panel id gives the wide experiment its own default and
+        // remembered size, so turning it on takes effect without a restart.
+        let panel_id = if wide { "inspector-wide" } else { "inspector" };
+        Panel::right(panel_id)
             .resizable(true)
             .show_separator_line(false)
             .default_size(inspector_width)
             .min_size(360.0)
-            .max_size(INSPECTOR_WIDTH)
+            .max_size(max_inspector_width)
             .frame(Frame::NONE.fill(tokens.bg).inner_margin(Margin {
                 left: 0,
                 right: 12,
@@ -18935,8 +18950,12 @@ impl MahamApp {
                     &tokens,
                     &mut self.engine,
                     &mut self.toast,
-                    self.prefs.formats(),
-                    self.prefs.week_start_day(),
+                    EditorOptions {
+                        formats: self.prefs.formats(),
+                        week_start: self.prefs.week_start_day(),
+                        today,
+                        natural_language_dates: self.prefs.labs_natural_language_dates,
+                    },
                 );
                 self.handle_editor_attach_request();
                 self.handle_editor_open_window();
@@ -20203,6 +20222,11 @@ fn weekday_name(weekday: chrono::Weekday) -> &'static str {
         Weekday::Sat => "Sat",
         Weekday::Sun => "Sun",
     }
+}
+
+/// Saturday and Sunday, the columns the Labs weekend tint covers.
+fn is_weekend_day(date: NaiveDate) -> bool {
+    matches!(date.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun)
 }
 
 fn calendar_week_label(anchor: NaiveDate, week_start: WeekStart) -> String {
@@ -23647,6 +23671,14 @@ mod tests {
             calendar_week_label(date(2026, 12, 7), WeekStart::Monday),
             "Dec 7 – 13, 2026"
         );
+    }
+
+    #[test]
+    fn weekend_columns_are_saturday_and_sunday() {
+        assert!(!is_weekend_day(date(2026, 12, 4)));
+        assert!(is_weekend_day(date(2026, 12, 5)));
+        assert!(is_weekend_day(date(2026, 12, 6)));
+        assert!(!is_weekend_day(date(2026, 12, 7)));
     }
 
     #[test]

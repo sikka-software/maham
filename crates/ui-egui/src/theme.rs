@@ -40,6 +40,8 @@ pub const RAIL_WIDTH: f32 = 64.0;
 pub const SIDEBAR_WIDTH: f32 = 256.0;
 pub const SIDEBAR_ROW_HEIGHT: f32 = 30.0;
 pub const INSPECTOR_WIDTH: f32 = 601.0;
+/// Wide task panel used by the Labs experiment, about 18% wider.
+pub const INSPECTOR_WIDTH_WIDE: f32 = INSPECTOR_WIDTH * 1.18;
 
 pub const RADIUS_SM: u8 = 4;
 pub const RADIUS_MD: u8 = 6;

@@ -285,6 +285,15 @@ pub struct Preferences {
     /// Show the lock screen when Maham starts.
     #[serde(default)]
     pub app_lock_on_startup: bool,
+    /// Experimental: accept words like tomorrow or +3d in the Dates field.
+    #[serde(default)]
+    pub labs_natural_language_dates: bool,
+    /// Experimental: open the task inspector at a wider default width.
+    #[serde(default)]
+    pub labs_wide_task_panel: bool,
+    /// Experimental: tint weekend columns in the calendar week view.
+    #[serde(default)]
+    pub labs_highlight_weekends: bool,
 }
 
 fn default_dashboard_cards() -> Vec<String> {
@@ -495,6 +504,9 @@ impl Default for Preferences {
             app_lock_salt: String::new(),
             app_lock_idle_minutes: default_app_lock_idle_minutes(),
             app_lock_on_startup: false,
+            labs_natural_language_dates: false,
+            labs_wide_task_panel: false,
+            labs_highlight_weekends: false,
         }
     }
 }
@@ -1533,6 +1545,7 @@ impl SettingsPage {
                                 &mut action,
                             );
                             api_and_webhooks(ui, tokens, &mut self.audit);
+                            labs(ui, tokens, prefs);
                             help(
                                 ui,
                                 tokens,
@@ -4117,6 +4130,57 @@ fn api_and_webhooks(ui: &mut Ui, tokens: &Tokens, panel: &mut AuditPanel) {
     );
 }
 
+fn labs(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
+    section(
+        ui,
+        tokens,
+        "Labs",
+        "Experimental features may change or be removed.",
+        |ui| {
+            toggle_row(
+                ui,
+                tokens,
+                "Natural language dates",
+                "Type today, tomorrow, next week, or +3d in the manual date field.",
+                &mut prefs.labs_natural_language_dates,
+            );
+            ui.add_space(SPACE_3);
+            toggle_row(
+                ui,
+                tokens,
+                "Wide task panel",
+                "Open the task inspector about 20% wider by default.",
+                &mut prefs.labs_wide_task_panel,
+            );
+            ui.add_space(SPACE_3);
+            toggle_row(
+                ui,
+                tokens,
+                "Highlight weekends",
+                "Tint Saturday and Sunday columns in the calendar week view.",
+                &mut prefs.labs_highlight_weekends,
+            );
+            ui.add_space(SPACE_4);
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "Reset Labs", ButtonStyle::Secondary, false)
+                    .clicked()
+                {
+                    prefs.labs_natural_language_dates = false;
+                    prefs.labs_wide_task_panel = false;
+                    prefs.labs_highlight_weekends = false;
+                }
+                ui.label(
+                    RichText::new(
+                        "Turns all three experiments off. Your other settings stay as they are.",
+                    )
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+                );
+            });
+        },
+    );
+}
+
 fn task_count_label(count: usize) -> String {
     match count {
         1 => "1 task".to_owned(),
@@ -4872,6 +4936,9 @@ mod tests {
             app_lock_salt,
             app_lock_idle_minutes: 30,
             app_lock_on_startup: true,
+            labs_natural_language_dates: true,
+            labs_wide_task_panel: true,
+            labs_highlight_weekends: true,
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));
@@ -4984,6 +5051,32 @@ mod tests {
         assert!(!prefs.quiet_hours_enabled);
         assert_eq!(prefs.quiet_start, "22:00");
         assert_eq!(prefs.quiet_end, "07:00");
+        assert!(!prefs.labs_natural_language_dates);
+        assert!(!prefs.labs_wide_task_panel);
+        assert!(!prefs.labs_highlight_weekends);
+    }
+
+    #[test]
+    fn labs_preferences_round_trip_and_default_off() {
+        let prefs = Preferences::default();
+        assert!(!prefs.labs_natural_language_dates);
+        assert!(!prefs.labs_wide_task_panel);
+        assert!(!prefs.labs_highlight_weekends);
+
+        let prefs = Preferences::from_json(
+            r#"{
+                "labs_natural_language_dates": true,
+                "labs_wide_task_panel": true,
+                "labs_highlight_weekends": true
+            }"#,
+        )
+        .expect("preferences load");
+        assert!(prefs.labs_natural_language_dates);
+        assert!(prefs.labs_wide_task_panel);
+        assert!(prefs.labs_highlight_weekends);
+
+        let json = prefs.to_json().expect("preferences serialize");
+        assert_eq!(Preferences::from_json(&json), Some(prefs));
     }
 
     #[test]
