@@ -796,10 +796,7 @@ impl WorkspaceConfig {
             template.lists.retain_mut(|list| {
                 list.name = list.name.trim().to_owned();
                 list.description = list.description.trim().to_owned();
-                if list.name.is_empty() {
-                    return false;
-                }
-                true
+                !list.name.is_empty()
             });
             true
         });
