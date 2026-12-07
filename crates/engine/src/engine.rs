@@ -5740,10 +5740,18 @@ impl Engine {
             return Ok(Outcome::notice("Nothing to undo"));
         };
         let key = previous.key();
-        let index = self.task_index(&key)?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key || task.id == previous.id)
+            .ok_or_else(|| EngineError::TaskNotFound(key.clone()))?;
         let current = self.tasks[index].clone();
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
-        store.write_task(&previous)?;
+        if current.key() != key {
+            store.move_task(&current.key(), &previous)?;
+        } else {
+            store.write_task(&previous)?;
+        }
         self.tasks[index] = previous;
         self.tasks.sort_by(compare_tasks);
         self.apply_status_catalog();
@@ -5758,10 +5766,18 @@ impl Engine {
             return Ok(Outcome::notice("Nothing to redo"));
         };
         let key = next.key();
-        let index = self.task_index(&key)?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key || task.id == next.id)
+            .ok_or_else(|| EngineError::TaskNotFound(key.clone()))?;
         let current = self.tasks[index].clone();
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
-        store.write_task(&next)?;
+        if current.key() != key {
+            store.move_task(&current.key(), &next)?;
+        } else {
+            store.write_task(&next)?;
+        }
         self.tasks[index] = next;
         self.tasks.sort_by(compare_tasks);
         self.apply_status_catalog();
@@ -6622,6 +6638,7 @@ impl Engine {
             .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
 
         let mut task = self.tasks[index].clone();
+        let previous = task.clone();
         if task.list == target {
             return Ok(Outcome::updated(task.key()));
         }
@@ -6643,6 +6660,7 @@ impl Engine {
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.move_task(key, &task)?;
+        self.remember_undo(previous);
         self.tasks[index] = task;
         self.tasks.sort_by(compare_tasks);
         self.apply_status_catalog();
@@ -14859,6 +14877,51 @@ mod tests {
         assert_eq!(engine.task(&key).unwrap().checklists[0].name, "Plan");
         engine.execute(Command::RedoTaskEdit).unwrap();
         assert_eq!(engine.task(&key).unwrap().checklists[0].name, "Renamed");
+    }
+
+    #[test]
+    fn undo_and_redo_move_tasks_between_lists() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "One".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "Two".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Move me".to_owned(),
+                list: Some("S/One".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let moved = engine
+            .execute(Command::MoveTaskToList {
+                key: key.clone(),
+                list: Some("S/Two".to_owned()),
+            })
+            .unwrap()
+            .task
+            .unwrap();
+        assert_eq!(engine.task(&moved).unwrap().list.as_deref(), Some("S/Two"));
+        engine.execute(Command::UndoTaskEdit).unwrap();
+        assert_eq!(engine.task(&key).unwrap().list.as_deref(), Some("S/One"));
+        engine.execute(Command::RedoTaskEdit).unwrap();
+        assert_eq!(engine.task(&moved).unwrap().list.as_deref(), Some("S/Two"));
     }
 
     #[test]

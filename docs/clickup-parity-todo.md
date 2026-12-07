@@ -657,8 +657,9 @@ building more screens.
       from the task panel More menu and `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`
       (plus `Ctrl+Y`) when no text field has focus. **Undo last delete**
       restores the newest trashed task, and pasted-asset attachment and checklist
-      edits are included; menu labels show the available undo/redo depth.
-      Create/move commands and a history UI remain.
+      edits are included; menu labels show the available undo/redo depth, and
+      list moves restore the Markdown file to its old path. Task creation and a
+      history UI remain.
 - [ ] Public read-only task view with comments disabled and an optional expiry.
 - [ ] Print task or save as PDF.
 
