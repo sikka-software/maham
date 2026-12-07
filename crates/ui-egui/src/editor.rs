@@ -2006,6 +2006,12 @@ impl EditorState {
                         Err(err) => toast.error(format!("Could not create task: {err}")),
                     }
                 }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(if self.dirty { "Saving…" } else { "Saved" })
+                        .font(fonts::regular(9.5))
+                        .color(tokens.text_faint),
+                );
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;

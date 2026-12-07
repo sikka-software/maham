@@ -1050,7 +1050,8 @@ still TODO.
   and drag-to-reposition persisted as `cover_position` in frontmatter. Each
   attachment row copies its workspace-relative asset path; the Files header
   shows total size, copies every path, and exports all attachments to
-  `<workspace>/exports/<task>/` on native. Reference:
+  `<workspace>/exports/<task>/` on native. The task header shows “Saving…” while
+  the debounced autosave is pending and “Saved” afterwards. Reference:
   `target/ui-lab/task-cover/cover-picker.png` and `cover-applied.png`.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows
   waiting-on and derived blocking tasks, with add and remove actions. Self-links

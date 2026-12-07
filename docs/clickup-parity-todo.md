@@ -676,7 +676,9 @@ building more screens.
 - [ ] Add inline property editing from the panel with the same popups as the
       table.
 - [ ] Add keyboard navigation between fields and actions.
-- [ ] Add unsaved-change protection and autosave indicators.
+- [x] **Partial:** the task panel header shows “Saving…” while the debounced
+      autosave is pending and “Saved” once written. Explicit unsaved-change
+      protection when closing/ switching tasks remains.
 - [ ] Add empty, loading, error, deleted, and permission-denied states.
 - [ ] **Partial:** task activity records field-level changes, comments,
       attachments, and time entries with local actor/time. Automations,
