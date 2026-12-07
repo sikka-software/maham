@@ -2101,6 +2101,46 @@ impl EditorState {
                             }
                             ui.close();
                         }
+                        let lists = engine.lists().to_vec();
+                        ui.menu_button("Move to List", |ui| {
+                            for list in &lists {
+                                if ui.button(list_name(list)).clicked() {
+                                    match engine.execute(Command::MoveTaskToList {
+                                        key: task.key(),
+                                        list: Some(list.clone()),
+                                    }) {
+                                        Ok(_) => toast.success("Task moved"),
+                                        Err(err) => {
+                                            toast.error(format!("Could not move task: {err}"))
+                                        }
+                                    }
+                                    ui.close();
+                                }
+                            }
+                            if task.list.is_some() && ui.button("Inbox").clicked() {
+                                match engine.execute(Command::MoveTaskToList {
+                                    key: task.key(),
+                                    list: None,
+                                }) {
+                                    Ok(_) => toast.success("Task moved to Inbox"),
+                                    Err(err) => toast.error(format!("Could not move task: {err}")),
+                                }
+                                ui.close();
+                            }
+                        });
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Doc,
+                            "Copy task ID",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            ui.ctx().copy_text(task.id.clone());
+                            toast.success("Task ID copied");
+                            ui.close();
+                        }
                         if widgets::menu_item(
                             ui,
                             tokens,

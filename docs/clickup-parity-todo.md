@@ -633,7 +633,10 @@ building more screens.
 - [ ] ClickUp task context menu: open, open in new tab/window, copy link, copy
       ID, duplicate, merge, move, copy, convert, add to List, add to sprint,
       create follow-up, remind me, watch, archive, delete.
-- [ ] Task panel `...` menu with the same actions.
+- [x] **Partial:** the task panel More menu offers milestone, privacy, save as
+      template, Move to List (including Inbox), Copy task ID, Duplicate…,
+      Merge into…, Delete, Close, and Open in new window. Right-click row menu,
+      copy link, convert, add to sprint, follow-up, and reminders remain.
 - [ ] **Partial:** row hover actions include checkbox, quick status, add
       subtask, edit tags, inline rename, and more. Quick assignee and comment
       actions are still missing.

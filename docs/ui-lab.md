@@ -320,6 +320,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/relationships-tab.txt --out target/ui-lab/relationships-tab
 ```
 
+[`move-task.txt`](ui-lab/move-task.txt) opens the task panel's Move to List
+submenu:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/move-workspace \
+    --script docs/ui-lab/move-task.txt --out target/ui-lab/move-task
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:
