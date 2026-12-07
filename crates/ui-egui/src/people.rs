@@ -245,7 +245,9 @@ impl PeoplePage {
                                 let inactive = !person.is_active();
                                 let (rect, response) =
                                     ui.allocate_exact_size(egui::vec2(width, 58.0), Sense::click());
-                                let accessible_name = if inactive {
+                                let accessible_name = if person.is_agent() {
+                                    format!("{} — AI agent", person.name)
+                                } else if inactive {
                                     format!("{} · Inactive", person.name)
                                 } else {
                                     person.name.clone()
@@ -312,10 +314,15 @@ impl PeoplePage {
                                     egui::pos2(rect.right() - 146.0, rect.bottom()),
                                 );
                                 let painter = ui.painter().with_clip_rect(text_clip);
+                                let name_label = if person.is_agent() {
+                                    format!("{}  ·  AI", person.name)
+                                } else {
+                                    person.name.clone()
+                                };
                                 painter.text(
                                     egui::pos2(rect.left() + 54.0, rect.top() + 21.0),
                                     Align2::LEFT_CENTER,
-                                    &person.name,
+                                    &name_label,
                                     fonts::medium(13.0),
                                     if inactive {
                                         tokens.text_muted
@@ -770,6 +777,13 @@ impl PeoplePage {
                                             tokens.text
                                         }),
                                 );
+                                if person.is_agent() {
+                                    ui.label(
+                                        RichText::new("AI agent")
+                                            .font(fonts::medium(10.5))
+                                            .color(tokens.accent),
+                                    );
+                                }
                                 if inactive {
                                     inactive_badge(ui, tokens);
                                 }
