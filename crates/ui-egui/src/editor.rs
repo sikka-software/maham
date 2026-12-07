@@ -2244,6 +2244,25 @@ impl EditorState {
                         if widgets::menu_item(
                             ui,
                             tokens,
+                            Icon::ArchiveRestore,
+                            "Undo last delete",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            match engine.execute(Command::UndoLastDelete) {
+                                Ok(outcome) => {
+                                    if let Some(notice) = outcome.notice {
+                                        toast.success(notice);
+                                    }
+                                }
+                                Err(err) => toast.error(format!("Could not restore: {err}")),
+                            }
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
                             Icon::Doc,
                             "Copy task ID",
                             tokens.text_muted,

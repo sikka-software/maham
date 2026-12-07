@@ -1310,6 +1310,7 @@ impl Engine {
             Command::DeleteTask { key } => self.delete_task(&key),
             Command::ListTrash => self.list_trash(),
             Command::RestoreTask { trash_id } => self.restore_task(&trash_id),
+            Command::UndoLastDelete => self.undo_last_delete(),
             Command::PurgeTask { trash_id } => self.purge_task(&trash_id),
             Command::EmptyTrash => self.empty_trash(),
             Command::MoveTaskToList { key, list } => self.move_task_to_list(&key, list),
@@ -2322,6 +2323,12 @@ impl Engine {
                     )
                 })
             }
+            Command::UndoLastDelete => Some(make(
+                "UndoLastDelete",
+                "Restored the newest trashed task".to_owned(),
+                None,
+                AuditSnapshot::Always,
+            )),
             Command::PurgeTask { trash_id } => {
                 let entry = self.trash.iter().find(|entry| entry.id == *trash_id);
                 let title = entry
@@ -6517,6 +6524,14 @@ impl Engine {
         sort_trash(&mut entries);
         self.trash = entries;
         Ok(Outcome::none())
+    }
+
+    fn undo_last_delete(&mut self) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let Some(entry) = self.trash.first().cloned() else {
+            return Ok(Outcome::notice("Nothing to restore"));
+        };
+        self.restore_task(&entry.id)
     }
 
     fn restore_task(&mut self, trash_id: &str) -> Result<Outcome, EngineError> {
@@ -14757,6 +14772,41 @@ mod tests {
         engine.execute(Command::UndoTaskEdit).unwrap();
         assert_eq!(engine.task(&key).unwrap().title, "One");
         assert!(engine.execute(Command::UndoTaskEdit).is_ok());
+    }
+
+    #[test]
+    fn undo_last_delete_restores_newest_trashed_task() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let first = engine
+            .execute(Command::CreateTask {
+                title: "First".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let second = engine
+            .execute(Command::CreateTask {
+                title: "Second".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::DeleteTask { key: first.clone() })
+            .unwrap();
+        engine
+            .execute(Command::DeleteTask {
+                key: second.clone(),
+            })
+            .unwrap();
+        engine.execute(Command::UndoLastDelete).unwrap();
+        assert!(engine.task(&second).is_some());
+        assert!(engine.task(&first).is_none());
+        engine.execute(Command::UndoLastDelete).unwrap();
+        assert!(engine.task(&first).is_some());
+        assert!(engine.execute(Command::UndoLastDelete).is_ok());
     }
 
     #[test]

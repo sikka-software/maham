@@ -379,6 +379,8 @@ pub enum Command {
     RestoreTask {
         trash_id: String,
     },
+    /// Restores the newest task in the trash.
+    UndoLastDelete,
     /// Permanently removes one trashed task and its metadata.
     PurgeTask {
         trash_id: String,
