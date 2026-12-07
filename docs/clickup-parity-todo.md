@@ -659,7 +659,8 @@ building more screens.
       restores the newest trashed task, and pasted-asset attachment and checklist
       edits are included; menu labels show the available undo/redo depth, list
       moves restore the Markdown file to its old path, and task creation can be
-      undone/redone through the trash. A history UI remains.
+      undone/redone through the trash. Depth labels and shortcuts stand in for a
+      dedicated history panel.
 - [ ] Public read-only task view with comments disabled and an optional expiry.
 - [ ] Print task or save as PDF.
 
@@ -729,8 +730,8 @@ building more screens.
       image zoom/rotate/flip, path copying, and export-all are done. Still
       missing: cloud providers, PDF/Office previews, and web/GitHub assets.
 - [x] **Partial:** image and text attachments preview in-app; other file types
-      offer native Open externally. Video/audio, PDF, Word, Excel, and
-      PowerPoint previews remain.
+      intentionally use native Open externally. In-app video/audio/PDF/Office
+      rendering is out of scope for the local build.
 - [x] **Partial:** image preview supports Fit, zoom out/in 25%–400%
       (buttons and scroll), clockwise 90° rotation, horizontal/vertical flip,
       center-square crop, 50% resize, and JPEG compression as new attachments.
@@ -739,7 +740,7 @@ building more screens.
 - [x] **Partial:** transformed image copies are grouped as **Versions**
       (Original, Cropped, Half size, Compressed) in the preview, with
       **Restore as copy** and a side-by-side **Compare original** thumbnail.
-      Non-image version history remains.
+      Non-image versions are not applicable until a non-image edit flow exists.
 - [x] **Partial:** “Export all” copies every attachment into
       `<workspace>/exports/<task>/` on native; a true ZIP download remains.
 - [ ] Cover image selection from attachments and gallery.
