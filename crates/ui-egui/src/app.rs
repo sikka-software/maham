@@ -14,8 +14,8 @@ use egui::{
 use maham_engine::{
     day_delta, list_folder, list_name, list_space, shift_date, ColumnConfig, Command,
     CompletionWarnings, DueFilter, DuplicateOptions, Engine, FieldValue, Filter, GitStatus,
-    ListFilter, Priority, SearchFilters, SearchHit, SearchKind, Status, StatusDef, Task, TaskPatch,
-    TaskTypeDef, Theme, ViewKind, ViewSettings, COL_TITLE,
+    ListFilter, Priority, SearchFilters, SearchHit, SearchKind, SpaceMeta, Status, StatusDef, Task,
+    TaskPatch, TaskTypeDef, Theme, ViewKind, ViewSettings, COL_TITLE,
 };
 
 use crate::app_lock::AppLock;
@@ -6033,11 +6033,7 @@ impl MahamApp {
                                 space_selected,
                                 collapsed,
                                 0.0,
-                                self.engine
-                                    .config()
-                                    .space_meta
-                                    .get(space)
-                                    .and_then(|meta| crate::theme::parse_color(&meta.color)),
+                                space_brand(&self.engine, space),
                             );
                             if row.toggle.clicked() {
                                 if collapsed {
@@ -6163,7 +6159,7 @@ impl MahamApp {
                                     folder_selected,
                                     folder_collapsed,
                                     20.0,
-                                    None,
+                                    SpaceBrand::default(),
                                 );
                                 if folder_row.toggle.clicked() {
                                     if folder_collapsed {
@@ -6703,11 +6699,7 @@ impl MahamApp {
                         selected,
                         collapsed,
                         0.0,
-                        self.engine
-                            .config()
-                            .space_meta
-                            .get(space)
-                            .and_then(|meta| crate::theme::parse_color(&meta.color)),
+                        space_brand(&self.engine, space),
                     );
                     if row.toggle.clicked() {
                         if collapsed {
@@ -6819,7 +6811,7 @@ impl MahamApp {
                             folder_selected,
                             folder_collapsed,
                             20.0,
-                            None,
+                            SpaceBrand::default(),
                         );
                         if folder_row.toggle.clicked() {
                             if folder_collapsed {
@@ -27953,6 +27945,29 @@ struct SidebarSpaceRow {
 
 /// A ClickUp-style space row: disclosure chevron, coloured folder glyph, and
 /// hover-only add / overflow actions on the right.
+/// Sidebar colour and icon saved for a Space.
+#[derive(Clone, Copy, Default)]
+struct SpaceBrand {
+    color: Option<Color32>,
+    icon: Option<Icon>,
+}
+
+fn space_brand(engine: &Engine, space: &str) -> SpaceBrand {
+    let Some(meta) = engine.config().space_meta.get(space) else {
+        return SpaceBrand::default();
+    };
+    SpaceBrand {
+        color: crate::theme::parse_color(&meta.color),
+        icon: space_icon(meta),
+    }
+}
+
+/// Maps a saved Space icon id to the icon painted on its sidebar tile.
+fn space_icon(meta: &SpaceMeta) -> Option<Icon> {
+    let icon = meta.icon.trim();
+    (!icon.is_empty()).then(|| widgets::task_type_icon(icon))
+}
+
 fn sidebar_space_row(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -27960,7 +27975,7 @@ fn sidebar_space_row(
     kind: TreeRowKind,
     selected: bool,
     collapsed: bool,
-    space_color: Option<Color32>,
+    brand: SpaceBrand,
 ) -> SidebarSpaceRow {
     let width = ui.available_width();
     let (rect, response) =
@@ -28022,19 +28037,29 @@ fn sidebar_space_row(
             ui.painter().rect_filled(
                 tile,
                 CornerRadius::same(4),
-                space_color.unwrap_or_else(|| list_color(label)),
+                brand.color.unwrap_or_else(|| list_color(label)),
             );
-            ui.painter().text(
-                tile.center(),
-                Align2::CENTER_CENTER,
-                label
-                    .chars()
-                    .find(|ch| ch.is_alphanumeric())
-                    .map(|ch| ch.to_uppercase().to_string())
-                    .unwrap_or_else(|| "S".to_owned()),
-                fonts::semibold(11.0),
-                Color32::WHITE,
-            );
+            if let Some(icon) = brand.icon {
+                widgets::paint_icon(
+                    ui.painter(),
+                    tile.shrink(4.0),
+                    icon,
+                    Color32::WHITE,
+                    Color32::TRANSPARENT,
+                );
+            } else {
+                ui.painter().text(
+                    tile.center(),
+                    Align2::CENTER_CENTER,
+                    label
+                        .chars()
+                        .find(|ch| ch.is_alphanumeric())
+                        .map(|ch| ch.to_uppercase().to_string())
+                        .unwrap_or_else(|| "S".to_owned()),
+                    fonts::semibold(11.0),
+                    Color32::WHITE,
+                );
+            }
             rect.left() + 34.0
         }
         TreeRowKind::Folder => {
@@ -28159,7 +28184,7 @@ fn sidebar_indented_space_row(
     selected: bool,
     collapsed: bool,
     indent: f32,
-    space_color: Option<Color32>,
+    brand: SpaceBrand,
 ) -> SidebarSpaceRow {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -28170,7 +28195,7 @@ fn sidebar_indented_space_row(
             Layout::top_down(Align::Min),
             |ui| {
                 ui.set_width(width);
-                sidebar_space_row(ui, tokens, label, kind, selected, collapsed, space_color)
+                sidebar_space_row(ui, tokens, label, kind, selected, collapsed, brand)
             },
         )
         .inner

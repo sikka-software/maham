@@ -1150,7 +1150,7 @@ still TODO.
   `personal-profile.png`, and `workspace-switcher.png`.
 - Settings → **Spaces** edits a local Space description, `#RRGGBB` colour, and
   built-in icon, persisted in `space_meta` in the workspace config. A valid
-  colour paints that Space’s sidebar tile. Reference:
+  colour and icon paint that Space’s sidebar tile. Reference:
   `target/ui-lab/space-settings/space-settings.png` and
   `space-sidebar-color.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format

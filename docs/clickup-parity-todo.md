@@ -455,8 +455,8 @@ building more screens.
 
 - [ ] Space name, description, icon, colour, and avatar.
 - [x] **Partial:** Space description, colour, and icon are editable in
-      Settings → Spaces and persisted in `space_meta`; the saved colour paints
-      the sidebar tile. Archive/restore, icon rendering, and privacy remain.
+      Settings → Spaces and persisted in `space_meta`; the saved colour and icon
+      paint the sidebar tile. Archive/restore and privacy remain.
 - [ ] Space statuses, status groups, status templates, and default status.
 - [ ] Space ClickApps: enable/disable sprints, points, time tracking, tags,
       priorities, dependencies, milestones, reminders, custom IDs, multiple
