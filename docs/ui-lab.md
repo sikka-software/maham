@@ -356,6 +356,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/attachment-zoom.txt --out target/ui-lab/attachment-zoom
 ```
 
+[`relationships-collapsed.txt`](ui-lab/relationships-collapsed.txt) collapses the
+Relationships sections to summary counts:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/related-workspace \
+    --script docs/ui-lab/relationships-collapsed.txt --out target/ui-lab/relationships-collapsed
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:

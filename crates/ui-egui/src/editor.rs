@@ -86,6 +86,7 @@ pub struct EditorState {
     expanded: bool,
     attachment_preview: Option<String>,
     attachment_zoom: Option<f32>,
+    collapsed_sections: BTreeSet<String>,
     cover_picker: bool,
     textures: BTreeMap<String, egui::TextureHandle>,
     dirty: bool,
@@ -4361,6 +4362,7 @@ impl EditorState {
             .collect();
         let unresolved = engine.unresolved_dependencies(&key);
 
+        let dependencies_collapsed = self.collapsed_sections.contains("dependencies");
         ui.add_space(SPACE_4);
         ui.horizontal(|ui| {
             ui.add_space(8.0);
@@ -4372,13 +4374,38 @@ impl EditorState {
                 tokens.text_muted,
                 Color32::TRANSPARENT,
             );
-            ui.label(
-                RichText::new("Dependencies")
-                    .font(fonts::semibold(13.0))
-                    .color(tokens.text),
+            let label = ui.add(
+                Label::new(
+                    RichText::new("Dependencies")
+                        .font(fonts::semibold(13.0))
+                        .color(tokens.text),
+                )
+                .sense(Sense::click()),
             );
+            if label.clicked() {
+                if dependencies_collapsed {
+                    self.collapsed_sections.remove("dependencies");
+                } else {
+                    self.collapsed_sections.insert("dependencies".to_owned());
+                }
+            }
         });
         ui.add_space(SPACE_1);
+        if dependencies_collapsed {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new(format!(
+                        "{} waiting · {} blocking",
+                        waiting.len(),
+                        blocking.len()
+                    ))
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_faint),
+                );
+            });
+            return;
+        }
 
         for (dependency_key, title) in &waiting {
             ui.horizontal(|ui| {
@@ -4501,6 +4528,7 @@ impl EditorState {
             .map(|candidate| (candidate.key(), candidate.title.clone()))
             .collect();
 
+        let related_collapsed = self.collapsed_sections.contains("related");
         ui.add_space(SPACE_4);
         ui.horizontal(|ui| {
             ui.add_space(8.0);
@@ -4512,13 +4540,38 @@ impl EditorState {
                 tokens.text_muted,
                 Color32::TRANSPARENT,
             );
-            ui.label(
-                RichText::new("Related")
-                    .font(fonts::semibold(13.0))
-                    .color(tokens.text),
+            let label = ui.add(
+                Label::new(
+                    RichText::new("Related")
+                        .font(fonts::semibold(13.0))
+                        .color(tokens.text),
+                )
+                .sense(Sense::click()),
             );
+            if label.clicked() {
+                if related_collapsed {
+                    self.collapsed_sections.remove("related");
+                } else {
+                    self.collapsed_sections.insert("related".to_owned());
+                }
+            }
         });
         ui.add_space(SPACE_1);
+        if related_collapsed {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new(format!(
+                        "{} related · {} reverse",
+                        related.len(),
+                        reverse.len()
+                    ))
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_faint),
+                );
+            });
+            return;
+        }
 
         for (related_key, title) in &related {
             ui.horizontal(|ui| {

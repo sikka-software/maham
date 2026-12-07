@@ -1065,7 +1065,8 @@ still TODO.
   panel lists clickable direct and reverse references with add/remove actions;
   deleting a task clears links to it, and duplicates start without inherited
   relationships. Docs links and side-panel previews remain. Dependencies and
-  related links also live in a dedicated **Relationships** rail tab.
+  related links also live in a dedicated **Relationships** rail tab; both
+  headers collapse to summary counts for the session.
   Reference: `target/ui-lab/related-tasks/related-tasks.png` and
   `target/ui-lab/relationships-tab/relationships-tab.png`.
 - Window footer: 6 px status strip plus the rail's Invite item and the

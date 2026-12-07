@@ -672,7 +672,9 @@ building more screens.
       preferred mode.
 - [x] Previous/next navigation, resize, close, expand/collapse, and open in a
       new native window.
-- [ ] Add collapsible sections with remembered state.
+- [x] **Partial:** Dependencies and Related sections collapse/expand and show
+      summary counts; collapse state is session-only. Persisting it per task and
+      collapsing every property section remain.
 - [ ] Add inline property editing from the panel with the same popups as the
       table.
 - [ ] Add keyboard navigation between fields and actions.

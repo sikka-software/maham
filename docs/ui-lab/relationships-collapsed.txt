@@ -1,0 +1,13 @@
+# Relationships collapse: collapse Dependencies and Related to summary counts.
+# Run from the repository root with the related-workspace fixture:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/related-workspace `
+#       --script docs/ui-lab/relationships-collapsed.txt --out target/ui-lab/relationships-collapsed
+resize 1440x1000
+click "All Tasks"
+click "Book the dentist"
+click "Relationships tab"
+click "Dependencies"
+click "Related"
+shot relationships-collapsed
