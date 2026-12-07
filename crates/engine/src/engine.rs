@@ -5784,12 +5784,14 @@ impl Engine {
         self.require_store()?;
         let index = self.task_index(key)?;
         let mut task = self.tasks[index].clone();
+        let previous = task.clone();
         let checklist = task
             .checklists
             .iter_mut()
             .find(|checklist| checklist.id == checklist_id)
             .ok_or_else(|| EngineError::ChecklistNotFound(checklist_id.to_owned()))?;
         edit(checklist)?;
+        self.remember_undo(previous);
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -14817,6 +14819,38 @@ mod tests {
         engine.execute(Command::UndoLastDelete).unwrap();
         assert!(engine.task(&first).is_some());
         assert!(engine.execute(Command::UndoLastDelete).is_ok());
+    }
+
+    #[test]
+    fn undo_restores_checklist_edits() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Checklist".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::AddChecklist {
+                key: key.clone(),
+                name: "Plan".to_owned(),
+            })
+            .unwrap();
+        let checklist_id = engine.task(&key).unwrap().checklists[0].id.clone();
+        engine
+            .execute(Command::RenameChecklist {
+                key: key.clone(),
+                checklist_id,
+                name: "Renamed".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().checklists[0].name, "Renamed");
+        engine.execute(Command::UndoTaskEdit).unwrap();
+        assert_eq!(engine.task(&key).unwrap().checklists[0].name, "Plan");
+        engine.execute(Command::RedoTaskEdit).unwrap();
+        assert_eq!(engine.task(&key).unwrap().checklists[0].name, "Renamed");
     }
 
     #[test]
