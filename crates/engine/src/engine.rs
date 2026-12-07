@@ -1413,6 +1413,7 @@ impl Engine {
                 color,
             } => self.update_person(&id, name, email, title, color),
             Command::SetPersonActive { id, active } => self.set_person_active(&id, active),
+            Command::SetPersonKind { id, kind } => self.set_person_kind(&id, kind),
             Command::DeletePerson { id } => self.delete_person(&id),
             Command::CreateWhiteboard { name } => self.create_whiteboard(name),
             Command::UpdateWhiteboard { board } => self.update_whiteboard(board),
@@ -2601,6 +2602,20 @@ impl Engine {
                     "{} person \"{}\"",
                     if *active { "Activated" } else { "Deactivated" },
                     self.audit_person_name(id)
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetPersonKind { id, kind } => Some(make(
+                "SetPersonKind",
+                format!(
+                    "Marked \"{}\" as {}",
+                    self.audit_person_name(id),
+                    if kind.eq_ignore_ascii_case("agent") {
+                        "an AI agent"
+                    } else {
+                        "a person"
+                    }
                 ),
                 None,
                 AuditSnapshot::config(self.config.clone()),
@@ -7671,6 +7686,7 @@ impl Engine {
             email: email.trim().to_owned(),
             title: title.trim().to_owned(),
             color,
+            kind: "person".to_owned(),
             active: true,
             archived: false,
         });
@@ -7762,6 +7778,32 @@ impl Engine {
             format!("{name} reactivated")
         } else {
             format!("{name} deactivated")
+        }))
+    }
+
+    fn set_person_kind(&mut self, id: &str, kind: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let kind = if kind.trim().eq_ignore_ascii_case("agent") {
+            "agent".to_owned()
+        } else {
+            "person".to_owned()
+        };
+        let mut next = self.config.clone();
+        let index = next
+            .people
+            .iter()
+            .position(|person| person.id == id)
+            .ok_or_else(|| EngineError::InvalidField(format!("Person '{id}' was not found")))?;
+        if next.people[index].kind == kind {
+            return Ok(Outcome::none());
+        }
+        next.people[index].kind = kind.clone();
+        let name = next.people[index].name.clone();
+        self.replace_config(next)?;
+        Ok(Outcome::notice(if kind == "agent" {
+            format!("{name} is now an AI agent")
+        } else {
+            format!("{name} is now a person")
         }))
     }
 
@@ -14394,6 +14436,58 @@ mod tests {
             })
             .unwrap();
         assert!(reopened.config().checklist_templates.is_empty());
+    }
+
+    #[test]
+    fn person_kind_marks_ai_agents_and_persists() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddPerson {
+                name: "Agent Smith".to_owned(),
+                email: "agent@example.com".to_owned(),
+                title: "Research agent".to_owned(),
+                color: "#4A9EFF".to_owned(),
+            })
+            .unwrap();
+        let id = engine
+            .people()
+            .iter()
+            .find(|person| person.name == "Agent Smith")
+            .expect("person added")
+            .id
+            .clone();
+        assert!(!engine
+            .people()
+            .iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .is_agent());
+        engine
+            .execute(Command::SetPersonKind {
+                id: id.clone(),
+                kind: "agent".to_owned(),
+            })
+            .unwrap();
+        assert!(engine
+            .people()
+            .iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .is_agent());
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened
+            .people()
+            .iter()
+            .find(|person| person.id == id)
+            .is_some_and(|person| person.is_agent()));
+        reopened
+            .execute(Command::SetPersonKind {
+                id,
+                kind: "person".to_owned(),
+            })
+            .unwrap();
     }
 
     #[test]

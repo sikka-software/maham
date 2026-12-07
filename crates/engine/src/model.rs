@@ -332,6 +332,9 @@ pub struct Person {
     pub title: String,
     #[serde(default = "default_person_color")]
     pub color: String,
+    /// `person` for the local user, `agent` for a local AI teammate.
+    #[serde(default = "default_person_kind")]
+    pub kind: String,
     /// Deactivated people stay in the registry and keep their existing task
     /// assignments, but pickers leave them out of new selections.
     #[serde(default = "default_true")]
@@ -344,6 +347,10 @@ fn default_person_color() -> String {
     "#7B68EE".to_owned()
 }
 
+fn default_person_kind() -> String {
+    "person".to_owned()
+}
+
 impl Person {
     pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
@@ -352,12 +359,17 @@ impl Person {
             email: String::new(),
             title: String::new(),
             color: default_person_color(),
+            kind: default_person_kind(),
             active: true,
             archived: false,
         }
     }
 
     /// Whether this person can be picked for new assignments and mentions.
+    pub fn is_agent(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("agent")
+    }
+
     pub fn is_active(&self) -> bool {
         self.active && !self.archived
     }

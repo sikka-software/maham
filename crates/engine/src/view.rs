@@ -919,6 +919,11 @@ impl WorkspaceConfig {
             person.email = person.email.trim().to_owned();
             person.title = person.title.trim().to_owned();
             person.color = normalize_hex_color(&person.color);
+            person.kind = if person.kind.trim().eq_ignore_ascii_case("agent") {
+                "agent".to_owned()
+            } else {
+                "person".to_owned()
+            };
             !(person.id.is_empty()
                 || person.name.is_empty()
                 || !seen_people_ids.insert(person.id.clone())

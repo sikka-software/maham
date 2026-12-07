@@ -861,7 +861,9 @@ still TODO.
   tasks with click-to-open, View tasks, and delete. Inactive people are muted
   with a badge, excluded from new assignee/watcher choices and workload rows,
   while existing assignments still resolve; Deactivate/Reactivate is in the
-  profile. Teams remain TODO.
+  profile. Teams remain TODO. People can be marked as a person or an **AI
+  agent** from the profile; the flag persists in the local registry and is
+  intended for agent-backed teammates.
   Reference: `target/ui-lab/people-profile/people-profile.png`,
   `people-profile-edit.png`, and `people-profile-empty.png`.
 - Watchers are real: `watchers` in frontmatter, a built-in Watchers table column,

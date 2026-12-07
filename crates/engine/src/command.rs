@@ -601,6 +601,11 @@ pub enum Command {
         id: String,
         active: bool,
     },
+    /// Marks a local registry person as a human or an AI agent.
+    SetPersonKind {
+        id: String,
+        kind: String,
+    },
     /// Removes a person and clears their assignments from every task.
     DeletePerson {
         id: String,

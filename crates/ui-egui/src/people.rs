@@ -83,6 +83,7 @@ enum Action {
     SaveProfile,
     CancelProfile,
     SetActive { id: String, active: bool },
+    SetKind { id: String, kind: String },
     StartDelete(String),
     ConfirmDelete,
     CancelDelete,
@@ -602,6 +603,16 @@ impl PeoplePage {
                     Err(err) => toast.error(format!("Could not update person: {err}")),
                 }
             }
+            Some(Action::SetKind { id, kind }) => {
+                match engine.execute(Command::SetPersonKind { id, kind }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            toast.success(notice);
+                        }
+                    }
+                    Err(err) => toast.error(format!("Could not update person: {err}")),
+                }
+            }
             Some(Action::StartDelete(id)) => self.delete = Some(id),
             Some(Action::ConfirmDelete) => {
                 if let Some(id) = self.delete.take() {
@@ -823,6 +834,28 @@ impl PeoplePage {
                         .clicked()
                         {
                             action = Some(Action::Edit(person.id.clone()));
+                        }
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            if person.is_agent() {
+                                "Mark as person"
+                            } else {
+                                "Mark as AI agent"
+                            },
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::SetKind {
+                                id: person.id.clone(),
+                                kind: if person.is_agent() {
+                                    "person".to_owned()
+                                } else {
+                                    "agent".to_owned()
+                                },
+                            });
                         }
                         if widgets::button(
                             ui,
