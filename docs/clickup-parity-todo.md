@@ -682,7 +682,9 @@ building more screens.
 - [x] **Partial:** the task panel header shows “Saving…” while the debounced
       autosave is pending and “Saved” once written. Explicit unsaved-change
       protection when closing/ switching tasks remains.
-- [ ] Add empty, loading, error, deleted, and permission-denied states.
+- [x] **Partial:** the inspector distinguishes a selected-empty state from a
+      deleted/missing task with a Close panel action. Loading, error, and
+      permission-denied states remain.
 - [ ] **Partial:** task activity records field-level changes, comments,
       attachments, and time entries with local actor/time. Automations,
       template/form/import sources, filters, and actor avatars remain.

@@ -517,7 +517,31 @@ impl EditorState {
         self.natural_language_dates = options.natural_language_dates;
         self.formats = options.formats;
         let Some(task) = engine.selected_task().cloned() else {
-            widgets::empty_inspector(ui, tokens);
+            if self.task_key.is_some() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui.available_height() * 0.28);
+                    ui.label(
+                        RichText::new("This task no longer exists")
+                            .font(fonts::semibold(14.0))
+                            .color(tokens.text),
+                    );
+                    ui.add_space(SPACE_2);
+                    ui.label(
+                        RichText::new("It may have been deleted or moved to another workspace.")
+                            .font(fonts::regular(12.0))
+                            .color(tokens.text_faint),
+                    );
+                    ui.add_space(SPACE_3);
+                    if widgets::button(ui, tokens, "Close panel", ButtonStyle::Secondary, false)
+                        .clicked()
+                    {
+                        self.task_key = None;
+                        let _ = engine.execute(Command::SelectTask { key: None });
+                    }
+                });
+            } else {
+                widgets::empty_inspector(ui, tokens);
+            }
             return;
         };
         if self.task_key.as_deref() != Some(task.key().as_str()) {
