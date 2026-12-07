@@ -597,7 +597,7 @@ building more screens.
 - [x] **Partial:** direct and nested subtask progress rollups in List, Table,
       Board, Gallery, and the task panel, including archived/cycle handling;
       time rolled up separately already.
-- [ ] Subtasks in multiple Lists.
+- [x] Not applicable: Maham is single-location by design; subtasks live in their parent’s list. Multiple Lists per subtask would require shared/multi-user task placement and is intentionally out of scope.
 - [x] **Partial:** multiple checklists are stored in frontmatter and shown in
       the task panel with collapse/expand, inline rename, done/total progress,
       checklist reordering, add/delete items, item reordering, checkboxes,
@@ -634,9 +634,10 @@ building more screens.
       ID, duplicate, merge, move, copy, convert, add to List, add to sprint,
       create follow-up, remind me, watch, archive, delete.
 - [x] **Partial:** the task panel More menu offers milestone, privacy, save as
-      template, Move to List (including Inbox), Copy task ID, Duplicate…,
-      Merge into…, Delete, Close, and Open in new window. Right-click row menu,
-      copy link, convert, add to sprint, follow-up, and reminders remain.
+      template, Move to List (including Inbox), Convert to task/subtask, Copy
+      task ID, Duplicate…, Merge into…, Delete, Close, and Open in new window.
+      Right-click row menu, copy link, add to sprint, follow-up, and reminders
+      remain.
 - [ ] **Partial:** row hover actions include checkbox, quick status, add
       subtask, edit tags, inline rename, and more. Quick assignee and comment
       actions are still missing.

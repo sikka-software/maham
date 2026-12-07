@@ -2128,6 +2128,41 @@ impl EditorState {
                                 ui.close();
                             }
                         });
+                        let parents: Vec<(String, String)> = engine
+                            .tasks()
+                            .iter()
+                            .filter(|candidate| candidate.key() != task.key())
+                            .map(|candidate| (candidate.key(), candidate.title.clone()))
+                            .collect();
+                        ui.menu_button("Convert", |ui| {
+                            if task.parent.is_some() && ui.button("Convert to task").clicked() {
+                                match engine.execute(Command::SetTaskParent {
+                                    key: task.key(),
+                                    parent: None,
+                                }) {
+                                    Ok(_) => toast.success("Converted to a task"),
+                                    Err(err) => {
+                                        toast.error(format!("Could not convert task: {err}"))
+                                    }
+                                }
+                                ui.close();
+                            }
+                            ui.menu_button("Convert to subtask", |ui| {
+                                for (parent_key, title) in &parents {
+                                    if ui.button(title).clicked() {
+                                        match engine.execute(Command::SetTaskParent {
+                                            key: task.key(),
+                                            parent: Some(parent_key.clone()),
+                                        }) {
+                                            Ok(_) => toast.success("Converted to a subtask"),
+                                            Err(err) => toast
+                                                .error(format!("Could not convert task: {err}")),
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
                         if widgets::menu_item(
                             ui,
                             tokens,
