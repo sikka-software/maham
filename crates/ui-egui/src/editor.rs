@@ -6536,11 +6536,18 @@ impl EditorState {
                             if self.attachment_flip_v {
                                 std::mem::swap(&mut uv.min.y, &mut uv.max.y);
                             }
-                            ui.add(
+                            let response = ui.add(
                                 egui::Image::new((texture.id(), base * zoom))
                                     .uv(uv)
                                     .rotate(self.attachment_rotation, egui::vec2(0.5, 0.5)),
                             );
+                            if response.hovered() {
+                                let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+                                if scroll.abs() > 0.0 {
+                                    self.attachment_zoom =
+                                        Some((zoom + scroll * 0.002).clamp(0.25, 4.0));
+                                }
+                            }
                         }
                     } else if is_text_name(&name) {
                         if let Ok(bytes) = engine.read_asset(&path) {

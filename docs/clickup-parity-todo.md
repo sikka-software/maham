@@ -726,9 +726,9 @@ building more screens.
       missing: cloud providers, PDF/Office previews, and web/GitHub assets.
 - [ ] Preview images, video, audio, PDF, code, text, Word, Excel, and
       PowerPoint.
-- [x] **Partial:** image preview supports Fit, zoom out/in 25%–400%, clockwise
-      90° rotation, and horizontal/vertical flip. Crop, resize, compress, and
-      save-as-version remain.
+- [x] **Partial:** image preview supports Fit, zoom out/in 25%–400%
+      (buttons and scroll), clockwise 90° rotation, and horizontal/vertical
+      flip. Crop, resize, compress, and save-as-version remain.
 - [ ] Proofing comments pinned to images, video timestamps, and PDF locations.
 - [ ] Attachment version history, restore, compare text/code versions.
 - [x] **Partial:** “Export all” copies every attachment into
