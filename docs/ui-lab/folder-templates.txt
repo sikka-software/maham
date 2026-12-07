@@ -1,0 +1,27 @@
+# Folder templates: save a folder from Settings, then recreate it in another
+# space and capture both dialogs. Run from the repository root with a copy of a
+# workspace that already has a folder:
+#
+#   Copy-Item -Recurse target\parity-workspace target\ui-lab\folder-template-workspace
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/folder-template-workspace `
+#       --script docs/ui-lab/folder-templates.txt --out target/ui-lab/folder-templates
+resize 1440x1000
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# The first folder is preselected. Its direct lists and tasks are captured;
+# comments, time, attachments, and automations are not.
+scroll "Folder templates" 700
+click "Save a folder as template"
+shot folder-template-save
+click "Save template"
+scroll "Folder templates" -80
+shot folder-template-saved
+
+# Use recreates the folder and its lists inside Personal with a unique name.
+click_nth "Use" 0
+shot folder-template-apply
+click "Create folder"
+shot folder-template-created

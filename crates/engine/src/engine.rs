@@ -42,9 +42,9 @@ use crate::store::StoreError;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ColumnConfig, FieldDef,
-    FieldKind, FieldSpec, ListTemplate, SavedFilter, SortSpec, ViewConfig, ViewKind, ViewSettings,
-    WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
-    COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
+    FieldKind, FieldSpec, FolderTemplate, ListTemplate, SavedFilter, SortSpec, ViewConfig,
+    ViewKind, ViewSettings, WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY,
+    COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -1114,6 +1114,19 @@ impl Engine {
                 name,
                 shift_dates,
             } => self.create_list_from_template(&template, space, folder, name, shift_dates),
+            Command::SaveFolderAsTemplate {
+                folder,
+                name,
+                description,
+                shift_dates,
+            } => self.save_folder_as_template(&folder, name, description, shift_dates),
+            Command::DeleteFolderTemplate { id } => self.delete_folder_template(&id),
+            Command::CreateFolderFromTemplate {
+                template,
+                space,
+                name,
+                shift_dates,
+            } => self.create_folder_from_template(&template, space, name, shift_dates),
             Command::CreateDoc { title, parent } => self.create_doc(title, parent),
             Command::UpdateDoc { id, patch } => self.update_doc(&id, patch),
             Command::DeleteDoc { id } => self.delete_doc(&id),
@@ -1700,6 +1713,65 @@ impl Engine {
                     "CreateListFromTemplate",
                     format!(
                         "Created list \"{list_name}\" in {space} from template \"{template_name}\""
+                    ),
+                    None,
+                    AuditSnapshot::Always,
+                ))
+            }
+            Command::SaveFolderAsTemplate { folder, name, .. } => {
+                let name = if name.trim().is_empty() {
+                    list_name(folder).to_owned()
+                } else {
+                    name.trim().to_owned()
+                };
+                Some(make(
+                    "SaveFolderAsTemplate",
+                    format!(
+                        "Saved folder \"{}\" as template \"{name}\"",
+                        list_name(folder)
+                    ),
+                    None,
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::DeleteFolderTemplate { id } => {
+                let name = self
+                    .config
+                    .folder_templates
+                    .iter()
+                    .find(|template| template.id == *id)
+                    .map(|template| template.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                Some(make(
+                    "DeleteFolderTemplate",
+                    format!("Deleted folder template \"{name}\""),
+                    None,
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::CreateFolderFromTemplate {
+                template,
+                space,
+                name,
+                ..
+            } => {
+                let template_name = self
+                    .config
+                    .folder_templates
+                    .iter()
+                    .find(|candidate| candidate.id == *template)
+                    .map(|candidate| candidate.name.clone())
+                    .unwrap_or_else(|| template.clone());
+                let folder_name = name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| template_name.clone());
+                Some(make(
+                    "CreateFolderFromTemplate",
+                    format!(
+                        "Created folder \"{folder_name}\" in {space} from template \"{template_name}\""
                     ),
                     None,
                     AuditSnapshot::Always,
@@ -3016,34 +3088,7 @@ impl Engine {
             .cloned()
             .collect();
         tasks.sort_by(compare_tasks);
-
-        fn build(task: &Task, all: &[Task], today: NaiveDate, shift_dates: bool) -> TaskTemplate {
-            let mut template = TaskTemplate::from_task(task.title.clone(), task);
-            if shift_dates {
-                template.due_offset_days = task.due_date.map(|due| (due - today).num_days());
-                template.start_offset_days =
-                    task.start_date.map(|start| (start - today).num_days());
-            }
-            let parent_key = task.key();
-            for child in all
-                .iter()
-                .filter(|candidate| candidate.parent.as_deref() == Some(parent_key.as_str()))
-            {
-                template
-                    .children
-                    .push(build(child, all, today, shift_dates));
-            }
-            template
-        }
-
-        let roots: Vec<TaskTemplate> = tasks
-            .iter()
-            .filter(|task| match task.parent.as_deref() {
-                Some(parent) => !tasks.iter().any(|candidate| candidate.key() == parent),
-                None => true,
-            })
-            .map(|task| build(task, &tasks, today, shift_dates))
-            .collect();
+        let roots = capture_template_tasks(&tasks, today, shift_dates);
 
         let name = name.trim();
         let name = if name.is_empty() {
@@ -3076,6 +3121,186 @@ impl Engine {
         }
         self.save_config()?;
         Ok(Outcome::notice("List template deleted"))
+    }
+
+    fn capture_list_template(
+        &self,
+        list: &str,
+        name: String,
+        description: String,
+        shift_dates: bool,
+    ) -> ListTemplate {
+        let today = self.today();
+        let mut tasks: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| task.list.as_deref() == Some(list))
+            .cloned()
+            .collect();
+        tasks.sort_by(compare_tasks);
+        let mut template = ListTemplate::new(name);
+        template.description = description.trim().to_owned();
+        template.tasks = capture_template_tasks(&tasks, today, shift_dates);
+        template
+    }
+
+    fn save_folder_as_template(
+        &mut self,
+        folder: &str,
+        name: String,
+        description: String,
+        shift_dates: bool,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let folder = self
+            .folders
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(folder.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Folder '{folder}' was not found")))?;
+        let mut template = FolderTemplate::new(if name.trim().is_empty() {
+            list_name(&folder).to_owned()
+        } else {
+            name.trim().to_owned()
+        });
+        template.description = description.trim().to_owned();
+        let folder_space = list_space(&folder).map(str::to_owned);
+        let folder_name = list_name(&folder).to_owned();
+        let mut lists: Vec<String> = self
+            .lists
+            .iter()
+            .filter(|list| {
+                list_space(list) == folder_space.as_deref()
+                    && list_folder(list) == Some(folder_name.as_str())
+            })
+            .cloned()
+            .collect();
+        lists.sort();
+        for list in lists {
+            template.lists.push(self.capture_list_template(
+                &list,
+                list_name(&list).to_owned(),
+                String::new(),
+                shift_dates,
+            ));
+        }
+        let captured = template.task_count();
+        let list_count = template.lists.len();
+        let id = template.id.clone();
+        self.config.folder_templates.push(template);
+        self.save_config()?;
+        Ok(Outcome::notice(format!(
+            "Folder template saved ({list_count} lists, {captured} tasks, {id})"
+        )))
+    }
+
+    fn delete_folder_template(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let before = self.config.folder_templates.len();
+        self.config
+            .folder_templates
+            .retain(|template| template.id != id);
+        if self.config.folder_templates.len() == before {
+            return Err(EngineError::InvalidList(format!(
+                "Folder template '{id}' was not found"
+            )));
+        }
+        self.save_config()?;
+        Ok(Outcome::notice("Folder template deleted"))
+    }
+
+    fn create_folder_from_template(
+        &mut self,
+        template_id: &str,
+        space: String,
+        name: Option<String>,
+        shift_dates: bool,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let template = self
+            .config
+            .folder_templates
+            .iter()
+            .find(|template| template.id == template_id)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::InvalidList(format!("Folder template '{template_id}' was not found"))
+            })?;
+        let space = self
+            .spaces
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(space.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Space '{space}' was not found")))?;
+        let mut name = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| template.name.clone());
+        let taken = |candidate: &str| {
+            self.folders
+                .iter()
+                .any(|folder| folder.eq_ignore_ascii_case(&list_key(&space, candidate)))
+        };
+        if taken(&name) {
+            let base = name.clone();
+            name = format!("{base} copy");
+            let mut suffix = 2;
+            while taken(&name) {
+                name = format!("{base} copy {suffix}");
+                suffix += 1;
+            }
+        }
+        let before: std::collections::BTreeSet<String> = self.folders.iter().cloned().collect();
+        self.create_folder(space.clone(), name)?;
+        let folder = self
+            .folders
+            .iter()
+            .find(|folder| !before.contains(*folder))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList("The new folder was not found".to_owned()))?;
+        for snapshot in template.lists.iter() {
+            self.create_list_snapshot(
+                snapshot,
+                &space,
+                Some(folder.clone()),
+                snapshot.name.clone(),
+                shift_dates,
+            )?;
+        }
+        let count = self
+            .lists
+            .iter()
+            .filter(|list| {
+                list_space(list) == list_space(&folder)
+                    && list_folder(list) == Some(list_name(&folder))
+            })
+            .count();
+        Ok(Outcome::notice(format!(
+            "Folder created from template ({count} lists)"
+        )))
+    }
+
+    fn create_list_snapshot(
+        &mut self,
+        template: &ListTemplate,
+        space: &str,
+        folder: Option<String>,
+        name: String,
+        shift_dates: bool,
+    ) -> Result<String, EngineError> {
+        let before: std::collections::BTreeSet<String> = self.lists.iter().cloned().collect();
+        self.create_list(space.to_owned(), folder, name)?;
+        let identity = self
+            .lists
+            .iter()
+            .find(|list| !before.contains(*list))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList("The new list was not found".to_owned()))?;
+        let today = self.today();
+        for task in template.tasks.iter() {
+            self.instantiate_template_task(&identity, task, None, shift_dates, today)?;
+        }
+        Ok(identity)
     }
 
     fn create_list_from_template(
@@ -7951,6 +8176,41 @@ fn sort_trash(trash: &mut [TrashEntry]) {
             .cmp(&a.deleted_at)
             .then_with(|| a.id.cmp(&b.id))
     });
+}
+
+/// Snapshots a list's tasks into a nested template tree. Tasks whose parent is
+/// not in the set are promoted to roots so filtered Lists still round-trip.
+fn capture_template_tasks(
+    tasks: &[Task],
+    today: NaiveDate,
+    shift_dates: bool,
+) -> Vec<TaskTemplate> {
+    fn build(task: &Task, all: &[Task], today: NaiveDate, shift_dates: bool) -> TaskTemplate {
+        let mut template = TaskTemplate::from_task(task.title.clone(), task);
+        if shift_dates {
+            template.due_offset_days = task.due_date.map(|due| (due - today).num_days());
+            template.start_offset_days = task.start_date.map(|start| (start - today).num_days());
+        }
+        let parent_key = task.key();
+        for child in all
+            .iter()
+            .filter(|candidate| candidate.parent.as_deref() == Some(parent_key.as_str()))
+        {
+            template
+                .children
+                .push(build(child, all, today, shift_dates));
+        }
+        template
+    }
+
+    tasks
+        .iter()
+        .filter(|task| match task.parent.as_deref() {
+            Some(parent) => !tasks.iter().any(|candidate| candidate.key() == parent),
+            None => true,
+        })
+        .map(|task| build(task, tasks, today, shift_dates))
+        .collect()
 }
 
 fn validate_title(title: &str) -> Result<(), EngineError> {
@@ -13045,6 +13305,140 @@ mod tests {
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         assert!(reopened.config().list_templates.is_empty());
+    }
+
+    #[test]
+    fn folder_templates_capture_and_apply() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Delivery".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Delivery".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Delivery".to_owned(),
+                folder: Some("Website".to_owned()),
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Delivery".to_owned(),
+                folder: Some("Website".to_owned()),
+                name: "Build".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateTask {
+                title: "Draft the redesign".to_owned(),
+                list: Some("Delivery/Website/Design".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateTask {
+                title: "Ship the build".to_owned(),
+                list: Some("Delivery/Website/Build".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SaveFolderAsTemplate {
+                folder: "Delivery/Website".to_owned(),
+                name: "Website folder".to_owned(),
+                description: "Two lists".to_owned(),
+                shift_dates: true,
+            })
+            .unwrap();
+        let template = engine.config().folder_templates[0].clone();
+        assert_eq!(template.name, "Website folder");
+        assert_eq!(template.lists.len(), 2);
+        assert_eq!(template.task_count(), 2);
+
+        engine
+            .execute(Command::CreateSpace {
+                name: "Archive".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolderFromTemplate {
+                template: template.id.clone(),
+                space: "Archive".to_owned(),
+                name: Some("Website copy".to_owned()),
+                shift_dates: true,
+            })
+            .unwrap();
+        assert!(engine
+            .folders()
+            .iter()
+            .any(|folder| folder == "Archive/Website copy"));
+        assert!(engine
+            .lists()
+            .iter()
+            .any(|list| list == "Archive/Website copy/Design"));
+        assert!(engine
+            .lists()
+            .iter()
+            .any(|list| list == "Archive/Website copy/Build"));
+        assert_eq!(
+            engine
+                .tasks()
+                .iter()
+                .filter(|task| task
+                    .list
+                    .as_deref()
+                    .is_some_and(|list| list.starts_with("Archive/Website copy/")))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn folder_templates_delete_and_legacy_defaults() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Delivery".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Delivery".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SaveFolderAsTemplate {
+                folder: "Delivery/Website".to_owned(),
+                name: "Website".to_owned(),
+                description: String::new(),
+                shift_dates: false,
+            })
+            .unwrap();
+        let id = engine.config().folder_templates[0].id.clone();
+        engine
+            .execute(Command::DeleteFolderTemplate { id: id.clone() })
+            .unwrap();
+        assert!(engine.config().folder_templates.is_empty());
+        assert!(engine
+            .execute(Command::DeleteFolderTemplate { id })
+            .is_err());
+
+        let mut config = std::fs::read_to_string(dir.path().join("tasks/.maham.yaml")).unwrap();
+        config = config
+            .lines()
+            .filter(|line| !line.starts_with("folder_templates:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(dir.path().join("tasks/.maham.yaml"), config).unwrap();
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.config().folder_templates.is_empty());
     }
 
     #[test]

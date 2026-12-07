@@ -256,6 +256,16 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/list-templates.txt --out target/ui-lab/list-templates
 ```
 
+[`folder-templates.txt`](ui-lab/folder-templates.txt) saves the first folder
+from Settings, then recreates it inside another space and captures the save,
+apply, and created states. It needs a workspace with at least one folder:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/folder-template-workspace \
+    --script docs/ui-lab/folder-templates.txt --out target/ui-lab/folder-templates
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:

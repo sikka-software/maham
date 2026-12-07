@@ -465,6 +465,42 @@ impl ListTemplate {
     }
 }
 
+/// A reusable snapshot of one Folder: its direct Lists and their tasks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderTemplate {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default = "Utc::now")]
+    pub created_at: chrono::DateTime<Utc>,
+    #[serde(default)]
+    pub lists: Vec<ListTemplate>,
+}
+
+impl FolderTemplate {
+    pub fn new(name: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "ft{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: name.into().trim().to_owned(),
+            description: String::new(),
+            created_at: Utc::now(),
+            lists: Vec::new(),
+        }
+    }
+
+    pub fn task_count(&self) -> usize {
+        self.lists.iter().map(ListTemplate::task_count).sum()
+    }
+}
+
 /// Everything that describes how a workspace is presented and extended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -492,6 +528,9 @@ pub struct WorkspaceConfig {
     /// Reusable List snapshots created from the sidebar or Template Center.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub list_templates: Vec<ListTemplate>,
+    /// Reusable Folder snapshots (direct Lists plus their tasks).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folder_templates: Vec<FolderTemplate>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -516,6 +555,7 @@ impl Default for WorkspaceConfig {
             favorite_lists: Vec::new(),
             task_templates: Vec::new(),
             list_templates: Vec::new(),
+            folder_templates: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -642,6 +682,31 @@ impl WorkspaceConfig {
                 });
             }
             normalize_tasks(&mut template.tasks);
+            true
+        });
+
+        let mut seen_folder_template_ids = std::collections::BTreeSet::new();
+        self.folder_templates.retain_mut(|template| {
+            template.id = template.id.trim().to_owned();
+            template.name = template.name.trim().to_owned();
+            template.description = template.description.trim().to_owned();
+            if template.name.is_empty() {
+                template.name = "Untitled folder template".to_owned();
+            }
+            if template.id.is_empty() {
+                template.id = slugify(&template.name);
+            }
+            if template.id.is_empty() || !seen_folder_template_ids.insert(template.id.clone()) {
+                return false;
+            }
+            template.lists.retain_mut(|list| {
+                list.name = list.name.trim().to_owned();
+                list.description = list.description.trim().to_owned();
+                if list.name.is_empty() {
+                    return false;
+                }
+                true
+            });
             true
         });
 

@@ -47,6 +47,21 @@ pub enum Command {
         name: Option<String>,
         shift_dates: bool,
     },
+    SaveFolderAsTemplate {
+        folder: String,
+        name: String,
+        description: String,
+        shift_dates: bool,
+    },
+    DeleteFolderTemplate {
+        id: String,
+    },
+    CreateFolderFromTemplate {
+        template: String,
+        space: String,
+        name: Option<String>,
+        shift_dates: bool,
+    },
     CreateDoc {
         title: String,
         parent: Option<String>,

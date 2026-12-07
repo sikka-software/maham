@@ -772,6 +772,8 @@ struct TreeEditState {
 enum ListTemplateMode {
     Save,
     Use(String),
+    SaveFolder,
+    UseFolder(String),
 }
 
 #[derive(Debug, Clone)]
@@ -779,6 +781,8 @@ struct ListTemplateDialog {
     mode: ListTemplateMode,
     /// Source list for saving.
     source_list: Option<String>,
+    /// Source folder for saving.
+    source_folder: Option<String>,
     /// Destination space for applying.
     space: Option<String>,
     name: String,
@@ -799,6 +803,24 @@ impl ListTemplateDialog {
                 .unwrap_or_default()
                 .to_owned(),
             source_list: source,
+            source_folder: None,
+            space: None,
+            description: String::new(),
+            shift_dates: true,
+        }
+    }
+
+    fn save_folder(folders: &[String]) -> Self {
+        let source = folders.first().cloned();
+        Self {
+            mode: ListTemplateMode::SaveFolder,
+            name: source
+                .as_deref()
+                .map(maham_engine::list_name)
+                .unwrap_or_default()
+                .to_owned(),
+            source_list: None,
+            source_folder: source,
             space: None,
             description: String::new(),
             shift_dates: true,
@@ -825,6 +847,39 @@ impl ListTemplateDialog {
         Self {
             mode: ListTemplateMode::Use(template.id.clone()),
             source_list: None,
+            source_folder: None,
+            space: spaces.first().cloned(),
+            name,
+            description: template.description.clone(),
+            shift_dates: true,
+        }
+    }
+
+    fn apply_folder(
+        template: &maham_engine::FolderTemplate,
+        spaces: &[String],
+        folders: &[String],
+    ) -> Self {
+        let base = template.name.trim();
+        let base = if base.is_empty() { "New folder" } else { base };
+        let mut name = base.to_owned();
+        let taken = |candidate: &str| {
+            folders
+                .iter()
+                .any(|folder| maham_engine::list_name(folder).eq_ignore_ascii_case(candidate))
+        };
+        if taken(&name) {
+            name = format!("{base} copy");
+            let mut suffix = 2;
+            while taken(&name) {
+                name = format!("{base} copy {suffix}");
+                suffix += 1;
+            }
+        }
+        Self {
+            mode: ListTemplateMode::UseFolder(template.id.clone()),
+            source_list: None,
+            source_folder: None,
             space: spaces.first().cloned(),
             name,
             description: template.description.clone(),
@@ -1930,6 +1985,29 @@ impl MahamApp {
         ));
     }
 
+    fn open_save_folder_template(&mut self) {
+        self.list_template_dialog = Some(ListTemplateDialog::save_folder(self.engine.folders()));
+    }
+
+    fn open_use_folder_template(&mut self, template_id: &str) {
+        let Some(template) = self
+            .engine
+            .config()
+            .folder_templates
+            .iter()
+            .find(|template| template.id == template_id)
+            .cloned()
+        else {
+            self.toast.error("That folder template no longer exists");
+            return;
+        };
+        self.list_template_dialog = Some(ListTemplateDialog::apply_folder(
+            &template,
+            self.engine.spaces(),
+            self.engine.folders(),
+        ));
+    }
+
     fn open_duplicate_dialog(&mut self, task: &Task) {
         self.duplicate_dialog = Some(DuplicateDialogState::new(
             &task.key(),
@@ -2403,9 +2481,15 @@ impl MahamApp {
         let tokens = self.tokens;
         let lists = self.engine.lists().to_vec();
         let spaces = self.engine.spaces().to_vec();
-        let is_save = matches!(dialog.mode, ListTemplateMode::Save);
-        let enabled = if is_save {
+        let folders = self.engine.folders().to_vec();
+        let is_save_list = matches!(dialog.mode, ListTemplateMode::Save);
+        let is_save_folder = matches!(dialog.mode, ListTemplateMode::SaveFolder);
+        let is_save = is_save_list || is_save_folder;
+        let is_folder = is_save_folder || matches!(dialog.mode, ListTemplateMode::UseFolder(_));
+        let enabled = if is_save_list {
             dialog.source_list.is_some()
+        } else if is_save_folder {
+            dialog.source_folder.is_some()
         } else {
             dialog.space.is_some()
         };
@@ -2436,8 +2520,12 @@ impl MahamApp {
             .show(ctx, |ui| {
                 ui.set_width(440.0);
                 ui.label(
-                    RichText::new(if is_save {
+                    RichText::new(if is_save_list {
                         "Save list as template"
+                    } else if is_save_folder {
+                        "Save folder as template"
+                    } else if is_folder {
+                        "New folder from template"
                     } else {
                         "New list from template"
                     })
@@ -2446,8 +2534,12 @@ impl MahamApp {
                 );
                 ui.add_space(SPACE_1);
                 ui.label(
-                    RichText::new(if is_save {
+                    RichText::new(if is_save_list {
                         "Captures the list's tasks and subtasks for reuse. Comments, time, and attachments are not copied."
+                    } else if is_save_folder {
+                        "Captures the folder's lists and tasks for reuse. Comments, time, attachments, and automations are not copied."
+                    } else if is_folder {
+                        "Creates a real folder, lists, and tasks from the saved snapshot."
                     } else {
                         "Creates a real list and tasks from the saved snapshot."
                     })
@@ -2456,7 +2548,7 @@ impl MahamApp {
                 );
                 ui.add_space(SPACE_4);
 
-                if is_save {
+                if is_save_list {
                     ui.label(
                         RichText::new("List")
                             .font(fonts::medium(11.0))
@@ -2476,6 +2568,31 @@ impl MahamApp {
                                 ui.selectable_value(
                                     &mut dialog.source_list,
                                     Some(list.clone()),
+                                    label,
+                                );
+                            }
+                        });
+                    ui.add_space(SPACE_2);
+                } else if is_save_folder {
+                    ui.label(
+                        RichText::new("Folder")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    let selected = dialog
+                        .source_folder
+                        .as_deref()
+                        .map(duplicate::destination_label)
+                        .unwrap_or_else(|| "Choose a folder".to_owned());
+                    ComboBox::from_id_salt("folder-template-source")
+                        .selected_text(selected)
+                        .width(380.0)
+                        .show_ui(ui, |ui| {
+                            for folder in &folders {
+                                let label = duplicate::destination_label(folder);
+                                ui.selectable_value(
+                                    &mut dialog.source_folder,
+                                    Some(folder.clone()),
                                     label,
                                 );
                             }
@@ -2533,8 +2650,10 @@ impl MahamApp {
                 ui.add_space(SPACE_4);
                 if !enabled {
                     ui.label(
-                        RichText::new(if is_save {
+                        RichText::new(if is_save_list {
                             "Choose a list to capture."
+                        } else if is_save_folder {
+                            "Choose a folder to capture."
                         } else {
                             "Choose a destination space."
                         })
@@ -2553,7 +2672,13 @@ impl MahamApp {
                                 widgets::button(
                                     ui,
                                     &tokens,
-                                    if is_save { "Save template" } else { "Create list" },
+                                    if is_save {
+                                        "Save template"
+                                    } else if is_folder {
+                                        "Create folder"
+                                    } else {
+                                        "Create list"
+                                    },
                                     ButtonStyle::Primary,
                                     false,
                                 )
@@ -2597,6 +2722,35 @@ impl MahamApp {
                                 self.toast.success("List created from template");
                             }
                             Err(err) => self.toast.error(format!("Could not create list: {err}")),
+                        }
+                    }
+                }
+                ListTemplateMode::SaveFolder => {
+                    if let Some(folder) = dialog.source_folder.clone() {
+                        match self.engine.execute(Command::SaveFolderAsTemplate {
+                            folder,
+                            name: dialog.name,
+                            description: dialog.description,
+                            shift_dates: dialog.shift_dates,
+                        }) {
+                            Ok(_) => self.toast.success("Folder template saved"),
+                            Err(err) => self.toast.error(format!("Could not save template: {err}")),
+                        }
+                    }
+                }
+                ListTemplateMode::UseFolder(template) => {
+                    if let Some(space) = dialog.space.clone() {
+                        match self.engine.execute(Command::CreateFolderFromTemplate {
+                            template,
+                            space,
+                            name: Some(dialog.name),
+                            shift_dates: dialog.shift_dates,
+                        }) {
+                            Ok(_) => {
+                                self.settings.close();
+                                self.toast.success("Folder created from template");
+                            }
+                            Err(err) => self.toast.error(format!("Could not create folder: {err}")),
                         }
                     }
                 }
@@ -24411,6 +24565,16 @@ impl MahamApp {
                         .error(format!("Could not delete list template: {err}")),
                 }
             }
+            SettingsAction::OpenSaveFolderTemplate => self.open_save_folder_template(),
+            SettingsAction::OpenUseFolderTemplate(id) => self.open_use_folder_template(&id),
+            SettingsAction::DeleteFolderTemplate(id) => {
+                match self.engine.execute(Command::DeleteFolderTemplate { id }) {
+                    Ok(_) => self.toast.success("Folder template deleted"),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not delete folder template: {err}")),
+                }
+            }
             SettingsAction::OpenTaskTypeManager => self.task_type_manager.open(),
             SettingsAction::OpenTagManager => self.tag_manager.open(),
             SettingsAction::RestoreTask(trash_id) => {
@@ -28652,6 +28816,29 @@ mod tests {
         assert_eq!(apply.description, "Reusable launch plan");
         assert!(matches!(apply.mode, ListTemplateMode::Use(id) if id == template.id));
         assert!(apply.shift_dates);
+
+        let mut folder = maham_engine::FolderTemplate::new("Website");
+        folder.description = "Marketing site".to_owned();
+        let apply_folder = ListTemplateDialog::apply_folder(
+            &folder,
+            &["Delivery".to_owned()],
+            &["Delivery/Website".to_owned()],
+        );
+        assert_eq!(apply_folder.name, "Website copy");
+        assert_eq!(apply_folder.space.as_deref(), Some("Delivery"));
+        assert!(matches!(
+            apply_folder.mode,
+            ListTemplateMode::UseFolder(id) if id == folder.id
+        ));
+        assert!(apply_folder.shift_dates);
+
+        let save_folder = ListTemplateDialog::save_folder(&["Delivery/Website".to_owned()]);
+        assert_eq!(save_folder.name, "Website");
+        assert_eq!(
+            save_folder.source_folder.as_deref(),
+            Some("Delivery/Website")
+        );
+        assert!(matches!(save_folder.mode, ListTemplateMode::SaveFolder));
     }
 
     #[test]

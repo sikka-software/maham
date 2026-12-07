@@ -1488,7 +1488,9 @@ Implement every non-AI ClickUp card:
       apply into a space with fresh ids, remapped parents, optional date
       shifting, and collision-safe names. Views, automations, and full status
       catalogues are not captured.
-- [ ] Folder templates with subfolders and Lists.
+- [x] **Partial:** folder templates capture direct lists and their tasks, and
+      recreate the folder in a space with unique names. Nested per-list views,
+      automations, and folder icon/colour remain.
 - [ ] Space templates with everything or selected items.
 - [ ] Doc templates and page templates.
 - [ ] View templates.

@@ -923,6 +923,11 @@ pub enum SettingsAction {
     /// Opens the List template apply form with this template.
     OpenUseListTemplate(String),
     DeleteListTemplate(String),
+    /// Opens the Folder template save form.
+    OpenSaveFolderTemplate,
+    /// Opens the Folder template apply form with this template.
+    OpenUseFolderTemplate(String),
+    DeleteFolderTemplate(String),
     /// Opens the dedicated task type manager.
     OpenTaskTypeManager,
     /// Opens the dedicated tag manager.
@@ -1582,6 +1587,7 @@ impl SettingsPage {
                             tags(ui, tokens, engine, &mut action);
                             task_templates(ui, tokens, engine, &mut action);
                             list_templates(ui, tokens, engine, &mut action);
+                            folder_templates(ui, tokens, engine, &mut action);
                             trash(
                                 ui,
                                 tokens,
@@ -3662,6 +3668,84 @@ fn list_templates(
                         if widgets::button(ui, tokens, "Use", ButtonStyle::Ghost, false).clicked() {
                             *action =
                                 Some(SettingsAction::OpenUseListTemplate(template.id.clone()));
+                        }
+                    });
+                });
+                ui.add_space(SPACE_2);
+            }
+        },
+    );
+}
+
+fn folder_templates(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Folder templates",
+        "Snapshot a folder's lists and tasks, then recreate the folder in a space.",
+        |ui| {
+            if widgets::button(
+                ui,
+                tokens,
+                "Save a folder as template",
+                ButtonStyle::Ghost,
+                false,
+            )
+            .clicked()
+            {
+                *action = Some(SettingsAction::OpenSaveFolderTemplate);
+            }
+            ui.add_space(SPACE_2);
+            let templates = &engine.config().folder_templates;
+            if templates.is_empty() {
+                ui.label(
+                    RichText::new("No folder templates yet.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                );
+                return;
+            }
+            for template in templates {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(&template.name)
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{} list{} · {} tasks",
+                                template.lists.len(),
+                                if template.lists.len() == 1 { "" } else { "s" },
+                                template.task_count()
+                            ))
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::icon_button_sized(
+                            ui,
+                            tokens,
+                            Icon::Trash,
+                            &format!("Delete folder template {}", template.name),
+                            false,
+                            22.0,
+                        )
+                        .clicked()
+                        {
+                            *action =
+                                Some(SettingsAction::DeleteFolderTemplate(template.id.clone()));
+                        }
+                        if widgets::button(ui, tokens, "Use", ButtonStyle::Ghost, false).clicked() {
+                            *action =
+                                Some(SettingsAction::OpenUseFolderTemplate(template.id.clone()));
                         }
                     });
                 });
