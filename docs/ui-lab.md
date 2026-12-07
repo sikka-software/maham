@@ -347,8 +347,8 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/autosave-state.txt --out target/ui-lab/autosave-state
 ```
 
-[`attachment-zoom.txt`](ui-lab/attachment-zoom.txt) opens an image attachment and
-zooms it in:
+[`attachment-zoom.txt`](ui-lab/attachment-zoom.txt) opens an image attachment,
+zooms it in, and rotates it:
 
 ```sh
 cargo run -p maham-ui --features ui-lab --example ui_lab -- \

@@ -12,3 +12,5 @@ click "2026-cover.png"
 shot attachment-preview
 click "+"
 shot attachment-zoom
+click "Rotate 90°"
+shot attachment-rotated

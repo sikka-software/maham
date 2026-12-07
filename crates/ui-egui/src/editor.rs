@@ -86,6 +86,7 @@ pub struct EditorState {
     expanded: bool,
     attachment_preview: Option<String>,
     attachment_zoom: Option<f32>,
+    attachment_rotation: f32,
     collapsed_sections: BTreeSet<String>,
     cover_picker: bool,
     textures: BTreeMap<String, egui::TextureHandle>,
@@ -6293,6 +6294,7 @@ impl EditorState {
                 if name.clicked() {
                     self.attachment_preview = Some(attachment.path.clone());
                     self.attachment_zoom = None;
+                    self.attachment_rotation = 0.0;
                 }
                 ui.add_space(6.0);
                 ui.label(
@@ -6390,6 +6392,7 @@ impl EditorState {
                             {
                                 self.attachment_preview = None;
                                 self.attachment_zoom = None;
+                                self.attachment_rotation = 0.0;
                             }
                             let zoom = self.attachment_zoom.unwrap_or(1.0);
                             ui.label(
@@ -6406,6 +6409,16 @@ impl EditorState {
                             if ui.small_button("Fit").on_hover_text("Reset zoom").clicked() {
                                 self.attachment_zoom = None;
                             }
+                            if ui
+                                .small_button("Rotate 90°")
+                                .on_hover_text("Rotate clockwise")
+                                .clicked()
+                            {
+                                self.attachment_rotation += std::f32::consts::FRAC_PI_2;
+                                if self.attachment_rotation >= std::f32::consts::TAU {
+                                    self.attachment_rotation -= std::f32::consts::TAU;
+                                }
+                            }
                         });
                     });
                     ui.separator();
@@ -6418,7 +6431,10 @@ impl EditorState {
                             let base =
                                 egui::vec2(max.x.min(max.y * aspect), max.y.min(max.x / aspect));
                             let zoom = self.attachment_zoom.unwrap_or(1.0);
-                            ui.add(egui::Image::new((texture.id(), base * zoom)));
+                            ui.add(
+                                egui::Image::new((texture.id(), base * zoom))
+                                    .rotate(self.attachment_rotation, egui::vec2(0.5, 0.5)),
+                            );
                         }
                     } else if is_text_name(&name) {
                         if let Ok(bytes) = engine.read_asset(&path) {
