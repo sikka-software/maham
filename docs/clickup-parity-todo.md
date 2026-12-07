@@ -718,8 +718,9 @@ building more screens.
       providers, PDF/Office previews, zoom/download-all, and web/GitHub assets.
 - [ ] Preview images, video, audio, PDF, code, text, Word, Excel, and
       PowerPoint.
-- [ ] Image viewer with zoom, crop, rotate, flip, resize, compress, and save as
-      a new version.
+- [x] **Partial:** image preview supports Fit, zoom out/in, and a live
+      percentage from 25% to 400%. Crop, rotate, flip, resize, compress, and
+      save-as-version remain.
 - [ ] Proofing comments pinned to images, video timestamps, and PDF locations.
 - [ ] Attachment version history, restore, compare text/code versions.
 - [x] **Partial:** “Export all” copies every attachment into

@@ -85,6 +85,7 @@ pub struct EditorState {
     merge_requested: bool,
     expanded: bool,
     attachment_preview: Option<String>,
+    attachment_zoom: Option<f32>,
     cover_picker: bool,
     textures: BTreeMap<String, egui::TextureHandle>,
     dirty: bool,
@@ -6238,6 +6239,7 @@ impl EditorState {
                 );
                 if name.clicked() {
                     self.attachment_preview = Some(attachment.path.clone());
+                    self.attachment_zoom = None;
                 }
                 ui.add_space(6.0);
                 ui.label(
@@ -6334,6 +6336,22 @@ impl EditorState {
                                 .clicked()
                             {
                                 self.attachment_preview = None;
+                                self.attachment_zoom = None;
+                            }
+                            let zoom = self.attachment_zoom.unwrap_or(1.0);
+                            ui.label(
+                                RichText::new(format!("{}%", (zoom * 100.0).round() as i32))
+                                    .font(fonts::regular(10.0))
+                                    .color(tokens.text_faint),
+                            );
+                            if ui.small_button("+").on_hover_text("Zoom in").clicked() {
+                                self.attachment_zoom = Some((zoom * 1.25).min(4.0));
+                            }
+                            if ui.small_button("−").on_hover_text("Zoom out").clicked() {
+                                self.attachment_zoom = Some((zoom / 1.25).max(0.25));
+                            }
+                            if ui.small_button("Fit").on_hover_text("Reset zoom").clicked() {
+                                self.attachment_zoom = None;
                             }
                         });
                     });
@@ -6344,9 +6362,10 @@ impl EditorState {
                         {
                             let max = egui::vec2(720.0, 520.0);
                             let aspect = texture.size_vec2().x / texture.size_vec2().y.max(1.0);
-                            let size =
+                            let base =
                                 egui::vec2(max.x.min(max.y * aspect), max.y.min(max.x / aspect));
-                            ui.add(egui::Image::new((texture.id(), size)));
+                            let zoom = self.attachment_zoom.unwrap_or(1.0);
+                            ui.add(egui::Image::new((texture.id(), base * zoom)));
                         }
                     } else if is_text_name(&name) {
                         if let Ok(bytes) = engine.read_asset(&path) {

@@ -347,6 +347,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/autosave-state.txt --out target/ui-lab/autosave-state
 ```
 
+[`attachment-zoom.txt`](ui-lab/attachment-zoom.txt) opens an image attachment and
+zooms it in:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/cover-workspace \
+    --script docs/ui-lab/attachment-zoom.txt --out target/ui-lab/attachment-zoom
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:

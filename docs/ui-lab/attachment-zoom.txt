@@ -1,0 +1,14 @@
+# Attachment image viewer: open a task image and zoom in. Run from the repository
+# root with a workspace containing a task image attachment:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/cover-workspace `
+#       --script docs/ui-lab/attachment-zoom.txt --out target/ui-lab/attachment-zoom
+resize 1440x1000
+click "All Tasks"
+click "Cover preview"
+click "Files tab"
+click "2026-cover.png"
+shot attachment-preview
+click "+"
+shot attachment-zoom
