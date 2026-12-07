@@ -2204,11 +2204,12 @@ impl EditorState {
                                 }
                             });
                         });
+                        let undo_label = format!("Undo task edit ({})", engine.undo_depth());
                         if widgets::menu_item(
                             ui,
                             tokens,
                             Icon::Undo,
-                            "Undo task edit",
+                            &undo_label,
                             tokens.text_muted,
                         )
                         .clicked()
@@ -2223,11 +2224,12 @@ impl EditorState {
                             }
                             ui.close();
                         }
+                        let redo_label = format!("Redo task edit ({})", engine.redo_depth());
                         if widgets::menu_item(
                             ui,
                             tokens,
                             Icon::Redo,
-                            "Redo task edit",
+                            &redo_label,
                             tokens.text_muted,
                         )
                         .clicked()

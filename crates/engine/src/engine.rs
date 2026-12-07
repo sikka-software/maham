@@ -370,6 +370,14 @@ impl Engine {
         &self.tasks
     }
 
+    pub fn undo_depth(&self) -> usize {
+        self.undo_tasks.len()
+    }
+
+    pub fn redo_depth(&self) -> usize {
+        self.redo_tasks.len()
+    }
+
     /// Deleted tasks waiting in the workspace trash, newest first.
     pub fn trash_entries(&self) -> &[TrashEntry] {
         &self.trash
