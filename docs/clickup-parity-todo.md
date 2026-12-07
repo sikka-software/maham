@@ -454,7 +454,8 @@ building more screens.
 ### 3.2 Space settings
 
 - [ ] Space name, description, icon, colour, and avatar.
-- [ ] Space privacy: public/private, members, teams, default permission.
+- [x] **Partial:** Space metadata engine: description, colour, icon validated
+      and persisted in `space_meta`. The Space settings UI and archive remain.
 - [ ] Space statuses, status groups, status templates, and default status.
 - [ ] Space ClickApps: enable/disable sprints, points, time tracking, tags,
       priorities, dependencies, milestones, reminders, custom IDs, multiple

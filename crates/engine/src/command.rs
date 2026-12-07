@@ -437,6 +437,13 @@ pub enum Command {
     CreateSpace {
         name: String,
     },
+    /// Sets local description, colour, and icon for a Space.
+    SetSpaceMeta {
+        space: String,
+        description: String,
+        color: String,
+        icon: String,
+    },
     RenameSpace {
         from: String,
         to: String,

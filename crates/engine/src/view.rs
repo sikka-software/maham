@@ -587,6 +587,17 @@ impl ChecklistTemplate {
     }
 }
 
+/// Local-only Space branding and description.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SpaceMeta {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+}
+
 /// Everything that describes how a workspace is presented and extended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -620,6 +631,9 @@ pub struct WorkspaceConfig {
     /// Reusable Space snapshots (statuses, folders, lists, and tasks).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub space_templates: Vec<SpaceTemplate>,
+    /// Per-Space description, colour, and icon.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub space_meta: BTreeMap<String, SpaceMeta>,
     /// Reusable checklist item lists saved from a task.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checklist_templates: Vec<ChecklistTemplate>,
@@ -649,6 +663,7 @@ impl Default for WorkspaceConfig {
             list_templates: Vec::new(),
             folder_templates: Vec::new(),
             space_templates: Vec::new(),
+            space_meta: BTreeMap::new(),
             checklist_templates: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
@@ -829,6 +844,21 @@ impl WorkspaceConfig {
             });
             true
         });
+
+        let entries: Vec<_> = std::mem::take(&mut self.space_meta).into_iter().collect();
+        for (space, mut meta) in entries {
+            let space = space.trim().to_owned();
+            if space.is_empty() {
+                continue;
+            }
+            meta.description = meta.description.trim().to_owned();
+            meta.color = meta.color.trim().to_owned();
+            meta.icon = meta.icon.trim().to_owned();
+            if meta.description.is_empty() && meta.color.is_empty() && meta.icon.is_empty() {
+                continue;
+            }
+            self.space_meta.insert(space, meta);
+        }
 
         let mut seen_checklist_template_ids = std::collections::BTreeSet::new();
         self.checklist_templates.retain_mut(|template| {

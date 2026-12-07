@@ -44,9 +44,9 @@ use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ChecklistTemplate,
     ColumnConfig, FieldDef, FieldKind, FieldSpec, FolderTemplate, ListTemplate, SavedFilter,
-    SortSpec, SpaceTemplate, ViewConfig, ViewKind, ViewSettings, WorkspaceConfig, COL_CREATED_AT,
-    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE,
-    COL_TITLE, COL_TRACKED_TIME,
+    SortSpec, SpaceMeta, SpaceTemplate, ViewConfig, ViewKind, ViewSettings, WorkspaceConfig,
+    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE,
+    COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -1352,6 +1352,12 @@ impl Engine {
             Command::RenameFolder { from, to } => self.rename_folder(from, to),
             Command::DeleteFolder { name } => self.delete_folder(name),
             Command::CreateSpace { name } => self.create_space(name),
+            Command::SetSpaceMeta {
+                space,
+                description,
+                color,
+                icon,
+            } => self.set_space_meta(&space, description, color, icon),
             Command::RenameSpace { from, to } => self.rename_space(from, to),
             Command::DeleteSpace { name } => self.delete_space(name),
             Command::SelectTask { key } => self.select_task(key),
@@ -2451,6 +2457,12 @@ impl Engine {
                 format!("Created space \"{name}\""),
                 None,
                 AuditSnapshot::Always,
+            )),
+            Command::SetSpaceMeta { space, .. } => Some(make(
+                "SetSpaceMeta",
+                format!("Updated Space settings for \"{space}\""),
+                None,
+                AuditSnapshot::config(self.config.clone()),
             )),
             Command::RenameSpace { from, to } => Some(make(
                 "RenameSpace",
@@ -6962,6 +6974,50 @@ impl Engine {
         Ok(Outcome::notice(format!(
             "List deleted · {moved} {noun} moved to Inbox"
         )))
+    }
+
+    fn set_space_meta(
+        &mut self,
+        space: &str,
+        description: String,
+        color: String,
+        icon: String,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let space = self
+            .spaces
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(space.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Space '{space}' was not found")))?;
+        let color = color.trim().to_owned();
+        if !color.is_empty()
+            && !(color.len() == 7
+                && color.starts_with('#')
+                && color[1..].chars().all(|ch| ch.is_ascii_hexdigit()))
+        {
+            return Err(EngineError::InvalidField(
+                "Space colour must be #RRGGBB".to_owned(),
+            ));
+        }
+        let icon = icon.trim().to_owned();
+        if !icon.is_empty() && !crate::model::is_task_type_icon(&icon) {
+            return Err(EngineError::InvalidField(format!(
+                "Unknown Space icon '{icon}'"
+            )));
+        }
+        let meta = SpaceMeta {
+            description: description.trim().to_owned(),
+            color,
+            icon,
+        };
+        if meta.description.is_empty() && meta.color.is_empty() && meta.icon.is_empty() {
+            self.config.space_meta.remove(&space);
+        } else {
+            self.config.space_meta.insert(space.clone(), meta);
+        }
+        self.save_config()?;
+        Ok(Outcome::notice(format!("{space} settings saved")))
     }
 
     fn create_space(&mut self, name: String) -> Result<Outcome, EngineError> {
@@ -14991,6 +15047,57 @@ mod tests {
         assert!(engine.task(&key).is_none());
         engine.execute(Command::RedoLastCreate).unwrap();
         assert!(engine.task(&key).is_some());
+    }
+
+    #[test]
+    fn space_meta_persists_and_validates() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetSpaceMeta {
+                space: "Design".to_owned(),
+                description: "Product design".to_owned(),
+                color: "#4A9EFF".to_owned(),
+                icon: "sparkles".to_owned(),
+            })
+            .unwrap();
+        let meta = engine.config().space_meta.get("Design").unwrap().clone();
+        assert_eq!(meta.description, "Product design");
+        assert_eq!(meta.color, "#4A9EFF");
+        assert_eq!(meta.icon, "sparkles");
+        assert!(engine
+            .execute(Command::SetSpaceMeta {
+                space: "Design".to_owned(),
+                description: String::new(),
+                color: "blue".to_owned(),
+                icon: String::new(),
+            })
+            .is_err());
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            reopened
+                .config()
+                .space_meta
+                .get("Design")
+                .unwrap()
+                .description,
+            "Product design"
+        );
+        reopened
+            .execute(Command::SetSpaceMeta {
+                space: "Design".to_owned(),
+                description: String::new(),
+                color: String::new(),
+                icon: String::new(),
+            })
+            .unwrap();
+        assert!(!reopened.config().space_meta.contains_key("Design"));
     }
 
     #[test]
