@@ -730,9 +730,11 @@ building more screens.
 - [x] **Partial:** image preview supports Fit, zoom out/in 25%–400%
       (buttons and scroll), clockwise 90° rotation, horizontal/vertical flip,
       center-square crop, 50% resize, and JPEG compression as new attachments.
-      Attachment version history remains.
+      Restore/compare remain.
 - [ ] Proofing comments pinned to images, video timestamps, and PDF locations.
-- [ ] Attachment version history, restore, compare text/code versions.
+- [x] **Partial:** transformed image copies are grouped as **Versions**
+      (Original, Cropped, Half size, Compressed) in the preview. Restore/compare
+      and non-image version history remain.
 - [x] **Partial:** “Export all” copies every attachment into
       `<workspace>/exports/<task>/` on native; a true ZIP download remains.
 - [ ] Cover image selection from attachments and gallery.

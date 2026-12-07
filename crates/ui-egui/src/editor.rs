@@ -6514,6 +6514,41 @@ impl EditorState {
                         });
                     });
                     ui.separator();
+                    let current_stem = attachment_version_stem(&name);
+                    let versions: Vec<(String, String)> = task
+                        .attachments
+                        .iter()
+                        .filter(|attachment| {
+                            attachment_version_stem(&attachment.name) == current_stem
+                        })
+                        .map(|attachment| {
+                            (
+                                attachment.path.clone(),
+                                attachment_version_label(&attachment.name),
+                            )
+                        })
+                        .collect();
+                    if versions.len() > 1 {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Versions")
+                                    .font(fonts::medium(10.5))
+                                    .color(tokens.text_faint),
+                            );
+                            for (version_path, version_name) in &versions {
+                                let selected = version_path == &path;
+                                if ui.selectable_label(selected, version_name).clicked()
+                                    && !selected
+                                {
+                                    self.attachment_preview = Some(version_path.clone());
+                                    self.attachment_zoom = None;
+                                    self.attachment_rotation = 0.0;
+                                    self.attachment_flip_h = false;
+                                    self.attachment_flip_v = false;
+                                }
+                            }
+                        });
+                    }
                     if is_image_name(&name) {
                         ui.horizontal(|ui| {
                             if ui.small_button("Flip H").clicked() {
@@ -8611,6 +8646,29 @@ fn clipboard_image_png() -> Result<(String, Vec<u8>), String> {
         format!("pasted-{}.png", chrono::Utc::now().timestamp()),
         bytes.into_inner(),
     ))
+}
+
+fn attachment_version_label(name: &str) -> String {
+    let stem = name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(name);
+    if stem.ends_with("-cropped") {
+        "Cropped".to_owned()
+    } else if stem.ends_with("-half") {
+        "Half size".to_owned()
+    } else if stem.ends_with("-compressed") {
+        "Compressed".to_owned()
+    } else {
+        "Original".to_owned()
+    }
+}
+
+fn attachment_version_stem(name: &str) -> String {
+    let stem = name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(name);
+    for suffix in ["-cropped", "-half", "-compressed"] {
+        if let Some(base) = stem.strip_suffix(suffix) {
+            return base.to_owned();
+        }
+    }
+    stem.to_owned()
 }
 
 fn is_image_name(name: &str) -> bool {
