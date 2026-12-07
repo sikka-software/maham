@@ -1048,9 +1048,9 @@ still TODO.
   attachments open in a preview window. The task panel adds an **Add cover**
   action, a picker over attached images with upload, replace/remove controls,
   and drag-to-reposition persisted as `cover_position` in frontmatter. Each
-  attachment row also copies its workspace-relative asset path for agents and
-  scripts. Reference: `target/ui-lab/task-cover/cover-picker.png` and
-  `cover-applied.png`.
+  attachment row copies its workspace-relative asset path; the Files header
+  shows total size and copies every path for agents and scripts. Reference:
+  `target/ui-lab/task-cover/cover-picker.png` and `cover-applied.png`.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows
   waiting-on and derived blocking tasks, with add and remove actions. Self-links
   and direct/transitive cycles are rejected with typed errors, dangling ids are

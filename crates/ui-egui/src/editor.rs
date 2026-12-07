@@ -6129,6 +6129,32 @@ impl EditorState {
                     .font(fonts::regular(10.5))
                     .color(tokens.text_faint),
             );
+            if !task.attachments.is_empty() {
+                let total: u64 = task
+                    .attachments
+                    .iter()
+                    .map(|attachment| attachment.size)
+                    .sum();
+                ui.label(
+                    RichText::new(format!("· {}", format_size(total)))
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                );
+                if ui
+                    .small_button("Copy all paths")
+                    .on_hover_text("Copy every workspace-relative asset path")
+                    .clicked()
+                {
+                    let paths = task
+                        .attachments
+                        .iter()
+                        .map(|attachment| attachment.path.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    ui.ctx().copy_text(paths);
+                    toast.success("Attachment paths copied");
+                }
+            }
         });
         ui.add_space(SPACE_1);
 
