@@ -23475,10 +23475,19 @@ impl MahamApp {
                     Color32::WHITE,
                 );
             }
+            let row_label = if self
+                .engine
+                .person(name)
+                .is_some_and(|person| person.is_agent())
+            {
+                format!("{name} · AI")
+            } else {
+                name.clone()
+            };
             painter.text(
                 egui::pos2(row_rect.left() + 40.0, row_rect.center().y),
                 Align2::LEFT_CENTER,
-                name,
+                row_label,
                 fonts::medium(12.0),
                 tokens.text,
             );
