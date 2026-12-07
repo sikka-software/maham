@@ -389,6 +389,7 @@ pub struct MahamApp {
     /// Task duplication dialog, opened from the inspector or palette.
     duplicate_dialog: Option<DuplicateDialogState>,
     list_template_dialog: Option<ListTemplateDialog>,
+    template_picker: Option<TemplatePickerKind>,
     bulk_assignee: String,
     bulk_date: String,
     bulk_tag: String,
@@ -768,6 +769,13 @@ struct TreeEditState {
     description: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TemplatePickerKind {
+    List,
+    Folder,
+    Space,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ListTemplateMode {
     Save,
@@ -1084,6 +1092,7 @@ impl MahamApp {
             reschedule_prompt: None,
             duplicate_dialog: None,
             list_template_dialog: None,
+            template_picker: None,
             bulk_assignee: String::new(),
             bulk_date: String::new(),
             bulk_tag: String::new(),
@@ -2546,6 +2555,227 @@ impl MahamApp {
             }
         } else if !close {
             self.reschedule_prompt = Some(prompt);
+        }
+    }
+
+    fn show_template_picker(&mut self, ctx: &egui::Context) {
+        let Some(mut kind) = self.template_picker else {
+            return;
+        };
+        let tokens = self.tokens;
+        let list_templates = self.engine.config().list_templates.clone();
+        let folder_templates = self.engine.config().folder_templates.clone();
+        let space_templates = self.engine.config().space_templates.clone();
+        let spaces = self.engine.spaces().to_vec();
+        let lists = self.engine.lists().to_vec();
+        let folders = self.engine.folders().to_vec();
+        let mut close = false;
+        let mut chosen: Option<ListTemplateDialog> = None;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_XL))
+            .inner_margin(Margin::same(20))
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 16],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        let response = egui::Modal::new(egui::Id::unique("template-picker"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .area(
+                egui::Modal::default_area(egui::Id::unique("template-picker"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(480.0);
+                ui.label(
+                    RichText::new("New from template")
+                        .font(fonts::semibold(17.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new("Create a list, folder, or space from a saved snapshot.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+                ui.add_space(SPACE_3);
+                ui.horizontal(|ui| {
+                    for (value, label) in [
+                        (TemplatePickerKind::List, "List"),
+                        (TemplatePickerKind::Folder, "Folder"),
+                        (TemplatePickerKind::Space, "Space"),
+                    ] {
+                        if ui
+                            .selectable_label(
+                                kind == value,
+                                RichText::new(label).font(fonts::medium(12.0)),
+                            )
+                            .clicked()
+                        {
+                            kind = value;
+                        }
+                    }
+                });
+                ui.add_space(SPACE_2);
+                let mut empty = false;
+                match kind {
+                    TemplatePickerKind::List => {
+                        if list_templates.is_empty() {
+                            empty = true;
+                        }
+                        for template in &list_templates {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(&template.name)
+                                            .font(fonts::medium(12.5))
+                                            .color(tokens.text),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} tasks{}",
+                                            template.task_count(),
+                                            if template.description.is_empty() {
+                                                String::new()
+                                            } else {
+                                                format!(" · {}", template.description)
+                                            }
+                                        ))
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::button(
+                                        ui,
+                                        &tokens,
+                                        "Use",
+                                        ButtonStyle::Ghost,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        chosen = Some(ListTemplateDialog::apply(
+                                            template, &spaces, &lists,
+                                        ));
+                                    }
+                                });
+                            });
+                            ui.add_space(SPACE_1);
+                        }
+                    }
+                    TemplatePickerKind::Folder => {
+                        if folder_templates.is_empty() {
+                            empty = true;
+                        }
+                        for template in &folder_templates {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(&template.name)
+                                            .font(fonts::medium(12.5))
+                                            .color(tokens.text),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} lists · {} tasks",
+                                            template.lists.len(),
+                                            template.task_count()
+                                        ))
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::button(
+                                        ui,
+                                        &tokens,
+                                        "Use",
+                                        ButtonStyle::Ghost,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        chosen = Some(ListTemplateDialog::apply_folder(
+                                            template, &spaces, &folders,
+                                        ));
+                                    }
+                                });
+                            });
+                            ui.add_space(SPACE_1);
+                        }
+                    }
+                    TemplatePickerKind::Space => {
+                        if space_templates.is_empty() {
+                            empty = true;
+                        }
+                        for template in &space_templates {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(&template.name)
+                                            .font(fonts::medium(12.5))
+                                            .color(tokens.text),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} lists · {} tasks",
+                                            template.list_count(),
+                                            template.task_count()
+                                        ))
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::button(
+                                        ui,
+                                        &tokens,
+                                        "Use",
+                                        ButtonStyle::Ghost,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        chosen = Some(ListTemplateDialog::apply_space(
+                                            template, &spaces,
+                                        ));
+                                    }
+                                });
+                            });
+                            ui.add_space(SPACE_1);
+                        }
+                    }
+                }
+                if empty {
+                    ui.label(
+                        RichText::new("No templates of this kind yet. Save one from Settings.")
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_faint),
+                    );
+                }
+                ui.add_space(SPACE_3);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+        if let Some(dialog) = chosen {
+            self.template_picker = None;
+            self.list_template_dialog = Some(dialog);
+        } else if !close {
+            self.template_picker = Some(kind);
         }
     }
 
@@ -5120,6 +5350,7 @@ impl MahamApp {
         let mut create_task_in_list: Option<String> = None;
         let mut create_space = false;
         let mut create_folder_space: Option<String> = None;
+        let mut open_templates = false;
         let mut new_doc = false;
         let mut pending_rename: Option<String> = None;
         let mut pending_delete: Option<String> = None;
@@ -5267,6 +5498,18 @@ impl MahamApp {
                                 .clicked()
                             {
                                 create_space = true;
+                                ui.close();
+                            }
+                            if widgets::menu_item(
+                                ui,
+                                &tokens,
+                                Icon::Layers,
+                                "New from template",
+                                MENU_BLUE,
+                            )
+                            .clicked()
+                            {
+                                open_templates = true;
                                 ui.close();
                             }
                         });
@@ -6001,6 +6244,9 @@ impl MahamApp {
                 });
             });
 
+        if open_templates {
+            self.template_picker = Some(TemplatePickerKind::List);
+        }
         if create_space {
             self.open_new_space();
         } else if let Some(space) = create_folder_space {
@@ -6073,6 +6319,7 @@ impl MahamApp {
     fn show_spaces_sidebar(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let mut create_space = false;
         let mut create_folder_space: Option<String> = None;
+        let mut open_templates = false;
         let mut create_list_space: Option<String> = None;
         let mut create_list_folder: Option<(String, String)> = None;
         let mut create_task_in_list: Option<String> = None;
@@ -6143,6 +6390,18 @@ impl MahamApp {
                             .clicked()
                         {
                             create_space = true;
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Layers,
+                            "New from template",
+                            MENU_BLUE,
+                        )
+                        .clicked()
+                        {
+                            open_templates = true;
                             ui.close();
                         }
                         if widgets::menu_item(ui, tokens, Icon::Folder, "New folder", MENU_BLUE)
@@ -6525,6 +6784,9 @@ impl MahamApp {
                 ui.add_space(8.0);
             });
 
+        if open_templates {
+            self.template_picker = Some(TemplatePickerKind::List);
+        }
         if create_space {
             self.open_new_space();
         }
@@ -24369,6 +24631,7 @@ impl MahamApp {
         self.show_reschedule_prompt(ctx);
         self.show_duplicate_dialog(ctx);
         self.show_list_template_dialog(ctx);
+        self.show_template_picker(ctx);
         self.show_doc_comments(ctx);
         self.show_doc_history(ctx);
         self.show_mind_map_dialogs(ctx);

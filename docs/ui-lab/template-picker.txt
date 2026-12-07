@@ -1,0 +1,17 @@
+# New from template: open the sidebar New menu, browse saved templates by kind,
+# then apply a space template. Run from the repository root with a workspace
+# that already has templates:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/space-template-workspace `
+#       --script docs/ui-lab/template-picker.txt --out target/ui-lab/template-picker
+resize 1440x1000
+click "New"
+click "New from template"
+shot template-picker-list
+click "Space"
+shot template-picker-space
+click_nth "Use" 0
+shot template-picker-apply
+click "Create space"
+shot template-picker-created

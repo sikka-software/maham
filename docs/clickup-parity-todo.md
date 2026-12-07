@@ -1506,7 +1506,9 @@ Implement every non-AI ClickUp card:
 - [ ] Apply with date remapping and field/status mapping.
 - [ ] Template sharing: workspace, people, public link (local/static).
 - [ ] Block public template sharing (local policy).
-- [ ] "Use Templates" on every create dialog.
+- [x] **Partial:** a “New from template” picker in the sidebar New menu lists
+      list, folder, and space templates and feeds the existing apply dialogs.
+      Template pickers inside the create dialogs themselves remain.
 
 ## 17. People, permissions, and admin
 

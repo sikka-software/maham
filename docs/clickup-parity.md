@@ -586,6 +586,11 @@ still TODO.
   fields are not copied. Reference:
   `target/ui-lab/space-templates/space-template-save.png`,
   `space-template-apply.png`, and `space-template-created.png`.
+- The sidebar **New** menu adds **New from template**, opening a picker with
+  List/Folder/Space tabs, per-kind template counts, and empty states. Choosing a
+  template opens the same destination/name/date-shift dialog used from Settings.
+  Reference: `target/ui-lab/template-picker/template-picker-space.png`,
+  `template-picker-apply.png`, and `template-picker-created.png`.
 - Task dates: the Dates popup is a compact 300 px popover anchored to the Dates
   value. It shows Start and Due as full-width formatted fields (`Empty` when
   unset), clears both, and has Repeat and Remind rows that drill in to their own

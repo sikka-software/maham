@@ -284,6 +284,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/related-tasks.txt --out target/ui-lab/related-tasks
 ```
 
+[`template-picker.txt`](ui-lab/template-picker.txt) opens the sidebar New menu,
+browses templates by kind, and applies a space template:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/space-template-workspace \
+    --script docs/ui-lab/template-picker.txt --out target/ui-lab/template-picker
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:
