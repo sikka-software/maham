@@ -25532,6 +25532,28 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not export tasks: {err}")),
                 }
             }
+            SettingsAction::ExportList { list, format } => {
+                if !self.platform.supports_file_export() {
+                    self.toast
+                        .info("Exporting to a file is only available in the desktop app");
+                    return;
+                }
+                let Some(destination) = self.platform.pick_export_folder() else {
+                    return;
+                };
+                match self.engine.execute(Command::ExportList {
+                    list,
+                    destination,
+                    format,
+                }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not export list: {err}")),
+                }
+            }
             SettingsAction::ExportAudit => match self.engine.audit_export_text() {
                 Ok(text) if text.trim().is_empty() => {
                     self.toast.info("The audit log is empty");

@@ -1004,6 +1004,11 @@ pub enum SettingsAction {
     ArchiveList(String),
     /// Returns an archived List to its Space or Folder.
     RestoreList(String),
+    /// Picks a folder and exports one List's tasks.
+    ExportList {
+        list: String,
+        format: ExportFormat,
+    },
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -1384,6 +1389,7 @@ struct ListMetaDraft {
     start: String,
     due: String,
     assignee: Option<String>,
+    export_format: ExportFormat,
     error: Option<String>,
 }
 
@@ -1660,6 +1666,7 @@ impl SettingsPage {
                                 tokens,
                                 engine,
                                 prefs,
+                                can_export,
                                 &mut self.list_meta,
                                 &mut self.list_archive_confirm,
                                 &mut action,
@@ -1979,11 +1986,13 @@ fn space_meta(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn list_settings(
     ui: &mut Ui,
     tokens: &Tokens,
     engine: &Engine,
     prefs: &Preferences,
+    can_export: bool,
     draft: &mut ListMetaDraft,
     archive_confirm: &mut Option<String>,
     action: &mut Option<SettingsAction>,
@@ -2256,6 +2265,36 @@ fn list_settings(
                     }
                 }
             });
+            if can_export {
+                ui.add_space(SPACE_2);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Export")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ComboBox::from_id_salt("list-export-format")
+                        .selected_text(draft.export_format.label())
+                        .width(90.0)
+                        .show_ui(ui, |ui| {
+                            for format in ExportFormat::ALL {
+                                ui.selectable_value(
+                                    &mut draft.export_format,
+                                    format,
+                                    format.label(),
+                                );
+                            }
+                        });
+                    if widgets::button(ui, tokens, "Export List", ButtonStyle::Ghost, false)
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ExportList {
+                            list: selected.clone(),
+                            format: draft.export_format,
+                        });
+                    }
+                });
+            }
             ui.add_space(SPACE_4);
             archived_lists(ui, tokens, engine, action);
         },

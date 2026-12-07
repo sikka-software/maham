@@ -785,6 +785,12 @@ pub enum Command {
         destination: PathBuf,
         format: ExportFormat,
     },
+    /// Writes one list's tasks to a CSV or JSON file.
+    ExportList {
+        list: String,
+        destination: PathBuf,
+        format: ExportFormat,
+    },
     /// Empties the local audit log. Clearing deliberately records no final
     /// entry, so the log is truly empty afterwards.
     ClearAuditLog,

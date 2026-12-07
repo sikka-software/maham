@@ -1544,6 +1544,11 @@ impl Engine {
                 destination,
                 format,
             } => self.export_tasks(destination, format),
+            Command::ExportList {
+                list,
+                destination,
+                format,
+            } => self.export_list(list, destination, format),
             Command::ClearAuditLog => self.clear_audit_log(),
             Command::Refresh => self.refresh(),
             Command::GitSync => self.git_sync(),
@@ -2946,6 +2951,12 @@ impl Engine {
             Command::ExportTasks { format, .. } => Some(make(
                 "ExportTasks",
                 format!("Exported tasks as {}", format.label()),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::ExportList { list, format, .. } => Some(make(
+                "ExportList",
+                format!("Exported list \"{list}\" as {}", format.label()),
                 None,
                 AuditSnapshot::Always,
             )),
@@ -9240,6 +9251,41 @@ impl Engine {
         Ok(Outcome::notice(format!(
             "Exported {} tasks to {name}",
             self.tasks.len()
+        )))
+    }
+
+    fn export_list(
+        &mut self,
+        name: String,
+        destination: PathBuf,
+        format: ExportFormat,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        self.local_workspace_root()?;
+        let name = name.trim().to_owned();
+        let list = self
+            .lists
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(&name))
+            .cloned()
+            .ok_or_else(|| EngineError::ListNotFound(name.clone()))?;
+        let tasks: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| task.list.as_deref() == Some(list.as_str()))
+            .cloned()
+            .collect();
+        let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let path = backup::export_tasks(&tasks, &self.config.fields, &destination, format, &stamp)?;
+        let file = path
+            .file_name()
+            .map(|file| file.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        Ok(Outcome::notice(format!(
+            "Exported {} {} from {} to {file}",
+            tasks.len(),
+            if tasks.len() == 1 { "task" } else { "tasks" },
+            list_name(&list)
         )))
     }
 
@@ -15743,6 +15789,59 @@ mod tests {
             .lists()
             .iter()
             .any(|list| list == "Design/Work copy 2"));
+    }
+
+    #[test]
+    fn export_list_writes_only_its_tasks() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "One".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "Two".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateTask {
+                title: "List one task".to_owned(),
+                list: Some("S/One".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateTask {
+                title: "List two task".to_owned(),
+                list: Some("S/Two".to_owned()),
+            })
+            .unwrap();
+        let destination = crate::test_support::tempdir();
+        engine
+            .execute(Command::ExportList {
+                list: "S/One".to_owned(),
+                destination: destination.path().to_path_buf(),
+                format: ExportFormat::Csv,
+            })
+            .unwrap();
+        let export = std::fs::read_dir(destination.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("csv"))
+            .unwrap();
+        let contents = std::fs::read_to_string(export).unwrap();
+        assert!(contents.contains("List one task"));
+        assert!(!contents.contains("List two task"));
     }
 
     #[test]

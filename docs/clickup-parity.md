@@ -1169,7 +1169,9 @@ still TODO.
   `tasks/.maham-list-archive/` without deleting files, and **Archived lists**
   restores it; metadata survives the round trip. **Duplicate list** copies its
   tasks, subtasks, attachments, and List Info into a new list with a unique
-  name. The GitHub-backed web build leaves both archive actions hidden.
+  name. **Export List** writes only that list's tasks as CSV or JSON through the
+  native folder picker. The GitHub-backed web build leaves both archive actions
+  hidden.
   Reference:
   `target/ui-lab/list-settings/list-settings.png`,
   `list-archive-confirm.png`, `list-archived.png`, `list-restored.png`,
