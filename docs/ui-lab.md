@@ -276,7 +276,7 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 ```
 
 [`space-settings.txt`](ui-lab/space-settings.txt) edits a Space description,
-colour, and icon in Settings:
+colour, and icon in Settings, then archives and restores it:
 
 ```sh
 cargo run -p maham-ui --features ui-lab --example ui_lab -- \

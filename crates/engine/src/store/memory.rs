@@ -20,6 +20,13 @@ struct TrashedTask {
 }
 
 #[derive(Debug, Default, Clone)]
+struct ArchivedSpace {
+    folders: BTreeSet<String>,
+    lists: BTreeSet<String>,
+    tasks: BTreeMap<TaskKey, Task>,
+}
+
+#[derive(Debug, Default, Clone)]
 pub struct MemoryTaskStore {
     tasks: BTreeMap<TaskKey, Task>,
     spaces: BTreeSet<String>,
@@ -28,6 +35,7 @@ pub struct MemoryTaskStore {
     config: WorkspaceConfig,
     assets: BTreeMap<String, Vec<u8>>,
     trash: BTreeMap<String, TrashedTask>,
+    archived: BTreeMap<String, ArchivedSpace>,
 }
 
 impl MemoryTaskStore {
@@ -134,6 +142,7 @@ impl MemoryTaskStore {
     fn has_space(&self, name: &str) -> bool {
         self.spaces
             .iter()
+            .chain(self.archived.keys())
             .any(|existing| existing.eq_ignore_ascii_case(name))
     }
 
@@ -348,6 +357,77 @@ impl TaskStore for MemoryTaskStore {
             return Err(StoreError::SpaceNotEmpty(name.to_owned()));
         }
         self.spaces.remove(name);
+        Ok(())
+    }
+
+    fn list_archived_spaces(&self) -> Result<Vec<String>, StoreError> {
+        let mut spaces: Vec<String> = self.archived.keys().cloned().collect();
+        spaces.sort_by_key(|name| name.to_lowercase());
+        Ok(spaces)
+    }
+
+    fn archive_space(&mut self, name: &str) -> Result<(), StoreError> {
+        if !self.spaces.contains(name) {
+            return Err(StoreError::SpaceNotFound(name.to_owned()));
+        }
+        if self.archived.contains_key(name) {
+            return Err(StoreError::SpaceExists(name.to_owned()));
+        }
+        let mut archived = ArchivedSpace::default();
+        let folders: Vec<String> = self
+            .folders
+            .iter()
+            .filter(|key| split_list_key(key).and_then(|(space, _)| space) == Some(name))
+            .cloned()
+            .collect();
+        for folder in folders {
+            self.folders.remove(&folder);
+            archived.folders.insert(folder);
+        }
+        let lists: Vec<String> = self
+            .lists
+            .iter()
+            .filter(|key| split_list_key(key).and_then(|(space, _)| space) == Some(name))
+            .cloned()
+            .collect();
+        for list in lists {
+            self.lists.remove(&list);
+            archived.lists.insert(list);
+        }
+        let tasks: Vec<TaskKey> = self
+            .tasks
+            .iter()
+            .filter(|(_, task)| {
+                task.list
+                    .as_deref()
+                    .and_then(split_list_key)
+                    .and_then(|(space, _)| space)
+                    == Some(name)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in tasks {
+            if let Some(task) = self.tasks.remove(&key) {
+                archived.tasks.insert(key, task);
+            }
+        }
+        self.spaces.remove(name);
+        self.archived.insert(name.to_owned(), archived);
+        Ok(())
+    }
+
+    fn restore_space(&mut self, name: &str) -> Result<(), StoreError> {
+        let Some(archived) = self.archived.remove(name) else {
+            return Err(StoreError::SpaceNotFound(name.to_owned()));
+        };
+        if self.spaces.contains(name) {
+            self.archived.insert(name.to_owned(), archived);
+            return Err(StoreError::SpaceExists(name.to_owned()));
+        }
+        self.spaces.insert(name.to_owned());
+        self.folders.extend(archived.folders);
+        self.lists.extend(archived.lists);
+        self.tasks.extend(archived.tasks);
         Ok(())
     }
 

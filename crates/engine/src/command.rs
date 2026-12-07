@@ -452,6 +452,14 @@ pub enum Command {
     DeleteSpace {
         name: String,
     },
+    /// Hides a whole space from the workspace without deleting its files.
+    ArchiveSpace {
+        name: String,
+    },
+    /// Moves an archived space back into the live workspace.
+    RestoreSpace {
+        name: String,
+    },
     SelectTask {
         key: Option<TaskKey>,
     },

@@ -133,6 +133,24 @@ pub trait TaskStore: Send {
     /// Removes an empty space folder. Callers delete or move its lists first.
     fn delete_space(&mut self, name: &str) -> Result<(), StoreError>;
 
+    /// Names of archived spaces (kept outside the live space tree), sorted.
+    /// Stores that cannot move whole space trees leave this empty.
+    fn list_archived_spaces(&self) -> Result<Vec<String>, StoreError> {
+        Ok(Vec::new())
+    }
+    /// Moves a whole space out of the live tree without deleting its files.
+    fn archive_space(&mut self, _name: &str) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "Space archive is only available in the desktop app".to_owned(),
+        ))
+    }
+    /// Moves an archived space back into the live tree.
+    fn restore_space(&mut self, _name: &str) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "Space archive is only available in the desktop app".to_owned(),
+        ))
+    }
+
     /// Identities of the list folders (`Space/List` or `Space/Folder/List`),
     /// sorted for display.
     fn list_lists(&self) -> Result<Vec<String>, StoreError>;

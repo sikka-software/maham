@@ -25304,6 +25304,26 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not save Space: {err}")),
                 }
             }
+            SettingsAction::ArchiveSpace(space) => {
+                match self.engine.execute(Command::ArchiveSpace { name: space }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not archive Space: {err}")),
+                }
+            }
+            SettingsAction::RestoreSpace(space) => {
+                match self.engine.execute(Command::RestoreSpace { name: space }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not restore Space: {err}")),
+                }
+            }
             SettingsAction::OpenSaveSpaceTemplate => self.open_save_space_template(),
             SettingsAction::OpenUseSpaceTemplate(id) => self.open_use_space_template(&id),
             SettingsAction::DeleteSpaceTemplate(id) => {

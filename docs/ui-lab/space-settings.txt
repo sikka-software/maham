@@ -19,3 +19,13 @@ click "Save Space"
 shot space-settings
 click "Done"
 shot space-sidebar-color
+hotkey ctrl+k
+type "settings"
+key Enter
+scroll "Spaces" 300
+click "Archive Space"
+shot space-archive-confirm
+click "Confirm archive"
+shot space-archived
+click "Restore"
+shot space-restored

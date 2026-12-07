@@ -14,8 +14,8 @@ use egui::{
     Sense, Stroke, TextEdit, Ui,
 };
 use maham_engine::{
-    AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine, ExportFormat, Person, Theme,
-    MAX_AUDIT_ENTRIES,
+    AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine, ExportFormat, Person, StoreKind,
+    Theme, MAX_AUDIT_ENTRIES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -986,6 +986,10 @@ pub enum SettingsAction {
         color: String,
         icon: String,
     },
+    /// Hides a Space and its tasks without deleting files.
+    ArchiveSpace(String),
+    /// Returns an archived Space to the live workspace.
+    RestoreSpace(String),
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -1359,6 +1363,8 @@ struct SpaceMetaDraft {
 pub struct SettingsPage {
     open: bool,
     space_meta: SpaceMetaDraft,
+    /// Space awaiting an archive confirmation.
+    space_archive_confirm: Option<String>,
     workspace_draft: Option<WorkspaceProfileDraft>,
     person_draft: Option<PersonProfileDraft>,
     /// Unsaved quiet-hours text, committed to preferences on blur.
@@ -1422,6 +1428,7 @@ impl SettingsPage {
         self.quiet_start_draft = None;
         self.quiet_end_draft = None;
         self.trash_confirm = None;
+        self.space_archive_confirm = None;
         self.trash_confirm_empty = false;
         self.audit.confirm_clear = false;
         self.audit.copied_example = false;
@@ -1581,7 +1588,14 @@ impl SettingsPage {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             workspace_profile(ui, tokens, prefs, &mut workspace_draft, &mut action);
-                            space_meta(ui, tokens, engine, &mut self.space_meta, &mut action);
+                            space_meta(
+                                ui,
+                                tokens,
+                                engine,
+                                &mut self.space_meta,
+                                &mut self.space_archive_confirm,
+                                &mut action,
+                            );
                             personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
                             appearance(ui, tokens, prefs);
                             app_lock(
@@ -1724,6 +1738,7 @@ fn space_meta(
     tokens: &Tokens,
     engine: &Engine,
     draft: &mut SpaceMetaDraft,
+    archive_confirm: &mut Option<String>,
     action: &mut Option<SettingsAction>,
 ) {
     section(
@@ -1733,12 +1748,18 @@ fn space_meta(
         "Local description, colour, and icon for each Space.",
         |ui| {
             let spaces = engine.spaces().to_vec();
+            let can_archive = !matches!(
+                engine.workspace().map(|workspace| workspace.kind),
+                Some(StoreKind::GitHub)
+            );
             if spaces.is_empty() {
                 ui.label(
                     RichText::new("No Spaces yet.")
                         .font(fonts::regular(11.5))
                         .color(tokens.text_faint),
                 );
+                ui.add_space(SPACE_4);
+                archived_spaces(ui, tokens, engine, action);
                 return;
             }
             let selected = draft
@@ -1818,16 +1839,86 @@ fn space_meta(
                 });
             });
             ui.add_space(SPACE_2);
-            if widgets::button(ui, tokens, "Save Space", ButtonStyle::Secondary, false).clicked() {
-                *action = Some(SettingsAction::SetSpaceMeta {
-                    space: selected,
-                    description: draft.description.clone(),
-                    color: draft.color.clone(),
-                    icon: draft.icon.clone(),
-                });
-            }
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "Save Space", ButtonStyle::Secondary, false)
+                    .clicked()
+                {
+                    *action = Some(SettingsAction::SetSpaceMeta {
+                        space: selected.clone(),
+                        description: draft.description.clone(),
+                        color: draft.color.clone(),
+                        icon: draft.icon.clone(),
+                    });
+                }
+                ui.add_space(SPACE_2);
+                if can_archive {
+                    if archive_confirm.as_deref() == Some(selected.as_str()) {
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Confirm archive",
+                            ButtonStyle::Danger,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            *archive_confirm = None;
+                            *action = Some(SettingsAction::ArchiveSpace(selected.clone()));
+                        }
+                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                            .clicked()
+                        {
+                            *archive_confirm = None;
+                        }
+                    } else if widgets::button(
+                        ui,
+                        tokens,
+                        "Archive Space",
+                        ButtonStyle::Ghost,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        *archive_confirm = Some(selected.clone());
+                    }
+                }
+            });
+            ui.add_space(SPACE_4);
+            archived_spaces(ui, tokens, engine, action);
         },
     );
+}
+
+/// Archived Spaces with a restore action; files stay on disk while hidden.
+fn archived_spaces(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    action: &mut Option<SettingsAction>,
+) {
+    let archived = engine.archived_spaces();
+    if archived.is_empty() {
+        return;
+    }
+    ui.label(
+        RichText::new("Archived")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    ui.add_space(SPACE_1);
+    for space in archived {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(space)
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+            );
+            ui.add_space(SPACE_2);
+            if widgets::button(ui, tokens, "Restore", ButtonStyle::Secondary, false).clicked() {
+                *action = Some(SettingsAction::RestoreSpace(space.clone()));
+            }
+        });
+    }
 }
 
 fn workspace_profile(

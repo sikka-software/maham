@@ -159,6 +159,7 @@ pub struct Engine {
     lists: Vec<String>,
     folders: Vec<String>,
     spaces: Vec<String>,
+    archived_spaces: Vec<String>,
     filter: Filter,
     status_filter: Option<String>,
     list_filter: ListFilter,
@@ -209,6 +210,7 @@ impl Engine {
             lists: Vec::new(),
             folders: Vec::new(),
             spaces: Vec::new(),
+            archived_spaces: Vec::new(),
             filter: Filter::All,
             status_filter: None,
             list_filter: ListFilter::Any,
@@ -248,6 +250,8 @@ impl Engine {
         folders.sort_by_key(|name| name.to_lowercase());
         let mut spaces = store.list_spaces().unwrap_or_default();
         spaces.sort_by_key(|name| name.to_lowercase());
+        let mut archived_spaces = store.list_archived_spaces().unwrap_or_default();
+        archived_spaces.sort_by_key(|name| name.to_lowercase());
         let mut engine = Self {
             store: Some(Box::new(store)),
             workspace: Some(WorkspaceInfo {
@@ -262,6 +266,7 @@ impl Engine {
             lists,
             folders,
             spaces,
+            archived_spaces,
             filter: Filter::All,
             status_filter: None,
             list_filter: ListFilter::Any,
@@ -313,6 +318,7 @@ impl Engine {
         let mut lists = store.list_lists()?;
         let mut folders = store.list_folders()?;
         let mut spaces = store.list_spaces()?;
+        let mut archived_spaces = store.list_archived_spaces()?;
         let (mut config, config_error) = match store.load_config() {
             Ok(config) => (config, None),
             Err(err) => (WorkspaceConfig::default(), Some(err.to_string())),
@@ -324,6 +330,7 @@ impl Engine {
         sort_lists(&mut lists);
         folders.sort_by_key(|name| name.to_lowercase());
         spaces.sort_by_key(|name| name.to_lowercase());
+        archived_spaces.sort_by_key(|name| name.to_lowercase());
 
         let workspace = WorkspaceInfo {
             label: store.label(),
@@ -340,6 +347,7 @@ impl Engine {
             lists,
             folders,
             spaces,
+            archived_spaces,
             filter: Filter::All,
             status_filter: None,
             list_filter: ListFilter::Any,
@@ -555,6 +563,11 @@ impl Engine {
 
     pub fn spaces(&self) -> &[String] {
         &self.spaces
+    }
+
+    /// Spaces hidden in the workspace archive, sorted for display.
+    pub fn archived_spaces(&self) -> &[String] {
+        &self.archived_spaces
     }
 
     /// Workspace-defined fields, columns, and sorting.
@@ -1034,6 +1047,7 @@ impl Engine {
             let mut lists = store.list_lists()?;
             let mut folders = store.list_folders()?;
             let mut spaces = store.list_spaces()?;
+            let mut archived_spaces = store.list_archived_spaces()?;
             let (mut config, config_error) = match store.load_config() {
                 Ok(config) => (config, None),
                 Err(err) => (WorkspaceConfig::default(), Some(err.to_string())),
@@ -1053,6 +1067,7 @@ impl Engine {
             sort_lists(&mut lists);
             folders.sort_by_key(|name| name.to_lowercase());
             spaces.sort_by_key(|name| name.to_lowercase());
+            archived_spaces.sort_by_key(|name| name.to_lowercase());
 
             self.store = Some(Box::new(store));
             self.workspace = Some(workspace);
@@ -1063,6 +1078,7 @@ impl Engine {
             self.lists = lists;
             self.folders = folders;
             self.spaces = spaces;
+            self.archived_spaces = archived_spaces;
             self.config = config;
             self.config_error = config_error;
             self.apply_status_catalog();
@@ -1360,6 +1376,8 @@ impl Engine {
             } => self.set_space_meta(&space, description, color, icon),
             Command::RenameSpace { from, to } => self.rename_space(from, to),
             Command::DeleteSpace { name } => self.delete_space(name),
+            Command::ArchiveSpace { name } => self.archive_space(name),
+            Command::RestoreSpace { name } => self.restore_space(name),
             Command::SelectTask { key } => self.select_task(key),
             Command::SetFilter { filter } => {
                 self.filter = filter;
@@ -2473,6 +2491,18 @@ impl Engine {
             Command::DeleteSpace { name } => Some(make(
                 "DeleteSpace",
                 format!("Deleted space \"{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::ArchiveSpace { name } => Some(make(
+                "ArchiveSpace",
+                format!("Archived space \"{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::RestoreSpace { name } => Some(make(
+                "RestoreSpace",
+                format!("Restored space \"{name}\""),
                 None,
                 AuditSnapshot::Always,
             )),
@@ -7144,6 +7174,38 @@ impl Engine {
         Ok(Outcome::notice(format!("Space '{name}' deleted")))
     }
 
+    fn archive_space(&mut self, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim().to_owned();
+        if !self.spaces.iter().any(|space| space == &name) {
+            return Err(EngineError::InvalidList(format!(
+                "Space '{name}' was not found"
+            )));
+        }
+        {
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.archive_space(&name)?;
+        }
+        self.reload_from_store(true)?;
+        Ok(Outcome::notice(format!("Archived space '{name}'")))
+    }
+
+    fn restore_space(&mut self, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim().to_owned();
+        if !self.archived_spaces.iter().any(|space| space == &name) {
+            return Err(EngineError::InvalidList(format!(
+                "Archived space '{name}' was not found"
+            )));
+        }
+        {
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.restore_space(&name)?;
+        }
+        self.reload_from_store(true)?;
+        Ok(Outcome::notice(format!("Restored space '{name}'")))
+    }
+
     fn create_folder(&mut self, space: String, name: String) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let space = space.trim().to_owned();
@@ -8939,7 +9001,7 @@ impl Engine {
     }
 
     fn reload_from_store(&mut self, select_fallback: bool) -> Result<(), EngineError> {
-        let (mut tasks, mut trash, mut lists, mut folders, mut spaces, config) = {
+        let (mut tasks, mut trash, mut lists, mut folders, mut spaces, mut archived_spaces, config) = {
             let Some(store) = self.store.as_ref() else {
                 return Ok(());
             };
@@ -8949,6 +9011,7 @@ impl Engine {
                 store.list_lists()?,
                 store.list_folders()?,
                 store.list_spaces()?,
+                store.list_archived_spaces()?,
                 store.load_config().ok(),
             )
         };
@@ -8957,11 +9020,13 @@ impl Engine {
         sort_lists(&mut lists);
         folders.sort_by_key(|name| name.to_lowercase());
         spaces.sort_by_key(|name| name.to_lowercase());
+        archived_spaces.sort_by_key(|name| name.to_lowercase());
         self.tasks = tasks;
         self.trash = trash;
         self.lists = lists;
         self.folders = folders;
         self.spaces = spaces;
+        self.archived_spaces = archived_spaces;
         match config {
             Some(mut config) => {
                 config.normalize();
@@ -15098,6 +15163,51 @@ mod tests {
             })
             .unwrap();
         assert!(!reopened.config().space_meta.contains_key("Design"));
+    }
+
+    #[test]
+    fn spaces_archive_and_restore_with_tasks() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Design".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Archive me".to_owned(),
+                list: Some("Design/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+
+        engine
+            .execute(Command::ArchiveSpace {
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        assert!(!engine.spaces().iter().any(|space| space == "Design"));
+        assert_eq!(engine.archived_spaces(), ["Design"]);
+        assert!(engine.task(&key).is_none());
+        assert!(dir.path().join("tasks/.maham-archive/Design/Work").is_dir());
+
+        engine
+            .execute(Command::RestoreSpace {
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.spaces().iter().any(|space| space == "Design"));
+        assert!(engine.archived_spaces().is_empty());
+        assert_eq!(engine.task(&key).unwrap().title, "Archive me");
+        assert!(!dir.path().join("tasks/.maham-archive/Design").exists());
     }
 
     #[test]

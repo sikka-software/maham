@@ -28,6 +28,9 @@ const FOLDER_MARKER: &str = ".maham-folder";
 /// Hidden folder holding deleted task files and their restore metadata. It is
 /// created on the first delete, so workspaces without a trash stay untouched.
 const TRASH_DIR: &str = ".maham-trash";
+/// Hidden folder holding archived space trees. Its contents are not scanned,
+/// so archived spaces disappear from lists, search, and rollups until restored.
+const ARCHIVE_DIR: &str = ".maham-archive";
 
 pub struct FsTaskStore {
     root: PathBuf,
@@ -156,6 +159,10 @@ impl FsTaskStore {
             return Err(StoreError::InvalidSpace(name.to_owned()));
         }
         Ok(self.tasks_dir.join(name))
+    }
+
+    fn archive_dir(&self) -> PathBuf {
+        self.tasks_dir.join(ARCHIVE_DIR)
     }
 
     fn config_path(&self) -> PathBuf {
@@ -516,6 +523,56 @@ impl TaskStore for FsTaskStore {
             return Err(StoreError::SpaceNotEmpty(name.to_owned()));
         }
         fs::remove_dir_all(&path).map_err(|err| StoreError::io(path.display().to_string(), err))
+    }
+
+    fn list_archived_spaces(&self) -> Result<Vec<String>, StoreError> {
+        let dir = self.archive_dir();
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(StoreError::io(dir.display().to_string(), err)),
+        };
+        let mut spaces = Vec::new();
+        for entry in entries.flatten() {
+            let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if is_dir && is_valid_list_name(&name) {
+                spaces.push(name);
+            }
+        }
+        spaces.sort_by_key(|name| name.to_lowercase());
+        Ok(spaces)
+    }
+
+    fn archive_space(&mut self, name: &str) -> Result<(), StoreError> {
+        let source = self.space_dir(name)?;
+        if !source.is_dir() || !is_space_dir(&source) {
+            return Err(StoreError::SpaceNotFound(name.to_owned()));
+        }
+        let archive = self.archive_dir();
+        fs::create_dir_all(&archive)
+            .map_err(|err| StoreError::io(archive.display().to_string(), err))?;
+        let target = archive.join(name);
+        if target.exists() {
+            return Err(StoreError::SpaceExists(name.to_owned()));
+        }
+        fs::rename(&source, &target)
+            .map_err(|err| StoreError::io(source.display().to_string(), err))
+    }
+
+    fn restore_space(&mut self, name: &str) -> Result<(), StoreError> {
+        let source = self.archive_dir().join(name);
+        if !source.is_dir() {
+            return Err(StoreError::SpaceNotFound(name.to_owned()));
+        }
+        let target = self.space_dir(name)?;
+        if target.exists() {
+            return Err(StoreError::SpaceExists(name.to_owned()));
+        }
+        fs::rename(&source, &target)
+            .map_err(|err| StoreError::io(source.display().to_string(), err))
     }
 
     fn list_lists(&self) -> Result<Vec<String>, StoreError> {
