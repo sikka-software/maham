@@ -90,6 +90,7 @@ pub struct EditorState {
     attachment_rotation: f32,
     attachment_flip_h: bool,
     attachment_flip_v: bool,
+    attachment_compare_original: bool,
     collapsed_sections: BTreeSet<String>,
     cover_picker: bool,
     textures: BTreeMap<String, egui::TextureHandle>,
@@ -6385,6 +6386,7 @@ impl EditorState {
                     self.attachment_rotation = 0.0;
                     self.attachment_flip_h = false;
                     self.attachment_flip_v = false;
+                    self.attachment_compare_original = false;
                 }
                 ui.add_space(6.0);
                 ui.label(
@@ -6504,6 +6506,7 @@ impl EditorState {
                                 self.attachment_rotation = 0.0;
                                 self.attachment_flip_h = false;
                                 self.attachment_flip_v = false;
+                                self.attachment_compare_original = false;
                             }
                             let zoom = self.attachment_zoom.unwrap_or(1.0);
                             ui.label(
@@ -6547,6 +6550,18 @@ impl EditorState {
                             )
                         })
                         .collect();
+                    let mut unique_versions: Vec<(String, String)> = Vec::new();
+                    for (version_path, version_label) in versions {
+                        if let Some(existing) = unique_versions
+                            .iter_mut()
+                            .find(|(_, label)| label == &version_label)
+                        {
+                            *existing = (version_path, version_label);
+                        } else {
+                            unique_versions.push((version_path, version_label));
+                        }
+                    }
+                    let versions = unique_versions;
                     if versions.len() > 1 {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
@@ -6564,6 +6579,7 @@ impl EditorState {
                                     self.attachment_rotation = 0.0;
                                     self.attachment_flip_h = false;
                                     self.attachment_flip_v = false;
+                                    self.attachment_compare_original = false;
                                 }
                             }
                             if ui
@@ -6590,6 +6606,45 @@ impl EditorState {
                                 }
                             }
                         });
+                        if self.attachment_compare_original {
+                            if let Some((original_path, original_name)) = task
+                                .attachments
+                                .iter()
+                                .find(|attachment| {
+                                    attachment_version_stem(&attachment.name) == current_stem
+                                        && attachment_version_label(&attachment.name) == "Original"
+                                })
+                                .map(|attachment| {
+                                    (attachment.path.clone(), attachment.name.clone())
+                                })
+                            {
+                                if original_path != path {
+                                    if let Some(texture) = load_texture(
+                                        &mut self.textures,
+                                        ui.ctx(),
+                                        engine,
+                                        &original_path,
+                                        &original_name,
+                                    ) {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new("Original")
+                                                    .font(fonts::regular(10.0))
+                                                    .color(tokens.text_faint),
+                                            );
+                                            let size = texture.size_vec2();
+                                            let width = 220.0f32;
+                                            let height =
+                                                (width * size.y / size.x.max(1.0)).min(150.0);
+                                            ui.add(egui::Image::new((
+                                                texture.id(),
+                                                egui::vec2(width, height),
+                                            )));
+                                        });
+                                    }
+                                }
+                            }
+                        }
                     }
                     if is_image_name(&name) {
                         ui.horizontal(|ui| {
@@ -6598,6 +6653,16 @@ impl EditorState {
                             }
                             if ui.small_button("Flip V").clicked() {
                                 self.attachment_flip_v = !self.attachment_flip_v;
+                            }
+                            if ui
+                                .selectable_label(
+                                    self.attachment_compare_original,
+                                    "Compare original",
+                                )
+                                .clicked()
+                            {
+                                self.attachment_compare_original =
+                                    !self.attachment_compare_original;
                             }
                             if ui
                                 .small_button("Crop square")

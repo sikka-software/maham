@@ -735,7 +735,8 @@ building more screens.
 - [ ] Proofing comments pinned to images, video timestamps, and PDF locations.
 - [x] **Partial:** transformed image copies are grouped as **Versions**
       (Original, Cropped, Half size, Compressed) in the preview, with
-      **Restore as copy**. Compare and non-image version history remain.
+      **Restore as copy** and a side-by-side **Compare original** thumbnail.
+      Non-image version history remains.
 - [x] **Partial:** “Export all” copies every attachment into
       `<workspace>/exports/<task>/` on native; a true ZIP download remains.
 - [ ] Cover image selection from attachments and gallery.

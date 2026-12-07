@@ -25,3 +25,5 @@ click "Compress JPEG"
 shot attachment-compressed
 click "Restore as copy"
 shot attachment-restored
+click "Compare original"
+shot attachment-compare

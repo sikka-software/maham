@@ -348,7 +348,8 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 ```
 
 [`attachment-zoom.txt`](ui-lab/attachment-zoom.txt) opens an image attachment,
-zooms, rotates, flips, crops, resizes, compresses, and restores a version:
+zooms, rotates, flips, crops, resizes, compresses, restores, and compares a
+version:
 
 ```sh
 cargo run -p maham-ui --features ui-lab --example ui_lab -- \
