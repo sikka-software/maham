@@ -294,8 +294,8 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 ```
 
 [`list-settings.txt`](ui-lab/list-settings.txt) edits a List's description,
-colour, icon, dates, and owner, archives and restores it, then checks the
-sidebar branding:
+colour, icon, dates, and owner, archives and restores it, duplicates it, then
+checks the sidebar branding:
 
 ```sh
 cargo run -p maham-ui --features ui-lab --example ui_lab -- \

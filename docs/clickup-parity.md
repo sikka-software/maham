@@ -1167,11 +1167,13 @@ still TODO.
   **List settings** opens this section with that List selected. In the desktop
   app, **Archive List** moves the List directory to
   `tasks/.maham-list-archive/` without deleting files, and **Archived lists**
-  restores it; metadata survives the round trip. The GitHub-backed web build
-  leaves both archive actions hidden. Reference:
+  restores it; metadata survives the round trip. **Duplicate list** copies its
+  tasks, subtasks, attachments, and List Info into a new list with a unique
+  name. The GitHub-backed web build leaves both archive actions hidden.
+  Reference:
   `target/ui-lab/list-settings/list-settings.png`,
-  `list-archive-confirm.png`, `list-archived.png`, `list-restored.png`, and
-  `list-sidebar-color.png`.
+  `list-archive-confirm.png`, `list-archived.png`, `list-restored.png`,
+  `list-sidebar-color.png`, and `list-duplicated.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format
   (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
   (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task

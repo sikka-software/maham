@@ -28,3 +28,6 @@ click "Restore"
 shot list-restored
 click "Done"
 shot list-sidebar-color
+right_click "Design"
+click "Duplicate list"
+shot list-duplicated

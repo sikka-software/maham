@@ -1397,6 +1397,7 @@ impl Engine {
             Command::SetSpacePrivate { space, private } => self.set_space_private(&space, private),
             Command::RestoreSpace { name } => self.restore_space(name),
             Command::ArchiveList { name } => self.archive_list(name),
+            Command::DuplicateList { name } => self.duplicate_list(name),
             Command::RestoreList { name } => self.restore_list(name),
             Command::SelectTask { key } => self.select_task(key),
             Command::SetFilter { filter } => {
@@ -2544,6 +2545,12 @@ impl Engine {
             Command::ArchiveList { name } => Some(make(
                 "ArchiveList",
                 format!("Archived list \"{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::DuplicateList { name } => Some(make(
+                "DuplicateList",
+                format!("Duplicated list \"{name}\""),
                 None,
                 AuditSnapshot::Always,
             )),
@@ -7369,6 +7376,77 @@ impl Engine {
         }
         self.reload_from_store(true)?;
         Ok(Outcome::notice(format!("Archived list '{list}'")))
+    }
+
+    fn duplicate_list(&mut self, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim().to_owned();
+        let source = self
+            .lists
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(&name))
+            .cloned()
+            .ok_or_else(|| EngineError::ListNotFound(name.clone()))?;
+        let space = list_space(&source)
+            .ok_or_else(|| EngineError::InvalidList("A list must belong to a space".to_owned()))?;
+        let folder = list_folder(&source).map(str::to_owned);
+        let base = format!("{} copy", list_name(&source));
+        let mut target_name = base.clone();
+        let mut suffix = 2;
+        let target = loop {
+            let candidate = list_key_in(space, folder.as_deref(), &target_name);
+            let taken = self
+                .lists
+                .iter()
+                .chain(self.archived_lists.iter())
+                .any(|existing| existing.eq_ignore_ascii_case(&candidate));
+            if !taken {
+                break candidate;
+            }
+            target_name = format!("{base} {suffix}");
+            suffix += 1;
+        };
+        {
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.create_list(&target)?;
+        }
+        self.lists.push(target.clone());
+        self.lists.sort_by_key(|name| name.to_lowercase());
+        if let Some(meta) = self.config.list_meta.get(&source).cloned() {
+            self.config.list_meta.insert(target.clone(), meta);
+            self.save_config()?;
+        }
+
+        let top_level: Vec<TaskKey> = self
+            .tasks
+            .iter()
+            .filter(|task| task.list.as_deref() == Some(source.as_str()) && task.parent.is_none())
+            .map(Task::key)
+            .collect();
+        let mut first_copy = None;
+        for key in top_level {
+            let outcome = self.duplicate_task_with_options(
+                &key,
+                DuplicateOptions {
+                    destination_list: Some(target.clone()),
+                    include_subtasks: true,
+                    ..Default::default()
+                },
+            )?;
+            if first_copy.is_none() {
+                first_copy = outcome.created;
+            }
+        }
+
+        self.reload_from_store(true)?;
+        self.list_filter = ListFilter::List(target.clone());
+        if let Some(key) = first_copy {
+            self.selected_key = Some(key);
+        }
+        Ok(Outcome::notice(format!(
+            "Duplicated list to '{}'",
+            list_name(&target)
+        )))
     }
 
     fn restore_list(&mut self, name: String) -> Result<Outcome, EngineError> {
@@ -15577,6 +15655,94 @@ mod tests {
             "Kept while archived"
         );
         assert!(!dir.path().join("tasks/.maham-list-archive/Design").exists());
+    }
+
+    #[test]
+    fn duplicate_list_copies_tasks_subtasks_and_meta() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Design".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let parent = engine
+            .execute(Command::CreateTask {
+                title: "Parent task".to_owned(),
+                list: Some("Design/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let child = engine
+            .execute(Command::CreateSubtask {
+                parent: parent.clone(),
+                title: "Child task".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::SetListMeta {
+                list: "Design/Work".to_owned(),
+                meta: ListMeta {
+                    description: "Copied with the list".to_owned(),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::DuplicateList {
+                name: "Design/Work".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.lists().iter().any(|list| list == "Design/Work copy"));
+        let copies: Vec<_> = engine
+            .tasks()
+            .iter()
+            .filter(|task| task.list.as_deref() == Some("Design/Work copy"))
+            .collect();
+        assert_eq!(copies.len(), 2);
+        let copied_parent = copies
+            .iter()
+            .find(|task| task.title == "Parent task")
+            .unwrap();
+        let copied_child = copies
+            .iter()
+            .find(|task| task.title == "Child task")
+            .unwrap();
+        assert_eq!(
+            copied_child.parent.as_deref(),
+            Some(copied_parent.key().as_str())
+        );
+        assert_eq!(
+            engine
+                .config()
+                .list_meta
+                .get("Design/Work copy")
+                .unwrap()
+                .description,
+            "Copied with the list"
+        );
+        assert!(engine.task(&parent).is_some());
+        assert!(engine.task(&child).is_some());
+
+        engine
+            .execute(Command::DuplicateList {
+                name: "Design/Work".to_owned(),
+            })
+            .unwrap();
+        assert!(engine
+            .lists()
+            .iter()
+            .any(|list| list == "Design/Work copy 2"));
     }
 
     #[test]

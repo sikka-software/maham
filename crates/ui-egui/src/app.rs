@@ -5574,6 +5574,7 @@ impl MahamApp {
         let mut pending_space_rename: Option<String> = None;
         let mut pending_space_settings: Option<String> = None;
         let mut pending_list_settings: Option<String> = None;
+        let mut pending_list_duplicate: Option<String> = None;
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
@@ -6311,6 +6312,7 @@ impl MahamApp {
                                             &mut pending_rename,
                                             &mut pending_delete,
                                             &mut pending_list_settings,
+                                            &mut pending_list_duplicate,
                                         );
                                     });
                                     egui::Popup::menu(&list_row.more).show(|ui| {
@@ -6322,6 +6324,7 @@ impl MahamApp {
                                             &mut pending_rename,
                                             &mut pending_delete,
                                             &mut pending_list_settings,
+                                            &mut pending_list_duplicate,
                                         );
                                     });
                                     if let Some(task) = list_row_task_drop(ui, &tokens, &list_row) {
@@ -6367,6 +6370,7 @@ impl MahamApp {
                                         &mut pending_rename,
                                         &mut pending_delete,
                                         &mut pending_list_settings,
+                                        &mut pending_list_duplicate,
                                     );
                                 });
                                 egui::Popup::menu(&list_row.more).show(|ui| {
@@ -6378,6 +6382,7 @@ impl MahamApp {
                                         &mut pending_rename,
                                         &mut pending_delete,
                                         &mut pending_list_settings,
+                                        &mut pending_list_duplicate,
                                     );
                                 });
                                 if let Some(task) = list_row_task_drop(ui, &tokens, &list_row) {
@@ -6430,6 +6435,7 @@ impl MahamApp {
                                         &mut pending_rename,
                                         &mut pending_delete,
                                         &mut pending_list_settings,
+                                        &mut pending_list_duplicate,
                                     );
                                 });
                                 egui::Popup::menu(&row.more).show(|ui| {
@@ -6441,6 +6447,7 @@ impl MahamApp {
                                         &mut pending_rename,
                                         &mut pending_delete,
                                         &mut pending_list_settings,
+                                        &mut pending_list_duplicate,
                                     );
                                 });
                             }
@@ -6513,6 +6520,16 @@ impl MahamApp {
         if let Some(list) = pending_list_settings {
             self.settings.open_list(&list);
         }
+        if let Some(list) = pending_list_duplicate {
+            match self.engine.execute(Command::DuplicateList { name: list }) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.success(notice);
+                    }
+                }
+                Err(err) => self.toast.error(format!("Could not duplicate list: {err}")),
+            }
+        }
         if let Some(name) = pending_folder_rename {
             self.open_rename_folder(&name);
         }
@@ -6564,6 +6581,7 @@ impl MahamApp {
         let mut pending_space_rename: Option<String> = None;
         let mut pending_space_settings: Option<String> = None;
         let mut pending_list_settings: Option<String> = None;
+        let mut pending_list_duplicate: Option<String> = None;
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
@@ -6962,6 +6980,7 @@ impl MahamApp {
                                     &mut pending_rename,
                                     &mut pending_delete,
                                     &mut pending_list_settings,
+                                    &mut pending_list_duplicate,
                                 );
                             });
                             egui::Popup::menu(&list_row.more).show(|ui| {
@@ -6973,6 +6992,7 @@ impl MahamApp {
                                     &mut pending_rename,
                                     &mut pending_delete,
                                     &mut pending_list_settings,
+                                    &mut pending_list_duplicate,
                                 );
                             });
                             if let Some(task) = list_row_task_drop(ui, tokens, &list_row) {
@@ -7023,6 +7043,7 @@ impl MahamApp {
                                 &mut pending_rename,
                                 &mut pending_delete,
                                 &mut pending_list_settings,
+                                &mut pending_list_duplicate,
                             );
                         });
                         egui::Popup::menu(&list_row.more).show(|ui| {
@@ -7034,6 +7055,7 @@ impl MahamApp {
                                 &mut pending_rename,
                                 &mut pending_delete,
                                 &mut pending_list_settings,
+                                &mut pending_list_duplicate,
                             );
                         });
                         if let Some(task) = list_row_task_drop(ui, tokens, &list_row) {
@@ -7087,6 +7109,16 @@ impl MahamApp {
         }
         if let Some(list) = pending_list_settings {
             self.settings.open_list(&list);
+        }
+        if let Some(list) = pending_list_duplicate {
+            match self.engine.execute(Command::DuplicateList { name: list }) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.success(notice);
+                    }
+                }
+                Err(err) => self.toast.error(format!("Could not duplicate list: {err}")),
+            }
         }
         if let Some(name) = pending_folder_rename {
             self.open_rename_folder(&name);
@@ -28430,7 +28462,20 @@ fn list_menu(
     rename: &mut Option<String>,
     delete: &mut Option<String>,
     settings: &mut Option<String>,
+    duplicate: &mut Option<String>,
 ) {
+    if widgets::menu_item(
+        ui,
+        tokens,
+        Icon::Layers,
+        "Duplicate list",
+        tokens.text_muted,
+    )
+    .clicked()
+    {
+        *duplicate = Some(key.to_owned());
+        ui.close();
+    }
     if widgets::menu_item(
         ui,
         tokens,

@@ -474,6 +474,10 @@ pub enum Command {
     ArchiveList {
         name: String,
     },
+    /// Copies one list, its tasks, and its List Info into a new list.
+    DuplicateList {
+        name: String,
+    },
     /// Moves an archived list back into its Space or Folder.
     RestoreList {
         name: String,
