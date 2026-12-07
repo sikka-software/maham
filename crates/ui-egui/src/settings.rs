@@ -306,6 +306,9 @@ pub struct Preferences {
     /// Show the lock screen when Maham starts.
     #[serde(default)]
     pub app_lock_on_startup: bool,
+    /// Reopen the task inspector in its full-screen layout.
+    #[serde(default)]
+    pub task_panel_expanded: bool,
     /// Experimental: accept words like tomorrow or +3d in the Dates field.
     #[serde(default)]
     pub labs_natural_language_dates: bool,
@@ -546,6 +549,7 @@ impl Default for Preferences {
             app_lock_salt: String::new(),
             app_lock_idle_minutes: default_app_lock_idle_minutes(),
             app_lock_on_startup: false,
+            task_panel_expanded: false,
             labs_natural_language_dates: false,
             labs_wide_task_panel: false,
             labs_highlight_weekends: false,
@@ -5411,6 +5415,7 @@ mod tests {
             app_lock_salt,
             app_lock_idle_minutes: 30,
             app_lock_on_startup: true,
+            task_panel_expanded: true,
             labs_natural_language_dates: true,
             labs_wide_task_panel: true,
             labs_highlight_weekends: true,

@@ -1020,6 +1020,7 @@ impl MahamApp {
             .and_then(|raw| Preferences::from_json(&raw))
             .unwrap_or_default();
         let _ = engine.execute(Command::SetTheme { theme: prefs.theme });
+        let task_panel_expanded = prefs.task_panel_expanded;
         theme::apply(&cc.egui_ctx, prefs.theme, prefs.accent, prefs.high_contrast);
         cc.egui_ctx.set_zoom_factor(prefs.scale);
 
@@ -1133,7 +1134,7 @@ impl MahamApp {
             goal_update_text: String::new(),
             goal_search: String::new(),
             goal_show_archived: false,
-            task_expanded: false,
+            task_expanded: task_panel_expanded,
             inbox_view: false,
             inbox_task_open: false,
             inbox_filter: InboxFilter::All,
@@ -1691,6 +1692,7 @@ impl MahamApp {
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
         {
             self.task_expanded = false;
+            self.prefs.task_panel_expanded = false;
             self.editor.set_expanded(false);
         }
 
@@ -24637,6 +24639,7 @@ impl MahamApp {
         self.handle_editor_open_window();
         if self.editor.take_expand_request() {
             self.task_expanded = false;
+            self.prefs.task_panel_expanded = false;
             self.editor.set_expanded(false);
         }
     }
@@ -24733,6 +24736,7 @@ impl MahamApp {
                 self.handle_editor_open_window();
                 if self.editor.take_expand_request() {
                     self.task_expanded = true;
+                    self.prefs.task_panel_expanded = true;
                     self.editor.set_expanded(true);
                 }
                 ui.painter().hline(
