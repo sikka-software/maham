@@ -609,8 +609,8 @@ building more screens.
       the child task to the trash.
 - [x] **Partial:** waiting-on links are stored in frontmatter, blocking is
       derived, cycles and self-links are rejected, dangling ids are counted, and
-      the panel adds/removes dependencies. Panel, Gantt, and Calendar reschedules
-      prompt for dependent shifts; bulk date edits remain.
+      the panel adds/removes dependencies. Panel, Gantt, Calendar, and bulk
+      due-date changes queue dependent-shift prompts.
 - [x] Warn before closing a task that still has open subtasks, unresolved
       checklist items, or unfinished dependencies, with a consolidated bulk
       dialog and an explicit Complete anyway override.

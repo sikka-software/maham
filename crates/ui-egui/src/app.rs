@@ -256,6 +256,7 @@ impl BulkCompletionWarnings {
 }
 
 /// A non-blocking offer to move direct and transitive dependents with a task.
+#[derive(Clone)]
 struct ReschedulePrompt {
     targets: Vec<String>,
     days: i64,
@@ -386,6 +387,7 @@ pub struct MahamApp {
     completion_prompt: Option<CompletionPrompt>,
     /// Dependent reschedule offer after a due-date change.
     reschedule_prompt: Option<ReschedulePrompt>,
+    reschedule_queue: Vec<ReschedulePrompt>,
     /// Task duplication dialog, opened from the inspector or palette.
     duplicate_dialog: Option<DuplicateDialogState>,
     list_template_dialog: Option<ListTemplateDialog>,
@@ -1100,6 +1102,7 @@ impl MahamApp {
             status_menu_focus: false,
             completion_prompt: None,
             reschedule_prompt: None,
+            reschedule_queue: Vec::new(),
             duplicate_dialog: None,
             list_template_dialog: None,
             template_picker: None,
@@ -2300,8 +2303,7 @@ impl MahamApp {
     /// Offers to move dependents only once, and only when the primary due-date
     /// write already succeeded.
     fn open_reschedule_prompt(&mut self, request: DueShiftRequest) {
-        if request.days == 0 || self.reschedule_prompt.is_some() || self.completion_prompt.is_some()
-        {
+        if request.days == 0 {
             return;
         }
         let targets: Vec<String> = self
@@ -2313,10 +2315,15 @@ impl MahamApp {
         if targets.is_empty() {
             return;
         }
-        self.reschedule_prompt = Some(ReschedulePrompt {
+        let prompt = ReschedulePrompt {
             targets,
             days: request.days,
-        });
+        };
+        if self.reschedule_prompt.is_some() || self.completion_prompt.is_some() {
+            self.reschedule_queue.push(prompt);
+            return;
+        }
+        self.reschedule_prompt = Some(prompt);
     }
 
     /// Queues a dependent prompt after a Gantt drag moved a task's due date.
@@ -2577,6 +2584,12 @@ impl MahamApp {
             }
         } else if !close {
             self.reschedule_prompt = Some(prompt);
+        }
+        if shift || close {
+            if let Some(next) = self.reschedule_queue.first().cloned() {
+                self.reschedule_queue.remove(0);
+                self.reschedule_prompt = Some(next);
+            }
         }
     }
 
@@ -15351,13 +15364,22 @@ impl MahamApp {
             }
             Some(BulkAction::Due(due)) => {
                 for key in &keys {
-                    let _ = self.engine.execute(Command::UpdateTask {
-                        key: key.clone(),
-                        patch: TaskPatch {
-                            due_date: Some(due),
-                            ..Default::default()
-                        },
-                    });
+                    let previous = self.engine.task(key).and_then(|task| task.due_date);
+                    let updated = self
+                        .engine
+                        .execute(Command::UpdateTask {
+                            key: key.clone(),
+                            patch: TaskPatch {
+                                due_date: Some(due),
+                                ..Default::default()
+                            },
+                        })
+                        .is_ok();
+                    if updated {
+                        if let (Some(previous), Some(next)) = (previous, due) {
+                            self.offer_dependent_reschedule(key, previous, next);
+                        }
+                    }
                 }
                 self.bulk_date.clear();
                 self.selected_tasks.clear();

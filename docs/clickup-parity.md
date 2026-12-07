@@ -1059,8 +1059,8 @@ still TODO.
   and direct/transitive cycles are rejected with typed errors, dangling ids are
   counted but ignored for blocking, closing a task warns about open subtasks,
   unchecked checklist items, and unfinished dependencies (one consolidated bulk
-  dialog, Complete anyway to override), and panel/Gantt/Calendar date changes
-  offer to shift transitive dependents by the same day delta.
+  dialog, Complete anyway to override), and panel/Gantt/Calendar/bulk due-date
+  changes queue offers to shift transitive dependents by the same day delta.
 - Non-blocking relationships store `related:` task keys in frontmatter. The task
   panel lists clickable direct and reverse references with add/remove actions;
   deleting a task clears links to it, and duplicates start without inherited
