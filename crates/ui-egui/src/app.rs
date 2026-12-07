@@ -6033,6 +6033,11 @@ impl MahamApp {
                                 space_selected,
                                 collapsed,
                                 0.0,
+                                self.engine
+                                    .config()
+                                    .space_meta
+                                    .get(space)
+                                    .and_then(|meta| crate::theme::parse_color(&meta.color)),
                             );
                             if row.toggle.clicked() {
                                 if collapsed {
@@ -6158,6 +6163,7 @@ impl MahamApp {
                                     folder_selected,
                                     folder_collapsed,
                                     20.0,
+                                    None,
                                 );
                                 if folder_row.toggle.clicked() {
                                     if folder_collapsed {
@@ -6697,6 +6703,11 @@ impl MahamApp {
                         selected,
                         collapsed,
                         0.0,
+                        self.engine
+                            .config()
+                            .space_meta
+                            .get(space)
+                            .and_then(|meta| crate::theme::parse_color(&meta.color)),
                     );
                     if row.toggle.clicked() {
                         if collapsed {
@@ -6808,6 +6819,7 @@ impl MahamApp {
                             folder_selected,
                             folder_collapsed,
                             20.0,
+                            None,
                         );
                         if folder_row.toggle.clicked() {
                             if folder_collapsed {
@@ -27948,6 +27960,7 @@ fn sidebar_space_row(
     kind: TreeRowKind,
     selected: bool,
     collapsed: bool,
+    space_color: Option<Color32>,
 ) -> SidebarSpaceRow {
     let width = ui.available_width();
     let (rect, response) =
@@ -28006,8 +28019,11 @@ fn sidebar_space_row(
         TreeRowKind::Space => {
             // ClickUp gives every Space a solid colour tile with its initial.
             let tile = Rect::from_center_size(icon_center, egui::vec2(20.0, 20.0));
-            ui.painter()
-                .rect_filled(tile, CornerRadius::same(4), list_color(label));
+            ui.painter().rect_filled(
+                tile,
+                CornerRadius::same(4),
+                space_color.unwrap_or_else(|| list_color(label)),
+            );
             ui.painter().text(
                 tile.center(),
                 Align2::CENTER_CENTER,
@@ -28134,6 +28150,7 @@ fn sidebar_space_row(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sidebar_indented_space_row(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -28142,6 +28159,7 @@ fn sidebar_indented_space_row(
     selected: bool,
     collapsed: bool,
     indent: f32,
+    space_color: Option<Color32>,
 ) -> SidebarSpaceRow {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -28152,7 +28170,7 @@ fn sidebar_indented_space_row(
             Layout::top_down(Align::Min),
             |ui| {
                 ui.set_width(width);
-                sidebar_space_row(ui, tokens, label, kind, selected, collapsed)
+                sidebar_space_row(ui, tokens, label, kind, selected, collapsed, space_color)
             },
         )
         .inner

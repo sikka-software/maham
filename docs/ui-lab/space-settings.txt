@@ -17,3 +17,5 @@ click "Space icon"
 type "sparkles"
 click "Save Space"
 shot space-settings
+click "Done"
+shot space-sidebar-color
