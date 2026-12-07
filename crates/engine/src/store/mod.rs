@@ -151,6 +151,23 @@ pub trait TaskStore: Send {
         ))
     }
 
+    /// Identities of archived lists, sorted for display.
+    fn list_archived_lists(&self) -> Result<Vec<String>, StoreError> {
+        Ok(Vec::new())
+    }
+    /// Hides one list, keeping its task files under the workspace archive.
+    fn archive_list(&mut self, _list: &str) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "List archive is only available in the desktop app".to_owned(),
+        ))
+    }
+    /// Moves an archived list back into its Space or Folder.
+    fn restore_list(&mut self, _list: &str) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "List archive is only available in the desktop app".to_owned(),
+        ))
+    }
+
     /// Identities of the list folders (`Space/List` or `Space/Folder/List`),
     /// sorted for display.
     fn list_lists(&self) -> Result<Vec<String>, StoreError>;

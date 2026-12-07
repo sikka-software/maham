@@ -470,6 +470,14 @@ pub enum Command {
     RestoreSpace {
         name: String,
     },
+    /// Hides one list and its tasks without deleting files.
+    ArchiveList {
+        name: String,
+    },
+    /// Moves an archived list back into its Space or Folder.
+    RestoreList {
+        name: String,
+    },
     SelectTask {
         key: Option<TaskKey>,
     },

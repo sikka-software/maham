@@ -20,5 +20,11 @@ click "List due date"
 type "Dec 10, 2026"
 click "Save List"
 shot list-settings
+click "Archive List"
+shot list-archive-confirm
+click "Confirm archive"
+shot list-archived
+click "Restore"
+shot list-restored
 click "Done"
 shot list-sidebar-color

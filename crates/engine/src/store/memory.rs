@@ -27,6 +27,11 @@ struct ArchivedSpace {
 }
 
 #[derive(Debug, Default, Clone)]
+struct ArchivedList {
+    tasks: BTreeMap<TaskKey, Task>,
+}
+
+#[derive(Debug, Default, Clone)]
 pub struct MemoryTaskStore {
     tasks: BTreeMap<TaskKey, Task>,
     spaces: BTreeSet<String>,
@@ -36,6 +41,7 @@ pub struct MemoryTaskStore {
     assets: BTreeMap<String, Vec<u8>>,
     trash: BTreeMap<String, TrashedTask>,
     archived: BTreeMap<String, ArchivedSpace>,
+    archived_lists: BTreeMap<String, ArchivedList>,
 }
 
 impl MemoryTaskStore {
@@ -130,6 +136,7 @@ impl MemoryTaskStore {
     fn has_list(&self, name: &str) -> bool {
         self.lists
             .iter()
+            .chain(self.archived_lists.keys())
             .any(|existing| existing.eq_ignore_ascii_case(name))
     }
 
@@ -427,6 +434,57 @@ impl TaskStore for MemoryTaskStore {
         self.spaces.insert(name.to_owned());
         self.folders.extend(archived.folders);
         self.lists.extend(archived.lists);
+        self.tasks.extend(archived.tasks);
+        Ok(())
+    }
+
+    fn list_archived_lists(&self) -> Result<Vec<String>, StoreError> {
+        let mut lists: Vec<String> = self.archived_lists.keys().cloned().collect();
+        lists.sort_by_key(|name| name.to_lowercase());
+        Ok(lists)
+    }
+
+    fn archive_list(&mut self, list: &str) -> Result<(), StoreError> {
+        if !self.lists.contains(list) {
+            return Err(StoreError::ListNotFound(list.to_owned()));
+        }
+        if self.archived_lists.contains_key(list) {
+            return Err(StoreError::ListExists(list.to_owned()));
+        }
+        let keys: Vec<TaskKey> = self
+            .tasks
+            .iter()
+            .filter(|(_, task)| task.list.as_deref() == Some(list))
+            .map(|(key, _)| key.clone())
+            .collect();
+        let mut archived = ArchivedList::default();
+        for key in keys {
+            if let Some(task) = self.tasks.remove(&key) {
+                archived.tasks.insert(key, task);
+            }
+        }
+        self.lists.remove(list);
+        self.archived_lists.insert(list.to_owned(), archived);
+        Ok(())
+    }
+
+    fn restore_list(&mut self, list: &str) -> Result<(), StoreError> {
+        let Some(archived) = self.archived_lists.remove(list) else {
+            return Err(StoreError::ListNotFound(list.to_owned()));
+        };
+        if self.lists.contains(list) {
+            self.archived_lists.insert(list.to_owned(), archived);
+            return Err(StoreError::ListExists(list.to_owned()));
+        }
+        let Some((Some(space), rest)) = split_list_key(list) else {
+            self.archived_lists.insert(list.to_owned(), archived);
+            return Err(StoreError::InvalidList(list.to_owned()));
+        };
+        self.spaces.insert(space.to_owned());
+        if let Some((folder, _)) = rest.split_once('/') {
+            self.folders.insert(list_key(space, folder));
+        }
+        self.lists.insert(list.to_owned());
         self.tasks.extend(archived.tasks);
         Ok(())
     }

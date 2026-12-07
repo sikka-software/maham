@@ -160,6 +160,7 @@ pub struct Engine {
     folders: Vec<String>,
     spaces: Vec<String>,
     archived_spaces: Vec<String>,
+    archived_lists: Vec<String>,
     filter: Filter,
     status_filter: Option<String>,
     list_filter: ListFilter,
@@ -211,6 +212,7 @@ impl Engine {
             folders: Vec::new(),
             spaces: Vec::new(),
             archived_spaces: Vec::new(),
+            archived_lists: Vec::new(),
             filter: Filter::All,
             status_filter: None,
             list_filter: ListFilter::Any,
@@ -252,6 +254,8 @@ impl Engine {
         spaces.sort_by_key(|name| name.to_lowercase());
         let mut archived_spaces = store.list_archived_spaces().unwrap_or_default();
         archived_spaces.sort_by_key(|name| name.to_lowercase());
+        let mut archived_lists = store.list_archived_lists().unwrap_or_default();
+        archived_lists.sort_by_key(|name| name.to_lowercase());
         let mut engine = Self {
             store: Some(Box::new(store)),
             workspace: Some(WorkspaceInfo {
@@ -267,6 +271,7 @@ impl Engine {
             folders,
             spaces,
             archived_spaces,
+            archived_lists,
             filter: Filter::All,
             status_filter: None,
             list_filter: ListFilter::Any,
@@ -319,6 +324,7 @@ impl Engine {
         let mut folders = store.list_folders()?;
         let mut spaces = store.list_spaces()?;
         let mut archived_spaces = store.list_archived_spaces()?;
+        let mut archived_lists = store.list_archived_lists()?;
         let (mut config, config_error) = match store.load_config() {
             Ok(config) => (config, None),
             Err(err) => (WorkspaceConfig::default(), Some(err.to_string())),
@@ -331,6 +337,7 @@ impl Engine {
         folders.sort_by_key(|name| name.to_lowercase());
         spaces.sort_by_key(|name| name.to_lowercase());
         archived_spaces.sort_by_key(|name| name.to_lowercase());
+        archived_lists.sort_by_key(|name| name.to_lowercase());
 
         let workspace = WorkspaceInfo {
             label: store.label(),
@@ -348,6 +355,7 @@ impl Engine {
             folders,
             spaces,
             archived_spaces,
+            archived_lists,
             filter: Filter::All,
             status_filter: None,
             list_filter: ListFilter::Any,
@@ -568,6 +576,11 @@ impl Engine {
     /// Spaces hidden in the workspace archive, sorted for display.
     pub fn archived_spaces(&self) -> &[String] {
         &self.archived_spaces
+    }
+
+    /// Lists hidden in the workspace archive, sorted for display.
+    pub fn archived_lists(&self) -> &[String] {
+        &self.archived_lists
     }
 
     /// Workspace-defined fields, columns, and sorting.
@@ -1048,6 +1061,7 @@ impl Engine {
             let mut folders = store.list_folders()?;
             let mut spaces = store.list_spaces()?;
             let mut archived_spaces = store.list_archived_spaces()?;
+            let mut archived_lists = store.list_archived_lists()?;
             let (mut config, config_error) = match store.load_config() {
                 Ok(config) => (config, None),
                 Err(err) => (WorkspaceConfig::default(), Some(err.to_string())),
@@ -1068,6 +1082,7 @@ impl Engine {
             folders.sort_by_key(|name| name.to_lowercase());
             spaces.sort_by_key(|name| name.to_lowercase());
             archived_spaces.sort_by_key(|name| name.to_lowercase());
+            archived_lists.sort_by_key(|name| name.to_lowercase());
 
             self.store = Some(Box::new(store));
             self.workspace = Some(workspace);
@@ -1079,6 +1094,7 @@ impl Engine {
             self.folders = folders;
             self.spaces = spaces;
             self.archived_spaces = archived_spaces;
+            self.archived_lists = archived_lists;
             self.config = config;
             self.config_error = config_error;
             self.apply_status_catalog();
@@ -1380,6 +1396,8 @@ impl Engine {
             Command::ArchiveSpace { name } => self.archive_space(name),
             Command::SetSpacePrivate { space, private } => self.set_space_private(&space, private),
             Command::RestoreSpace { name } => self.restore_space(name),
+            Command::ArchiveList { name } => self.archive_list(name),
+            Command::RestoreList { name } => self.restore_list(name),
             Command::SelectTask { key } => self.select_task(key),
             Command::SetFilter { filter } => {
                 self.filter = filter;
@@ -2520,6 +2538,18 @@ impl Engine {
             Command::RestoreSpace { name } => Some(make(
                 "RestoreSpace",
                 format!("Restored space \"{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::ArchiveList { name } => Some(make(
+                "ArchiveList",
+                format!("Archived list \"{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::RestoreList { name } => Some(make(
+                "RestoreList",
+                format!("Restored list \"{name}\""),
                 None,
                 AuditSnapshot::Always,
             )),
@@ -7324,6 +7354,42 @@ impl Engine {
         Ok(Outcome::notice(format!("Restored space '{name}'")))
     }
 
+    fn archive_list(&mut self, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim().to_owned();
+        let list = self
+            .lists
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(&name))
+            .cloned()
+            .ok_or_else(|| EngineError::ListNotFound(name.clone()))?;
+        {
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.archive_list(&list)?;
+        }
+        self.reload_from_store(true)?;
+        Ok(Outcome::notice(format!("Archived list '{list}'")))
+    }
+
+    fn restore_list(&mut self, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim().to_owned();
+        let list = self
+            .archived_lists
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(&name))
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::InvalidList(format!("Archived list '{name}' was not found"))
+            })?;
+        {
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.restore_list(&list)?;
+        }
+        self.reload_from_store(true)?;
+        Ok(Outcome::notice(format!("Restored list '{list}'")))
+    }
+
     fn create_folder(&mut self, space: String, name: String) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let space = space.trim().to_owned();
@@ -9121,7 +9187,16 @@ impl Engine {
     }
 
     fn reload_from_store(&mut self, select_fallback: bool) -> Result<(), EngineError> {
-        let (mut tasks, mut trash, mut lists, mut folders, mut spaces, mut archived_spaces, config) = {
+        let (
+            mut tasks,
+            mut trash,
+            mut lists,
+            mut folders,
+            mut spaces,
+            mut archived_spaces,
+            mut archived_lists,
+            config,
+        ) = {
             let Some(store) = self.store.as_ref() else {
                 return Ok(());
             };
@@ -9132,6 +9207,7 @@ impl Engine {
                 store.list_folders()?,
                 store.list_spaces()?,
                 store.list_archived_spaces()?,
+                store.list_archived_lists()?,
                 store.load_config().ok(),
             )
         };
@@ -9141,12 +9217,14 @@ impl Engine {
         folders.sort_by_key(|name| name.to_lowercase());
         spaces.sort_by_key(|name| name.to_lowercase());
         archived_spaces.sort_by_key(|name| name.to_lowercase());
+        archived_lists.sort_by_key(|name| name.to_lowercase());
         self.tasks = tasks;
         self.trash = trash;
         self.lists = lists;
         self.folders = folders;
         self.spaces = spaces;
         self.archived_spaces = archived_spaces;
+        self.archived_lists = archived_lists;
         match config {
             Some(mut config) => {
                 config.normalize();
@@ -15421,6 +15499,84 @@ mod tests {
             })
             .unwrap();
         assert!(!engine.config().list_meta.contains_key("Brand/Studio"));
+    }
+
+    #[test]
+    fn lists_archive_and_restore_with_tasks() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Design".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Design".to_owned(),
+                folder: Some("Website".to_owned()),
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Archive list task".to_owned(),
+                list: Some("Design/Website/Design".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::SetListMeta {
+                list: "Design/Website/Design".to_owned(),
+                meta: ListMeta {
+                    description: "Kept while archived".to_owned(),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::ArchiveList {
+                name: "Design/Website/Design".to_owned(),
+            })
+            .unwrap();
+        assert!(!engine
+            .lists()
+            .iter()
+            .any(|list| list == "Design/Website/Design"));
+        assert_eq!(engine.archived_lists(), ["Design/Website/Design"]);
+        assert!(engine.task(&key).is_none());
+        assert!(dir
+            .path()
+            .join("tasks/.maham-list-archive/Design/Website/Design")
+            .is_dir());
+
+        engine
+            .execute(Command::RestoreList {
+                name: "Design/Website/Design".to_owned(),
+            })
+            .unwrap();
+        assert!(engine
+            .lists()
+            .iter()
+            .any(|list| list == "Design/Website/Design"));
+        assert!(engine.archived_lists().is_empty());
+        assert_eq!(engine.task(&key).unwrap().title, "Archive list task");
+        assert_eq!(
+            engine
+                .config()
+                .list_meta
+                .get("Design/Website/Design")
+                .unwrap()
+                .description,
+            "Kept while archived"
+        );
+        assert!(!dir.path().join("tasks/.maham-list-archive/Design").exists());
     }
 
     #[test]

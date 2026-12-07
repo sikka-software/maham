@@ -31,6 +31,9 @@ const TRASH_DIR: &str = ".maham-trash";
 /// Hidden folder holding archived space trees. Its contents are not scanned,
 /// so archived spaces disappear from lists, search, and rollups until restored.
 const ARCHIVE_DIR: &str = ".maham-archive";
+/// Hidden folder holding archived list trees. Kept separate from archived
+/// Spaces so a whole-Space archive and single-List archive never collide.
+const ARCHIVED_LISTS_DIR: &str = ".maham-list-archive";
 
 pub struct FsTaskStore {
     root: PathBuf,
@@ -163,6 +166,22 @@ impl FsTaskStore {
 
     fn archive_dir(&self) -> PathBuf {
         self.tasks_dir.join(ARCHIVE_DIR)
+    }
+
+    fn archived_lists_dir(&self) -> PathBuf {
+        self.tasks_dir.join(ARCHIVED_LISTS_DIR)
+    }
+
+    fn archived_list_dir(&self, list: &str) -> Result<PathBuf, StoreError> {
+        let (space, rest) = split_list_key(list)
+            .filter(|(space, _)| space.is_some())
+            .ok_or_else(|| StoreError::InvalidList(list.to_owned()))?;
+        let mut path = self.archived_lists_dir();
+        path.push(space.unwrap_or_default());
+        for segment in rest.split('/') {
+            path.push(segment);
+        }
+        Ok(path)
     }
 
     fn config_path(&self) -> PathBuf {
@@ -573,6 +592,154 @@ impl TaskStore for FsTaskStore {
         }
         fs::rename(&source, &target)
             .map_err(|err| StoreError::io(source.display().to_string(), err))
+    }
+
+    fn list_archived_lists(&self) -> Result<Vec<String>, StoreError> {
+        let root = self.archived_lists_dir();
+        let entries = match fs::read_dir(&root) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(StoreError::io(root.display().to_string(), err)),
+        };
+        let mut lists = Vec::new();
+        for space_entry in entries.flatten() {
+            if !space_entry
+                .file_type()
+                .map(|kind| kind.is_dir())
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let Some(space) = space_entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !is_valid_list_name(&space) || space.starts_with('.') {
+                continue;
+            }
+            let Ok(children) = fs::read_dir(space_entry.path()) else {
+                continue;
+            };
+            for child in children.flatten() {
+                if !child.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+                    continue;
+                }
+                let Some(child_name) = child.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                if !is_valid_list_name(&child_name) || child_name.starts_with('.') {
+                    continue;
+                }
+                if child.path().join(FOLDER_MARKER).exists() {
+                    let Ok(grandchildren) = fs::read_dir(child.path()) else {
+                        continue;
+                    };
+                    for grandchild in grandchildren.flatten() {
+                        let is_list = grandchild
+                            .file_type()
+                            .map(|kind| kind.is_dir())
+                            .unwrap_or(false);
+                        let Some(list_name) = grandchild.file_name().to_str().map(str::to_owned)
+                        else {
+                            continue;
+                        };
+                        if is_list && is_valid_list_name(&list_name) && !list_name.starts_with('.')
+                        {
+                            lists.push(format!("{space}/{child_name}/{list_name}"));
+                        }
+                    }
+                } else {
+                    lists.push(format!("{space}/{child_name}"));
+                }
+            }
+        }
+        lists.sort_by_key(|name| name.to_lowercase());
+        Ok(lists)
+    }
+
+    fn archive_list(&mut self, list: &str) -> Result<(), StoreError> {
+        if !self.list_lists()?.iter().any(|existing| existing == list) {
+            return Err(StoreError::ListNotFound(list.to_owned()));
+        }
+        let source = self.list_dir(list)?;
+        let target = self.archived_list_dir(list)?;
+        if target.exists() {
+            return Err(StoreError::ListExists(list.to_owned()));
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| StoreError::io(parent.display().to_string(), err))?;
+            // Nested lists need the folder marker so the archive scanner can
+            // tell a folder level from a list level.
+            let (_, rest) =
+                split_list_key(list).ok_or_else(|| StoreError::InvalidList(list.to_owned()))?;
+            if rest.contains('/') {
+                let marker = parent.join(FOLDER_MARKER);
+                if !marker.exists() {
+                    fs::write(&marker, "Maham folder\n")
+                        .map_err(|err| StoreError::io(marker.display().to_string(), err))?;
+                }
+            }
+        }
+        fs::rename(&source, &target)
+            .map_err(|err| StoreError::io(source.display().to_string(), err))
+    }
+
+    fn restore_list(&mut self, list: &str) -> Result<(), StoreError> {
+        let source = self.archived_list_dir(list)?;
+        if !source.is_dir() {
+            return Err(StoreError::ListNotFound(list.to_owned()));
+        }
+        let target = self.list_dir(list)?;
+        if target.exists() {
+            return Err(StoreError::ListExists(list.to_owned()));
+        }
+        let (space, rest) = split_list_key(list)
+            .filter(|(space, _)| space.is_some())
+            .ok_or_else(|| StoreError::InvalidList(list.to_owned()))?;
+        let space_dir = self.space_dir(space.unwrap_or_default())?;
+        fs::create_dir_all(&space_dir)
+            .map_err(|err| StoreError::io(space_dir.display().to_string(), err))?;
+        let space_marker = space_dir.join(SPACE_MARKER);
+        if !space_marker.exists() {
+            fs::write(&space_marker, "Maham space\n")
+                .map_err(|err| StoreError::io(space_marker.display().to_string(), err))?;
+        }
+        if let Some((folder, _)) = rest.split_once('/') {
+            let folder_dir = space_dir.join(folder);
+            fs::create_dir_all(&folder_dir)
+                .map_err(|err| StoreError::io(folder_dir.display().to_string(), err))?;
+            let folder_marker = folder_dir.join(FOLDER_MARKER);
+            if !folder_marker.exists() {
+                fs::write(&folder_marker, "Maham folder\n")
+                    .map_err(|err| StoreError::io(folder_marker.display().to_string(), err))?;
+            }
+        }
+        fs::rename(&source, &target)
+            .map_err(|err| StoreError::io(source.display().to_string(), err))?;
+        if let Some(parent) = source.parent() {
+            let archive_root = self.archived_lists_dir();
+            let mut current = parent.to_path_buf();
+            while current != archive_root {
+                let only_marker = fs::read_dir(&current)
+                    .map(|entries| {
+                        entries
+                            .flatten()
+                            .all(|entry| entry.file_name() == FOLDER_MARKER)
+                    })
+                    .unwrap_or(false);
+                if only_marker {
+                    let _ = fs::remove_file(current.join(FOLDER_MARKER));
+                }
+                if fs::remove_dir(&current).is_err() {
+                    break;
+                }
+                let Some(next) = current.parent() else {
+                    break;
+                };
+                current = next.to_path_buf();
+            }
+        }
+        Ok(())
     }
 
     fn list_lists(&self) -> Result<Vec<String>, StoreError> {

@@ -499,7 +499,9 @@ building more screens.
 - [ ] List task types and default task type.
 - [ ] List default view, required views, and view order.
 - [ ] List task ID prefix.
-- [ ] List archive, restore, duplicate, template, export, print, and delete.
+- [x] **Partial:** List archive and restore move the List directory to
+      `tasks/.maham-list-archive/` without deleting files (desktop). Duplicate,
+      template, export, and print remain.
 - [ ] List in Multiple Locations.
 - [ ] List move/copy with tasks, status remapping, and field remapping.
 - [ ] List-level Overview page.

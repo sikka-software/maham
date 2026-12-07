@@ -1000,6 +1000,10 @@ pub enum SettingsAction {
         list: String,
         meta: ListMeta,
     },
+    /// Hides a List and its tasks without deleting files.
+    ArchiveList(String),
+    /// Returns an archived List to its Space or Folder.
+    RestoreList(String),
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -1390,6 +1394,8 @@ pub struct SettingsPage {
     list_meta: ListMetaDraft,
     /// Space awaiting an archive confirmation.
     space_archive_confirm: Option<String>,
+    /// List awaiting an archive confirmation.
+    list_archive_confirm: Option<String>,
     workspace_draft: Option<WorkspaceProfileDraft>,
     person_draft: Option<PersonProfileDraft>,
     /// Unsaved quiet-hours text, committed to preferences on blur.
@@ -1474,6 +1480,7 @@ impl SettingsPage {
         self.quiet_end_draft = None;
         self.trash_confirm = None;
         self.space_archive_confirm = None;
+        self.list_archive_confirm = None;
         self.trash_confirm_empty = false;
         self.audit.confirm_clear = false;
         self.audit.copied_example = false;
@@ -1654,6 +1661,7 @@ impl SettingsPage {
                                 engine,
                                 prefs,
                                 &mut self.list_meta,
+                                &mut self.list_archive_confirm,
                                 &mut action,
                             );
                             if self.scroll_to_lists {
@@ -1977,6 +1985,7 @@ fn list_settings(
     engine: &Engine,
     prefs: &Preferences,
     draft: &mut ListMetaDraft,
+    archive_confirm: &mut Option<String>,
     action: &mut Option<SettingsAction>,
 ) -> egui::Response {
     section(
@@ -1986,12 +1995,18 @@ fn list_settings(
         "Local List Info: description, colour, icon, dates, and owner. Stays in tasks/.maham.yaml.",
         |ui| {
             let lists = engine.lists().to_vec();
+            let can_archive = !matches!(
+                engine.workspace().map(|workspace| workspace.kind),
+                Some(StoreKind::GitHub)
+            );
             if lists.is_empty() {
                 ui.label(
                     RichText::new("No lists yet.")
                         .font(fonts::regular(11.5))
                         .color(tokens.text_faint),
                 );
+                ui.add_space(SPACE_4);
+                archived_lists(ui, tokens, engine, action);
                 return;
             }
             let selected = draft
@@ -2164,24 +2179,41 @@ fn list_settings(
                 );
             }
             ui.add_space(SPACE_2);
-            if widgets::button(ui, tokens, "Save List", ButtonStyle::Secondary, false).clicked() {
-                let start = if draft.start.trim().is_empty() {
-                    None
-                } else {
-                    formats.date_format.parse_date(&draft.start)
-                };
-                let due = if draft.due.trim().is_empty() {
-                    None
-                } else {
-                    formats.date_format.parse_date(&draft.due)
-                };
-                if !draft.start.trim().is_empty() && start.is_none() {
-                    draft.error = Some(format!("Start date should look like {hint}"));
-                } else if !draft.due.trim().is_empty() && due.is_none() {
-                    draft.error = Some(format!("Due date should look like {hint}"));
-                } else if let (Some(start), Some(due)) = (start, due) {
-                    if due < start {
-                        draft.error = Some("Due date cannot be before the start date".to_owned());
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "Save List", ButtonStyle::Secondary, false).clicked()
+                {
+                    let start = if draft.start.trim().is_empty() {
+                        None
+                    } else {
+                        formats.date_format.parse_date(&draft.start)
+                    };
+                    let due = if draft.due.trim().is_empty() {
+                        None
+                    } else {
+                        formats.date_format.parse_date(&draft.due)
+                    };
+                    if !draft.start.trim().is_empty() && start.is_none() {
+                        draft.error = Some(format!("Start date should look like {hint}"));
+                    } else if !draft.due.trim().is_empty() && due.is_none() {
+                        draft.error = Some(format!("Due date should look like {hint}"));
+                    } else if let (Some(start), Some(due)) = (start, due) {
+                        if due < start {
+                            draft.error =
+                                Some("Due date cannot be before the start date".to_owned());
+                        } else {
+                            draft.error = None;
+                            *action = Some(SettingsAction::SetListMeta {
+                                list: selected.clone(),
+                                meta: ListMeta {
+                                    description: draft.description.clone(),
+                                    color: draft.color.clone(),
+                                    icon: draft.icon.clone(),
+                                    start_date: Some(start),
+                                    due_date: Some(due),
+                                    assignee: draft.assignee.clone(),
+                                },
+                            });
+                        }
                     } else {
                         draft.error = None;
                         *action = Some(SettingsAction::SetListMeta {
@@ -2190,29 +2222,76 @@ fn list_settings(
                                 description: draft.description.clone(),
                                 color: draft.color.clone(),
                                 icon: draft.icon.clone(),
-                                start_date: Some(start),
-                                due_date: Some(due),
+                                start_date: start,
+                                due_date: due,
                                 assignee: draft.assignee.clone(),
                             },
                         });
                     }
-                } else {
-                    draft.error = None;
-                    *action = Some(SettingsAction::SetListMeta {
-                        list: selected.clone(),
-                        meta: ListMeta {
-                            description: draft.description.clone(),
-                            color: draft.color.clone(),
-                            icon: draft.icon.clone(),
-                            start_date: start,
-                            due_date: due,
-                            assignee: draft.assignee.clone(),
-                        },
-                    });
                 }
-            }
+                ui.add_space(SPACE_2);
+                if can_archive {
+                    if archive_confirm.as_deref() == Some(selected.as_str()) {
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Confirm archive",
+                            ButtonStyle::Danger,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            *archive_confirm = None;
+                            *action = Some(SettingsAction::ArchiveList(selected.clone()));
+                        }
+                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                            .clicked()
+                        {
+                            *archive_confirm = None;
+                        }
+                    } else if widgets::button(ui, tokens, "Archive List", ButtonStyle::Ghost, false)
+                        .clicked()
+                    {
+                        *archive_confirm = Some(selected.clone());
+                    }
+                }
+            });
+            ui.add_space(SPACE_4);
+            archived_lists(ui, tokens, engine, action);
         },
     )
+}
+
+/// Archived Lists with a restore action; files stay on disk while hidden.
+fn archived_lists(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    action: &mut Option<SettingsAction>,
+) {
+    let archived = engine.archived_lists();
+    if archived.is_empty() {
+        return;
+    }
+    ui.label(
+        RichText::new("Archived lists")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    ui.add_space(SPACE_1);
+    for list in archived {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(list)
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+            );
+            ui.add_space(SPACE_2);
+            if widgets::button(ui, tokens, "Restore", ButtonStyle::Secondary, false).clicked() {
+                *action = Some(SettingsAction::RestoreList(list.clone()));
+            }
+        });
+    }
 }
 
 /// Archived Spaces with a restore action; files stay on disk while hidden.
