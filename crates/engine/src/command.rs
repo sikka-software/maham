@@ -456,6 +456,11 @@ pub enum Command {
     ArchiveSpace {
         name: String,
     },
+    /// Sets the local-only private label on a Space.
+    SetSpacePrivate {
+        space: String,
+        private: bool,
+    },
     /// Moves an archived space back into the live workspace.
     RestoreSpace {
         name: String,

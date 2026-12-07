@@ -16,6 +16,7 @@ type "#4A9EFF"
 click "Space icon"
 type "sparkles"
 click "Save Space"
+click "Private Space"
 shot space-settings
 click "Done"
 shot space-sidebar-color

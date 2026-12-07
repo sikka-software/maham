@@ -990,6 +990,11 @@ pub enum SettingsAction {
     ArchiveSpace(String),
     /// Returns an archived Space to the live workspace.
     RestoreSpace(String),
+    /// Sets the local-only private label on a Space.
+    SetSpacePrivate {
+        space: String,
+        private: bool,
+    },
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -1883,6 +1888,29 @@ fn space_meta(
                     }
                 }
             });
+            ui.add_space(SPACE_2);
+            let mut private = engine
+                .config()
+                .space_meta
+                .get(&selected)
+                .is_some_and(|meta| meta.private);
+            if ui
+                .checkbox(&mut private, "Private Space")
+                .on_hover_text("Local label only; there are no accounts or access rules.")
+                .changed()
+            {
+                *action = Some(SettingsAction::SetSpacePrivate {
+                    space: selected.clone(),
+                    private,
+                });
+            }
+            ui.label(
+                RichText::new(
+                    "Local label only. Maham has no accounts or access control, so files stay readable on disk.",
+                )
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+            );
             ui.add_space(SPACE_4);
             archived_spaces(ui, tokens, engine, action);
         },

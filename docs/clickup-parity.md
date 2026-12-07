@@ -1154,7 +1154,8 @@ still TODO.
   **Archive Space** hides the whole directory under
   `tasks/.maham-archive/` without deleting files; archived Spaces list under
   **Archived** with **Restore**. The GitHub-backed web build leaves archive
-  hidden. Reference:
+  hidden. A **Private Space** checkbox records a local label and explains that
+  Maham has no accounts or access control. Reference:
   `target/ui-lab/space-settings/space-settings.png`,
   `space-sidebar-color.png`, `space-archive-confirm.png`, `space-archived.png`,
   and `space-restored.png`.

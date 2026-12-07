@@ -596,6 +596,10 @@ pub struct SpaceMeta {
     pub color: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub icon: String,
+    /// Local privacy label. Maham has no accounts or access control, so this
+    /// only marks the Space in the workspace config.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub private: bool,
 }
 
 /// Everything that describes how a workspace is presented and extended.

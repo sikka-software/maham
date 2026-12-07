@@ -1377,6 +1377,7 @@ impl Engine {
             Command::RenameSpace { from, to } => self.rename_space(from, to),
             Command::DeleteSpace { name } => self.delete_space(name),
             Command::ArchiveSpace { name } => self.archive_space(name),
+            Command::SetSpacePrivate { space, private } => self.set_space_private(&space, private),
             Command::RestoreSpace { name } => self.restore_space(name),
             Command::SelectTask { key } => self.select_task(key),
             Command::SetFilter { filter } => {
@@ -2499,6 +2500,15 @@ impl Engine {
                 format!("Archived space \"{name}\""),
                 None,
                 AuditSnapshot::Always,
+            )),
+            Command::SetSpacePrivate { space, private } => Some(make(
+                "SetSpacePrivate",
+                format!(
+                    "Marked space \"{space}\" as {}",
+                    if *private { "private" } else { "shared" }
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
             )),
             Command::RestoreSpace { name } => Some(make(
                 "RestoreSpace",
@@ -7040,14 +7050,49 @@ impl Engine {
             description: description.trim().to_owned(),
             color,
             icon,
+            private: self
+                .config
+                .space_meta
+                .get(&space)
+                .is_some_and(|meta| meta.private),
         };
-        if meta.description.is_empty() && meta.color.is_empty() && meta.icon.is_empty() {
+        if meta.description.is_empty()
+            && meta.color.is_empty()
+            && meta.icon.is_empty()
+            && !meta.private
+        {
             self.config.space_meta.remove(&space);
         } else {
             self.config.space_meta.insert(space.clone(), meta);
         }
         self.save_config()?;
         Ok(Outcome::notice(format!("{space} settings saved")))
+    }
+
+    fn set_space_private(&mut self, space: &str, private: bool) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let space = self
+            .spaces
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(space.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Space '{space}' was not found")))?;
+        let mut meta = self
+            .config
+            .space_meta
+            .get(&space)
+            .cloned()
+            .unwrap_or_default();
+        meta.private = private;
+        if meta.description.is_empty() && meta.color.is_empty() && meta.icon.is_empty() && !private
+        {
+            self.config.space_meta.remove(&space);
+        } else {
+            self.config.space_meta.insert(space.clone(), meta);
+        }
+        self.save_config()?;
+        let label = if private { "private" } else { "shared" };
+        Ok(Outcome::notice(format!("{space} is marked {label}")))
     }
 
     fn create_space(&mut self, name: String) -> Result<Outcome, EngineError> {
@@ -15134,6 +15179,13 @@ mod tests {
         assert_eq!(meta.description, "Product design");
         assert_eq!(meta.color, "#4A9EFF");
         assert_eq!(meta.icon, "sparkles");
+        engine
+            .execute(Command::SetSpacePrivate {
+                space: "Design".to_owned(),
+                private: true,
+            })
+            .unwrap();
+        assert!(engine.config().space_meta.get("Design").unwrap().private);
         assert!(engine
             .execute(Command::SetSpaceMeta {
                 space: "Design".to_owned(),
@@ -15154,12 +15206,20 @@ mod tests {
                 .description,
             "Product design"
         );
+        assert!(reopened.config().space_meta.get("Design").unwrap().private);
         reopened
             .execute(Command::SetSpaceMeta {
                 space: "Design".to_owned(),
                 description: String::new(),
                 color: String::new(),
                 icon: String::new(),
+            })
+            .unwrap();
+        assert!(reopened.config().space_meta.get("Design").unwrap().private);
+        reopened
+            .execute(Command::SetSpacePrivate {
+                space: "Design".to_owned(),
+                private: false,
             })
             .unwrap();
         assert!(!reopened.config().space_meta.contains_key("Design"));

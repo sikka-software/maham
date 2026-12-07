@@ -458,7 +458,8 @@ building more screens.
       Settings → Spaces and persisted in `space_meta`; the saved colour and icon
       paint the sidebar tile. **Archive Space** (desktop) moves the whole
       directory to hidden `tasks/.maham-archive/` and **Restore** brings it
-      back; privacy remains.
+      back. A **Private Space** checkbox stores a local-only privacy label
+      (there is no access control).
 - [ ] Space statuses, status groups, status templates, and default status.
 - [ ] Space ClickApps: enable/disable sprints, points, time tracking, tags,
       priorities, dependencies, milestones, reminders, custom IDs, multiple
