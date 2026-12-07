@@ -25280,6 +25280,26 @@ impl MahamApp {
                         .error(format!("Could not delete folder template: {err}")),
                 }
             }
+            SettingsAction::SetSpaceMeta {
+                space,
+                description,
+                color,
+                icon,
+            } => {
+                match self.engine.execute(Command::SetSpaceMeta {
+                    space,
+                    description,
+                    color,
+                    icon,
+                }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not save Space: {err}")),
+                }
+            }
             SettingsAction::OpenSaveSpaceTemplate => self.open_save_space_template(),
             SettingsAction::OpenUseSpaceTemplate(id) => self.open_use_space_template(&id),
             SettingsAction::DeleteSpaceTemplate(id) => {

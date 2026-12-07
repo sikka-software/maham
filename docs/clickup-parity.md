@@ -1148,6 +1148,9 @@ still TODO.
   colours update the switcher pill, window title, and Settings header.
   Reference: `target/ui-lab/workspace-profiles/workspace-profile.png`,
   `personal-profile.png`, and `workspace-switcher.png`.
+- Settings → **Spaces** edits a local Space description, `#RRGGBB` colour, and
+  built-in icon, persisted in `space_meta` in the workspace config.
+  Reference: `target/ui-lab/space-settings/space-settings.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format
   (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
   (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task

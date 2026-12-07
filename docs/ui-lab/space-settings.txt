@@ -1,0 +1,19 @@
+# Space settings: edit a Space's local description, colour, and icon in
+# Settings. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/space-settings-workspace `
+#       --script docs/ui-lab/space-settings.txt --out target/ui-lab/space-settings
+resize 1440x1000
+hotkey ctrl+k
+type "settings"
+key Enter
+scroll "Spaces" 300
+click "Space description"
+type "Product design"
+click "Space colour"
+type "#4A9EFF"
+click "Space icon"
+type "sparkles"
+click "Save Space"
+shot space-settings

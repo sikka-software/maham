@@ -979,6 +979,13 @@ pub enum SettingsAction {
     SaveDiagnostics(String),
     /// Covers the window with the local lock screen.
     LockNow,
+    /// Saves local Space description, colour, and icon.
+    SetSpaceMeta {
+        space: String,
+        description: String,
+        color: String,
+        icon: String,
+    },
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -1341,8 +1348,17 @@ fn whats_new_bullet(ui: &mut Ui, tokens: &Tokens, text: &str) {
 }
 
 #[derive(Debug, Default)]
+struct SpaceMetaDraft {
+    space: Option<String>,
+    description: String,
+    color: String,
+    icon: String,
+}
+
+#[derive(Debug, Default)]
 pub struct SettingsPage {
     open: bool,
+    space_meta: SpaceMetaDraft,
     workspace_draft: Option<WorkspaceProfileDraft>,
     person_draft: Option<PersonProfileDraft>,
     /// Unsaved quiet-hours text, committed to preferences on blur.
@@ -1565,6 +1581,7 @@ impl SettingsPage {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             workspace_profile(ui, tokens, prefs, &mut workspace_draft, &mut action);
+                            space_meta(ui, tokens, engine, &mut self.space_meta, &mut action);
                             personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
                             appearance(ui, tokens, prefs);
                             app_lock(
@@ -1700,6 +1717,117 @@ fn workspace_badge(ui: &mut Ui, tokens: &Tokens, name: &str, color: Option<Color
                 );
             });
         });
+}
+
+fn space_meta(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    draft: &mut SpaceMetaDraft,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Spaces",
+        "Local description, colour, and icon for each Space.",
+        |ui| {
+            let spaces = engine.spaces().to_vec();
+            if spaces.is_empty() {
+                ui.label(
+                    RichText::new("No Spaces yet.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                );
+                return;
+            }
+            let selected = draft
+                .space
+                .clone()
+                .filter(|space| spaces.iter().any(|candidate| candidate == space))
+                .unwrap_or_else(|| spaces[0].clone());
+            if draft.space.as_deref() != Some(selected.as_str()) {
+                draft.space = Some(selected.clone());
+                let meta = engine.config().space_meta.get(&selected).cloned();
+                draft.description = meta
+                    .as_ref()
+                    .map(|m| m.description.clone())
+                    .unwrap_or_default();
+                draft.color = meta.as_ref().map(|m| m.color.clone()).unwrap_or_default();
+                draft.icon = meta.as_ref().map(|m| m.icon.clone()).unwrap_or_default();
+            }
+            ui.horizontal_wrapped(|ui| {
+                for space in &spaces {
+                    if ui
+                        .selectable_label(draft.space.as_deref() == Some(space.as_str()), space)
+                        .clicked()
+                        && draft.space.as_deref() != Some(space.as_str())
+                    {
+                        draft.space = Some(space.clone());
+                        let meta = engine.config().space_meta.get(space).cloned();
+                        draft.description = meta
+                            .as_ref()
+                            .map(|m| m.description.clone())
+                            .unwrap_or_default();
+                        draft.color = meta.as_ref().map(|m| m.color.clone()).unwrap_or_default();
+                        draft.icon = meta.as_ref().map(|m| m.icon.clone()).unwrap_or_default();
+                    }
+                }
+            });
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Description")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.add(
+                TextEdit::multiline(&mut draft.description)
+                    .desired_rows(2)
+                    .desired_width(380.0)
+                    .hint_text("What this Space is for"),
+            )
+            .accessible_name("Space description");
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Colour")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut draft.color)
+                            .desired_width(120.0)
+                            .hint_text("#RRGGBB"),
+                    )
+                    .accessible_name("Space colour");
+                });
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Icon")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut draft.icon)
+                            .desired_width(160.0)
+                            .hint_text("sparkles"),
+                    )
+                    .accessible_name("Space icon");
+                });
+            });
+            ui.add_space(SPACE_2);
+            if widgets::button(ui, tokens, "Save Space", ButtonStyle::Secondary, false).clicked() {
+                *action = Some(SettingsAction::SetSpaceMeta {
+                    space: selected,
+                    description: draft.description.clone(),
+                    color: draft.color.clone(),
+                    icon: draft.icon.clone(),
+                });
+            }
+        },
+    );
 }
 
 fn workspace_profile(
