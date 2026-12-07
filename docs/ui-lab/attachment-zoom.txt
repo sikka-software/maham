@@ -17,3 +17,5 @@ shot attachment-rotated
 click "Flip H"
 click "Flip V"
 shot attachment-flipped
+click "Crop square"
+shot attachment-cropped

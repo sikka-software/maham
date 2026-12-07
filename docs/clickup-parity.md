@@ -1055,8 +1055,8 @@ still TODO.
   shows total size, copies every path, exports all attachments to
   `<workspace>/exports/<task>/` on native, and can attach an image pasted from
   the desktop clipboard. Image previews add Fit, zoom out/in from 25% to 400%,
-  a live percentage, clockwise 90° rotation, horizontal/vertical flip, and
-  scroll-to-zoom over the image. The task header shows “Saving…” while
+  a live percentage, clockwise 90° rotation, horizontal/vertical flip,
+  scroll-to-zoom, and a center-square crop that attaches a new PNG copy. The task header shows “Saving…” while
   the debounced autosave is pending and “Saved” afterwards. Reference:
   `target/ui-lab/task-cover/cover-picker.png` and `cover-applied.png`.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows

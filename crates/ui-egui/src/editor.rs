@@ -6517,6 +6517,55 @@ impl EditorState {
                             if ui.small_button("Flip V").clicked() {
                                 self.attachment_flip_v = !self.attachment_flip_v;
                             }
+                            if ui
+                                .small_button("Crop square")
+                                .on_hover_text("Create a square center crop attachment")
+                                .clicked()
+                            {
+                                match engine.read_asset(&path) {
+                                    Ok(bytes) => {
+                                        match image::load_from_memory(&bytes) {
+                                            Ok(image) => {
+                                                let side = image.width().min(image.height());
+                                                let left = (image.width() - side) / 2;
+                                                let top = (image.height() - side) / 2;
+                                                let cropped = image.crop_imm(left, top, side, side);
+                                                let mut out = std::io::Cursor::new(Vec::new());
+                                                match cropped
+                                                    .write_to(&mut out, image::ImageFormat::Png)
+                                                {
+                                                    Ok(()) => {
+                                                        let stem = name
+                                                            .rsplit_once('.')
+                                                            .map(|(stem, _)| stem)
+                                                            .unwrap_or(&name);
+                                                        let new_name =
+                                                            format!("{stem}-cropped.png");
+                                                        match engine.execute(Command::AttachBytes {
+                                                            key: key.clone(),
+                                                            name: new_name,
+                                                            bytes: out.into_inner(),
+                                                        }) {
+                                                            Ok(_) => toast
+                                                                .success("Cropped copy attached"),
+                                                            Err(err) => toast.error(format!(
+                                                                "Could not attach crop: {err}"
+                                                            )),
+                                                        }
+                                                    }
+                                                    Err(err) => toast
+                                                        .error(format!("Could not crop: {err}")),
+                                                }
+                                            }
+                                            Err(err) => toast
+                                                .error(format!("Could not decode image: {err}")),
+                                        }
+                                    }
+                                    Err(err) => {
+                                        toast.error(format!("Could not read attachment: {err}"))
+                                    }
+                                }
+                            }
                         });
                     }
                     if is_image_name(&name) {

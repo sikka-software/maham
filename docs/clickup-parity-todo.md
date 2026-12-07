@@ -727,8 +727,9 @@ building more screens.
 - [ ] Preview images, video, audio, PDF, code, text, Word, Excel, and
       PowerPoint.
 - [x] **Partial:** image preview supports Fit, zoom out/in 25%–400%
-      (buttons and scroll), clockwise 90° rotation, and horizontal/vertical
-      flip. Crop, resize, compress, and save-as-version remain.
+      (buttons and scroll), clockwise 90° rotation, horizontal/vertical flip,
+      and a center-square crop that attaches a new copy. Resize, compress, and
+      save-as-version remain.
 - [ ] Proofing comments pinned to images, video timestamps, and PDF locations.
 - [ ] Attachment version history, restore, compare text/code versions.
 - [x] **Partial:** “Export all” copies every attachment into
