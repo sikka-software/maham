@@ -2179,6 +2179,36 @@ impl EditorState {
                         if widgets::menu_item(
                             ui,
                             tokens,
+                            Icon::ArrowRight,
+                            "Create follow-up",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            match engine.execute(Command::CreateTask {
+                                title: format!("Follow up: {}", task.title),
+                                list: task.list.clone(),
+                            }) {
+                                Ok(outcome) => {
+                                    if let Some(key) = outcome.created {
+                                        let _ = engine.execute(Command::SetRelated {
+                                            key: key.clone(),
+                                            related: vec![task.key()],
+                                        });
+                                        let _ =
+                                            engine.execute(Command::SelectTask { key: Some(key) });
+                                        toast.success("Follow-up created");
+                                    }
+                                }
+                                Err(err) => {
+                                    toast.error(format!("Could not create follow-up: {err}"))
+                                }
+                            }
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
                             Icon::Layers,
                             "Duplicate…",
                             tokens.text_muted,
