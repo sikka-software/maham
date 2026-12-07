@@ -2715,7 +2715,15 @@ impl EditorState {
                     .person(&person)
                     .and_then(|person| crate::theme::parse_color(&person.color))
                     .unwrap_or_else(|| assignee_color(&person));
-                if assignee_chip(ui, tokens, &person, color, "assignee") {
+                let label = if engine
+                    .person(&person)
+                    .is_some_and(|profile| profile.is_agent())
+                {
+                    format!("{person} · AI")
+                } else {
+                    person.clone()
+                };
+                if assignee_chip(ui, tokens, &label, color, "assignee") {
                     remove = Some(person);
                 }
             }
@@ -2918,7 +2926,15 @@ impl EditorState {
                     .person(&person)
                     .and_then(|person| crate::theme::parse_color(&person.color))
                     .unwrap_or_else(|| assignee_color(&person));
-                if assignee_chip(ui, tokens, &person, color, "watcher") {
+                let label = if engine
+                    .person(&person)
+                    .is_some_and(|profile| profile.is_agent())
+                {
+                    format!("{person} · AI")
+                } else {
+                    person.clone()
+                };
+                if assignee_chip(ui, tokens, &label, color, "watcher") {
                     remove = Some(person);
                 }
             }
