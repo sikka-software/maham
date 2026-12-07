@@ -2199,6 +2199,44 @@ impl EditorState {
                         if widgets::menu_item(
                             ui,
                             tokens,
+                            Icon::Undo,
+                            "Undo task edit",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            match engine.execute(Command::UndoTaskEdit) {
+                                Ok(outcome) => {
+                                    if let Some(notice) = outcome.notice {
+                                        toast.success(notice);
+                                    }
+                                }
+                                Err(err) => toast.error(format!("Could not undo: {err}")),
+                            }
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Redo,
+                            "Redo task edit",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            match engine.execute(Command::RedoTaskEdit) {
+                                Ok(outcome) => {
+                                    if let Some(notice) = outcome.notice {
+                                        toast.success(notice);
+                                    }
+                                }
+                                Err(err) => toast.error(format!("Could not redo: {err}")),
+                            }
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
                             Icon::Doc,
                             "Copy task ID",
                             tokens.text_muted,

@@ -653,7 +653,9 @@ building more screens.
 - [ ] Copy/paste tasks between Lists and views; paste as subtasks.
 - [ ] Drag tasks between groups, Lists, Board columns, Calendar dates, Gantt
       bars, Timeline rows, and Workload days.
-- [ ] Undo/redo for every task mutation.
+- [x] **Partial:** Undo/redo restores prior snapshots of task edits (last 50)
+      from the task panel More menu. Create/delete/move/checklist commands,
+      shortcuts, and history UI remain.
 - [ ] Public read-only task view with comments disabled and an optional expiry.
 - [ ] Print task or save as PDF.
 

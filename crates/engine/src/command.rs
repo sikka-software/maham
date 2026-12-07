@@ -189,6 +189,10 @@ pub enum Command {
         key: TaskKey,
         related: Vec<TaskKey>,
     },
+    /// Restores the previous snapshot of the last edited task.
+    UndoTaskEdit,
+    /// Reapplies the last undone task snapshot.
+    RedoTaskEdit,
     /// Copies a task into the same list under a new id with the quick defaults.
     DuplicateTask {
         key: TaskKey,

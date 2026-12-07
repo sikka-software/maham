@@ -180,6 +180,10 @@ pub struct Engine {
     audit_errors: usize,
     /// Most recent audit error, surfaced in Settings without failing commands.
     audit_last_error: Option<String>,
+    /// Previous task snapshots for undo, oldest first.
+    undo_tasks: Vec<Task>,
+    /// Undone task snapshots for redo, oldest first.
+    redo_tasks: Vec<Task>,
 }
 
 impl Default for Engine {
@@ -220,6 +224,8 @@ impl Engine {
             watch_pending: None,
             audit_errors: 0,
             audit_last_error: None,
+            undo_tasks: Vec::new(),
+            redo_tasks: Vec::new(),
         }
     }
 
@@ -269,6 +275,8 @@ impl Engine {
             watch_pending: None,
             audit_errors: 0,
             audit_last_error: None,
+            undo_tasks: Vec::new(),
+            redo_tasks: Vec::new(),
         };
         // The demo mirrors ClickUp's default "Category" grouping. Persist it in
         // the memory store as well so reloads (folder/list renames, watches)
@@ -343,6 +351,8 @@ impl Engine {
             watch_pending: None,
             audit_errors: 0,
             audit_last_error: None,
+            undo_tasks: Vec::new(),
+            redo_tasks: Vec::new(),
         };
         engine.selected_key = engine.first_open_task_key();
         Ok(engine)
@@ -1049,6 +1059,8 @@ impl Engine {
             self.watch_pending = None;
             self.audit_errors = 0;
             self.audit_last_error = None;
+            self.undo_tasks.clear();
+            self.redo_tasks.clear();
             self.selected_key = self.first_open_task_key();
             Ok(Outcome::notice("Workspace opened"))
         }
@@ -1189,6 +1201,8 @@ impl Engine {
             Command::CreateSubtask { parent, title } => self.create_subtask(&parent, title),
             Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
             Command::SetRelated { key, related } => self.set_related(&key, related),
+            Command::UndoTaskEdit => self.undo_task_edit(),
+            Command::RedoTaskEdit => self.redo_task_edit(),
             Command::DuplicateTask { key } => self.duplicate_task(&key),
             Command::MergeTasks {
                 source,
@@ -1940,6 +1954,18 @@ impl Engine {
                 ),
                 Some(key.clone()),
                 AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::UndoTaskEdit => Some(make(
+                "UndoTaskEdit",
+                "Undid the last task edit".to_owned(),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::RedoTaskEdit => Some(make(
+                "RedoTaskEdit",
+                "Redid the last task edit".to_owned(),
+                None,
+                AuditSnapshot::Always,
             )),
             Command::DuplicateTask { key } => Some(PendingAudit {
                 use_outcome_task: true,
@@ -5628,6 +5654,11 @@ impl Engine {
             (!was_done && task.is_done() && task.recurrence.is_some() && task.due_date.is_some())
                 .then(|| task.clone());
 
+        self.undo_tasks.push(previous);
+        if self.undo_tasks.len() > 50 {
+            self.undo_tasks.remove(0);
+        }
+        self.redo_tasks.clear();
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -5637,6 +5668,42 @@ impl Engine {
             self.spawn_recurring_occurrence(&source)?;
         }
         Ok(Outcome::updated(key))
+    }
+
+    fn undo_task_edit(&mut self) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let Some(previous) = self.undo_tasks.pop() else {
+            return Ok(Outcome::notice("Nothing to undo"));
+        };
+        let key = previous.key();
+        let index = self.task_index(&key)?;
+        let current = self.tasks[index].clone();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&previous)?;
+        self.tasks[index] = previous;
+        self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
+        self.redo_tasks.push(current);
+        let _ = self.execute(Command::SelectTask { key: Some(key) });
+        Ok(Outcome::notice("Undid the last task edit"))
+    }
+
+    fn redo_task_edit(&mut self) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let Some(next) = self.redo_tasks.pop() else {
+            return Ok(Outcome::notice("Nothing to redo"));
+        };
+        let key = next.key();
+        let index = self.task_index(&key)?;
+        let current = self.tasks[index].clone();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&next)?;
+        self.tasks[index] = next;
+        self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
+        self.undo_tasks.push(current);
+        let _ = self.execute(Command::SelectTask { key: Some(key) });
+        Ok(Outcome::notice("Redid the task edit"))
     }
 
     fn task_index(&self, key: &str) -> Result<usize, EngineError> {
@@ -14586,6 +14653,39 @@ mod tests {
             .join(key.replace(['/', '\\'], "-"));
         let exported = std::fs::read(folder.join("01-brief.txt")).unwrap();
         assert_eq!(exported, b"hello");
+    }
+
+    #[test]
+    fn undo_and_redo_restore_task_snapshots() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "One".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        for title in ["Two", "Three"] {
+            engine
+                .execute(Command::UpdateTask {
+                    key: key.clone(),
+                    patch: TaskPatch {
+                        title: Some(title.to_owned()),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        assert_eq!(engine.task(&key).unwrap().title, "Three");
+        engine.execute(Command::UndoTaskEdit).unwrap();
+        assert_eq!(engine.task(&key).unwrap().title, "Two");
+        engine.execute(Command::RedoTaskEdit).unwrap();
+        assert_eq!(engine.task(&key).unwrap().title, "Three");
+        engine.execute(Command::UndoTaskEdit).unwrap();
+        engine.execute(Command::UndoTaskEdit).unwrap();
+        assert_eq!(engine.task(&key).unwrap().title, "One");
+        assert!(engine.execute(Command::UndoTaskEdit).is_ok());
     }
 
     #[test]
