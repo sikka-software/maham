@@ -2248,6 +2248,44 @@ impl EditorState {
                             ui,
                             tokens,
                             Icon::ArchiveRestore,
+                            "Undo last create",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            match engine.execute(Command::UndoLastCreate) {
+                                Ok(outcome) => {
+                                    if let Some(notice) = outcome.notice {
+                                        toast.success(notice);
+                                    }
+                                }
+                                Err(err) => toast.error(format!("Could not undo: {err}")),
+                            }
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Redo,
+                            "Redo last create",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            match engine.execute(Command::RedoLastCreate) {
+                                Ok(outcome) => {
+                                    if let Some(notice) = outcome.notice {
+                                        toast.success(notice);
+                                    }
+                                }
+                                Err(err) => toast.error(format!("Could not redo: {err}")),
+                            }
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::ArchiveRestore,
                             "Undo last delete",
                             tokens.text_muted,
                         )

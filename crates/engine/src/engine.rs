@@ -184,6 +184,10 @@ pub struct Engine {
     undo_tasks: Vec<Task>,
     /// Undone task snapshots for redo, oldest first.
     redo_tasks: Vec<Task>,
+    /// Last task created by `CreateTask`, for creation undo.
+    last_created_key: Option<TaskKey>,
+    /// Trash entry created by undoing the last task creation.
+    last_created_trash: Option<String>,
 }
 
 impl Default for Engine {
@@ -226,6 +230,8 @@ impl Engine {
             audit_last_error: None,
             undo_tasks: Vec::new(),
             redo_tasks: Vec::new(),
+            last_created_key: None,
+            last_created_trash: None,
         }
     }
 
@@ -277,6 +283,8 @@ impl Engine {
             audit_last_error: None,
             undo_tasks: Vec::new(),
             redo_tasks: Vec::new(),
+            last_created_key: None,
+            last_created_trash: None,
         };
         // The demo mirrors ClickUp's default "Category" grouping. Persist it in
         // the memory store as well so reloads (folder/list renames, watches)
@@ -353,6 +361,8 @@ impl Engine {
             audit_last_error: None,
             undo_tasks: Vec::new(),
             redo_tasks: Vec::new(),
+            last_created_key: None,
+            last_created_trash: None,
         };
         engine.selected_key = engine.first_open_task_key();
         Ok(engine)
@@ -1069,6 +1079,8 @@ impl Engine {
             self.audit_last_error = None;
             self.undo_tasks.clear();
             self.redo_tasks.clear();
+            self.last_created_key = None;
+            self.last_created_trash = None;
             self.selected_key = self.first_open_task_key();
             Ok(Outcome::notice("Workspace opened"))
         }
@@ -1211,6 +1223,8 @@ impl Engine {
             Command::SetRelated { key, related } => self.set_related(&key, related),
             Command::UndoTaskEdit => self.undo_task_edit(),
             Command::RedoTaskEdit => self.redo_task_edit(),
+            Command::UndoLastCreate => self.undo_last_create(),
+            Command::RedoLastCreate => self.redo_last_create(),
             Command::DuplicateTask { key } => self.duplicate_task(&key),
             Command::MergeTasks {
                 source,
@@ -1974,6 +1988,18 @@ impl Engine {
             Command::RedoTaskEdit => Some(make(
                 "RedoTaskEdit",
                 "Redid the last task edit".to_owned(),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::UndoLastCreate => Some(make(
+                "UndoLastCreate",
+                "Undid the last task creation".to_owned(),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::RedoLastCreate => Some(make(
+                "RedoLastCreate",
+                "Redid the last task creation".to_owned(),
                 None,
                 AuditSnapshot::Always,
             )),
@@ -3154,6 +3180,7 @@ impl Engine {
             self.list_filter = ListFilter::Inbox;
         }
         self.selected_key = Some(key.clone());
+        self.last_created_key = Some(key.clone());
         Ok(Outcome::created(key))
     }
 
@@ -3365,6 +3392,7 @@ impl Engine {
             self.list_filter = ListFilter::Inbox;
         }
         self.selected_key = Some(key.clone());
+        self.last_created_key = Some(key.clone());
         Ok(Outcome::created(key))
     }
 
@@ -5732,6 +5760,30 @@ impl Engine {
             self.undo_tasks.remove(0);
         }
         self.redo_tasks.clear();
+    }
+
+    fn undo_last_create(&mut self) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let Some(key) = self.last_created_key.take() else {
+            return Ok(Outcome::notice("Nothing to undo"));
+        };
+        if self.task(&key).is_none() {
+            self.last_created_trash = None;
+            return Ok(Outcome::notice("The last created task is gone"));
+        }
+        self.delete_task(&key)?;
+        self.last_created_trash = self.trash.first().map(|entry| entry.id.clone());
+        Ok(Outcome::notice("Moved the last created task to the trash"))
+    }
+
+    fn redo_last_create(&mut self) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let Some(trash_id) = self.last_created_trash.take() else {
+            return Ok(Outcome::notice("Nothing to redo"));
+        };
+        let outcome = self.restore_task(&trash_id)?;
+        self.last_created_key = outcome.task.clone();
+        Ok(outcome)
     }
 
     fn undo_task_edit(&mut self) -> Result<Outcome, EngineError> {
@@ -14922,6 +14974,23 @@ mod tests {
         assert_eq!(engine.task(&key).unwrap().list.as_deref(), Some("S/One"));
         engine.execute(Command::RedoTaskEdit).unwrap();
         assert_eq!(engine.task(&moved).unwrap().list.as_deref(), Some("S/Two"));
+    }
+
+    #[test]
+    fn undo_and_redo_task_creation() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Created".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine.execute(Command::UndoLastCreate).unwrap();
+        assert!(engine.task(&key).is_none());
+        engine.execute(Command::RedoLastCreate).unwrap();
+        assert!(engine.task(&key).is_some());
     }
 
     #[test]

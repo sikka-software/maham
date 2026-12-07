@@ -193,6 +193,10 @@ pub enum Command {
     UndoTaskEdit,
     /// Reapplies the last undone task snapshot.
     RedoTaskEdit,
+    /// Moves the last created task to the trash.
+    UndoLastCreate,
+    /// Restores the task moved to trash by UndoLastCreate.
+    RedoLastCreate,
     /// Copies a task into the same list under a new id with the quick defaults.
     DuplicateTask {
         key: TaskKey,
