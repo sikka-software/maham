@@ -14992,11 +14992,20 @@ impl MahamApp {
                                 ui.set_min_width(220.0);
                                 widgets::menu_ui(ui, tokens);
                                 for name in self.engine.assignees() {
+                                    let label = if self
+                                        .engine
+                                        .person(&name)
+                                        .is_some_and(|person| person.is_agent())
+                                    {
+                                        format!("{name} · AI")
+                                    } else {
+                                        name.clone()
+                                    };
                                     if widgets::menu_item(
                                         ui,
                                         tokens,
                                         Icon::Users,
-                                        &name,
+                                        &label,
                                         tokens.text_muted,
                                     )
                                     .clicked()
