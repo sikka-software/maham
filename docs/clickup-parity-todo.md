@@ -663,6 +663,7 @@ building more screens.
       presence remain.
 - [ ] Add the right-sidebar tabs ClickUp exposes: Details/Comments, Email,
       Activity, Files, Time, Relationships, References, Integrations.
+      Relationships is implemented; Email, References, and Integrations remain.
 - [ ] Support panel, modal, full-screen, and split-screen layouts; remember the
       preferred mode.
 - [x] Previous/next navigation, resize, close, expand/collapse, and open in a

@@ -1052,8 +1052,10 @@ still TODO.
 - Non-blocking relationships store `related:` task keys in frontmatter. The task
   panel lists clickable direct and reverse references with add/remove actions;
   deleting a task clears links to it, and duplicates start without inherited
-  relationships. Docs links and side-panel previews remain.
-  Reference: `target/ui-lab/related-tasks/related-tasks.png`.
+  relationships. Docs links and side-panel previews remain. Dependencies and
+  related links also live in a dedicated **Relationships** rail tab.
+  Reference: `target/ui-lab/related-tasks/related-tasks.png` and
+  `target/ui-lab/relationships-tab/relationships-tab.png`.
 - Window footer: 6 px status strip plus the rail's Invite item and the
   sidebar's priority pill.
 - Task comments: stored in each task's YAML frontmatter (`comments:`), in a

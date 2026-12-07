@@ -311,6 +311,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/merge-tasks.txt --out target/ui-lab/merge-tasks
 ```
 
+[`relationships-tab.txt`](ui-lab/relationships-tab.txt) opens the inspector's
+Relationships tab:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/related-workspace \
+    --script docs/ui-lab/relationships-tab.txt --out target/ui-lab/relationships-tab
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:

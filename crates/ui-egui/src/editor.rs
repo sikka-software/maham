@@ -230,6 +230,7 @@ enum EditorTab {
     Comments,
     Files,
     Time,
+    Relationships,
 }
 
 impl EditorState {
@@ -572,6 +573,10 @@ impl EditorState {
                     EditorTab::Time => {
                         self.show_time_tab(ui, tokens, engine, toast, self.week_start)
                     }
+                    EditorTab::Relationships => {
+                        self.show_dependencies(ui, tokens, engine, toast);
+                        self.show_relationships(ui, tokens, engine, toast);
+                    }
                 },
             );
             ui.add_space(rail_gap);
@@ -618,8 +623,6 @@ impl EditorState {
 
                 self.show_notes(ui, tokens);
                 self.show_custom_fields(ui, tokens, engine, toast);
-                self.show_dependencies(ui, tokens, engine, toast);
-                self.show_relationships(ui, tokens, engine, toast);
                 self.show_subtasks(ui, tokens, engine, toast);
                 self.show_checklists(ui, tokens, engine, toast);
                 ui.add_space(SPACE_3);
@@ -1792,6 +1795,11 @@ impl EditorState {
             (Icon::Paperclip, "Files", self.tab == EditorTab::Files),
             (Icon::Clock, "Time", self.tab == EditorTab::Time),
             (
+                Icon::Connector,
+                "Relationships",
+                self.tab == EditorTab::Relationships,
+            ),
+            (
                 Icon::Maximize,
                 if self.expanded { "Collapse" } else { "Expand" },
                 self.expanded,
@@ -1834,6 +1842,7 @@ impl EditorState {
                     }
                     "Files" => self.tab = EditorTab::Files,
                     "Time" => self.tab = EditorTab::Time,
+                    "Relationships" => self.tab = EditorTab::Relationships,
                     "Expand" | "Collapse" => {
                         self.expand_requested = true;
                     }
