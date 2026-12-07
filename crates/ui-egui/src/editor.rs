@@ -2179,6 +2179,19 @@ impl EditorState {
                         if widgets::menu_item(
                             ui,
                             tokens,
+                            Icon::Layers,
+                            "Copy task link",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            ui.ctx().copy_text(format!("maham://task/{}", task.key()));
+                            toast.success("Task link copied");
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
                             Icon::ArrowRight,
                             "Create follow-up",
                             tokens.text_muted,

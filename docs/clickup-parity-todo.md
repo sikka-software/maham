@@ -635,9 +635,9 @@ building more screens.
       create follow-up, remind me, watch, archive, delete.
 - [x] **Partial:** the task panel More menu offers milestone, privacy, save as
       template, Move to List (including Inbox), Convert to task/subtask, Copy
-      task ID, Create follow-up, Duplicate…, Merge into…, Delete, Close, and
-      Open in new window. Right-click row menu, copy link, add to sprint, and
-      reminders remain.
+      task ID, Copy task link (`maham://task/<key>`), Create follow-up,
+      Duplicate…, Merge into…, Delete, Close, and Open in new window.
+      Right-click row menu, add to sprint, and reminders remain.
 - [ ] **Partial:** row hover actions include checkbox, quick status, add
       subtask, edit tags, inline rename, and more. Quick assignee and comment
       actions are still missing.
