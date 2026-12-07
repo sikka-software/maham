@@ -5155,6 +5155,7 @@ impl Engine {
             .position(|task| task.key() == task_key)
             .ok_or_else(|| EngineError::TaskNotFound(task_key.to_owned()))?;
         let mut task = self.tasks[index].clone();
+        let previous = task.clone();
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         let stored = store.save_asset(name, bytes)?;
         task.attachments
@@ -5162,6 +5163,7 @@ impl Engine {
         task.activity
             .push(ActivityEntry::new("attachment", "attached a pasted image"));
         let key = task.key();
+        self.remember_undo(previous);
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -5704,11 +5706,7 @@ impl Engine {
             (!was_done && task.is_done() && task.recurrence.is_some() && task.due_date.is_some())
                 .then(|| task.clone());
 
-        self.undo_tasks.push(previous);
-        if self.undo_tasks.len() > 50 {
-            self.undo_tasks.remove(0);
-        }
-        self.redo_tasks.clear();
+        self.remember_undo(previous);
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -5718,6 +5716,14 @@ impl Engine {
             self.spawn_recurring_occurrence(&source)?;
         }
         Ok(Outcome::updated(key))
+    }
+
+    fn remember_undo(&mut self, task: Task) {
+        self.undo_tasks.push(task);
+        if self.undo_tasks.len() > 50 {
+            self.undo_tasks.remove(0);
+        }
+        self.redo_tasks.clear();
     }
 
     fn undo_task_edit(&mut self) -> Result<Outcome, EngineError> {
@@ -14709,6 +14715,10 @@ mod tests {
             engine.read_asset(&task.attachments[0].path).unwrap(),
             vec![1, 2, 3, 4]
         );
+        engine.execute(Command::UndoTaskEdit).unwrap();
+        assert!(engine.task(&key).unwrap().attachments.is_empty());
+        engine.execute(Command::RedoTaskEdit).unwrap();
+        assert_eq!(engine.task(&key).unwrap().attachments.len(), 1);
     }
 
     #[test]

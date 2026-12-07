@@ -903,8 +903,9 @@ still TODO.
 - Undo/redo stores up to 50 previous task snapshots for field/property updates.
   The task panel More menu restores the prior snapshot or reapplies the undone
   one; `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`, and `Ctrl+Y` do the same when no text
-  field is focused. **Undo last delete** restores the newest trashed task. Other
-  command types are not yet in the history.
+  field is focused. **Undo last delete** restores the newest trashed task, and
+  pasted-asset attachment additions participate in undo. Create/move/checklist
+  commands are not yet in the history.
 - Task-row hover reveals ClickUp's quick actions at the right edge of the Name
   cell: add subtask, edit tags, rename, and assign, plus the far-right more
   menu. The status icon before the title opens ClickUp's status picker (210 px
