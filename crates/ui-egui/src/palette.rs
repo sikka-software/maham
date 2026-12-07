@@ -1208,14 +1208,13 @@ impl NewTaskState {
                                     .any(|assignee| assignee.eq_ignore_ascii_case(&person.name));
                                 let color = crate::theme::parse_color(&person.color)
                                     .unwrap_or(tokens.accent);
-                                if widgets::selectable_pill(
-                                    ui,
-                                    tokens,
-                                    &person.name,
-                                    selected,
-                                    color,
-                                )
-                                .clicked()
+                                let label = if person.is_agent() {
+                                    format!("{} · AI", person.name)
+                                } else {
+                                    person.name.clone()
+                                };
+                                if widgets::selectable_pill(ui, tokens, &label, selected, color)
+                                    .clicked()
                                 {
                                     if selected {
                                         self.assignees.retain(|assignee| {
