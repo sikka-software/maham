@@ -220,6 +220,10 @@ pub enum Command {
         key: TaskKey,
         path: PathBuf,
     },
+    /// Copies every attachment of a task to `<workspace>/exports/<task>/`.
+    ExportAttachments {
+        key: TaskKey,
+    },
     /// Removes an attachment by id and deletes its stored asset.
     RemoveAttachment {
         key: TaskKey,

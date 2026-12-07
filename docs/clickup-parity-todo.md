@@ -720,7 +720,8 @@ building more screens.
       a new version.
 - [ ] Proofing comments pinned to images, video timestamps, and PDF locations.
 - [ ] Attachment version history, restore, compare text/code versions.
-- [ ] Download all attachments as a zip.
+- [x] **Partial:** “Export all” copies every attachment into
+      `<workspace>/exports/<task>/` on native; a true ZIP download remains.
 - [ ] Cover image selection from attachments and gallery.
 - [ ] Attachment share links and permission checks.
 - [ ] Clips: record screen/webcam/mic, trim, embed, timestamped comments,

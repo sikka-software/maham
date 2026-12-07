@@ -1201,6 +1201,7 @@ impl Engine {
             Command::SetTaskArchived { key, archived } => self.set_task_archived(&key, archived),
             Command::SetTaskParent { key, parent } => self.set_task_parent(&key, parent),
             Command::AttachFile { key, path } => self.attach_file(&key, &path),
+            Command::ExportAttachments { key } => self.export_attachments(&key),
             Command::RemoveAttachment { key, attachment } => {
                 self.remove_attachment(&key, &attachment)
             }
@@ -2000,6 +2001,12 @@ impl Engine {
                     AuditSnapshot::task(self.task(key).cloned()),
                 ))
             }
+            Command::ExportAttachments { key } => Some(make(
+                "ExportAttachments",
+                format!("Exported attachments of \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::Always,
+            )),
             Command::RemoveAttachment { key, .. } => Some(make(
                 "RemoveAttachment",
                 format!("Removed an attachment from \"{}\"", title(key)),
@@ -5082,6 +5089,67 @@ impl Engine {
             store.write_task(&task)?;
             self.tasks[index] = task;
             Ok(Outcome::updated(key))
+        }
+    }
+
+    fn export_attachments(&mut self, task_key: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = task_key;
+            return Err(EngineError::UnsupportedOnWeb);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let task = self
+                .task(task_key)
+                .cloned()
+                .ok_or_else(|| EngineError::TaskNotFound(task_key.to_owned()))?;
+            if task.attachments.is_empty() {
+                return Err(EngineError::InvalidTask(
+                    "This task has no attachments to export".to_owned(),
+                ));
+            }
+            let root = self
+                .workspace
+                .as_ref()
+                .and_then(|workspace| workspace.root.clone())
+                .ok_or_else(|| {
+                    EngineError::InvalidTask(
+                        "Attachment export needs a local workspace folder".to_owned(),
+                    )
+                })?;
+            let folder_name = task.key().replace(['/', '\\'], "-");
+            let destination = root.join("exports").join(folder_name);
+            std::fs::create_dir_all(&destination).map_err(|err| {
+                EngineError::InvalidTask(format!(
+                    "Could not create {}: {err}",
+                    destination.display()
+                ))
+            })?;
+            let mut written = 0usize;
+            for (index, attachment) in task.attachments.iter().enumerate() {
+                let bytes = self
+                    .store
+                    .as_ref()
+                    .ok_or(EngineError::NoWorkspace)?
+                    .read_asset(&attachment.path)?;
+                let file_name = std::path::Path::new(&attachment.name)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .filter(|name| !name.trim().is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("attachment-{}", index + 1));
+                let target = destination.join(format!("{:02}-{file_name}", index + 1));
+                std::fs::write(&target, bytes).map_err(|err| {
+                    EngineError::InvalidTask(format!("Could not write {}: {err}", target.display()))
+                })?;
+                written += 1;
+            }
+            Ok(Outcome::notice(format!(
+                "Exported {written} attachments to {}",
+                destination.display()
+            )))
         }
     }
 
@@ -14488,6 +14556,36 @@ mod tests {
                 kind: "person".to_owned(),
             })
             .unwrap();
+    }
+
+    #[test]
+    fn export_attachments_copies_files_to_exports() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Files".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let source = dir.path().join("brief.txt");
+        std::fs::write(&source, b"hello").unwrap();
+        engine
+            .execute(Command::AttachFile {
+                key: key.clone(),
+                path: source,
+            })
+            .unwrap();
+        engine
+            .execute(Command::ExportAttachments { key: key.clone() })
+            .unwrap();
+        let folder = dir
+            .path()
+            .join("exports")
+            .join(key.replace(['/', '\\'], "-"));
+        let exported = std::fs::read(folder.join("01-brief.txt")).unwrap();
+        assert_eq!(exported, b"hello");
     }
 
     #[test]

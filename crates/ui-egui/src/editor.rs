@@ -6170,6 +6170,20 @@ impl EditorState {
                     ui.ctx().copy_text(paths);
                     toast.success("Attachment paths copied");
                 }
+                if ui
+                    .small_button("Export all")
+                    .on_hover_text("Copy every attachment to exports/<task>/")
+                    .clicked()
+                {
+                    match engine.execute(Command::ExportAttachments { key: key.clone() }) {
+                        Ok(outcome) => {
+                            if let Some(notice) = outcome.notice {
+                                toast.success(notice);
+                            }
+                        }
+                        Err(err) => toast.error(format!("Could not export attachments: {err}")),
+                    }
+                }
             }
         });
         ui.add_space(SPACE_1);
