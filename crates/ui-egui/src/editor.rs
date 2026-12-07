@@ -87,6 +87,8 @@ pub struct EditorState {
     attachment_preview: Option<String>,
     attachment_zoom: Option<f32>,
     attachment_rotation: f32,
+    attachment_flip_h: bool,
+    attachment_flip_v: bool,
     collapsed_sections: BTreeSet<String>,
     cover_picker: bool,
     textures: BTreeMap<String, egui::TextureHandle>,
@@ -6357,6 +6359,8 @@ impl EditorState {
                     self.attachment_preview = Some(attachment.path.clone());
                     self.attachment_zoom = None;
                     self.attachment_rotation = 0.0;
+                    self.attachment_flip_h = false;
+                    self.attachment_flip_v = false;
                 }
                 ui.add_space(6.0);
                 ui.label(
@@ -6440,6 +6444,7 @@ impl EditorState {
             egui::Window::new("attachment-preview")
                 .title_bar(false)
                 .resizable(true)
+                .default_pos(egui::pos2(240.0, 120.0))
                 .open(&mut open)
                 .show(ui.ctx(), |ui| {
                     ui.horizontal(|ui| {
@@ -6455,6 +6460,8 @@ impl EditorState {
                                 self.attachment_preview = None;
                                 self.attachment_zoom = None;
                                 self.attachment_rotation = 0.0;
+                                self.attachment_flip_h = false;
+                                self.attachment_flip_v = false;
                             }
                             let zoom = self.attachment_zoom.unwrap_or(1.0);
                             ui.label(
@@ -6485,6 +6492,16 @@ impl EditorState {
                     });
                     ui.separator();
                     if is_image_name(&name) {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Flip H").clicked() {
+                                self.attachment_flip_h = !self.attachment_flip_h;
+                            }
+                            if ui.small_button("Flip V").clicked() {
+                                self.attachment_flip_v = !self.attachment_flip_v;
+                            }
+                        });
+                    }
+                    if is_image_name(&name) {
                         if let Some(texture) =
                             load_texture(&mut self.textures, ui.ctx(), engine, &path, &name)
                         {
@@ -6493,8 +6510,17 @@ impl EditorState {
                             let base =
                                 egui::vec2(max.x.min(max.y * aspect), max.y.min(max.x / aspect));
                             let zoom = self.attachment_zoom.unwrap_or(1.0);
+                            let mut uv =
+                                Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+                            if self.attachment_flip_h {
+                                std::mem::swap(&mut uv.min.x, &mut uv.max.x);
+                            }
+                            if self.attachment_flip_v {
+                                std::mem::swap(&mut uv.min.y, &mut uv.max.y);
+                            }
                             ui.add(
                                 egui::Image::new((texture.id(), base * zoom))
+                                    .uv(uv)
                                     .rotate(self.attachment_rotation, egui::vec2(0.5, 0.5)),
                             );
                         }

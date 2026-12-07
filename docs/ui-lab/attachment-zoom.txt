@@ -14,3 +14,6 @@ click "+"
 shot attachment-zoom
 click "Rotate 90°"
 shot attachment-rotated
+click "Flip H"
+click "Flip V"
+shot attachment-flipped
