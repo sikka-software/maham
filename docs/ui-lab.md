@@ -302,6 +302,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/task-cover.txt --out target/ui-lab/task-cover
 ```
 
+[`merge-tasks.txt`](ui-lab/merge-tasks.txt) opens a task's More menu and captures
+the merge dialog:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/merge-workspace \
+    --script docs/ui-lab/merge-tasks.txt --out target/ui-lab/merge-tasks
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:

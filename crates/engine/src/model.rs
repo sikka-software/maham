@@ -1105,6 +1105,33 @@ impl TaskTemplate {
     }
 }
 
+/// What a task merge carries from the source into the target. Defaults merge
+/// comments, attachments, checklists, time, and body text; the target keeps its
+/// own field values unless `source_fields_win` is set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MergeOptions {
+    pub comments: bool,
+    pub attachments: bool,
+    pub checklists: bool,
+    pub time: bool,
+    pub body: bool,
+    pub source_fields_win: bool,
+}
+
+impl Default for MergeOptions {
+    fn default() -> Self {
+        Self {
+            comments: true,
+            attachments: true,
+            checklists: true,
+            time: true,
+            body: true,
+            source_fields_win: false,
+        }
+    }
+}
+
 /// What a task duplication should carry over. Defaults match the quick
 /// duplicate: the task itself, its attachments, checklists, fields, and
 /// estimates, without comments, tracked time, or subtasks.

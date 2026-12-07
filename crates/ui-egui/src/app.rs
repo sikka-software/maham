@@ -390,6 +390,7 @@ pub struct MahamApp {
     duplicate_dialog: Option<DuplicateDialogState>,
     list_template_dialog: Option<ListTemplateDialog>,
     template_picker: Option<TemplatePickerKind>,
+    merge_dialog: Option<MergeDialogState>,
     bulk_assignee: String,
     bulk_date: String,
     bulk_tag: String,
@@ -769,6 +770,14 @@ struct TreeEditState {
     description: String,
 }
 
+#[derive(Debug, Clone)]
+struct MergeDialogState {
+    source: String,
+    source_title: String,
+    target: Option<String>,
+    options: maham_engine::MergeOptions,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TemplatePickerKind {
     List,
@@ -1093,6 +1102,7 @@ impl MahamApp {
             duplicate_dialog: None,
             list_template_dialog: None,
             template_picker: None,
+            merge_dialog: None,
             bulk_assignee: String::new(),
             bulk_date: String::new(),
             bulk_tag: String::new(),
@@ -2273,6 +2283,16 @@ impl MahamApp {
                 self.open_duplicate_dialog(&task);
             }
         }
+        if self.editor.take_merge_request() {
+            if let Some(task) = self.engine.selected_task().cloned() {
+                self.merge_dialog = Some(MergeDialogState {
+                    source: task.key(),
+                    source_title: task.title.clone(),
+                    target: None,
+                    options: maham_engine::MergeOptions::default(),
+                });
+            }
+        }
     }
 
     /// Offers to move dependents only once, and only when the primary due-date
@@ -3128,6 +3148,147 @@ impl MahamApp {
             }
         } else if !close {
             self.list_template_dialog = Some(dialog);
+        }
+    }
+
+    fn show_merge_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.merge_dialog.take() else {
+            return;
+        };
+        let tokens = self.tokens;
+        let candidates: Vec<(String, String)> = self
+            .engine
+            .tasks()
+            .iter()
+            .filter(|task| task.key() != dialog.source)
+            .map(|task| (task.key(), task.title.clone()))
+            .collect();
+        let enabled = dialog.target.is_some();
+        let mut close = false;
+        let mut confirm = false;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_XL))
+            .inner_margin(Margin::same(20))
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 16],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        let response = egui::Modal::new(egui::Id::unique("merge-task"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .area(
+                egui::Modal::default_area(egui::Id::unique("merge-task"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.label(
+                    RichText::new("Merge task")
+                        .font(fonts::semibold(17.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(format!(
+                        "Move “{}” into another task. The source goes to Trash.",
+                        dialog.source_title
+                    ))
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+                );
+                ui.add_space(SPACE_3);
+                ui.label(
+                    RichText::new("Merge into")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                let selected = dialog
+                    .target
+                    .as_ref()
+                    .and_then(|key| {
+                        candidates
+                            .iter()
+                            .find(|(candidate, _)| candidate == key)
+                            .map(|(_, title)| title.clone())
+                    })
+                    .unwrap_or_else(|| "Choose a task".to_owned());
+                ComboBox::from_id_salt("merge-task-target")
+                    .selected_text(selected)
+                    .width(380.0)
+                    .show_ui(ui, |ui| {
+                        for (key, title) in &candidates {
+                            ui.selectable_value(
+                                &mut dialog.target,
+                                Some(key.clone()),
+                                format!("{title}  ({key})"),
+                            );
+                        }
+                    });
+                ui.add_space(SPACE_3);
+                widgets::checkbox(ui, &tokens, "Comments", &mut dialog.options.comments);
+                widgets::checkbox(ui, &tokens, "Attachments", &mut dialog.options.attachments);
+                widgets::checkbox(ui, &tokens, "Checklists", &mut dialog.options.checklists);
+                widgets::checkbox(ui, &tokens, "Tracked time", &mut dialog.options.time);
+                widgets::checkbox(ui, &tokens, "Append description", &mut dialog.options.body);
+                widgets::checkbox(
+                    ui,
+                    &tokens,
+                    "Source custom fields win",
+                    &mut dialog.options.source_fields_win,
+                );
+                ui.add_space(SPACE_4);
+                if !enabled {
+                    ui.label(
+                        RichText::new("Choose the task to keep.")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.warning),
+                    );
+                    ui.add_space(SPACE_2);
+                }
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let response = ui
+                            .add_enabled_ui(enabled, |ui| {
+                                widgets::button(ui, &tokens, "Merge", ButtonStyle::Primary, false)
+                            })
+                            .inner;
+                        if response.clicked() {
+                            confirm = true;
+                        }
+                    });
+                });
+            });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+        if confirm {
+            if let Some(target) = dialog.target.clone() {
+                match self.engine.execute(Command::MergeTasks {
+                    source: dialog.source,
+                    target: target.clone(),
+                    options: dialog.options,
+                }) {
+                    Ok(_) => {
+                        let _ = self
+                            .engine
+                            .execute(Command::SelectTask { key: Some(target) });
+                        self.toast.success("Task merged");
+                    }
+                    Err(err) => self.toast.error(format!("Could not merge task: {err}")),
+                }
+            }
+        } else if !close {
+            self.merge_dialog = Some(dialog);
         }
     }
 
@@ -24630,6 +24791,7 @@ impl MahamApp {
         self.show_completion_warning(ctx);
         self.show_reschedule_prompt(ctx);
         self.show_duplicate_dialog(ctx);
+        self.show_merge_dialog(ctx);
         self.show_list_template_dialog(ctx);
         self.show_template_picker(ctx);
         self.show_doc_comments(ctx);

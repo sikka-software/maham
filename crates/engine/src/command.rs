@@ -181,6 +181,12 @@ pub enum Command {
     DuplicateTask {
         key: TaskKey,
     },
+    /// Merges the source task into the target and moves the source to trash.
+    MergeTasks {
+        source: TaskKey,
+        target: TaskKey,
+        options: crate::model::MergeOptions,
+    },
     /// Copies a task, optionally with subtasks, comments, attachments, and
     /// time entries, into the same or another list.
     DuplicateTaskWithOptions {

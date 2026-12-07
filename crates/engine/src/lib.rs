@@ -41,10 +41,10 @@ pub use model::{
     title_from_id, ActivityEntry, Attachment, Automation, AutomationAction, AutomationRun,
     AutomationTrigger, Checklist, ChecklistItem, Comment, CompletionWarnings, Doc, DocPatch,
     DocVersion, DocVersionContent, DuplicateOptions, FieldValue, Goal, GoalPatch, GoalTarget,
-    GoalTargetKind, GoalUpdate, Person, Priority, Reaction, Recurrence, RecurrenceFrequency,
-    Reminder, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef,
-    TimeEntry, TrashEntry, Whiteboard, WhiteboardEdge, WhiteboardNode, WhiteboardNodeKind,
-    TASK_TYPE_ICONS,
+    GoalTargetKind, GoalUpdate, MergeOptions, Person, Priority, Reaction, Recurrence,
+    RecurrenceFrequency, Reminder, Status, StatusDef, Task, TaskId, TaskKey, TaskPatch,
+    TaskTemplate, TaskTypeDef, TimeEntry, TrashEntry, Whiteboard, WhiteboardEdge, WhiteboardNode,
+    WhiteboardNodeKind, TASK_TYPE_ICONS,
 };
 pub use rollup::{
     direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, BreadcrumbEntry,

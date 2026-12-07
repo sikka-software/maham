@@ -28,8 +28,9 @@ use crate::model::{
     list_space, slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry,
     Attachment, Automation, AutomationAction, AutomationRun, AutomationTrigger, Checklist,
     ChecklistItem, Comment, CompletionWarnings, Doc, DocPatch, DocVersion, DocVersionContent,
-    DuplicateOptions, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, Person,
-    Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
+    DuplicateOptions, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate,
+    MergeOptions, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef,
+    TrashEntry, Whiteboard,
 };
 use crate::rollup::{
     direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, ParentBreadcrumb,
@@ -1180,6 +1181,11 @@ impl Engine {
             Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
             Command::SetRelated { key, related } => self.set_related(&key, related),
             Command::DuplicateTask { key } => self.duplicate_task(&key),
+            Command::MergeTasks {
+                source,
+                target,
+                options,
+            } => self.merge_tasks(&source, &target, options),
             Command::DuplicateTaskWithOptions { key, options } => {
                 self.duplicate_task_with_options(&key, options)
             }
@@ -1896,6 +1902,12 @@ impl Engine {
                     AuditSnapshot::Always,
                 )
             }),
+            Command::MergeTasks { source, target, .. } => Some(make(
+                "MergeTasks",
+                format!("Merged \"{}\" into \"{}\"", title(source), title(target)),
+                Some(target.clone()),
+                AuditSnapshot::Always,
+            )),
             Command::SetTaskArchived { key, archived } => Some(make(
                 "SetTaskArchived",
                 if *archived {
@@ -4457,6 +4469,129 @@ impl Engine {
 
     fn duplicate_task(&mut self, key: &str) -> Result<Outcome, EngineError> {
         self.duplicate_task_with_options(key, DuplicateOptions::default())
+    }
+
+    fn merge_tasks(
+        &mut self,
+        source_key: &str,
+        target_key: &str,
+        options: MergeOptions,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        if source_key == target_key {
+            return Err(EngineError::InvalidTask(
+                "A task cannot be merged into itself".to_owned(),
+            ));
+        }
+        let source_index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == source_key)
+            .ok_or_else(|| EngineError::TaskNotFound(source_key.to_owned()))?;
+        let target_index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == target_key)
+            .ok_or_else(|| EngineError::TaskNotFound(target_key.to_owned()))?;
+        let source = self.tasks[source_index].clone();
+        let mut target = self.tasks[target_index].clone();
+
+        target.tags =
+            crate::model::normalize_tags(target.tags.iter().chain(source.tags.iter()).cloned());
+        target.assignees = crate::model::normalize_assignees(
+            target
+                .assignees
+                .iter()
+                .chain(source.assignees.iter())
+                .cloned(),
+        );
+        target.watchers = crate::model::normalize_assignees(
+            target
+                .watchers
+                .iter()
+                .chain(source.watchers.iter())
+                .cloned(),
+        );
+        if options.comments {
+            target.comments.extend(source.comments.iter().cloned());
+        }
+        if options.attachments {
+            for attachment in &source.attachments {
+                if !target
+                    .attachments
+                    .iter()
+                    .any(|existing| existing.path == attachment.path)
+                {
+                    target.attachments.push(attachment.clone());
+                }
+            }
+        }
+        if options.checklists {
+            target.checklists.extend(source.checklists.iter().cloned());
+        }
+        for (field, value) in &source.fields {
+            if options.source_fields_win || !target.fields.contains_key(field) {
+                target.fields.insert(field.clone(), value.clone());
+            }
+        }
+        if options.time {
+            target
+                .time_entries
+                .extend(source.time_entries.iter().cloned());
+        }
+        if options.body && !source.body.trim().is_empty() {
+            if !target.body.trim().is_empty() {
+                target.body.push_str("\n\n---\n\n");
+            }
+            target.body.push_str(source.body.trim_end());
+        }
+        if target.cover.is_none() {
+            target.cover = source.cover.clone();
+            target.cover_position = source.cover_position;
+        }
+        for dependency in source.waiting_on.iter().chain(source.related.iter()) {
+            if dependency != source_key && dependency != target_key {
+                if source.waiting_on.contains(dependency) {
+                    if !target.waiting_on.contains(dependency) {
+                        target.waiting_on.push(dependency.clone());
+                    }
+                } else if !target.related.contains(dependency) {
+                    target.related.push(dependency.clone());
+                }
+            }
+        }
+        target.activity.push(ActivityEntry::new(
+            "merged",
+            format!("merged \"{}\" into this task", source.title),
+        ));
+        let target_key = target.key();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&target)?;
+        self.tasks[target_index] = target;
+
+        let children: Vec<String> = self
+            .tasks
+            .iter()
+            .filter(|task| task.parent.as_deref() == Some(source_key))
+            .map(|task| task.key())
+            .collect();
+        for child in children {
+            let Some(index) = self.tasks.iter().position(|task| task.key() == child) else {
+                continue;
+            };
+            let mut task = self.tasks[index].clone();
+            task.parent = Some(target_key.clone());
+            task.activity.push(ActivityEntry::new(
+                "parent",
+                format!("moved under \"{}\" after a merge", target_key),
+            ));
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.write_task(&task)?;
+            self.tasks[index] = task;
+        }
+
+        self.delete_task(source_key)?;
+        Ok(Outcome::updated(target_key))
     }
 
     fn duplicate_task_with_options(
@@ -13945,6 +14080,117 @@ mod tests {
             })
             .unwrap();
         assert_eq!(engine.task(&key).unwrap().cover_position, None);
+    }
+
+    #[test]
+    fn merge_tasks_combines_children_and_content() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let target = engine
+            .execute(Command::CreateTask {
+                title: "Target".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let source = engine
+            .execute(Command::CreateTask {
+                title: "Source".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: target.clone(),
+                patch: TaskPatch {
+                    tags: Some(vec!["target".to_owned()]),
+                    body: Some("Target body".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: source.clone(),
+                patch: TaskPatch {
+                    tags: Some(vec!["source".to_owned()]),
+                    body: Some("Source body".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddComment {
+                key: source.clone(),
+                body: "Merged comment".to_owned(),
+            })
+            .unwrap();
+        let child = engine
+            .execute(Command::CreateSubtask {
+                parent: source.clone(),
+                title: "Child".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+
+        engine
+            .execute(Command::MergeTasks {
+                source: source.clone(),
+                target: target.clone(),
+                options: MergeOptions::default(),
+            })
+            .unwrap();
+        let merged = engine.task(&target).unwrap();
+        assert!(merged.tags.contains(&"target".to_owned()));
+        assert!(merged.tags.contains(&"source".to_owned()));
+        assert!(merged.body.contains("Target body"));
+        assert!(merged.body.contains("Source body"));
+        assert_eq!(merged.comments.len(), 1);
+        assert!(engine.task(&source).is_none());
+        assert_eq!(
+            engine.task(&child).unwrap().parent.as_deref(),
+            Some(target.as_str())
+        );
+        assert!(engine
+            .trash_entries()
+            .iter()
+            .any(|entry| entry.key == source));
+
+        // Options can keep the target body and skip comments.
+        let other = engine
+            .execute(Command::CreateTask {
+                title: "Other".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: other.clone(),
+                patch: TaskPatch {
+                    body: Some("Keep me".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::MergeTasks {
+                source: target.clone(),
+                target: other.clone(),
+                options: MergeOptions {
+                    comments: false,
+                    body: false,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let kept = engine.task(&other).unwrap();
+        assert_eq!(kept.body, "Keep me");
+        assert!(kept.comments.is_empty());
     }
 
     #[test]

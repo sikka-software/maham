@@ -82,6 +82,7 @@ pub struct EditorState {
     expand_requested: bool,
     open_window_requested: bool,
     duplicate_requested: bool,
+    merge_requested: bool,
     expanded: bool,
     attachment_preview: Option<String>,
     cover_picker: bool,
@@ -368,6 +369,10 @@ impl EditorState {
 
     pub fn take_duplicate_request(&mut self) -> bool {
         std::mem::take(&mut self.duplicate_requested)
+    }
+
+    pub fn take_merge_request(&mut self) -> bool {
+        std::mem::take(&mut self.merge_requested)
     }
 
     pub fn set_expanded(&mut self, expanded: bool) {
@@ -2097,6 +2102,18 @@ impl EditorState {
                         .clicked()
                         {
                             self.duplicate_requested = true;
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::ArrowRight,
+                            "Merge into…",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            self.merge_requested = true;
                             ui.close();
                         }
                         if widgets::menu_item(ui, tokens, Icon::Trash, "Delete task", tokens.danger)

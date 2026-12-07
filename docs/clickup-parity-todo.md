@@ -621,8 +621,9 @@ building more screens.
       checklists, fields, time entries, and destination. Subtasks copy
       recursively with remapped parent and waiting-on links, attachments get
       independent asset files, and the destination list is validated.
-- [ ] Merge tasks: choose the surviving task, merge comments, attachments,
-      checklists, time, and fields, and keep links.
+- [x] Merge tasks: choose the surviving task, merge comments, attachments,
+      checklists, tracked time, fields, and descriptions, reparent subtasks, and
+      move the source to trash.
 - [ ] Convert task to List; convert List to task.
 - [ ] Move/copy task between Lists with status and field remapping.
 - [ ] Archive, trash, restore, delete permanently.

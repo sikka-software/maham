@@ -886,6 +886,12 @@ still TODO.
   task last so a failure leaves nothing half-created. Reference:
   `target/ui-lab/duplicate-task/duplicate-dialog-default.png`,
   `duplicate-dialog-all-options.png`, and `duplicate-result.png`.
+- **Merge into…** in the same menu combines a source task into a target chosen
+  from a task picker, with toggles for comments, attachments, checklists,
+  tracked time, description append, and source-field precedence. Tags,
+  assignees, watchers, dependencies, and related links are unioned; subtasks are
+  reparented to the survivor and the source is moved to Trash.
+  Reference: `target/ui-lab/merge-tasks/merge-task-dialog.png`.
 - Task-row hover reveals ClickUp's quick actions at the right edge of the Name
   cell: add subtask, edit tags, rename, and assign, plus the far-right more
   menu. The status icon before the title opens ClickUp's status picker (210 px
