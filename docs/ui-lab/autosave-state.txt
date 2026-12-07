@@ -1,0 +1,10 @@
+# Task autosave state: open a task and capture the header indicator. Run from
+# the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/autosave-workspace `
+#       --script docs/ui-lab/autosave-state.txt --out target/ui-lab/autosave-state
+resize 1440x1000
+click "All Tasks"
+click "Book the dentist"
+shot autosave-state

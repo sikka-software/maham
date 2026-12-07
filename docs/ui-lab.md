@@ -338,6 +338,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/task-context-menu.txt --out target/ui-lab/task-context-menu
 ```
 
+[`autosave-state.txt`](ui-lab/autosave-state.txt) opens a task and captures the
+header save indicator:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/autosave-workspace \
+    --script docs/ui-lab/autosave-state.txt --out target/ui-lab/autosave-state
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:
