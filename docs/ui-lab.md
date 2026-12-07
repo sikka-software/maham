@@ -329,6 +329,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/move-task.txt --out target/ui-lab/move-task
 ```
 
+[`task-context-menu.txt`](ui-lab/task-context-menu.txt) right-clicks a List/Table
+row and captures the context menu:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/context-menu-workspace \
+    --script docs/ui-lab/task-context-menu.txt --out target/ui-lab/task-context-menu
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:

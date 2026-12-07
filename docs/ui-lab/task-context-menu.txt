@@ -1,0 +1,10 @@
+# Task context menu: right-click a List/Table row and capture the menu. Run from
+# the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/context-menu-workspace `
+#       --script docs/ui-lab/task-context-menu.txt --out target/ui-lab/task-context-menu
+resize 1440x1000
+click "All Tasks"
+right_click "Book the dentist"
+shot task-context-menu

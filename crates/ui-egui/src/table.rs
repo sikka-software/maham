@@ -899,6 +899,16 @@ pub struct CellEditRequest {
     pub rect: Rect,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowContextAction {
+    Open,
+    CopyId,
+    CopyLink,
+    Duplicate,
+    ToggleArchive,
+    ToggleStatus,
+}
+
 #[derive(Debug, Default)]
 pub struct RowResponse {
     pub select: bool,
@@ -910,6 +920,8 @@ pub struct RowResponse {
     pub response: Option<Response>,
     pub more: Option<Response>,
     pub quick_subtask: Option<Response>,
+    /// Right-click action chosen from the row context menu.
+    pub context_action: Option<RowContextAction>,
     /// Clicked status circle; the app opens the status picker.
     pub status_menu: Option<Response>,
     /// Clicked Task type cell; the app opens the picker on its Task Type tab.
@@ -923,8 +935,7 @@ pub struct RowResponse {
     pub drop_before: bool,
 }
 
-/// Tree position supplied by the list view for nested subtasks.
-#[derive(Debug, Clone, Copy, Default)]
+/// Tree position supplied by the list view for nested subtasks.#[derive(Debug, Clone, Copy, Default)]
 pub struct RowTree {
     pub depth: usize,
     pub children: usize,
@@ -1098,6 +1109,73 @@ pub fn row(
                 // clicking its centre selects the task without hitting an editor.
                 cell_response.widget_info(|| {
                     WidgetInfo::selected(Role::Button, true, selected, &task.title)
+                });
+                cell_response.context_menu(|ui| {
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::ExternalLink,
+                        "Open task",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::Open);
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, tokens, Icon::Doc, "Copy task ID", tokens.text_muted)
+                        .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::CopyId);
+                        ui.close();
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Layers,
+                        "Copy task link",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::CopyLink);
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, tokens, Icon::Layers, "Duplicate", tokens.text_muted)
+                        .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::Duplicate);
+                        ui.close();
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Archive,
+                        if task.archived { "Restore" } else { "Archive" },
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::ToggleArchive);
+                        ui.close();
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::CheckCircle,
+                        if task.is_done() {
+                            "Reopen task"
+                        } else {
+                            "Complete task"
+                        },
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::ToggleStatus);
+                        ui.close();
+                    }
                 });
                 if cell_response.double_clicked() {
                     ui.data_mut(|data| {

@@ -17736,6 +17736,54 @@ impl MahamApp {
     fn handle_table_row(&mut self, ui: &mut Ui, task: &Task, response: table::RowResponse) {
         let ctx = ui.ctx().clone();
         let key = task.key();
+        if let Some(action) = response.context_action {
+            match action {
+                table::RowContextAction::Open => {
+                    let _ = self.engine.execute(Command::SelectTask {
+                        key: Some(key.clone()),
+                    });
+                }
+                table::RowContextAction::CopyId => {
+                    ctx.copy_text(task.id.clone());
+                    self.toast.success("Task ID copied");
+                }
+                table::RowContextAction::CopyLink => {
+                    ctx.copy_text(format!("maham://task/{key}"));
+                    self.toast.success("Task link copied");
+                }
+                table::RowContextAction::Duplicate => {
+                    match self
+                        .engine
+                        .execute(Command::DuplicateTask { key: key.clone() })
+                    {
+                        Ok(outcome) => {
+                            if let Some(copy) = outcome.created {
+                                let _ =
+                                    self.engine.execute(Command::SelectTask { key: Some(copy) });
+                                self.toast.success("Task duplicated");
+                            }
+                        }
+                        Err(err) => self.toast.error(format!("Could not duplicate: {err}")),
+                    }
+                }
+                table::RowContextAction::ToggleArchive => {
+                    if let Err(err) = self.engine.execute(Command::SetTaskArchived {
+                        key: key.clone(),
+                        archived: !task.archived,
+                    }) {
+                        self.toast.error(format!("Could not update archive: {err}"));
+                    }
+                }
+                table::RowContextAction::ToggleStatus => {
+                    if let Err(err) = self
+                        .engine
+                        .execute(Command::ToggleStatus { key: key.clone() })
+                    {
+                        self.toast.error(format!("Could not change status: {err}"));
+                    }
+                }
+            }
+        }
         let shift_select = ctx.input(|input| input.modifiers.shift);
         let command_select = ctx.input(|input| input.modifiers.command);
         if let Some((field, value)) = response.toggle_field {

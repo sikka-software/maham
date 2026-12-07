@@ -630,9 +630,9 @@ building more screens.
 
 ### 4.4 Task actions and menus
 
-- [ ] ClickUp task context menu: open, open in new tab/window, copy link, copy
-      ID, duplicate, merge, move, copy, convert, add to List, add to sprint,
-      create follow-up, remind me, watch, archive, delete.
+- [x] **Partial:** right-click List/Table rows offer Open, Copy ID, Copy link,
+      Duplicate, Archive/Restore, and Complete/Reopen. Move, convert, add to
+      List/sprint, follow-up, remind, and delete remain in the panel menu.
 - [x] **Partial:** the task panel More menu offers milestone, privacy, save as
       template, Move to List (including Inbox), Convert to task/subtask, Copy
       task ID, Copy task link (`maham://task/<key>`), Create follow-up,
