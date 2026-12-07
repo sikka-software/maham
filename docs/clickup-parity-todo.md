@@ -1474,9 +1474,9 @@ Implement every non-AI ClickUp card:
 
 ## 16. Templates
 
-- [x] **Partial:** task and list templates in Settings with save, apply, and
-      delete. Folder/space templates, search, rich previews, editing, sharing,
-      and versioned updates remain.
+- [x] **Partial:** task, list, folder, and space templates in Settings with
+      save, apply, and delete. Search, rich previews, editing, sharing, and
+      versioned updates remain.
 - [x] **Partial:** task templates can be saved from a task's More menu and
       applied from the New task dialog; Settings lists and deletes them.
       Templates copy title, priority, tags, assignees, watchers, body,
@@ -1491,7 +1491,9 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** folder templates capture direct lists and their tasks, and
       recreate the folder in a space with unique names. Nested per-list views,
       automations, and folder icon/colour remain.
-- [ ] Space templates with everything or selected items.
+- [x] **Partial:** space templates capture statuses, folders, lists, and tasks,
+      and recreate the space with scoped statuses and unique names. Fields,
+      task types, automations, and space icon/colour remain.
 - [ ] Doc templates and page templates.
 - [ ] View templates.
 - [ ] Whiteboard templates.

@@ -774,6 +774,8 @@ enum ListTemplateMode {
     Use(String),
     SaveFolder,
     UseFolder(String),
+    SaveSpace,
+    UseSpace(String),
 }
 
 #[derive(Debug, Clone)]
@@ -783,6 +785,8 @@ struct ListTemplateDialog {
     source_list: Option<String>,
     /// Source folder for saving.
     source_folder: Option<String>,
+    /// Source space for saving.
+    source_space: Option<String>,
     /// Destination space for applying.
     space: Option<String>,
     name: String,
@@ -804,6 +808,7 @@ impl ListTemplateDialog {
                 .to_owned(),
             source_list: source,
             source_folder: None,
+            source_space: None,
             space: None,
             description: String::new(),
             shift_dates: true,
@@ -821,6 +826,7 @@ impl ListTemplateDialog {
                 .to_owned(),
             source_list: None,
             source_folder: source,
+            source_space: None,
             space: None,
             description: String::new(),
             shift_dates: true,
@@ -848,6 +854,7 @@ impl ListTemplateDialog {
             mode: ListTemplateMode::Use(template.id.clone()),
             source_list: None,
             source_folder: None,
+            source_space: None,
             space: spaces.first().cloned(),
             name,
             description: template.description.clone(),
@@ -880,8 +887,53 @@ impl ListTemplateDialog {
             mode: ListTemplateMode::UseFolder(template.id.clone()),
             source_list: None,
             source_folder: None,
+            source_space: None,
             space: spaces.first().cloned(),
             name,
+            description: template.description.clone(),
+            shift_dates: true,
+        }
+    }
+    fn save_space(spaces: &[String], selected: Option<&str>) -> Self {
+        let source = selected
+            .map(str::to_owned)
+            .or_else(|| spaces.first().cloned());
+        Self {
+            mode: ListTemplateMode::SaveSpace,
+            name: source.clone().unwrap_or_default(),
+            source_list: None,
+            source_folder: None,
+            source_space: source,
+            space: None,
+            description: String::new(),
+            shift_dates: true,
+        }
+    }
+
+    fn apply_space(template: &maham_engine::SpaceTemplate, spaces: &[String]) -> Self {
+        let base = template.name.trim();
+        let base = if base.is_empty() { "New space" } else { base };
+        let mut name = base.to_owned();
+        let taken = |candidate: &str| {
+            spaces
+                .iter()
+                .any(|space| space.eq_ignore_ascii_case(candidate))
+        };
+        if taken(&name) {
+            name = format!("{base} copy");
+            let mut suffix = 2;
+            while taken(&name) {
+                name = format!("{base} copy {suffix}");
+                suffix += 1;
+            }
+        }
+        Self {
+            mode: ListTemplateMode::UseSpace(template.id.clone()),
+            name,
+            source_list: None,
+            source_folder: None,
+            source_space: None,
+            space: spaces.first().cloned(),
             description: template.description.clone(),
             shift_dates: true,
         }
@@ -2008,6 +2060,29 @@ impl MahamApp {
         ));
     }
 
+    fn open_save_space_template(&mut self) {
+        self.list_template_dialog =
+            Some(ListTemplateDialog::save_space(self.engine.spaces(), None));
+    }
+
+    fn open_use_space_template(&mut self, template_id: &str) {
+        let Some(template) = self
+            .engine
+            .config()
+            .space_templates
+            .iter()
+            .find(|template| template.id == template_id)
+            .cloned()
+        else {
+            self.toast.error("That space template no longer exists");
+            return;
+        };
+        self.list_template_dialog = Some(ListTemplateDialog::apply_space(
+            &template,
+            self.engine.spaces(),
+        ));
+    }
+
     fn open_duplicate_dialog(&mut self, task: &Task) {
         self.duplicate_dialog = Some(DuplicateDialogState::new(
             &task.key(),
@@ -2484,12 +2559,16 @@ impl MahamApp {
         let folders = self.engine.folders().to_vec();
         let is_save_list = matches!(dialog.mode, ListTemplateMode::Save);
         let is_save_folder = matches!(dialog.mode, ListTemplateMode::SaveFolder);
-        let is_save = is_save_list || is_save_folder;
+        let is_save_space = matches!(dialog.mode, ListTemplateMode::SaveSpace);
+        let is_save = is_save_list || is_save_folder || is_save_space;
         let is_folder = is_save_folder || matches!(dialog.mode, ListTemplateMode::UseFolder(_));
+        let is_space = is_save_space || matches!(dialog.mode, ListTemplateMode::UseSpace(_));
         let enabled = if is_save_list {
             dialog.source_list.is_some()
         } else if is_save_folder {
             dialog.source_folder.is_some()
+        } else if is_save_space {
+            dialog.source_space.is_some()
         } else {
             dialog.space.is_some()
         };
@@ -2524,6 +2603,10 @@ impl MahamApp {
                         "Save list as template"
                     } else if is_save_folder {
                         "Save folder as template"
+                    } else if is_save_space {
+                        "Save space as template"
+                    } else if is_space {
+                        "New space from template"
                     } else if is_folder {
                         "New folder from template"
                     } else {
@@ -2538,6 +2621,10 @@ impl MahamApp {
                         "Captures the list's tasks and subtasks for reuse. Comments, time, and attachments are not copied."
                     } else if is_save_folder {
                         "Captures the folder's lists and tasks for reuse. Comments, time, attachments, and automations are not copied."
+                    } else if is_save_space {
+                        "Captures the space's statuses, folders, lists, and tasks. Comments, time, attachments, automations, and fields are not copied."
+                    } else if is_space {
+                        "Creates a real space with its statuses, folders, lists, and tasks."
                     } else if is_folder {
                         "Creates a real folder, lists, and tasks from the saved snapshot."
                     } else {
@@ -2598,6 +2685,30 @@ impl MahamApp {
                             }
                         });
                     ui.add_space(SPACE_2);
+                } else if is_save_space {
+                    ui.label(
+                        RichText::new("Space")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ComboBox::from_id_salt("space-template-source")
+                        .selected_text(
+                            dialog
+                                .source_space
+                                .as_deref()
+                                .unwrap_or("Choose a space"),
+                        )
+                        .width(380.0)
+                        .show_ui(ui, |ui| {
+                            for space in &spaces {
+                                ui.selectable_value(
+                                    &mut dialog.source_space,
+                                    Some(space.clone()),
+                                    space,
+                                );
+                            }
+                        });
+                    ui.add_space(SPACE_2);
                 } else {
                     ui.label(
                         RichText::new("Space")
@@ -2654,6 +2765,8 @@ impl MahamApp {
                             "Choose a list to capture."
                         } else if is_save_folder {
                             "Choose a folder to capture."
+                        } else if is_save_space {
+                            "Choose a space to capture."
                         } else {
                             "Choose a destination space."
                         })
@@ -2674,6 +2787,8 @@ impl MahamApp {
                                     &tokens,
                                     if is_save {
                                         "Save template"
+                                    } else if is_space {
+                                        "Create space"
                                     } else if is_folder {
                                         "Create folder"
                                     } else {
@@ -2752,6 +2867,32 @@ impl MahamApp {
                             }
                             Err(err) => self.toast.error(format!("Could not create folder: {err}")),
                         }
+                    }
+                }
+                ListTemplateMode::SaveSpace => {
+                    if let Some(space) = dialog.source_space.clone() {
+                        match self.engine.execute(Command::SaveSpaceAsTemplate {
+                            space,
+                            name: dialog.name,
+                            description: dialog.description,
+                            shift_dates: dialog.shift_dates,
+                        }) {
+                            Ok(_) => self.toast.success("Space template saved"),
+                            Err(err) => self.toast.error(format!("Could not save template: {err}")),
+                        }
+                    }
+                }
+                ListTemplateMode::UseSpace(template) => {
+                    match self.engine.execute(Command::CreateSpaceFromTemplate {
+                        template,
+                        name: Some(dialog.name),
+                        shift_dates: dialog.shift_dates,
+                    }) {
+                        Ok(_) => {
+                            self.settings.close();
+                            self.toast.success("Space created from template");
+                        }
+                        Err(err) => self.toast.error(format!("Could not create space: {err}")),
                     }
                 }
             }
@@ -24575,6 +24716,16 @@ impl MahamApp {
                         .error(format!("Could not delete folder template: {err}")),
                 }
             }
+            SettingsAction::OpenSaveSpaceTemplate => self.open_save_space_template(),
+            SettingsAction::OpenUseSpaceTemplate(id) => self.open_use_space_template(&id),
+            SettingsAction::DeleteSpaceTemplate(id) => {
+                match self.engine.execute(Command::DeleteSpaceTemplate { id }) {
+                    Ok(_) => self.toast.success("Space template deleted"),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not delete space template: {err}")),
+                }
+            }
             SettingsAction::OpenTaskTypeManager => self.task_type_manager.open(),
             SettingsAction::OpenTagManager => self.tag_manager.open(),
             SettingsAction::RestoreTask(trash_id) => {
@@ -28839,6 +28990,22 @@ mod tests {
             Some("Delivery/Website")
         );
         assert!(matches!(save_folder.mode, ListTemplateMode::SaveFolder));
+
+        let mut space = maham_engine::SpaceTemplate::new("Delivery");
+        space.description = "Launch space".to_owned();
+        let apply_space =
+            ListTemplateDialog::apply_space(&space, &["Delivery".to_owned(), "Archive".to_owned()]);
+        assert_eq!(apply_space.name, "Delivery copy");
+        assert_eq!(apply_space.space.as_deref(), Some("Delivery"));
+        assert!(matches!(
+            apply_space.mode,
+            ListTemplateMode::UseSpace(id) if id == space.id
+        ));
+        let save_space =
+            ListTemplateDialog::save_space(&["Delivery".to_owned(), "Archive".to_owned()], None);
+        assert_eq!(save_space.name, "Delivery");
+        assert_eq!(save_space.source_space.as_deref(), Some("Delivery"));
+        assert!(matches!(save_space.mode, ListTemplateMode::SaveSpace));
     }
 
     #[test]

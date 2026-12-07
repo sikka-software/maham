@@ -1,0 +1,27 @@
+# Space templates: save the first space from Settings, then recreate it and
+# capture the save, apply, and created states. Run from the repository root
+# with a copy of a populated workspace:
+#
+#   Copy-Item -Recurse target\parity-workspace target\ui-lab\space-template-workspace
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/space-template-workspace `
+#       --script docs/ui-lab/space-templates.txt --out target/ui-lab/space-templates
+resize 1440x1000
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# The first space is preselected. Statuses, folders, lists, and tasks are
+# captured; comments, time, attachments, automations, and fields are not.
+scroll "Space templates" 900
+click "Save a space as template"
+shot space-template-save
+click "Save template"
+scroll "Space templates" -90
+shot space-template-saved
+
+# Use creates a new space with a unique name and its full list tree.
+click_nth "Use" 0
+shot space-template-apply
+click "Create space"
+shot space-template-created

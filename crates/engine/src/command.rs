@@ -62,6 +62,20 @@ pub enum Command {
         name: Option<String>,
         shift_dates: bool,
     },
+    SaveSpaceAsTemplate {
+        space: String,
+        name: String,
+        description: String,
+        shift_dates: bool,
+    },
+    DeleteSpaceTemplate {
+        id: String,
+    },
+    CreateSpaceFromTemplate {
+        template: String,
+        name: Option<String>,
+        shift_dates: bool,
+    },
     CreateDoc {
         title: String,
         parent: Option<String>,

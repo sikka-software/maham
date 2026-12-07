@@ -266,6 +266,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/folder-templates.txt --out target/ui-lab/folder-templates
 ```
 
+[`space-templates.txt`](ui-lab/space-templates.txt) saves the first space from
+Settings, then recreates it and captures the save, apply, and created states:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/space-template-workspace \
+    --script docs/ui-lab/space-templates.txt --out target/ui-lab/space-templates
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:

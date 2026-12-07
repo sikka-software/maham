@@ -579,6 +579,13 @@ still TODO.
   are not copied. Reference:
   `target/ui-lab/folder-templates/folder-template-save.png`,
   `folder-template-apply.png`, and `folder-template-created.png`.
+- Space templates capture a space's status catalogue, direct lists, folders,
+  and task trees into `space_templates:`. Settings → **Space templates** saves a
+  space and recreates it with a unique name, its scoped statuses, folders, lists,
+  and remapped tasks. Comments, attachments, time, automations, and custom
+  fields are not copied. Reference:
+  `target/ui-lab/space-templates/space-template-save.png`,
+  `space-template-apply.png`, and `space-template-created.png`.
 - Task dates: the Dates popup is a compact 300 px popover anchored to the Dates
   value. It shows Start and Due as full-width formatted fields (`Empty` when
   unset), clears both, and has Repeat and Remind rows that drill in to their own

@@ -501,6 +501,66 @@ impl FolderTemplate {
     }
 }
 
+/// A reusable snapshot of one Space: its status catalogue, direct Lists,
+/// Folders, and tasks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpaceTemplate {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default = "Utc::now")]
+    pub created_at: chrono::DateTime<Utc>,
+    #[serde(default)]
+    pub statuses: Vec<StatusDef>,
+    #[serde(default)]
+    pub lists: Vec<ListTemplate>,
+    #[serde(default)]
+    pub folders: Vec<FolderTemplate>,
+}
+
+impl SpaceTemplate {
+    pub fn new(name: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "st{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: name.into().trim().to_owned(),
+            description: String::new(),
+            created_at: Utc::now(),
+            statuses: Vec::new(),
+            lists: Vec::new(),
+            folders: Vec::new(),
+        }
+    }
+
+    pub fn task_count(&self) -> usize {
+        self.lists
+            .iter()
+            .map(ListTemplate::task_count)
+            .sum::<usize>()
+            + self
+                .folders
+                .iter()
+                .map(FolderTemplate::task_count)
+                .sum::<usize>()
+    }
+
+    pub fn list_count(&self) -> usize {
+        self.lists.len()
+            + self
+                .folders
+                .iter()
+                .map(|folder| folder.lists.len())
+                .sum::<usize>()
+    }
+}
+
 /// Everything that describes how a workspace is presented and extended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -531,6 +591,9 @@ pub struct WorkspaceConfig {
     /// Reusable Folder snapshots (direct Lists plus their tasks).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folder_templates: Vec<FolderTemplate>,
+    /// Reusable Space snapshots (statuses, folders, lists, and tasks).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub space_templates: Vec<SpaceTemplate>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -556,6 +619,7 @@ impl Default for WorkspaceConfig {
             task_templates: Vec::new(),
             list_templates: Vec::new(),
             folder_templates: Vec::new(),
+            space_templates: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -706,6 +770,35 @@ impl WorkspaceConfig {
                     return false;
                 }
                 true
+            });
+            true
+        });
+
+        let mut seen_space_template_ids = std::collections::BTreeSet::new();
+        self.space_templates.retain_mut(|template| {
+            template.id = template.id.trim().to_owned();
+            template.name = template.name.trim().to_owned();
+            template.description = template.description.trim().to_owned();
+            if template.name.is_empty() {
+                template.name = "Untitled space template".to_owned();
+            }
+            if template.id.is_empty() {
+                template.id = slugify(&template.name);
+            }
+            if template.id.is_empty() || !seen_space_template_ids.insert(template.id.clone()) {
+                return false;
+            }
+            template.lists.retain_mut(|list| {
+                list.name = list.name.trim().to_owned();
+                !list.name.is_empty()
+            });
+            template.folders.retain_mut(|folder| {
+                folder.name = folder.name.trim().to_owned();
+                folder.lists.retain_mut(|list| {
+                    list.name = list.name.trim().to_owned();
+                    !list.name.is_empty()
+                });
+                !folder.name.is_empty()
             });
             true
         });

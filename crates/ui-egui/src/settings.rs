@@ -928,6 +928,11 @@ pub enum SettingsAction {
     /// Opens the Folder template apply form with this template.
     OpenUseFolderTemplate(String),
     DeleteFolderTemplate(String),
+    /// Opens the Space template save form.
+    OpenSaveSpaceTemplate,
+    /// Opens the Space template apply form with this template.
+    OpenUseSpaceTemplate(String),
+    DeleteSpaceTemplate(String),
     /// Opens the dedicated task type manager.
     OpenTaskTypeManager,
     /// Opens the dedicated tag manager.
@@ -1588,6 +1593,7 @@ impl SettingsPage {
                             task_templates(ui, tokens, engine, &mut action);
                             list_templates(ui, tokens, engine, &mut action);
                             folder_templates(ui, tokens, engine, &mut action);
+                            space_templates(ui, tokens, engine, &mut action);
                             trash(
                                 ui,
                                 tokens,
@@ -3746,6 +3752,86 @@ fn folder_templates(
                         if widgets::button(ui, tokens, "Use", ButtonStyle::Ghost, false).clicked() {
                             *action =
                                 Some(SettingsAction::OpenUseFolderTemplate(template.id.clone()));
+                        }
+                    });
+                });
+                ui.add_space(SPACE_2);
+            }
+        },
+    );
+}
+
+fn space_templates(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Space templates",
+        "Snapshot a space's statuses, folders, lists, and tasks.",
+        |ui| {
+            if widgets::button(
+                ui,
+                tokens,
+                "Save a space as template",
+                ButtonStyle::Ghost,
+                false,
+            )
+            .clicked()
+            {
+                *action = Some(SettingsAction::OpenSaveSpaceTemplate);
+            }
+            ui.add_space(SPACE_2);
+            let templates = &engine.config().space_templates;
+            if templates.is_empty() {
+                ui.label(
+                    RichText::new("No space templates yet.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                );
+                return;
+            }
+            for template in templates {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(&template.name)
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{} list{} · {} folder{} · {} tasks",
+                                template.list_count(),
+                                if template.list_count() == 1 { "" } else { "s" },
+                                template.folders.len(),
+                                if template.folders.len() == 1 { "" } else { "s" },
+                                template.task_count()
+                            ))
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::icon_button_sized(
+                            ui,
+                            tokens,
+                            Icon::Trash,
+                            &format!("Delete space template {}", template.name),
+                            false,
+                            22.0,
+                        )
+                        .clicked()
+                        {
+                            *action =
+                                Some(SettingsAction::DeleteSpaceTemplate(template.id.clone()));
+                        }
+                        if widgets::button(ui, tokens, "Use", ButtonStyle::Ghost, false).clicked() {
+                            *action =
+                                Some(SettingsAction::OpenUseSpaceTemplate(template.id.clone()));
                         }
                     });
                 });
