@@ -23,3 +23,5 @@ click "Resize 50%"
 shot attachment-resized
 click "Compress JPEG"
 shot attachment-compressed
+click "Restore as copy"
+shot attachment-restored

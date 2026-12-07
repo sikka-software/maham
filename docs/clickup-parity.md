@@ -1059,7 +1059,8 @@ still TODO.
   a live percentage, clockwise 90° rotation, horizontal/vertical flip,
   scroll-to-zoom, a center-square crop, 50% resize, and JPEG compression that
   attach new copies. Derived copies with the same stem are grouped as
-  **Versions** (Original, Cropped, Half size, Compressed) in the preview. Other attachment types show a file card with native Open
+  **Versions** (Original, Cropped, Half size, Compressed) in the preview, with
+  **Restore as copy**. Other attachment types show a file card with native Open
   externally. The task header shows “Saving…” while
   the debounced autosave is pending and “Saved” afterwards. Reference:
   `target/ui-lab/task-cover/cover-picker.png` and `cover-applied.png`.

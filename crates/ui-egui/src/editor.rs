@@ -6566,6 +6566,29 @@ impl EditorState {
                                     self.attachment_flip_v = false;
                                 }
                             }
+                            if ui
+                                .small_button("Restore as copy")
+                                .on_hover_text("Attach this version as a new restored copy")
+                                .clicked()
+                            {
+                                if let Ok(bytes) = engine.read_asset(&path) {
+                                    let stem = attachment_version_stem(&name);
+                                    let extension = name
+                                        .rsplit_once('.')
+                                        .map(|(_, extension)| extension)
+                                        .unwrap_or("png");
+                                    match engine.execute(Command::AttachBytes {
+                                        key: key.clone(),
+                                        name: format!("{stem}-restored.{extension}"),
+                                        bytes,
+                                    }) {
+                                        Ok(_) => toast.success("Restored copy attached"),
+                                        Err(err) => {
+                                            toast.error(format!("Could not restore: {err}"))
+                                        }
+                                    }
+                                }
+                            }
                         });
                     }
                     if is_image_name(&name) {
@@ -8675,6 +8698,8 @@ fn attachment_version_label(name: &str) -> String {
         "Half size".to_owned()
     } else if stem.ends_with("-compressed") {
         "Compressed".to_owned()
+    } else if stem.ends_with("-restored") {
+        "Restored".to_owned()
     } else {
         "Original".to_owned()
     }
@@ -8682,7 +8707,7 @@ fn attachment_version_label(name: &str) -> String {
 
 fn attachment_version_stem(name: &str) -> String {
     let stem = name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(name);
-    for suffix in ["-cropped", "-half", "-compressed"] {
+    for suffix in ["-cropped", "-half", "-compressed", "-restored"] {
         if let Some(base) = stem.strip_suffix(suffix) {
             return base.to_owned();
         }
