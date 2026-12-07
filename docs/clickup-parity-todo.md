@@ -203,10 +203,10 @@ building more screens.
       due date creates the next occurrence with reset status and checklists.
       Weekdays, monthly modes, end conditions, close-date based rules,
       skip/reschedule, and this/future/all edit scope remain.
-- [x] **Partial:** one reminder per task, relative to the due date or absolute
-      via a custom local date-time. Due reminders toast while the app is open and
-      persist a fired flag. Multiple, recurring, snoozed, delegated, native OS
-      notifications, and background delivery remain.
+- [x] **Partial:** multiple reminders per task, relative to the due date or
+      absolute via custom local date-times, with add/remove. Due reminders toast
+      while the app is open and persist a fired flag. Recurring, snoozed,
+      delegated, native OS notifications, and background delivery remain.
 - [ ] **Partial:** running timer, manual entries with description/tags/billable,
       task estimates, tracked table columns, and subtask rollups work. Missing:
       approvals, estimates per assignee, and the week/month timesheet grid.

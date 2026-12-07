@@ -3355,7 +3355,21 @@ impl EditorState {
             .as_ref()
             .and_then(|task| task.reminders.iter().find_map(|reminder| reminder.at));
         let label = if let Some(at) = absolute {
-            maham_engine::Reminder::absolute(at).label()
+            if self
+                .base
+                .as_ref()
+                .is_some_and(|task| task.reminders.len() > 1)
+            {
+                format!(
+                    "{} reminders",
+                    self.base
+                        .as_ref()
+                        .map(|task| task.reminders.len())
+                        .unwrap_or(0)
+                )
+            } else {
+                maham_engine::Reminder::absolute(at).label()
+            }
         } else if let Some(minutes) = relative {
             maham_engine::Reminder::new(minutes).label()
         } else {
@@ -3413,6 +3427,40 @@ impl EditorState {
             .base
             .as_ref()
             .is_some_and(|task| task.due_date.is_some());
+        let existing_reminders = self
+            .base
+            .as_ref()
+            .map(|task| task.reminders.clone())
+            .unwrap_or_default();
+
+        for reminder in &existing_reminders {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(reminder.label())
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_muted),
+                );
+                if ui
+                    .small_button("x")
+                    .on_hover_text("Remove reminder")
+                    .clicked()
+                {
+                    let next: Vec<_> = existing_reminders
+                        .iter()
+                        .filter(|candidate| candidate.id != reminder.id)
+                        .cloned()
+                        .collect();
+                    self.dispatch_meta_patch(
+                        engine,
+                        toast,
+                        TaskPatch {
+                            reminders: Some(next),
+                            ..Default::default()
+                        },
+                    );
+                }
+            });
+        }
 
         if widgets::menu_item_selected(
             ui,
@@ -3441,22 +3489,22 @@ impl EditorState {
             (1_440, "1 day before"),
             (10_080, "1 week before"),
         ] {
-            if widgets::menu_item_selected(
-                ui,
-                tokens,
-                Icon::Bell,
-                option,
-                tokens.text,
-                relative == Some(minutes),
-            )
-            .clicked()
+            let exists = existing_reminders
+                .iter()
+                .any(|reminder| reminder.at.is_none() && reminder.minutes_before == minutes);
+            if widgets::menu_item_selected(ui, tokens, Icon::Bell, option, tokens.text, exists)
+                .clicked()
             {
                 self.reminder_text.clear();
+                let mut next = existing_reminders.clone();
+                if !exists {
+                    next.push(maham_engine::Reminder::new(minutes));
+                }
                 self.dispatch_meta_patch(
                     engine,
                     toast,
                     TaskPatch {
-                        reminders: Some(vec![maham_engine::Reminder::new(minutes)]),
+                        reminders: Some(next),
                         ..Default::default()
                     },
                 );
@@ -3491,13 +3539,13 @@ impl EditorState {
             match NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M") {
                 Ok(naive) => {
                     if let Some(local) = Local.from_local_datetime(&naive).single() {
+                        let mut next = existing_reminders.clone();
+                        next.push(maham_engine::Reminder::absolute(local.with_timezone(&Utc)));
                         self.dispatch_meta_patch(
                             engine,
                             toast,
                             TaskPatch {
-                                reminders: Some(vec![maham_engine::Reminder::absolute(
-                                    local.with_timezone(&Utc),
-                                )]),
+                                reminders: Some(next),
                                 ..Default::default()
                             },
                         );
