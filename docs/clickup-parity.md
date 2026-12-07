@@ -1052,10 +1052,10 @@ still TODO.
   action, a picker over attached images with upload, replace/remove controls,
   and drag-to-reposition persisted as `cover_position` in frontmatter. Each
   attachment row copies its workspace-relative asset path; the Files header
-  shows total size, copies every path, and exports all attachments to
-  `<workspace>/exports/<task>/` on native. Image previews add Fit, zoom out/in
-  from 25% to 400%, a live percentage, clockwise 90° rotation, and horizontal/
-  vertical flip. The task header shows “Saving…” while
+  shows total size, copies every path, exports all attachments to
+  `<workspace>/exports/<task>/` on native, and can attach an image pasted from
+  the desktop clipboard. Image previews add Fit, zoom out/in from 25% to 400%,
+  a live percentage, clockwise 90° rotation, and horizontal/vertical flip. The task header shows “Saving…” while
   the debounced autosave is pending and “Saved” afterwards. Reference:
   `target/ui-lab/task-cover/cover-picker.png` and `cover-applied.png`.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows

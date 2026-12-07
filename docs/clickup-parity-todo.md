@@ -721,8 +721,9 @@ building more screens.
 
 - [ ] **Partial:** native picker, drag/drop, frontmatter metadata, asset
       storage, remove, cover assignment, image thumbnails, image/text previews,
-      and a full-width cover banner work. Still missing: clipboard paste, cloud
-      providers, PDF/Office previews, zoom/download-all, and web/GitHub assets.
+      and a full-width cover banner work. Clipboard image paste (desktop),
+      image zoom/rotate/flip, path copying, and export-all are done. Still
+      missing: cloud providers, PDF/Office previews, and web/GitHub assets.
 - [ ] Preview images, video, audio, PDF, code, text, Word, Excel, and
       PowerPoint.
 - [x] **Partial:** image preview supports Fit, zoom out/in 25%–400%, clockwise

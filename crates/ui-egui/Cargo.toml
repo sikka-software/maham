@@ -31,6 +31,9 @@ egui_kittest = { version = "0.37", features = ["eframe", "wgpu"], optional = tru
 [features]
 ui-lab = ["dep:egui_kittest"]
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+arboard = "3.7"
+
 [[example]]
 name = "ui_lab"
 required-features = ["ui-lab"]

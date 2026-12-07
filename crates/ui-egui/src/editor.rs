@@ -6413,6 +6413,24 @@ impl EditorState {
             if widgets::button(ui, tokens, "Attach file", ButtonStyle::Ghost, false).clicked() {
                 self.attach_requested = true;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if widgets::button(ui, tokens, "Paste image", ButtonStyle::Ghost, false).clicked() {
+                match clipboard_image_png() {
+                    Ok((name, bytes)) => {
+                        match engine.execute(Command::AttachBytes {
+                            key: key.clone(),
+                            name,
+                            bytes,
+                        }) {
+                            Ok(_) => toast.success("Pasted image attached"),
+                            Err(err) => {
+                                toast.error(format!("Could not attach pasted image: {err}"))
+                            }
+                        }
+                    }
+                    Err(err) => toast.info(err),
+                }
+            }
         });
         ui.add_space(SPACE_2);
 
@@ -8426,6 +8444,27 @@ fn attachment_extension(name: &str) -> String {
     name.rsplit_once('.')
         .map(|(_, extension)| extension.to_lowercase())
         .unwrap_or_default()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn clipboard_image_png() -> Result<(String, Vec<u8>), String> {
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|err| format!("Clipboard unavailable: {err}"))?;
+    let image = clipboard
+        .get_image()
+        .map_err(|err| format!("No image in the clipboard: {err}"))?;
+    let width = u32::try_from(image.width).map_err(|_| "Clipboard image is too wide")?;
+    let height = u32::try_from(image.height).map_err(|_| "Clipboard image is too tall")?;
+    let rgba = image::RgbaImage::from_raw(width, height, image.bytes.into_owned())
+        .ok_or_else(|| "Clipboard image data is invalid".to_owned())?;
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(rgba)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .map_err(|err| format!("Could not encode the clipboard image: {err}"))?;
+    Ok((
+        format!("pasted-{}.png", chrono::Utc::now().timestamp()),
+        bytes.into_inner(),
+    ))
 }
 
 fn is_image_name(name: &str) -> bool {

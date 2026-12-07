@@ -1215,6 +1215,7 @@ impl Engine {
             Command::SetTaskArchived { key, archived } => self.set_task_archived(&key, archived),
             Command::SetTaskParent { key, parent } => self.set_task_parent(&key, parent),
             Command::AttachFile { key, path } => self.attach_file(&key, &path),
+            Command::AttachBytes { key, name, bytes } => self.attach_bytes(&key, &name, &bytes),
             Command::ExportAttachments { key } => self.export_attachments(&key),
             Command::RemoveAttachment { key, attachment } => {
                 self.remove_attachment(&key, &attachment)
@@ -2027,6 +2028,16 @@ impl Engine {
                     AuditSnapshot::task(self.task(key).cloned()),
                 ))
             }
+            Command::AttachBytes { key, name, .. } => Some(make(
+                "AttachBytes",
+                format!(
+                    "Attached pasted image \"{}\" to \"{}\"",
+                    name.trim(),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
             Command::ExportAttachments { key } => Some(make(
                 "ExportAttachments",
                 format!("Exported attachments of \"{}\"", title(key)),
@@ -5116,6 +5127,38 @@ impl Engine {
             self.tasks[index] = task;
             Ok(Outcome::updated(key))
         }
+    }
+
+    fn attach_bytes(
+        &mut self,
+        task_key: &str,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = name.trim();
+        let name = if name.is_empty() {
+            "pasted-image.png"
+        } else {
+            name
+        };
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == task_key)
+            .ok_or_else(|| EngineError::TaskNotFound(task_key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        let stored = store.save_asset(name, bytes)?;
+        task.attachments
+            .push(Attachment::new(name.to_owned(), stored, bytes.len() as u64));
+        task.activity
+            .push(ActivityEntry::new("attachment", "attached a pasted image"));
+        let key = task.key();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key))
     }
 
     fn export_attachments(&mut self, task_key: &str) -> Result<Outcome, EngineError> {
@@ -14623,6 +14666,34 @@ mod tests {
                 kind: "person".to_owned(),
             })
             .unwrap();
+    }
+
+    #[test]
+    fn attach_bytes_links_a_pasted_asset() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Paste".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::AttachBytes {
+                key: key.clone(),
+                name: "pasted.png".to_owned(),
+                bytes: vec![1, 2, 3, 4],
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.attachments.len(), 1);
+        assert_eq!(task.attachments[0].name, "pasted.png");
+        assert_eq!(task.attachments[0].size, 4);
+        assert_eq!(
+            engine.read_asset(&task.attachments[0].path).unwrap(),
+            vec![1, 2, 3, 4]
+        );
     }
 
     #[test]

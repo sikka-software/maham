@@ -224,6 +224,12 @@ pub enum Command {
         key: TaskKey,
         path: PathBuf,
     },
+    /// Stores raw bytes as a workspace asset and links it to the task.
+    AttachBytes {
+        key: TaskKey,
+        name: String,
+        bytes: Vec<u8>,
+    },
     /// Copies every attachment of a task to `<workspace>/exports/<task>/`.
     ExportAttachments {
         key: TaskKey,
