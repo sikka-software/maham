@@ -1057,7 +1057,8 @@ still TODO.
   the desktop clipboard. Image previews add Fit, zoom out/in from 25% to 400%,
   a live percentage, clockwise 90° rotation, horizontal/vertical flip,
   scroll-to-zoom, a center-square crop, 50% resize, and JPEG compression that
-  attach new copies. The task header shows “Saving…” while
+  attach new copies. Other attachment types show a file card with native Open
+  externally. The task header shows “Saving…” while
   the debounced autosave is pending and “Saved” afterwards. Reference:
   `target/ui-lab/task-cover/cover-picker.png` and `cover-applied.png`.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows

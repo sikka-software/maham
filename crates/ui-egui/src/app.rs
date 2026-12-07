@@ -2298,10 +2298,23 @@ impl MahamApp {
                 });
             }
         }
+        if let Some(path) = self.editor.take_open_attachment_request() {
+            let full = self
+                .engine
+                .workspace()
+                .and_then(|workspace| workspace.root.clone())
+                .map(|root| root.join("tasks").join(&path));
+            match full {
+                Some(full) if self.platform.open_local_path(&full) => {}
+                Some(_) => self
+                    .toast
+                    .info("Opening files is only available in the desktop app"),
+                None => self
+                    .toast
+                    .info("Attachment files are only available in a local workspace"),
+            }
+        }
     }
-
-    /// Offers to move dependents only once, and only when the primary due-date
-    /// write already succeeded.
     fn open_reschedule_prompt(&mut self, request: DueShiftRequest) {
         if request.days == 0 {
             return;

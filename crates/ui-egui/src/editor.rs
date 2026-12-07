@@ -85,6 +85,7 @@ pub struct EditorState {
     merge_requested: bool,
     expanded: bool,
     attachment_preview: Option<String>,
+    open_attachment_request: Option<String>,
     attachment_zoom: Option<f32>,
     attachment_rotation: f32,
     attachment_flip_h: bool,
@@ -379,6 +380,10 @@ impl EditorState {
 
     pub fn take_merge_request(&mut self) -> bool {
         std::mem::take(&mut self.merge_requested)
+    }
+
+    pub fn take_open_attachment_request(&mut self) -> Option<String> {
+        self.open_attachment_request.take()
     }
 
     pub fn set_expanded(&mut self, expanded: bool) {
@@ -6694,6 +6699,18 @@ impl EditorState {
                                 .font(fonts::regular(11.0))
                                 .color(tokens.text_muted),
                         );
+                        ui.add_space(SPACE_2);
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Open externally",
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            self.open_attachment_request = Some(path.clone());
+                        }
                     }
                 });
         }

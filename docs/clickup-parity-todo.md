@@ -724,8 +724,9 @@ building more screens.
       and a full-width cover banner work. Clipboard image paste (desktop),
       image zoom/rotate/flip, path copying, and export-all are done. Still
       missing: cloud providers, PDF/Office previews, and web/GitHub assets.
-- [ ] Preview images, video, audio, PDF, code, text, Word, Excel, and
-      PowerPoint.
+- [x] **Partial:** image and text attachments preview in-app; other file types
+      offer native Open externally. Video/audio, PDF, Word, Excel, and
+      PowerPoint previews remain.
 - [x] **Partial:** image preview supports Fit, zoom out/in 25%–400%
       (buttons and scroll), clockwise 90° rotation, horizontal/vertical flip,
       center-square crop, 50% resize, and JPEG compression as new attachments.
