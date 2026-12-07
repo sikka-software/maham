@@ -728,7 +728,7 @@ building more screens.
       PowerPoint.
 - [x] **Partial:** image preview supports Fit, zoom out/in 25%–400%
       (buttons and scroll), clockwise 90° rotation, horizontal/vertical flip,
-      and a center-square crop that attaches a new copy. Resize, compress, and
+      center-square crop, and 50% resize as new attachments. Compression and
       save-as-version remain.
 - [ ] Proofing comments pinned to images, video timestamps, and PDF locations.
 - [ ] Attachment version history, restore, compare text/code versions.

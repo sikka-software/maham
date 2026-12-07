@@ -6566,6 +6566,45 @@ impl EditorState {
                                     }
                                 }
                             }
+                            if ui
+                                .small_button("Resize 50%")
+                                .on_hover_text("Create a half-size attachment")
+                                .clicked()
+                            {
+                                if let Ok(bytes) = engine.read_asset(&path) {
+                                    if let Ok(image) = image::load_from_memory(&bytes) {
+                                        let width = (image.width() / 2).max(1);
+                                        let height = (image.height() / 2).max(1);
+                                        let resized = image.resize(
+                                            width,
+                                            height,
+                                            image::imageops::FilterType::Lanczos3,
+                                        );
+                                        let mut out = std::io::Cursor::new(Vec::new());
+                                        match resized.write_to(&mut out, image::ImageFormat::Png) {
+                                            Ok(()) => {
+                                                let stem = name
+                                                    .rsplit_once('.')
+                                                    .map(|(stem, _)| stem)
+                                                    .unwrap_or(&name);
+                                                match engine.execute(Command::AttachBytes {
+                                                    key: key.clone(),
+                                                    name: format!("{stem}-half.png"),
+                                                    bytes: out.into_inner(),
+                                                }) {
+                                                    Ok(_) => toast.success("Resized copy attached"),
+                                                    Err(err) => toast.error(format!(
+                                                        "Could not attach resize: {err}"
+                                                    )),
+                                                }
+                                            }
+                                            Err(err) => {
+                                                toast.error(format!("Could not resize: {err}"))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         });
                     }
                     if is_image_name(&name) {

@@ -19,3 +19,5 @@ click "Flip V"
 shot attachment-flipped
 click "Crop square"
 shot attachment-cropped
+click "Resize 50%"
+shot attachment-resized
