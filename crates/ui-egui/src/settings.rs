@@ -1359,6 +1359,7 @@ fn whats_new_bullet(ui: &mut Ui, tokens: &Tokens, text: &str) {
 #[derive(Debug, Default)]
 struct SpaceMetaDraft {
     space: Option<String>,
+    loaded_for: Option<String>,
     description: String,
     color: String,
     icon: String,
@@ -1391,6 +1392,8 @@ pub struct SettingsPage {
     shortcuts_reset_confirm: bool,
     /// A Help card asked to scroll back to the shortcut editor.
     scroll_to_shortcuts: bool,
+    /// A Space menu asked to scroll to the Spaces section.
+    scroll_to_spaces: bool,
     /// Unsaved local bug report fields and preview state.
     bug_report: BugReportDraft,
     /// Whether the About diagnostics copy button was pressed this session.
@@ -1410,6 +1413,14 @@ impl SettingsPage {
         self.audit.loaded = false;
         self.audit.confirm_clear = false;
         self.audit.copied_example = false;
+    }
+
+    /// Opens Settings on the Spaces section with `space` selected.
+    pub fn open_space(&mut self, space: &str) {
+        self.open();
+        self.space_meta.space = Some(space.to_owned());
+        self.space_meta.loaded_for = None;
+        self.scroll_to_spaces = true;
     }
 
     pub fn close(&mut self) {
@@ -1441,6 +1452,7 @@ impl SettingsPage {
         self.shortcut_warning = None;
         self.shortcuts_reset_confirm = false;
         self.scroll_to_shortcuts = false;
+        self.scroll_to_spaces = false;
         self.bug_report = BugReportDraft::default();
         self.about_copied = false;
         self.app_lock = AppLockDraft::default();
@@ -1593,7 +1605,7 @@ impl SettingsPage {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             workspace_profile(ui, tokens, prefs, &mut workspace_draft, &mut action);
-                            space_meta(
+                            let spaces_response = space_meta(
                                 ui,
                                 tokens,
                                 engine,
@@ -1601,6 +1613,11 @@ impl SettingsPage {
                                 &mut self.space_archive_confirm,
                                 &mut action,
                             );
+                            if self.scroll_to_spaces {
+                                spaces_response.scroll_to_me(Some(Align::TOP));
+                                ui.ctx().request_repaint();
+                                self.scroll_to_spaces = false;
+                            }
                             personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
                             appearance(ui, tokens, prefs);
                             app_lock(
@@ -1745,7 +1762,7 @@ fn space_meta(
     draft: &mut SpaceMetaDraft,
     archive_confirm: &mut Option<String>,
     action: &mut Option<SettingsAction>,
-) {
+) -> egui::Response {
     section(
         ui,
         tokens,
@@ -1772,8 +1789,9 @@ fn space_meta(
                 .clone()
                 .filter(|space| spaces.iter().any(|candidate| candidate == space))
                 .unwrap_or_else(|| spaces[0].clone());
-            if draft.space.as_deref() != Some(selected.as_str()) {
+            if draft.loaded_for.as_deref() != Some(selected.as_str()) {
                 draft.space = Some(selected.clone());
+                draft.loaded_for = Some(selected.clone());
                 let meta = engine.config().space_meta.get(&selected).cloned();
                 draft.description = meta
                     .as_ref()
@@ -1790,13 +1808,6 @@ fn space_meta(
                         && draft.space.as_deref() != Some(space.as_str())
                     {
                         draft.space = Some(space.clone());
-                        let meta = engine.config().space_meta.get(space).cloned();
-                        draft.description = meta
-                            .as_ref()
-                            .map(|m| m.description.clone())
-                            .unwrap_or_default();
-                        draft.color = meta.as_ref().map(|m| m.color.clone()).unwrap_or_default();
-                        draft.icon = meta.as_ref().map(|m| m.icon.clone()).unwrap_or_default();
                     }
                 }
             });
@@ -1914,7 +1925,7 @@ fn space_meta(
             ui.add_space(SPACE_4);
             archived_spaces(ui, tokens, engine, action);
         },
-    );
+    )
 }
 
 /// Archived Spaces with a restore action; files stay on disk while hidden.

@@ -1155,10 +1155,11 @@ still TODO.
   `tasks/.maham-archive/` without deleting files; archived Spaces list under
   **Archived** with **Restore**. The GitHub-backed web build leaves archive
   hidden. A **Private Space** checkbox records a local label and explains that
-  Maham has no accounts or access control. Reference:
+  Maham has no accounts or access control. The sidebar Space menu →
+  **Space settings** opens this section with that Space selected. Reference:
   `target/ui-lab/space-settings/space-settings.png`,
   `space-sidebar-color.png`, `space-archive-confirm.png`, `space-archived.png`,
-  and `space-restored.png`.
+  `space-restored.png`, and `space-settings-menu.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format
   (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
   (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task

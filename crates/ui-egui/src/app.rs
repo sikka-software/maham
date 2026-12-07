@@ -5572,6 +5572,7 @@ impl MahamApp {
         let mut pending_rename: Option<String> = None;
         let mut pending_delete: Option<String> = None;
         let mut pending_space_rename: Option<String> = None;
+        let mut pending_space_settings: Option<String> = None;
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
@@ -6064,6 +6065,7 @@ impl MahamApp {
                                     &mut create_folder_space,
                                     &mut pending_space_rename,
                                     &mut pending_space_delete,
+                                    &mut pending_space_settings,
                                 );
                             });
                             egui::Popup::menu(&row.more).show(|ui| {
@@ -6076,6 +6078,7 @@ impl MahamApp {
                                     &mut create_folder_space,
                                     &mut pending_space_rename,
                                     &mut pending_space_delete,
+                                    &mut pending_space_settings,
                                 );
                             });
                             egui::Popup::menu(&row.add).show(|ui| {
@@ -6497,6 +6500,9 @@ impl MahamApp {
         if let Some(name) = pending_space_delete {
             self.delete_space(name);
         }
+        if let Some(name) = pending_space_settings {
+            self.settings.open_space(&name);
+        }
         if let Some(name) = pending_folder_rename {
             self.open_rename_folder(&name);
         }
@@ -6546,6 +6552,7 @@ impl MahamApp {
         let mut pending_rename: Option<String> = None;
         let mut pending_delete: Option<String> = None;
         let mut pending_space_rename: Option<String> = None;
+        let mut pending_space_settings: Option<String> = None;
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
@@ -6730,6 +6737,7 @@ impl MahamApp {
                             &mut create_folder_space,
                             &mut pending_space_rename,
                             &mut pending_space_delete,
+                            &mut pending_space_settings,
                         );
                     });
                     egui::Popup::menu(&row.more).show(|ui| {
@@ -6742,6 +6750,7 @@ impl MahamApp {
                             &mut create_folder_space,
                             &mut pending_space_rename,
                             &mut pending_space_delete,
+                            &mut pending_space_settings,
                         );
                     });
                     egui::Popup::menu(&row.add).show(|ui| {
@@ -7037,6 +7046,9 @@ impl MahamApp {
         }
         if let Some(name) = pending_space_delete {
             self.delete_space(name);
+        }
+        if let Some(name) = pending_space_settings {
+            self.settings.open_space(&name);
         }
         if let Some(name) = pending_folder_rename {
             self.open_rename_folder(&name);
@@ -28277,6 +28289,7 @@ fn sidebar_add_row(ui: &mut Ui, tokens: &Tokens, label: &str, icon: Icon) -> boo
         .clicked()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn space_menu(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -28285,6 +28298,7 @@ fn space_menu(
     create_folder: &mut Option<String>,
     rename: &mut Option<String>,
     delete: &mut Option<String>,
+    settings: &mut Option<String>,
 ) {
     if widgets::menu_item(ui, tokens, Icon::List, "New list", MENU_BLUE).clicked() {
         *create_list = Some(space.to_owned());
@@ -28295,6 +28309,18 @@ fn space_menu(
         ui.close();
     }
     widgets::menu_separator(ui, tokens);
+    if widgets::menu_item(
+        ui,
+        tokens,
+        Icon::Settings,
+        "Space settings",
+        tokens.text_muted,
+    )
+    .clicked()
+    {
+        *settings = Some(space.to_owned());
+        ui.close();
+    }
     if widgets::menu_item(ui, tokens, Icon::Pencil, "Rename space", tokens.text_muted).clicked() {
         *rename = Some(space.to_owned());
         ui.close();

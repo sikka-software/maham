@@ -1,0 +1,10 @@
+# Space settings: open a Space's context menu in the sidebar and jump straight to
+# its Settings section. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/space-settings-menu-workspace `
+#       --script docs/ui-lab/space-settings-menu.txt --out target/ui-lab/space-settings-menu
+resize 1440x1000
+right_click "Personal"
+click "Space settings"
+shot space-settings-menu
