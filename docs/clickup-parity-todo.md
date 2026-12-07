@@ -654,9 +654,10 @@ building more screens.
 - [ ] Drag tasks between groups, Lists, Board columns, Calendar dates, Gantt
       bars, Timeline rows, and Workload days.
 - [x] **Partial:** Undo/redo restores prior snapshots of task edits (last 50)
-      from the task panel More menu, and **Undo last delete** restores the newest
-      trashed task. Create/move/checklist/attachment commands, shortcuts, and a
-      history UI remain.
+      from the task panel More menu and `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`
+      (plus `Ctrl+Y`) when no text field has focus. **Undo last delete**
+      restores the newest trashed task. Create/move/checklist/attachment
+      commands and a history UI remain.
 - [ ] Public read-only task view with comments disabled and an optional expiry.
 - [ ] Print task or save as PDF.
 

@@ -1634,6 +1634,34 @@ impl MahamApp {
             return;
         }
 
+        // Global undo/redo for task edits. Text editors keep their own
+        // shortcuts while a widget has focus.
+        if ctx.memory(|memory| memory.focused().is_none()) {
+            let redo = ctx.input_mut(|input| {
+                input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                    || input.consume_key(Modifiers::COMMAND, Key::Y)
+            });
+            if redo {
+                match self.engine.execute(Command::RedoTaskEdit) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not redo: {err}")),
+                }
+            } else if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Z)) {
+                match self.engine.execute(Command::UndoTaskEdit) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not undo: {err}")),
+                }
+            }
+        }
+
         // The release notes window is non-blocking, but Escape should dismiss
         // it before it reaches the Settings page behind it.
         if self.whats_new.is_open()
