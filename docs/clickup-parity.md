@@ -863,8 +863,9 @@ still TODO.
   while existing assignments still resolve; Deactivate/Reactivate is in the
   profile. Teams remain TODO. People can be marked as a person or an **AI
   agent** from the profile; the flag persists in the local registry and is
-  intended for agent-backed teammates. People rows, profiles, and Workload rows
-  label agent-backed people with **AI**.
+  intended for agent-backed teammates. People rows, profiles, Workload rows,
+  and task-panel assignee/checklist-assignee pickers label agent-backed people
+  with **AI**.
   Reference: `target/ui-lab/people-profile/people-profile.png`,
   `people-profile-edit.png`, and `people-profile-empty.png`.
 - Watchers are real: `watchers` in frontmatter, a built-in Watchers table column,
@@ -1046,8 +1047,9 @@ still TODO.
   Images get thumbnails and a full-width cover banner; image and text
   attachments open in a preview window. The task panel adds an **Add cover**
   action, a picker over attached images with upload, replace/remove controls,
-  and drag-to-reposition persisted as `cover_position` in frontmatter.
-  Reference: `target/ui-lab/task-cover/cover-picker.png` and
+  and drag-to-reposition persisted as `cover_position` in frontmatter. Each
+  attachment row also copies its workspace-relative asset path for agents and
+  scripts. Reference: `target/ui-lab/task-cover/cover-picker.png` and
   `cover-applied.png`.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows
   waiting-on and derived blocking tasks, with add and remove actions. Self-links

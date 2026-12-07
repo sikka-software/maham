@@ -2803,11 +2803,16 @@ impl EditorState {
                         );
                     }
                     for name in &names {
-                        let color = engine
-                            .person(name)
+                        let person = engine.person(name);
+                        let color = person
                             .and_then(|person| crate::theme::parse_color(&person.color))
                             .unwrap_or(tokens.text_muted);
-                        if widgets::menu_item(ui, tokens, Icon::Users, name, color).clicked() {
+                        let label = if person.is_some_and(|person| person.is_agent()) {
+                            format!("{name} · AI")
+                        } else {
+                            name.clone()
+                        };
+                        if widgets::menu_item(ui, tokens, Icon::Users, &label, color).clicked() {
                             chosen = Some(name.clone());
                             ui.close();
                         }
@@ -5494,7 +5499,15 @@ impl EditorState {
                                             crate::theme::parse_color(&profile.color)
                                         })
                                         .unwrap_or_else(|| assignee_color(&person));
-                                    if widgets::menu_item(ui, tokens, Icon::Users, &person, color)
+                                    let label = if engine
+                                        .person(&person)
+                                        .is_some_and(|profile| profile.is_agent())
+                                    {
+                                        format!("{person} · AI")
+                                    } else {
+                                        person.clone()
+                                    };
+                                    if widgets::menu_item(ui, tokens, Icon::Users, &label, color)
                                         .clicked()
                                     {
                                         action = Some(Action::SetAssignee {
@@ -6122,6 +6135,14 @@ impl EditorState {
                         .font(fonts::regular(10.0))
                         .color(tokens.text_faint),
                 );
+                if ui
+                    .small_button("Copy path")
+                    .on_hover_text("Copy the workspace-relative asset path")
+                    .clicked()
+                {
+                    ui.ctx().copy_text(attachment.path.clone());
+                    toast.success("Attachment path copied");
+                }
                 let is_cover = task.cover.as_deref() == Some(attachment.path.as_str());
                 if ui
                     .small_button(if is_cover { "Covered" } else { "Cover" })
