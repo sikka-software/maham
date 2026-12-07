@@ -9,7 +9,7 @@ use crate::backup::ExportFormat;
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
 use crate::model::{DocPatch, DocVersion, FieldValue, GoalPatch, TaskKey, TaskPatch};
-use crate::view::{ColumnConfig, ViewKind};
+use crate::view::{ColumnConfig, ListMeta, ViewKind};
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -416,6 +416,11 @@ pub enum Command {
         /// Destination folder identity (`Space/Folder`) or folder name. `None`
         /// places the list directly in the space.
         folder: Option<String>,
+    },
+    /// Saves local List Info metadata for a list.
+    SetListMeta {
+        list: String,
+        meta: ListMeta,
     },
     /// Deletes an empty list. Any tasks it contained are moved to the inbox
     /// first.

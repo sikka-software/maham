@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 
 use crate::filter::{DueFilter, Filter};
 use crate::model::{
@@ -602,6 +602,24 @@ pub struct SpaceMeta {
     pub private: bool,
 }
 
+/// Local List Info metadata edited from List settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListMeta {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<NaiveDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<NaiveDate>,
+    /// Person id from the workspace People registry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+}
+
 /// Everything that describes how a workspace is presented and extended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -638,6 +656,9 @@ pub struct WorkspaceConfig {
     /// Per-Space description, colour, and icon.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub space_meta: BTreeMap<String, SpaceMeta>,
+    /// Local List Info metadata keyed by list identity.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub list_meta: BTreeMap<String, ListMeta>,
     /// Reusable checklist item lists saved from a task.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checklist_templates: Vec<ChecklistTemplate>,
@@ -668,6 +689,7 @@ impl Default for WorkspaceConfig {
             folder_templates: Vec::new(),
             space_templates: Vec::new(),
             space_meta: BTreeMap::new(),
+            list_meta: BTreeMap::new(),
             checklist_templates: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
@@ -858,10 +880,34 @@ impl WorkspaceConfig {
             meta.description = meta.description.trim().to_owned();
             meta.color = meta.color.trim().to_owned();
             meta.icon = meta.icon.trim().to_owned();
-            if meta.description.is_empty() && meta.color.is_empty() && meta.icon.is_empty() {
+            if meta.description.is_empty()
+                && meta.color.is_empty()
+                && meta.icon.is_empty()
+                && !meta.private
+            {
                 continue;
             }
             self.space_meta.insert(space, meta);
+        }
+
+        let entries: Vec<_> = std::mem::take(&mut self.list_meta).into_iter().collect();
+        for (list, mut meta) in entries {
+            let list = list.trim().to_owned();
+            if list.is_empty() {
+                continue;
+            }
+            meta.description = meta.description.trim().to_owned();
+            meta.color = meta.color.trim().to_owned();
+            meta.icon = meta.icon.trim().to_owned();
+            meta.assignee = meta
+                .assignee
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            if meta == ListMeta::default() {
+                continue;
+            }
+            self.list_meta.insert(list, meta);
         }
 
         let mut seen_checklist_template_ids = std::collections::BTreeSet::new();
@@ -1448,6 +1494,46 @@ impl WorkspaceConfig {
                 new_key.push(' ');
             }
             self.space_statuses.insert(new_key, statuses);
+        }
+    }
+
+    /// Moves every Space-scoped setting when a Space is renamed.
+    pub fn rename_space(&mut self, from: &str, to: &str) {
+        self.rename_space_statuses(from, to);
+        let key = self
+            .space_meta
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(from))
+            .cloned();
+        if let Some(key) = key {
+            if let Some(meta) = self.space_meta.remove(&key) {
+                self.space_meta.insert(to.to_owned(), meta);
+            }
+        }
+        self.rename_list_meta_prefix(from, to);
+    }
+
+    /// Moves List Info metadata when a List is renamed or moved.
+    pub fn rename_list_meta(&mut self, from: &str, to: &str) {
+        if let Some(meta) = self.list_meta.remove(from) {
+            self.list_meta.insert(to.to_owned(), meta);
+        }
+    }
+
+    /// Moves List Info metadata for every list under a Space or Folder.
+    pub fn rename_list_meta_prefix(&mut self, from: &str, to: &str) {
+        let prefix = format!("{from}/");
+        let entries: Vec<(String, ListMeta)> = self
+            .list_meta
+            .iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .map(|(key, meta)| (key.clone(), meta.clone()))
+            .collect();
+        for (key, meta) in entries {
+            self.list_meta.remove(&key);
+            if let Some(rest) = key.strip_prefix(&prefix) {
+                self.list_meta.insert(format!("{to}/{rest}"), meta);
+            }
         }
     }
 

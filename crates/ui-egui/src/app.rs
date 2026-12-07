@@ -5573,6 +5573,7 @@ impl MahamApp {
         let mut pending_delete: Option<String> = None;
         let mut pending_space_rename: Option<String> = None;
         let mut pending_space_settings: Option<String> = None;
+        let mut pending_list_settings: Option<String> = None;
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
@@ -6281,7 +6282,7 @@ impl MahamApp {
                                         key,
                                         *count,
                                         selected,
-                                        list_color(key),
+                                        list_row_brand(&self.engine, key, list_color(key)),
                                         38.0,
                                     );
                                     begin_list_drag(ui, &list_row.response, key);
@@ -6309,6 +6310,7 @@ impl MahamApp {
                                             key,
                                             &mut pending_rename,
                                             &mut pending_delete,
+                                            &mut pending_list_settings,
                                         );
                                     });
                                     egui::Popup::menu(&list_row.more).show(|ui| {
@@ -6319,6 +6321,7 @@ impl MahamApp {
                                             key,
                                             &mut pending_rename,
                                             &mut pending_delete,
+                                            &mut pending_list_settings,
                                         );
                                     });
                                     if let Some(task) = list_row_task_drop(ui, &tokens, &list_row) {
@@ -6337,7 +6340,7 @@ impl MahamApp {
                                     key,
                                     *count,
                                     selected,
-                                    list_color(key),
+                                    list_row_brand(&self.engine, key, list_color(key)),
                                 );
                                 begin_list_drag(ui, &list_row.response, key);
                                 if list_row.add.clicked() {
@@ -6363,6 +6366,7 @@ impl MahamApp {
                                         key,
                                         &mut pending_rename,
                                         &mut pending_delete,
+                                        &mut pending_list_settings,
                                     );
                                 });
                                 egui::Popup::menu(&list_row.more).show(|ui| {
@@ -6373,6 +6377,7 @@ impl MahamApp {
                                         key,
                                         &mut pending_rename,
                                         &mut pending_delete,
+                                        &mut pending_list_settings,
                                     );
                                 });
                                 if let Some(task) = list_row_task_drop(ui, &tokens, &list_row) {
@@ -6398,7 +6403,7 @@ impl MahamApp {
                                     &key,
                                     count,
                                     selected,
-                                    list_color(&key),
+                                    list_row_brand(&self.engine, &key, list_color(&key)),
                                 );
                                 begin_list_drag(ui, &row.response, &key);
                                 if row.add.clicked() {
@@ -6424,6 +6429,7 @@ impl MahamApp {
                                         &key,
                                         &mut pending_rename,
                                         &mut pending_delete,
+                                        &mut pending_list_settings,
                                     );
                                 });
                                 egui::Popup::menu(&row.more).show(|ui| {
@@ -6434,6 +6440,7 @@ impl MahamApp {
                                         &key,
                                         &mut pending_rename,
                                         &mut pending_delete,
+                                        &mut pending_list_settings,
                                     );
                                 });
                             }
@@ -6503,6 +6510,9 @@ impl MahamApp {
         if let Some(name) = pending_space_settings {
             self.settings.open_space(&name);
         }
+        if let Some(list) = pending_list_settings {
+            self.settings.open_list(&list);
+        }
         if let Some(name) = pending_folder_rename {
             self.open_rename_folder(&name);
         }
@@ -6553,6 +6563,7 @@ impl MahamApp {
         let mut pending_delete: Option<String> = None;
         let mut pending_space_rename: Option<String> = None;
         let mut pending_space_settings: Option<String> = None;
+        let mut pending_list_settings: Option<String> = None;
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
@@ -6919,11 +6930,15 @@ impl MahamApp {
                                 key,
                                 *count,
                                 selected,
-                                if selected {
-                                    tokens.text
-                                } else {
-                                    tokens.text_faint
-                                },
+                                list_row_brand(
+                                    &self.engine,
+                                    key,
+                                    if selected {
+                                        tokens.text
+                                    } else {
+                                        tokens.text_faint
+                                    },
+                                ),
                                 38.0,
                             );
                             begin_list_drag(ui, &list_row.response, key);
@@ -6946,6 +6961,7 @@ impl MahamApp {
                                     key,
                                     &mut pending_rename,
                                     &mut pending_delete,
+                                    &mut pending_list_settings,
                                 );
                             });
                             egui::Popup::menu(&list_row.more).show(|ui| {
@@ -6956,6 +6972,7 @@ impl MahamApp {
                                     key,
                                     &mut pending_rename,
                                     &mut pending_delete,
+                                    &mut pending_list_settings,
                                 );
                             });
                             if let Some(task) = list_row_task_drop(ui, tokens, &list_row) {
@@ -6974,11 +6991,15 @@ impl MahamApp {
                             key,
                             *count,
                             selected,
-                            if selected {
-                                tokens.text
-                            } else {
-                                tokens.text_faint
-                            },
+                            list_row_brand(
+                                &self.engine,
+                                key,
+                                if selected {
+                                    tokens.text
+                                } else {
+                                    tokens.text_faint
+                                },
+                            ),
                             20.0,
                         );
                         begin_list_drag(ui, &list_row.response, key);
@@ -6995,11 +7016,25 @@ impl MahamApp {
                         }
                         list_row.response.context_menu(|ui| {
                             widgets::menu_ui(ui, tokens);
-                            list_menu(ui, tokens, key, &mut pending_rename, &mut pending_delete);
+                            list_menu(
+                                ui,
+                                tokens,
+                                key,
+                                &mut pending_rename,
+                                &mut pending_delete,
+                                &mut pending_list_settings,
+                            );
                         });
                         egui::Popup::menu(&list_row.more).show(|ui| {
                             widgets::menu_ui(ui, tokens);
-                            list_menu(ui, tokens, key, &mut pending_rename, &mut pending_delete);
+                            list_menu(
+                                ui,
+                                tokens,
+                                key,
+                                &mut pending_rename,
+                                &mut pending_delete,
+                                &mut pending_list_settings,
+                            );
                         });
                         if let Some(task) = list_row_task_drop(ui, tokens, &list_row) {
                             pending_task_move = Some((task, key.clone()));
@@ -7049,6 +7084,9 @@ impl MahamApp {
         }
         if let Some(name) = pending_space_settings {
             self.settings.open_space(&name);
+        }
+        if let Some(list) = pending_list_settings {
+            self.settings.open_list(&list);
         }
         if let Some(name) = pending_folder_rename {
             self.open_rename_folder(&name);
@@ -25349,6 +25387,16 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not update privacy: {err}")),
                 }
             }
+            SettingsAction::SetListMeta { list, meta } => {
+                match self.engine.execute(Command::SetListMeta { list, meta }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not save List: {err}")),
+                }
+            }
             SettingsAction::OpenSaveSpaceTemplate => self.open_save_space_template(),
             SettingsAction::OpenUseSpaceTemplate(id) => self.open_use_space_template(&id),
             SettingsAction::DeleteSpaceTemplate(id) => {
@@ -28361,7 +28409,21 @@ fn list_menu(
     key: &str,
     rename: &mut Option<String>,
     delete: &mut Option<String>,
+    settings: &mut Option<String>,
 ) {
+    if widgets::menu_item(
+        ui,
+        tokens,
+        Icon::Settings,
+        "List settings",
+        tokens.text_muted,
+    )
+    .clicked()
+    {
+        *settings = Some(key.to_owned());
+        ui.close();
+    }
+    widgets::menu_separator(ui, tokens);
     if widgets::menu_item(ui, tokens, Icon::Pencil, "Rename list", tokens.text_muted).clicked() {
         *rename = Some(key.to_owned());
         ui.close();
@@ -28497,6 +28559,27 @@ fn list_row_task_drop(ui: &Ui, tokens: &Tokens, row: &SidebarListRow) -> Option<
     None
 }
 
+#[derive(Clone, Copy)]
+struct ListRowBrand {
+    color: Color32,
+    icon: Option<Icon>,
+}
+
+/// Saved List Info colour and icon, falling back to the caller's row colour.
+fn list_row_brand(engine: &Engine, key: &str, fallback: Color32) -> ListRowBrand {
+    let Some(meta) = engine.config().list_meta.get(key) else {
+        return ListRowBrand {
+            color: fallback,
+            icon: None,
+        };
+    };
+    let icon = meta.icon.trim();
+    ListRowBrand {
+        color: crate::theme::parse_color(&meta.color).unwrap_or(fallback),
+        icon: (!icon.is_empty()).then(|| widgets::task_type_icon(icon)),
+    }
+}
+
 fn sidebar_list_row(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -28504,9 +28587,9 @@ fn sidebar_list_row(
     id_source: &str,
     count: usize,
     selected: bool,
-    color: Color32,
+    brand: ListRowBrand,
 ) -> SidebarListRow {
-    sidebar_list_row_at(ui, tokens, label, id_source, count, selected, color, 20.0)
+    sidebar_list_row_at(ui, tokens, label, id_source, count, selected, brand, 20.0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -28517,7 +28600,7 @@ fn sidebar_list_row_at(
     id_source: &str,
     count: usize,
     selected: bool,
-    color: Color32,
+    brand: ListRowBrand,
     indent: f32,
 ) -> SidebarListRow {
     let width = (ui.available_width() - indent - 25.0).max(80.0);
@@ -28557,8 +28640,8 @@ fn sidebar_list_row_at(
                         egui::pos2(rect.left() + 14.0, rect.center().y),
                         egui::vec2(16.0, 16.0),
                     ),
-                    Icon::List,
-                    color,
+                    brand.icon.unwrap_or(Icon::List),
+                    brand.color,
                     Color32::TRANSPARENT,
                 );
                 let text_right = rect.right() - 18.0;

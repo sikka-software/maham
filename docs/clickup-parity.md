@@ -1160,6 +1160,13 @@ still TODO.
   `target/ui-lab/space-settings/space-settings.png`,
   `space-sidebar-color.png`, `space-archive-confirm.png`, `space-archived.png`,
   `space-restored.png`, and `space-settings-menu.png`.
+- Settings → **Lists** edits local List Info: description, `#RRGGBB` colour,
+  built-in icon, start date, due date, and owner, persisted in `list_meta` in
+  the workspace config. The colour and icon paint that List’s sidebar row, and
+  metadata follows list, folder, and Space renames. The sidebar List menu →
+  **List settings** opens this section with that List selected. Reference:
+  `target/ui-lab/list-settings/list-settings.png` and
+  `list-sidebar-color.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format
   (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
   (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task

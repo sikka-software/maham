@@ -43,10 +43,10 @@ use crate::store::StoreError;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ChecklistTemplate,
-    ColumnConfig, FieldDef, FieldKind, FieldSpec, FolderTemplate, ListTemplate, SavedFilter,
-    SortSpec, SpaceMeta, SpaceTemplate, ViewConfig, ViewKind, ViewSettings, WorkspaceConfig,
-    COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE,
-    COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
+    ColumnConfig, FieldDef, FieldKind, FieldSpec, FolderTemplate, ListMeta, ListTemplate,
+    SavedFilter, SortSpec, SpaceMeta, SpaceTemplate, ViewConfig, ViewKind, ViewSettings,
+    WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
+    COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -1364,6 +1364,7 @@ impl Engine {
                 folder,
             } => self.move_list(from, space, folder),
             Command::DeleteList { name } => self.delete_list(name),
+            Command::SetListMeta { list, meta } => self.set_list_meta(&list, meta),
             Command::CreateFolder { space, name } => self.create_folder(space, name),
             Command::RenameFolder { from, to } => self.rename_folder(from, to),
             Command::DeleteFolder { name } => self.delete_folder(name),
@@ -2452,6 +2453,12 @@ impl Engine {
                 format!("Deleted list \"{name}\""),
                 None,
                 AuditSnapshot::Always,
+            )),
+            Command::SetListMeta { list, .. } => Some(make(
+                "SetListMeta",
+                format!("Updated List settings for \"{list}\""),
+                None,
+                AuditSnapshot::config(self.config.clone()),
             )),
             Command::CreateFolder { space, name } => Some(make(
                 "CreateFolder",
@@ -6879,6 +6886,8 @@ impl Engine {
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.rename_list(&from, &target)?;
+        self.config.rename_list_meta(&from, &target);
+        self.save_config()?;
 
         if let Some(key) = remapped_selection {
             self.selected_key = Some(key);
@@ -6969,6 +6978,8 @@ impl Engine {
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.rename_list(&from, &target)?;
+        self.config.rename_list_meta(&from, &target);
+        self.save_config()?;
 
         if let Some(key) = remapped_selection {
             self.selected_key = Some(key);
@@ -7004,6 +7015,9 @@ impl Engine {
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.delete_list(&name)?;
+        if self.config.list_meta.remove(&name).is_some() {
+            self.save_config()?;
+        }
         self.lists.retain(|list| list != &name);
 
         if matches!(&self.list_filter, ListFilter::List(active) if active == &name) {
@@ -7014,6 +7028,65 @@ impl Engine {
         Ok(Outcome::notice(format!(
             "List deleted · {moved} {noun} moved to Inbox"
         )))
+    }
+
+    fn set_list_meta(&mut self, list: &str, mut meta: ListMeta) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let list = self
+            .lists
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(list.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::ListNotFound(list.trim().to_owned()))?;
+        meta.description = meta.description.trim().to_owned();
+        meta.color = meta.color.trim().to_owned();
+        meta.icon = meta.icon.trim().to_owned();
+        if !meta.color.is_empty()
+            && !(meta.color.len() == 7
+                && meta.color.starts_with('#')
+                && meta.color[1..].chars().all(|ch| ch.is_ascii_hexdigit()))
+        {
+            return Err(EngineError::InvalidField(
+                "List colour must be #RRGGBB".to_owned(),
+            ));
+        }
+        if !meta.icon.is_empty() && !crate::model::is_task_type_icon(&meta.icon) {
+            return Err(EngineError::InvalidField(format!(
+                "Unknown List icon '{}'",
+                meta.icon
+            )));
+        }
+        meta.assignee = meta
+            .assignee
+            .take()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        if let Some(assignee) = &meta.assignee {
+            if !self
+                .config
+                .people
+                .iter()
+                .any(|person| person.id == *assignee)
+            {
+                return Err(EngineError::InvalidField(format!(
+                    "Person '{assignee}' was not found"
+                )));
+            }
+        }
+        if let (Some(start), Some(due)) = (meta.start_date, meta.due_date) {
+            if due < start {
+                return Err(EngineError::InvalidField(
+                    "List due date cannot be before its start date".to_owned(),
+                ));
+            }
+        }
+        if meta == ListMeta::default() {
+            self.config.list_meta.remove(&list);
+        } else {
+            self.config.list_meta.insert(list.clone(), meta);
+        }
+        self.save_config()?;
+        Ok(Outcome::notice(format!("{list} settings saved")))
     }
 
     fn set_space_meta(
@@ -7186,7 +7259,7 @@ impl Engine {
             self.list_filter = ListFilter::Space(to.clone());
         }
         let mut next = self.config.clone();
-        next.rename_space_statuses(&from, &to);
+        next.rename_space(&from, &to);
         next.normalize();
         self.config = next;
         self.save_config()?;
@@ -7325,6 +7398,8 @@ impl Engine {
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.rename_folder(&from, &target)?;
+        self.config.rename_list_meta_prefix(&from, &target);
+        self.save_config()?;
         self.folders.retain(|folder| folder != &from);
         self.folders.push(target.clone());
         self.folders.sort_by_key(|name| name.to_lowercase());
@@ -15268,6 +15343,84 @@ mod tests {
         assert!(engine.archived_spaces().is_empty());
         assert_eq!(engine.task(&key).unwrap().title, "Archive me");
         assert!(!dir.path().join("tasks/.maham-archive/Design").exists());
+    }
+
+    #[test]
+    fn list_meta_persists_and_follows_renames() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Design".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let start = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        let due = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        engine
+            .execute(Command::SetListMeta {
+                list: "Design/Work".to_owned(),
+                meta: ListMeta {
+                    description: "Client delivery".to_owned(),
+                    color: "#4A9EFF".to_owned(),
+                    icon: "sparkles".to_owned(),
+                    start_date: Some(start),
+                    due_date: Some(due),
+                    assignee: Some("you".to_owned()),
+                },
+            })
+            .unwrap();
+        let meta = engine.config().list_meta.get("Design/Work").unwrap();
+        assert_eq!(meta.description, "Client delivery");
+        assert_eq!(meta.start_date, Some(start));
+        assert_eq!(meta.assignee.as_deref(), Some("you"));
+
+        engine
+            .execute(Command::RenameList {
+                from: "Design/Work".to_owned(),
+                to: "Studio".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.config().list_meta.contains_key("Design/Studio"));
+        engine
+            .execute(Command::RenameSpace {
+                from: "Design".to_owned(),
+                to: "Brand".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.config().list_meta.contains_key("Brand/Studio"));
+
+        assert!(engine
+            .execute(Command::SetListMeta {
+                list: "Brand/Studio".to_owned(),
+                meta: ListMeta {
+                    color: "blue".to_owned(),
+                    ..Default::default()
+                },
+            })
+            .is_err());
+        assert!(engine
+            .execute(Command::SetListMeta {
+                list: "Brand/Studio".to_owned(),
+                meta: ListMeta {
+                    start_date: Some(due),
+                    due_date: Some(start),
+                    ..Default::default()
+                },
+            })
+            .is_err());
+
+        engine
+            .execute(Command::DeleteList {
+                name: "Brand/Studio".to_owned(),
+            })
+            .unwrap();
+        assert!(!engine.config().list_meta.contains_key("Brand/Studio"));
     }
 
     #[test]

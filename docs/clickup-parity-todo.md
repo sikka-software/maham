@@ -461,6 +461,8 @@ building more screens.
       back. A **Private Space** checkbox stores a local-only privacy label
       (there is no access control).
 - [ ] Space statuses, status groups, status templates, and default status.
+      **Partial:** the status manager edits names, colours, kinds, order, and
+      default for the whole workspace or one Space; status templates remain.
 - [ ] Space ClickApps: enable/disable sprints, points, time tracking, tags,
       priorities, dependencies, milestones, reminders, custom IDs, multiple
       assignees, workload, and other optional capabilities.
@@ -487,9 +489,10 @@ building more screens.
 
 ### 3.4 List settings
 
-- [ ] List Info panel: description, start date, due date, assignee, priority,
-      owner, and status.
-- [ ] List icon, colour, and cover.
+- [x] **Partial:** List Info in Settings → Lists stores description, colour,
+      icon, start date, due date, and owner in `list_meta`; the colour and icon
+      paint the sidebar row and the metadata follows list/space/folder renames.
+      Statuses, privacy, required fields, views, and task ID prefixes remain.
 - [ ] List privacy, members, permissions, and public link.
 - [ ] List statuses and status groups.
 - [ ] List custom fields, required fields, and field order.

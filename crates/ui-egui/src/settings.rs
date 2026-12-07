@@ -14,8 +14,8 @@ use egui::{
     Sense, Stroke, TextEdit, Ui,
 };
 use maham_engine::{
-    AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine, ExportFormat, Person, StoreKind,
-    Theme, MAX_AUDIT_ENTRIES,
+    AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine, ExportFormat, ListMeta, Person,
+    StoreKind, Theme, MAX_AUDIT_ENTRIES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -995,6 +995,11 @@ pub enum SettingsAction {
         space: String,
         private: bool,
     },
+    /// Saves local List Info metadata.
+    SetListMeta {
+        list: String,
+        meta: ListMeta,
+    },
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -1366,9 +1371,23 @@ struct SpaceMetaDraft {
 }
 
 #[derive(Debug, Default)]
+struct ListMetaDraft {
+    list: Option<String>,
+    loaded_for: Option<String>,
+    description: String,
+    color: String,
+    icon: String,
+    start: String,
+    due: String,
+    assignee: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Default)]
 pub struct SettingsPage {
     open: bool,
     space_meta: SpaceMetaDraft,
+    list_meta: ListMetaDraft,
     /// Space awaiting an archive confirmation.
     space_archive_confirm: Option<String>,
     workspace_draft: Option<WorkspaceProfileDraft>,
@@ -1394,6 +1413,8 @@ pub struct SettingsPage {
     scroll_to_shortcuts: bool,
     /// A Space menu asked to scroll to the Spaces section.
     scroll_to_spaces: bool,
+    /// A List menu asked to scroll to the Lists section.
+    scroll_to_lists: bool,
     /// Unsaved local bug report fields and preview state.
     bug_report: BugReportDraft,
     /// Whether the About diagnostics copy button was pressed this session.
@@ -1421,6 +1442,14 @@ impl SettingsPage {
         self.space_meta.space = Some(space.to_owned());
         self.space_meta.loaded_for = None;
         self.scroll_to_spaces = true;
+    }
+
+    /// Opens Settings on the Lists section with `list` selected.
+    pub fn open_list(&mut self, list: &str) {
+        self.open();
+        self.list_meta.list = Some(list.to_owned());
+        self.list_meta.loaded_for = None;
+        self.scroll_to_lists = true;
     }
 
     pub fn close(&mut self) {
@@ -1453,6 +1482,7 @@ impl SettingsPage {
         self.shortcuts_reset_confirm = false;
         self.scroll_to_shortcuts = false;
         self.scroll_to_spaces = false;
+        self.scroll_to_lists = false;
         self.bug_report = BugReportDraft::default();
         self.about_copied = false;
         self.app_lock = AppLockDraft::default();
@@ -1617,6 +1647,19 @@ impl SettingsPage {
                                 spaces_response.scroll_to_me(Some(Align::TOP));
                                 ui.ctx().request_repaint();
                                 self.scroll_to_spaces = false;
+                            }
+                            let lists_response = list_settings(
+                                ui,
+                                tokens,
+                                engine,
+                                prefs,
+                                &mut self.list_meta,
+                                &mut action,
+                            );
+                            if self.scroll_to_lists {
+                                lists_response.scroll_to_me(Some(Align::TOP));
+                                ui.ctx().request_repaint();
+                                self.scroll_to_lists = false;
                             }
                             personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
                             appearance(ui, tokens, prefs);
@@ -1924,6 +1967,250 @@ fn space_meta(
             );
             ui.add_space(SPACE_4);
             archived_spaces(ui, tokens, engine, action);
+        },
+    )
+}
+
+fn list_settings(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    prefs: &Preferences,
+    draft: &mut ListMetaDraft,
+    action: &mut Option<SettingsAction>,
+) -> egui::Response {
+    section(
+        ui,
+        tokens,
+        "Lists",
+        "Local List Info: description, colour, icon, dates, and owner. Stays in tasks/.maham.yaml.",
+        |ui| {
+            let lists = engine.lists().to_vec();
+            if lists.is_empty() {
+                ui.label(
+                    RichText::new("No lists yet.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                );
+                return;
+            }
+            let selected = draft
+                .list
+                .clone()
+                .filter(|list| lists.iter().any(|candidate| candidate == list))
+                .unwrap_or_else(|| lists[0].clone());
+            if draft.loaded_for.as_deref() != Some(selected.as_str()) {
+                draft.list = Some(selected.clone());
+                draft.loaded_for = Some(selected.clone());
+                let meta = engine
+                    .config()
+                    .list_meta
+                    .get(&selected)
+                    .cloned()
+                    .unwrap_or_default();
+                let formats = prefs.formats();
+                draft.description = meta.description;
+                draft.color = meta.color;
+                draft.icon = meta.icon;
+                draft.start = meta
+                    .start_date
+                    .map(|date| formats.date(date))
+                    .unwrap_or_default();
+                draft.due = meta
+                    .due_date
+                    .map(|date| formats.date(date))
+                    .unwrap_or_default();
+                draft.assignee = meta.assignee;
+                draft.error = None;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for list in &lists {
+                    if ui
+                        .selectable_label(draft.list.as_deref() == Some(list.as_str()), list)
+                        .clicked()
+                    {
+                        draft.list = Some(list.clone());
+                    }
+                }
+            });
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Description")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.add(
+                TextEdit::multiline(&mut draft.description)
+                    .desired_rows(2)
+                    .desired_width(380.0)
+                    .hint_text("What this list is for"),
+            )
+            .accessible_name("List description");
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Colour")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut draft.color)
+                            .desired_width(120.0)
+                            .hint_text("#RRGGBB"),
+                    )
+                    .accessible_name("List colour");
+                });
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Icon")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut draft.icon)
+                            .desired_width(160.0)
+                            .hint_text("sparkles"),
+                    )
+                    .accessible_name("List icon");
+                });
+            });
+            ui.add_space(SPACE_2);
+            let formats = prefs.formats();
+            let hint = formats.date_format.input_hint();
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Start date")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut draft.start)
+                            .desired_width(160.0)
+                            .hint_text(hint),
+                    )
+                    .accessible_name("List start date");
+                });
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Due date")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut draft.due)
+                            .desired_width(160.0)
+                            .hint_text(hint),
+                    )
+                    .accessible_name("List due date");
+                });
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Owner")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    let name = draft
+                        .assignee
+                        .as_deref()
+                        .and_then(|id| {
+                            engine
+                                .config()
+                                .people
+                                .iter()
+                                .find(|person| person.id == id)
+                                .map(|person| person.name.as_str())
+                        })
+                        .unwrap_or("Unassigned");
+                    ComboBox::from_id_salt("list-meta-assignee")
+                        .selected_text(name)
+                        .width(160.0)
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(draft.assignee.is_none(), "Unassigned")
+                                .clicked()
+                            {
+                                draft.assignee = None;
+                            }
+                            for person in engine
+                                .config()
+                                .people
+                                .iter()
+                                .filter(|person| !person.archived)
+                            {
+                                if ui
+                                    .selectable_label(
+                                        draft.assignee.as_deref() == Some(person.id.as_str()),
+                                        &person.name,
+                                    )
+                                    .clicked()
+                                {
+                                    draft.assignee = Some(person.id.clone());
+                                }
+                            }
+                        });
+                });
+            });
+            if let Some(error) = &draft.error {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(error)
+                        .font(fonts::regular(10.5))
+                        .color(tokens.danger),
+                );
+            }
+            ui.add_space(SPACE_2);
+            if widgets::button(ui, tokens, "Save List", ButtonStyle::Secondary, false).clicked() {
+                let start = if draft.start.trim().is_empty() {
+                    None
+                } else {
+                    formats.date_format.parse_date(&draft.start)
+                };
+                let due = if draft.due.trim().is_empty() {
+                    None
+                } else {
+                    formats.date_format.parse_date(&draft.due)
+                };
+                if !draft.start.trim().is_empty() && start.is_none() {
+                    draft.error = Some(format!("Start date should look like {hint}"));
+                } else if !draft.due.trim().is_empty() && due.is_none() {
+                    draft.error = Some(format!("Due date should look like {hint}"));
+                } else if let (Some(start), Some(due)) = (start, due) {
+                    if due < start {
+                        draft.error = Some("Due date cannot be before the start date".to_owned());
+                    } else {
+                        draft.error = None;
+                        *action = Some(SettingsAction::SetListMeta {
+                            list: selected.clone(),
+                            meta: ListMeta {
+                                description: draft.description.clone(),
+                                color: draft.color.clone(),
+                                icon: draft.icon.clone(),
+                                start_date: Some(start),
+                                due_date: Some(due),
+                                assignee: draft.assignee.clone(),
+                            },
+                        });
+                    }
+                } else {
+                    draft.error = None;
+                    *action = Some(SettingsAction::SetListMeta {
+                        list: selected.clone(),
+                        meta: ListMeta {
+                            description: draft.description.clone(),
+                            color: draft.color.clone(),
+                            icon: draft.icon.clone(),
+                            start_date: start,
+                            due_date: due,
+                            assignee: draft.assignee.clone(),
+                        },
+                    });
+                }
+            }
         },
     )
 }
