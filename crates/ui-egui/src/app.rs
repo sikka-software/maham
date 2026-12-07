@@ -22777,8 +22777,9 @@ impl MahamApp {
             let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
         }
         if let Some((key, date)) = pending_drop {
+            let previous_due = self.engine.task(&key).and_then(|task| task.due_date);
             if let Err(err) = self.engine.execute(Command::UpdateTask {
-                key,
+                key: key.clone(),
                 patch: TaskPatch {
                     due_date: Some(Some(date)),
                     ..Default::default()
@@ -22786,6 +22787,8 @@ impl MahamApp {
             }) {
                 self.toast
                     .error(format!("Could not reschedule task: {err}"));
+            } else if let Some(previous_due) = previous_due {
+                self.offer_dependent_reschedule(&key, previous_due, date);
             }
         }
     }
@@ -24368,8 +24371,9 @@ impl MahamApp {
             let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
         }
         if let Some((key, date)) = pending_drop {
+            let previous_due = self.engine.task(&key).and_then(|task| task.due_date);
             if let Err(err) = self.engine.execute(Command::UpdateTask {
-                key,
+                key: key.clone(),
                 patch: TaskPatch {
                     due_date: Some(Some(date)),
                     ..Default::default()
@@ -24377,6 +24381,8 @@ impl MahamApp {
             }) {
                 self.toast
                     .error(format!("Could not reschedule task: {err}"));
+            } else if let Some(previous_due) = previous_due {
+                self.offer_dependent_reschedule(&key, previous_due, date);
             }
         }
     }
