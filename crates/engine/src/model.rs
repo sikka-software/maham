@@ -1227,6 +1227,9 @@ pub struct Task {
     /// Path of the attachment used as the task cover.
     #[serde(default)]
     pub cover: Option<String>,
+    /// Vertical focus of the cover image, 0 (top) to 100 (bottom).
+    #[serde(default)]
+    pub cover_position: Option<f32>,
     /// Estimated effort in seconds.
     #[serde(default)]
     pub time_estimate: Option<u64>,
@@ -1377,6 +1380,7 @@ impl Task {
             checklists: Vec::new(),
             attachments: Vec::new(),
             cover: None,
+            cover_position: None,
             time_estimate: None,
             time_entries: Vec::new(),
             activity: Vec::new(),
@@ -1683,6 +1687,16 @@ impl Task {
                     },
                 ));
                 self.private = private;
+            }
+        }
+        if let Some(position) = patch.cover_position {
+            let next = position.map(|value| value.clamp(0.0, 100.0));
+            if next != self.cover_position {
+                if next.is_some() {
+                    self.activity
+                        .push(ActivityEntry::new("cover", "repositioned the cover"));
+                }
+                self.cover_position = next;
             }
         }
         if let Some(estimate) = patch.time_estimate {
@@ -1999,6 +2013,8 @@ pub struct TaskPatch {
     pub time_estimate: Option<Option<u64>>,
     pub milestone: Option<bool>,
     pub private: Option<bool>,
+    /// `Some(None)` clears the cover focus.
+    pub cover_position: Option<Option<f32>>,
     pub order: Option<f64>,
 }
 
@@ -2020,6 +2036,7 @@ impl TaskPatch {
             && self.time_estimate.is_none()
             && self.milestone.is_none()
             && self.private.is_none()
+            && self.cover_position.is_none()
             && self.order.is_none()
     }
 }

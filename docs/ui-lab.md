@@ -293,6 +293,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/template-picker.txt --out target/ui-lab/template-picker
 ```
 
+[`task-cover.txt`](ui-lab/task-cover.txt) adds a task cover from an attached
+image and captures the picker and banner:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/cover-workspace \
+    --script docs/ui-lab/task-cover.txt --out target/ui-lab/task-cover
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:

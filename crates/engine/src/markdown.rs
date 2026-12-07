@@ -74,6 +74,8 @@ struct Frontmatter {
     #[serde(default)]
     cover: Option<String>,
     #[serde(default)]
+    cover_position: Option<f32>,
+    #[serde(default)]
     time_estimate: Option<u64>,
     #[serde(default)]
     time_entries: Vec<crate::model::TimeEntry>,
@@ -402,6 +404,10 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         checklists: frontmatter.checklists,
         attachments: frontmatter.attachments,
         cover: frontmatter.cover.filter(|cover| !cover.trim().is_empty()),
+        cover_position: frontmatter
+            .cover_position
+            .filter(|value| value.is_finite())
+            .map(|value| value.clamp(0.0, 100.0)),
         time_estimate: frontmatter.time_estimate.filter(|seconds| *seconds > 0),
         time_entries: frontmatter.time_entries,
     })
@@ -594,6 +600,13 @@ pub fn serialize_task(task: &Task) -> String {
     }
     if let Some(cover) = &task.cover {
         let _ = writeln!(out, "cover: {}", yaml_string(cover));
+    }
+    if let Some(position) = task.cover_position {
+        let _ = writeln!(
+            out,
+            "cover_position: {}",
+            (position.clamp(0.0, 100.0) * 10.0).round() / 10.0
+        );
     }
     if let Some(estimate) = task.time_estimate {
         let _ = writeln!(out, "time_estimate: {estimate}");
@@ -991,10 +1004,12 @@ mod tests {
             12,
         ));
         task.cover = Some(".maham/assets/1-notes.txt".to_owned());
+        task.cover_position = Some(35.0);
         let text = serialize_task(&task);
         let parsed = parse_task(&text, &task.id).unwrap();
         assert_eq!(parsed.attachments, task.attachments);
         assert_eq!(parsed.cover, task.cover);
+        assert_eq!(parsed.cover_position, task.cover_position);
     }
 
     #[test]

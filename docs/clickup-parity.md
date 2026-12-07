@@ -1031,7 +1031,11 @@ still TODO.
   columns; both are off by default in the column manager. Reference:
   `target/ui-lab/timesheet/timesheet.png`.
   Images get thumbnails and a full-width cover banner; image and text
-  attachments open in a preview window.
+  attachments open in a preview window. The task panel adds an **Add cover**
+  action, a picker over attached images with upload, replace/remove controls,
+  and drag-to-reposition persisted as `cover_position` in frontmatter.
+  Reference: `target/ui-lab/task-cover/cover-picker.png` and
+  `cover-applied.png`.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows
   waiting-on and derived blocking tasks, with add and remove actions. Self-links
   and direct/transitive cycles are rejected with typed errors, dangling ids are

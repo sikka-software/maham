@@ -2744,6 +2744,7 @@ impl Engine {
             patch.time_estimate.is_some(),
             patch.milestone.is_some(),
             patch.private.is_some(),
+            patch.cover_position.is_some(),
             patch.order.is_some(),
         ]
         .into_iter()
@@ -2832,6 +2833,9 @@ impl Engine {
         }
         if patch.private.is_some() {
             return format!("Updated the private flag on \"{title}\"");
+        }
+        if patch.cover_position.is_some() {
+            return format!("Repositioned the cover on \"{title}\"");
         }
         if patch.order.is_some() {
             return format!("Reordered \"{title}\"");
@@ -13908,6 +13912,39 @@ mod tests {
             .created
             .unwrap();
         assert!(reopened.task(&copy).unwrap().related.is_empty());
+    }
+
+    #[test]
+    fn cover_position_clamps_and_clears() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Cover".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    cover_position: Some(Some(140.0)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().cover_position, Some(100.0));
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    cover_position: Some(None),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().cover_position, None);
     }
 
     #[test]

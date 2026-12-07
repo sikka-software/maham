@@ -540,7 +540,9 @@ building more screens.
       tables, images, embeds, colours, and Markdown shortcuts remain.
 - [ ] Full-screen description editor, slash menu, floating text toolbar, block
       drag handles, and version history/restore.
-- [ ] Task cover image: upload, link, gallery, reposition, replace, remove.
+- [x] **Partial:** task cover picker over attached images, upload via the file
+      picker, replace/remove, and drag-to-reposition persisted as
+      `cover_position`. Linked remote covers and a stock gallery remain.
 - [ ] Status with custom statuses, status groups, "done" mapping, and inline
       quick-set.
 - [ ] Priority with None/Low/Normal/High/Urgent, icons, colours, and inline

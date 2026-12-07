@@ -7,8 +7,8 @@ use web_time::Instant;
 
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveDateTime, TimeZone, Utc, Weekday};
 use egui::{
-    pos2, vec2, Align, Align2, Color32, CornerRadius, Frame, Label, Layout, Margin, Rect, RichText,
-    Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
+    pos2, vec2, Align, Align2, Color32, CornerRadius, Frame, Key, Label, Layout, Margin, Modifiers,
+    Rect, RichText, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
 };
 use maham_engine::{
     format_duration, list_name, list_space, parse_duration, Checklist, Command, Comment, Engine,
@@ -20,7 +20,7 @@ use crate::fonts;
 use crate::formats::{DateFormat, Formats};
 use crate::markdown_format::{number_markdown_lines, prefix_markdown_lines, wrap_markdown};
 use crate::settings::WeekStart;
-use crate::theme::{Tokens, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
+use crate::theme::{Tokens, RADIUS_LG, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(650);
@@ -84,6 +84,7 @@ pub struct EditorState {
     duplicate_requested: bool,
     expanded: bool,
     attachment_preview: Option<String>,
+    cover_picker: bool,
     textures: BTreeMap<String, egui::TextureHandle>,
     dirty: bool,
     last_edit: Option<Instant>,
@@ -533,7 +534,7 @@ impl EditorState {
 
         self.show_header(ui, tokens, engine, toast, &task);
         if self.tab == EditorTab::Properties {
-            self.show_cover(ui, tokens, engine);
+            self.show_cover(ui, tokens, engine, toast);
         }
         ui.add_space(4.0);
 
@@ -5552,11 +5553,27 @@ impl EditorState {
         }
     }
 
-    fn show_cover(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &Engine) {
-        let Some(task) = engine.selected_task() else {
+    fn show_cover(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let Some(key) = self.task_key.clone() else {
             return;
         };
-        let Some(cover) = task.cover.as_deref() else {
+        let Some(task) = engine.task(&key).cloned() else {
+            return;
+        };
+        if self.cover_picker {
+            self.show_cover_picker(ui.ctx(), tokens, engine, toast);
+        }
+        let Some(cover) = task.cover.clone() else {
+            ui.add_space(SPACE_1);
+            if widgets::button(ui, tokens, "Add cover", ButtonStyle::Ghost, false).clicked() {
+                self.cover_picker = true;
+            }
             return;
         };
         let name = task
@@ -5566,9 +5583,62 @@ impl EditorState {
             .map(|attachment| attachment.name.as_str())
             .unwrap_or("Cover");
         let width = ui.available_width();
+        let position = task.cover_position.unwrap_or(50.0).clamp(0.0, 100.0);
         if is_image_name(name) {
-            if let Some(texture) = load_texture(&mut self.textures, ui.ctx(), engine, cover, name) {
-                ui.add(egui::Image::new((texture.id(), egui::vec2(width, 150.0))));
+            if let Some(texture) = load_texture(&mut self.textures, ui.ctx(), engine, &cover, name)
+            {
+                let size = texture.size_vec2();
+                let view_ratio = width / 150.0;
+                let image_ratio = (size.x / size.y).max(0.01);
+                let uv = if image_ratio >= view_ratio {
+                    let fraction = (view_ratio / image_ratio).clamp(0.05, 1.0);
+                    let top = (position / 100.0) * (1.0 - fraction);
+                    Rect::from_min_max(egui::pos2(0.0, top), egui::pos2(1.0, top + fraction))
+                } else {
+                    let fraction = (image_ratio / view_ratio).clamp(0.05, 1.0);
+                    let left = (1.0 - fraction) / 2.0;
+                    Rect::from_min_max(egui::pos2(left, 0.0), egui::pos2(left + fraction, 1.0))
+                };
+                let response = ui.add(
+                    egui::Image::new((texture.id(), egui::vec2(width, 150.0)))
+                        .uv(uv)
+                        .sense(Sense::drag()),
+                );
+                if response.dragged() {
+                    let next = (position + response.drag_delta().y / 1.5).clamp(0.0, 100.0);
+                    let _ = engine.execute(Command::UpdateTask {
+                        key: key.clone(),
+                        patch: TaskPatch {
+                            cover_position: Some(Some(next)),
+                            ..Default::default()
+                        },
+                    });
+                }
+                response.on_hover_text("Drag to reposition");
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, tokens, "Change cover", ButtonStyle::Ghost, false)
+                        .clicked()
+                    {
+                        self.cover_picker = true;
+                    }
+                    if widgets::button(ui, tokens, "Remove", ButtonStyle::Ghost, false).clicked() {
+                        match engine.execute(Command::SetCover {
+                            key: key.clone(),
+                            cover: None,
+                        }) {
+                            Ok(_) => {
+                                let _ = engine.execute(Command::UpdateTask {
+                                    key: key.clone(),
+                                    patch: TaskPatch {
+                                        cover_position: Some(None),
+                                        ..Default::default()
+                                    },
+                                });
+                            }
+                            Err(err) => toast.error(format!("Could not remove cover: {err}")),
+                        }
+                    }
+                });
                 ui.add_space(SPACE_4);
                 return;
             }
@@ -5592,9 +5662,171 @@ impl EditorState {
                             .font(fonts::regular(11.5))
                             .color(tokens.text_muted),
                     );
+                    if ui.small_button("Remove").clicked() {
+                        let _ = engine.execute(Command::SetCover {
+                            key: key.clone(),
+                            cover: None,
+                        });
+                    }
                 });
             });
         ui.add_space(SPACE_4);
+    }
+
+    fn show_cover_picker(
+        &mut self,
+        ctx: &egui::Context,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let Some(key) = self.task_key.clone() else {
+            return;
+        };
+        let Some(task) = engine.task(&key).cloned() else {
+            return;
+        };
+        let images: Vec<(String, String)> = task
+            .attachments
+            .iter()
+            .filter(|attachment| is_image_name(&attachment.name))
+            .map(|attachment| (attachment.path.clone(), attachment.name.clone()))
+            .collect();
+        let mut chosen: Option<String> = None;
+        let mut remove = false;
+        let mut close = false;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_LG))
+            .inner_margin(Margin::same(18));
+        let response = egui::Modal::new(egui::Id::unique("task-cover-picker"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .area(
+                egui::Modal::default_area(egui::Id::unique("task-cover-picker"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.label(
+                    RichText::new("Task cover")
+                        .font(fonts::semibold(16.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new("Choose an image attached to this task.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+                ui.add_space(SPACE_3);
+                if images.is_empty() {
+                    ui.label(
+                        RichText::new("No images attached yet.")
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_faint),
+                    );
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(300.0)
+                    .show(ui, |ui| {
+                        for (path, name) in &images {
+                            ui.horizontal(|ui| {
+                                if let Some(texture) =
+                                    load_texture(&mut self.textures, ctx, engine, path, name)
+                                {
+                                    ui.add(
+                                        egui::Image::new((texture.id(), egui::vec2(96.0, 54.0)))
+                                            .corner_radius(CornerRadius::same(6)),
+                                    );
+                                }
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(name)
+                                            .font(fonts::regular(12.0))
+                                            .color(tokens.text),
+                                    );
+                                    if widgets::button(
+                                        ui,
+                                        tokens,
+                                        "Use as cover",
+                                        ButtonStyle::Ghost,
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        chosen = Some(path.clone());
+                                    }
+                                });
+                            });
+                            ui.add_space(SPACE_1);
+                        }
+                    });
+                ui.add_space(SPACE_3);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, tokens, "Upload image", ButtonStyle::Secondary, false)
+                        .clicked()
+                    {
+                        self.attach_requested = true;
+                    }
+                    if task.cover.is_some()
+                        && widgets::button(ui, tokens, "Remove cover", ButtonStyle::Ghost, false)
+                            .clicked()
+                    {
+                        remove = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+        if let Some(path) = chosen {
+            match engine.execute(Command::SetCover {
+                key: key.clone(),
+                cover: Some(path),
+            }) {
+                Ok(_) => {
+                    let _ = engine.execute(Command::UpdateTask {
+                        key: key.clone(),
+                        patch: TaskPatch {
+                            cover_position: Some(Some(50.0)),
+                            ..Default::default()
+                        },
+                    });
+                    self.cover_picker = false;
+                }
+                Err(err) => toast.error(format!("Could not set cover: {err}")),
+            }
+        } else if remove {
+            if let Err(err) = engine.execute(Command::SetCover {
+                key: key.clone(),
+                cover: None,
+            }) {
+                toast.error(format!("Could not remove cover: {err}"));
+            } else {
+                let _ = engine.execute(Command::UpdateTask {
+                    key,
+                    patch: TaskPatch {
+                        cover_position: Some(None),
+                        ..Default::default()
+                    },
+                });
+                self.cover_picker = false;
+            }
+        } else if close {
+            self.cover_picker = false;
+        }
     }
 
     fn show_attachments(
