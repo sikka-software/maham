@@ -1,0 +1,29 @@
+# List templates: save a list from Settings, then apply it into another list
+# and capture both dialogs. Run from the repository root with a copy of a
+# workspace that already has a list:
+#
+#   Copy-Item -Recurse target\parity-workspace target\ui-lab\list-template-workspace
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/list-template-workspace `
+#       --script docs/ui-lab/list-templates.txt --out target/ui-lab/list-templates
+resize 1440x1000
+click "Blueprint"
+hotkey ctrl+k
+type "settings"
+key Enter
+
+# The selected list is preselected. Captured dates are shifted so the earliest
+# due date lands on today when applied.
+scroll "List templates" 500
+click "Save a list as template"
+shot list-template-save
+click "Save template"
+scroll "List templates" -80
+shot list-template-saved
+
+# Use reopens the same data in the apply form: destination space, a unique
+# default name, and the date shift toggle.
+click_nth "Use" 0
+shot list-template-apply
+click "Create list"
+shot list-template-created

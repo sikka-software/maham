@@ -42,7 +42,7 @@ use crate::store::StoreError;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ColumnConfig, FieldDef,
-    FieldKind, FieldSpec, SavedFilter, SortSpec, ViewConfig, ViewKind, ViewSettings,
+    FieldKind, FieldSpec, ListTemplate, SavedFilter, SortSpec, ViewConfig, ViewKind, ViewSettings,
     WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
     COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
 };
@@ -1100,6 +1100,20 @@ impl Engine {
                 list,
                 title,
             } => self.create_task_from_template(&template, list, title),
+            Command::SaveListAsTemplate {
+                list,
+                name,
+                description,
+                shift_dates,
+            } => self.save_list_as_template(&list, name, description, shift_dates),
+            Command::DeleteListTemplate { id } => self.delete_list_template(&id),
+            Command::CreateListFromTemplate {
+                template,
+                space,
+                folder,
+                name,
+                shift_dates,
+            } => self.create_list_from_template(&template, space, folder, name, shift_dates),
             Command::CreateDoc { title, parent } => self.create_doc(title, parent),
             Command::UpdateDoc { id, patch } => self.update_doc(&id, patch),
             Command::DeleteDoc { id } => self.delete_doc(&id),
@@ -1634,6 +1648,62 @@ impl Engine {
                         AuditSnapshot::Always,
                     )
                 })
+            }
+            Command::SaveListAsTemplate { list, name, .. } => {
+                let name = if name.trim().is_empty() {
+                    list_name(list).to_owned()
+                } else {
+                    name.trim().to_owned()
+                };
+                Some(make(
+                    "SaveListAsTemplate",
+                    format!("Saved list \"{}\" as template \"{name}\"", list_name(list)),
+                    None,
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::DeleteListTemplate { id } => {
+                let name = self
+                    .config
+                    .list_templates
+                    .iter()
+                    .find(|template| template.id == *id)
+                    .map(|template| template.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                Some(make(
+                    "DeleteListTemplate",
+                    format!("Deleted list template \"{name}\""),
+                    None,
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::CreateListFromTemplate {
+                template,
+                space,
+                name,
+                ..
+            } => {
+                let template_name = self
+                    .config
+                    .list_templates
+                    .iter()
+                    .find(|candidate| candidate.id == *template)
+                    .map(|candidate| candidate.name.clone())
+                    .unwrap_or_else(|| template.clone());
+                let list_name = name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| template_name.clone());
+                Some(make(
+                    "CreateListFromTemplate",
+                    format!(
+                        "Created list \"{list_name}\" in {space} from template \"{template_name}\""
+                    ),
+                    None,
+                    AuditSnapshot::Always,
+                ))
             }
             Command::CreateSubtask { parent, title } => Some(PendingAudit {
                 use_outcome_task: true,
@@ -2922,6 +2992,223 @@ impl Engine {
         }
         self.selected_key = Some(key.clone());
         Ok(Outcome::created(key))
+    }
+
+    /// Snapshots one List and its task tree into the workspace config. Comments,
+    /// tracked time, activity, attachments, and links outside the list are not
+    /// captured.
+    fn save_list_as_template(
+        &mut self,
+        list: &str,
+        name: String,
+        description: String,
+        shift_dates: bool,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let list = self.canonical_list(Some(list.to_owned()))?.ok_or_else(|| {
+            EngineError::InvalidList("List templates need a list, not the inbox".to_owned())
+        })?;
+        let today = self.today();
+        let mut tasks: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| task.list.as_deref() == Some(list.as_str()))
+            .cloned()
+            .collect();
+        tasks.sort_by(compare_tasks);
+
+        fn build(task: &Task, all: &[Task], today: NaiveDate, shift_dates: bool) -> TaskTemplate {
+            let mut template = TaskTemplate::from_task(task.title.clone(), task);
+            if shift_dates {
+                template.due_offset_days = task.due_date.map(|due| (due - today).num_days());
+                template.start_offset_days =
+                    task.start_date.map(|start| (start - today).num_days());
+            }
+            let parent_key = task.key();
+            for child in all
+                .iter()
+                .filter(|candidate| candidate.parent.as_deref() == Some(parent_key.as_str()))
+            {
+                template
+                    .children
+                    .push(build(child, all, today, shift_dates));
+            }
+            template
+        }
+
+        let roots: Vec<TaskTemplate> = tasks
+            .iter()
+            .filter(|task| match task.parent.as_deref() {
+                Some(parent) => !tasks.iter().any(|candidate| candidate.key() == parent),
+                None => true,
+            })
+            .map(|task| build(task, &tasks, today, shift_dates))
+            .collect();
+
+        let name = name.trim();
+        let name = if name.is_empty() {
+            list_name(&list).to_owned()
+        } else {
+            name.to_owned()
+        };
+        let mut template = ListTemplate::new(name);
+        template.description = description.trim().to_owned();
+        template.tasks = roots;
+        let captured = template.task_count();
+        let id = template.id.clone();
+        self.config.list_templates.push(template);
+        self.save_config()?;
+        Ok(Outcome::notice(format!(
+            "List template saved ({captured} tasks, {id})"
+        )))
+    }
+
+    fn delete_list_template(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let before = self.config.list_templates.len();
+        self.config
+            .list_templates
+            .retain(|template| template.id != id);
+        if self.config.list_templates.len() == before {
+            return Err(EngineError::InvalidList(format!(
+                "List template '{id}' was not found"
+            )));
+        }
+        self.save_config()?;
+        Ok(Outcome::notice("List template deleted"))
+    }
+
+    fn create_list_from_template(
+        &mut self,
+        template_id: &str,
+        space: String,
+        folder: Option<String>,
+        name: Option<String>,
+        shift_dates: bool,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let template = self
+            .config
+            .list_templates
+            .iter()
+            .find(|template| template.id == template_id)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::InvalidList(format!("List template '{template_id}' was not found"))
+            })?;
+        let name = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| template.name.clone());
+        let before: std::collections::BTreeSet<String> = self.lists.iter().cloned().collect();
+        self.create_list(space, folder, name)?;
+        let identity = self
+            .lists
+            .iter()
+            .find(|list| !before.contains(*list))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList("The new list was not found".to_owned()))?;
+        let today = self.today();
+        for task in template.tasks.iter() {
+            self.instantiate_template_task(&identity, task, None, shift_dates, today)?;
+        }
+        self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
+        let count = self
+            .tasks
+            .iter()
+            .filter(|task| task.list.as_deref() == Some(identity.as_str()))
+            .count();
+        Ok(Outcome::notice(format!(
+            "List created from template ({count} tasks)"
+        )))
+    }
+
+    fn instantiate_template_task(
+        &mut self,
+        list: &str,
+        template: &TaskTemplate,
+        parent: Option<TaskKey>,
+        shift_dates: bool,
+        today: NaiveDate,
+    ) -> Result<TaskKey, EngineError> {
+        let title = template.title.trim();
+        if title.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A list template contains an empty task title".to_owned(),
+            ));
+        }
+        let list_opt = Some(list.to_owned());
+        let base = task_id_for(title, today);
+        let mut id = base.clone();
+        let mut suffix = 2;
+        while self
+            .tasks
+            .iter()
+            .any(|task| task.list == list_opt && task.id == id)
+        {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+
+        let mut task = Task::new(id, title, Utc::now());
+        task.list = list_opt.clone();
+        task.parent = parent;
+        let statuses = self.config.statuses_for_list(Some(list));
+        let status = statuses
+            .iter()
+            .find(|status| {
+                !template.status_name.is_empty()
+                    && status.name.eq_ignore_ascii_case(&template.status_name)
+            })
+            .cloned()
+            .unwrap_or_else(|| self.config.default_status_for_list(Some(list)).clone());
+        task.status = status.id;
+        task.status_kind = status.kind;
+        task.status_name = status.name;
+        task.status_color = status.color;
+        task.priority = template.priority;
+        task.tags = crate::model::normalize_tags(template.tags.iter().cloned());
+        task.assignees = crate::model::normalize_assignees(template.assignees.iter().cloned());
+        task.watchers = crate::model::normalize_assignees(template.watchers.iter().cloned());
+        task.body = template.body.clone();
+        task.checklists = template.checklists.clone();
+        for checklist in &mut task.checklists {
+            for item in &mut checklist.items {
+                item.done = false;
+            }
+        }
+        task.time_estimate = template.time_estimate;
+        apply_field_defaults(&self.config.fields, &mut task);
+        for (field, value) in &template.fields {
+            if self.config.fields.iter().any(|def| &def.id == field) {
+                task.fields.insert(field.clone(), value.clone());
+            }
+        }
+        if shift_dates {
+            task.due_date = template
+                .due_offset_days
+                .map(|days| today + chrono::Duration::days(days));
+            task.start_date = template
+                .start_offset_days
+                .map(|days| today + chrono::Duration::days(days));
+        } else {
+            task.due_date = template.due_date;
+            task.start_date = template.start_date;
+        }
+        task.activity.push(ActivityEntry::new(
+            "created",
+            "created from a list template",
+        ));
+        let key = task.key();
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks.push(task);
+        for child in template.children.iter() {
+            self.instantiate_template_task(list, child, Some(key.clone()), shift_dates, today)?;
+        }
+        Ok(key)
     }
 
     fn create_doc(
@@ -12603,6 +12890,161 @@ mod tests {
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         assert_eq!(reopened.config().task_templates.len(), 1);
         assert_eq!(reopened.config().task_templates[0].name, "Launch template");
+    }
+
+    #[test]
+    fn list_templates_capture_and_apply() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Delivery".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Delivery".to_owned(),
+                folder: None,
+                name: "Launch".to_owned(),
+            })
+            .unwrap();
+        let root = engine
+            .execute(Command::CreateTask {
+                title: "Ship the release".to_owned(),
+                list: Some("Delivery/Launch".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let due = engine.today() + chrono::Duration::days(3);
+        engine
+            .execute(Command::UpdateTask {
+                key: root.clone(),
+                patch: TaskPatch {
+                    priority: Some(Priority::High),
+                    due_date: Some(Some(due)),
+                    tags: Some(vec!["release".to_owned()]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateSubtask {
+                parent: root.clone(),
+                title: "Write release notes".to_owned(),
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::SaveListAsTemplate {
+                list: "Delivery/Launch".to_owned(),
+                name: "Launch plan".to_owned(),
+                description: "Ship checklist".to_owned(),
+                shift_dates: true,
+            })
+            .unwrap();
+        let template = engine.config().list_templates[0].clone();
+        assert_eq!(template.name, "Launch plan");
+        assert_eq!(template.description, "Ship checklist");
+        assert_eq!(template.task_count(), 2);
+        assert_eq!(template.tasks[0].children.len(), 1);
+        assert_eq!(template.tasks[0].due_offset_days, Some(3));
+
+        engine
+            .execute(Command::CreateListFromTemplate {
+                template: template.id.clone(),
+                space: "Delivery".to_owned(),
+                folder: None,
+                name: Some("Launch copy".to_owned()),
+                shift_dates: true,
+            })
+            .unwrap();
+        assert!(engine
+            .lists()
+            .iter()
+            .any(|list| list == "Delivery/Launch copy"));
+        let copied: Vec<_> = engine
+            .tasks()
+            .iter()
+            .filter(|task| task.list.as_deref() == Some("Delivery/Launch copy"))
+            .cloned()
+            .collect();
+        assert_eq!(copied.len(), 2);
+        let copied_root = copied
+            .iter()
+            .find(|task| task.parent.is_none())
+            .expect("copied root");
+        let copied_child = copied
+            .iter()
+            .find(|task| task.parent.is_some())
+            .expect("copied child");
+        assert_eq!(copied_root.due_date, Some(due));
+        assert_eq!(copied_root.priority, Priority::High);
+        assert_eq!(
+            copied_child.parent.as_deref(),
+            Some(copied_root.key().as_str())
+        );
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.config().list_templates.len(), 1);
+        assert_eq!(reopened.config().list_templates[0].task_count(), 2);
+        assert_eq!(
+            reopened
+                .tasks()
+                .iter()
+                .filter(|task| task.list.as_deref() == Some("Delivery/Launch copy"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn list_templates_toggle_delete_and_legacy_defaults() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Delivery".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Delivery".to_owned(),
+                folder: None,
+                name: "Launch".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateTask {
+                title: "Ship".to_owned(),
+                list: Some("Delivery/Launch".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SaveListAsTemplate {
+                list: "Delivery/Launch".to_owned(),
+                name: "Plan".to_owned(),
+                description: String::new(),
+                shift_dates: false,
+            })
+            .unwrap();
+        let id = engine.config().list_templates[0].id.clone();
+        engine
+            .execute(Command::DeleteListTemplate { id: id.clone() })
+            .unwrap();
+        assert!(engine.config().list_templates.is_empty());
+        assert!(engine.execute(Command::DeleteListTemplate { id }).is_err());
+
+        // Old configs without list templates still load with an empty list.
+        let mut config = std::fs::read_to_string(dir.path().join("tasks/.maham.yaml")).unwrap();
+        config = config
+            .lines()
+            .filter(|line| !line.starts_with("list_templates:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(dir.path().join("tasks/.maham.yaml"), config).unwrap();
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.config().list_templates.is_empty());
     }
 
     #[test]

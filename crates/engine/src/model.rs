@@ -1039,6 +1039,23 @@ pub struct TaskTemplate {
     pub fields: BTreeMap<String, FieldValue>,
     #[serde(default)]
     pub time_estimate: Option<u64>,
+    /// Status name captured when saving a list template. Task templates ignore it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status_name: String,
+    /// Absolute dates for templates applied without shifting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<NaiveDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_date: Option<NaiveDate>,
+    /// Day offsets relative to the day the template was saved, used when
+    /// applying with "shift dates to today".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_offset_days: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_offset_days: Option<i64>,
+    /// Nested subtasks captured by a list template.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<TaskTemplate>,
 }
 
 impl TaskTemplate {
@@ -1061,6 +1078,12 @@ impl TaskTemplate {
             checklists: Vec::new(),
             fields: BTreeMap::new(),
             time_estimate: None,
+            status_name: String::new(),
+            due_date: None,
+            start_date: None,
+            due_offset_days: None,
+            start_offset_days: None,
+            children: Vec::new(),
         }
     }
 
@@ -1075,6 +1098,9 @@ impl TaskTemplate {
         template.checklists = task.checklists.clone();
         template.fields = task.fields.clone();
         template.time_estimate = task.time_estimate;
+        template.status_name = task.status_name.clone();
+        template.due_date = task.due_date;
+        template.start_date = task.start_date;
         template
     }
 }

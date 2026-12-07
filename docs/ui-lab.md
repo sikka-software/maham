@@ -245,6 +245,17 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --out target/ui-lab/task-type-manager
 ```
 
+[`list-templates.txt`](ui-lab/list-templates.txt) saves a list from Settings,
+then applies the snapshot into another list and captures the save, saved, apply,
+and created states. Seed the scratch workspace with a `Work/Blueprint` list
+containing two tasks; the script clicks that list first so it is preselected:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/list-template-workspace \
+    --script docs/ui-lab/list-templates.txt --out target/ui-lab/list-templates
+```
+
 [`tag-manager.txt`](ui-lab/tag-manager.txt) opens the Settings Tags manager and
 captures the tag list with usage counts, the inline rename form, and the delete
 confirmation:

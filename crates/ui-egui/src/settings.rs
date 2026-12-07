@@ -918,6 +918,11 @@ pub enum SettingsAction {
     SyncGit,
     ResetDefaults,
     DeleteTaskTemplate(String),
+    /// Opens the List template save form.
+    OpenSaveListTemplate,
+    /// Opens the List template apply form with this template.
+    OpenUseListTemplate(String),
+    DeleteListTemplate(String),
     /// Opens the dedicated task type manager.
     OpenTaskTypeManager,
     /// Opens the dedicated tag manager.
@@ -1576,6 +1581,7 @@ impl SettingsPage {
                             task_types(ui, tokens, engine, &mut action);
                             tags(ui, tokens, engine, &mut action);
                             task_templates(ui, tokens, engine, &mut action);
+                            list_templates(ui, tokens, engine, &mut action);
                             trash(
                                 ui,
                                 tokens,
@@ -3579,6 +3585,83 @@ fn task_templates(
                         .clicked()
                         {
                             *action = Some(SettingsAction::DeleteTaskTemplate(template.id.clone()));
+                        }
+                    });
+                });
+                ui.add_space(SPACE_2);
+            }
+        },
+    );
+}
+
+fn list_templates(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "List templates",
+        "Snapshot a list's tasks and subtasks, then recreate it anywhere.",
+        |ui| {
+            if widgets::button(
+                ui,
+                tokens,
+                "Save a list as template",
+                ButtonStyle::Ghost,
+                false,
+            )
+            .clicked()
+            {
+                *action = Some(SettingsAction::OpenSaveListTemplate);
+            }
+            ui.add_space(SPACE_2);
+            let templates = &engine.config().list_templates;
+            if templates.is_empty() {
+                ui.label(
+                    RichText::new("No list templates yet.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                );
+                return;
+            }
+            for template in templates {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(&template.name)
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text),
+                        );
+                        let details = if template.description.is_empty() {
+                            format!("{} tasks", template.task_count())
+                        } else {
+                            format!("{} · {} tasks", template.description, template.task_count())
+                        };
+                        ui.label(
+                            RichText::new(details)
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::icon_button_sized(
+                            ui,
+                            tokens,
+                            Icon::Trash,
+                            &format!("Delete list template {}", template.name),
+                            false,
+                            22.0,
+                        )
+                        .clicked()
+                        {
+                            *action = Some(SettingsAction::DeleteListTemplate(template.id.clone()));
+                        }
+                        if widgets::button(ui, tokens, "Use", ButtonStyle::Ghost, false).clicked() {
+                            *action =
+                                Some(SettingsAction::OpenUseListTemplate(template.id.clone()));
                         }
                     });
                 });

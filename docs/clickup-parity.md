@@ -563,6 +563,15 @@ still TODO.
   Settings lists templates with delete. Reference:
   `target/ui-lab/task-templates/template-menu.png` and
   `target/ui-lab/templates-settings2/settings-templates-scrolled.png`.
+- List templates snapshot a list's task tree into `list_templates:` in
+  `tasks/.maham.yaml`. Settings → **List templates** saves the selected list
+  (name, description, optional date shifting) and applies it into a space with
+  a new name, recreating tasks and nested subtasks with fresh ids and remapped
+  parents. Comments, tracked time, attachments, activity, and links outside the
+  list are not captured; folder/space templates remain. Reference:
+  `target/ui-lab/list-templates/list-template-save.png`,
+  `list-template-saved.png`, `list-template-apply.png`, and
+  `list-template-created.png`.
 - Task dates: the Dates popup is a compact 300 px popover anchored to the Dates
   value. It shows Start and Due as full-width formatted fields (`Empty` when
   unset), clears both, and has Repeat and Remind rows that drill in to their own

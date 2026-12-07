@@ -388,6 +388,7 @@ pub struct MahamApp {
     reschedule_prompt: Option<ReschedulePrompt>,
     /// Task duplication dialog, opened from the inspector or palette.
     duplicate_dialog: Option<DuplicateDialogState>,
+    list_template_dialog: Option<ListTemplateDialog>,
     bulk_assignee: String,
     bulk_date: String,
     bulk_tag: String,
@@ -767,6 +768,71 @@ struct TreeEditState {
     description: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ListTemplateMode {
+    Save,
+    Use(String),
+}
+
+#[derive(Debug, Clone)]
+struct ListTemplateDialog {
+    mode: ListTemplateMode,
+    /// Source list for saving.
+    source_list: Option<String>,
+    /// Destination space for applying.
+    space: Option<String>,
+    name: String,
+    description: String,
+    shift_dates: bool,
+}
+
+impl ListTemplateDialog {
+    fn save(lists: &[String], selected: Option<&str>) -> Self {
+        let source = selected
+            .map(str::to_owned)
+            .or_else(|| lists.first().cloned());
+        Self {
+            mode: ListTemplateMode::Save,
+            name: source
+                .as_deref()
+                .map(maham_engine::list_name)
+                .unwrap_or_default()
+                .to_owned(),
+            source_list: source,
+            space: None,
+            description: String::new(),
+            shift_dates: true,
+        }
+    }
+
+    fn apply(template: &maham_engine::ListTemplate, spaces: &[String], lists: &[String]) -> Self {
+        let base = template.name.trim();
+        let base = if base.is_empty() { "New list" } else { base };
+        let mut name = base.to_owned();
+        let taken = |candidate: &str| {
+            lists
+                .iter()
+                .any(|list| maham_engine::list_name(list).eq_ignore_ascii_case(candidate))
+        };
+        if taken(&name) {
+            name = format!("{base} copy");
+            let mut suffix = 2;
+            while taken(&name) {
+                name = format!("{base} copy {suffix}");
+                suffix += 1;
+            }
+        }
+        Self {
+            mode: ListTemplateMode::Use(template.id.clone()),
+            source_list: None,
+            space: spaces.first().cloned(),
+            name,
+            description: template.description.clone(),
+            shift_dates: true,
+        }
+    }
+}
+
 /// Docs preview media bridge. The renderer asks for existence, size, and a
 /// texture; this type reads through the engine and caches decoded images.
 struct DocsMediaHost<'a> {
@@ -910,6 +976,7 @@ impl MahamApp {
             completion_prompt: None,
             reschedule_prompt: None,
             duplicate_dialog: None,
+            list_template_dialog: None,
             bulk_assignee: String::new(),
             bulk_date: String::new(),
             bulk_tag: String::new(),
@@ -1833,6 +1900,36 @@ impl MahamApp {
         }
     }
 
+    fn open_save_list_template(&mut self) {
+        let selected = match self.engine.list_filter() {
+            ListFilter::List(list) => Some(list.clone()),
+            _ => None,
+        };
+        self.list_template_dialog = Some(ListTemplateDialog::save(
+            self.engine.lists(),
+            selected.as_deref(),
+        ));
+    }
+
+    fn open_use_list_template(&mut self, template_id: &str) {
+        let Some(template) = self
+            .engine
+            .config()
+            .list_templates
+            .iter()
+            .find(|template| template.id == template_id)
+            .cloned()
+        else {
+            self.toast.error("That list template no longer exists");
+            return;
+        };
+        self.list_template_dialog = Some(ListTemplateDialog::apply(
+            &template,
+            self.engine.spaces(),
+            self.engine.lists(),
+        ));
+    }
+
     fn open_duplicate_dialog(&mut self, task: &Task) {
         self.duplicate_dialog = Some(DuplicateDialogState::new(
             &task.key(),
@@ -2296,6 +2393,216 @@ impl MahamApp {
             }
         } else if !close {
             self.reschedule_prompt = Some(prompt);
+        }
+    }
+
+    fn show_list_template_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.list_template_dialog.take() else {
+            return;
+        };
+        let tokens = self.tokens;
+        let lists = self.engine.lists().to_vec();
+        let spaces = self.engine.spaces().to_vec();
+        let is_save = matches!(dialog.mode, ListTemplateMode::Save);
+        let enabled = if is_save {
+            dialog.source_list.is_some()
+        } else {
+            dialog.space.is_some()
+        };
+        let mut close = false;
+        let mut confirm = false;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_XL))
+            .inner_margin(Margin::same(20))
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 16],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        let response = egui::Modal::new(egui::Id::unique("list-template"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .area(
+                egui::Modal::default_area(egui::Id::unique("list-template"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.label(
+                    RichText::new(if is_save {
+                        "Save list as template"
+                    } else {
+                        "New list from template"
+                    })
+                    .font(fonts::semibold(17.0))
+                    .color(tokens.text),
+                );
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(if is_save {
+                        "Captures the list's tasks and subtasks for reuse. Comments, time, and attachments are not copied."
+                    } else {
+                        "Creates a real list and tasks from the saved snapshot."
+                    })
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
+                );
+                ui.add_space(SPACE_4);
+
+                if is_save {
+                    ui.label(
+                        RichText::new("List")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    let selected = dialog
+                        .source_list
+                        .as_deref()
+                        .map(duplicate::destination_label)
+                        .unwrap_or_else(|| "Choose a list".to_owned());
+                    ComboBox::from_id_salt("list-template-source")
+                        .selected_text(selected)
+                        .width(380.0)
+                        .show_ui(ui, |ui| {
+                            for list in &lists {
+                                let label = duplicate::destination_label(list);
+                                ui.selectable_value(
+                                    &mut dialog.source_list,
+                                    Some(list.clone()),
+                                    label,
+                                );
+                            }
+                        });
+                    ui.add_space(SPACE_2);
+                } else {
+                    ui.label(
+                        RichText::new("Space")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ComboBox::from_id_salt("list-template-space")
+                        .selected_text(dialog.space.as_deref().unwrap_or("Choose a space"))
+                        .width(380.0)
+                        .show_ui(ui, |ui| {
+                            for space in &spaces {
+                                ui.selectable_value(&mut dialog.space, Some(space.clone()), space);
+                            }
+                        });
+                    ui.add_space(SPACE_2);
+                }
+
+                ui.label(
+                    RichText::new("Template name")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                ui.add(
+                    TextEdit::singleline(&mut dialog.name)
+                        .hint_text("List name")
+                        .desired_width(380.0),
+                )
+                .accessible_name("Template name");
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new("Description")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                ui.add(
+                    TextEdit::multiline(&mut dialog.description)
+                        .hint_text("Optional note for the Template Center")
+                        .desired_width(380.0)
+                        .desired_rows(2),
+                )
+                .accessible_name("Template description");
+                ui.add_space(SPACE_2);
+                widgets::checkbox(
+                    ui,
+                    &tokens,
+                    "Shift captured dates so the earliest due date is today",
+                    &mut dialog.shift_dates,
+                );
+
+                ui.add_space(SPACE_4);
+                if !enabled {
+                    ui.label(
+                        RichText::new(if is_save {
+                            "Choose a list to capture."
+                        } else {
+                            "Choose a destination space."
+                        })
+                        .font(fonts::regular(11.0))
+                        .color(tokens.warning),
+                    );
+                    ui.add_space(SPACE_2);
+                }
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        close = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let response = ui
+                            .add_enabled_ui(enabled, |ui| {
+                                widgets::button(
+                                    ui,
+                                    &tokens,
+                                    if is_save { "Save template" } else { "Create list" },
+                                    ButtonStyle::Primary,
+                                    false,
+                                )
+                            })
+                            .inner;
+                        if response.clicked() {
+                            confirm = true;
+                        }
+                    });
+                });
+            });
+        if response.backdrop_response.clicked() {
+            close = true;
+        }
+        if confirm {
+            match dialog.mode.clone() {
+                ListTemplateMode::Save => {
+                    if let Some(list) = dialog.source_list.clone() {
+                        match self.engine.execute(Command::SaveListAsTemplate {
+                            list,
+                            name: dialog.name,
+                            description: dialog.description,
+                            shift_dates: dialog.shift_dates,
+                        }) {
+                            Ok(_) => self.toast.success("List template saved"),
+                            Err(err) => self.toast.error(format!("Could not save template: {err}")),
+                        }
+                    }
+                }
+                ListTemplateMode::Use(template) => {
+                    if let Some(space) = dialog.space.clone() {
+                        match self.engine.execute(Command::CreateListFromTemplate {
+                            template,
+                            space,
+                            folder: None,
+                            name: Some(dialog.name),
+                            shift_dates: dialog.shift_dates,
+                        }) {
+                            Ok(_) => {
+                                self.settings.close();
+                                self.toast.success("List created from template");
+                            }
+                            Err(err) => self.toast.error(format!("Could not create list: {err}")),
+                        }
+                    }
+                }
+            }
+        } else if !close {
+            self.list_template_dialog = Some(dialog);
         }
     }
 
@@ -5211,6 +5518,7 @@ impl MahamApp {
                                         ui,
                                         &tokens,
                                         name,
+                                        key,
                                         *count,
                                         selected,
                                         list_color(key),
@@ -5266,6 +5574,7 @@ impl MahamApp {
                                     ui,
                                     &tokens,
                                     name,
+                                    key,
                                     *count,
                                     selected,
                                     list_color(key),
@@ -5326,6 +5635,7 @@ impl MahamApp {
                                     ui,
                                     &tokens,
                                     name,
+                                    &key,
                                     count,
                                     selected,
                                     list_color(&key),
@@ -5822,6 +6132,7 @@ impl MahamApp {
                                 ui,
                                 tokens,
                                 name,
+                                key,
                                 *count,
                                 selected,
                                 if selected {
@@ -5876,6 +6187,7 @@ impl MahamApp {
                             ui,
                             tokens,
                             name,
+                            key,
                             *count,
                             selected,
                             if selected {
@@ -23761,6 +24073,7 @@ impl MahamApp {
         self.show_completion_warning(ctx);
         self.show_reschedule_prompt(ctx);
         self.show_duplicate_dialog(ctx);
+        self.show_list_template_dialog(ctx);
         self.show_doc_comments(ctx);
         self.show_doc_history(ctx);
         self.show_mind_map_dialogs(ctx);
@@ -24086,6 +24399,16 @@ impl MahamApp {
                     Err(err) => self
                         .toast
                         .error(format!("Could not delete template: {err}")),
+                }
+            }
+            SettingsAction::OpenSaveListTemplate => self.open_save_list_template(),
+            SettingsAction::OpenUseListTemplate(id) => self.open_use_list_template(&id),
+            SettingsAction::DeleteListTemplate(id) => {
+                match self.engine.execute(Command::DeleteListTemplate { id }) {
+                    Ok(_) => self.toast.success("List template deleted"),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not delete list template: {err}")),
                 }
             }
             SettingsAction::OpenTaskTypeManager => self.task_type_manager.open(),
@@ -27177,17 +27500,20 @@ fn sidebar_list_row(
     ui: &mut Ui,
     tokens: &Tokens,
     label: &str,
+    id_source: &str,
     count: usize,
     selected: bool,
     color: Color32,
 ) -> SidebarListRow {
-    sidebar_list_row_at(ui, tokens, label, count, selected, color, 20.0)
+    sidebar_list_row_at(ui, tokens, label, id_source, count, selected, color, 20.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sidebar_list_row_at(
     ui: &mut Ui,
     tokens: &Tokens,
     label: &str,
+    id_source: &str,
     count: usize,
     selected: bool,
     color: Color32,
@@ -27275,7 +27601,7 @@ fn sidebar_list_row_at(
                 );
                 let more = ui.interact(
                     more_rect,
-                    ui.scope_id().with(("sidebar-list-more", label)),
+                    ui.scope_id().with(("sidebar-list-more", id_source)),
                     Sense::click(),
                 );
                 more.widget_info(|| {
@@ -27287,7 +27613,7 @@ fn sidebar_list_row_at(
                 });
                 let add = ui.interact(
                     add_rect,
-                    ui.scope_id().with(("sidebar-list-add", label)),
+                    ui.scope_id().with(("sidebar-list-add", id_source)),
                     Sense::click(),
                 );
                 add.widget_info(|| {
@@ -28303,6 +28629,29 @@ mod tests {
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).expect("valid test date")
+    }
+
+    #[test]
+    fn list_template_dialogs_seed_list_and_space() {
+        let lists = vec!["Delivery/Launch".to_owned(), "Delivery/Archive".to_owned()];
+        let save = ListTemplateDialog::save(&lists, Some("Delivery/Archive"));
+        assert_eq!(save.source_list.as_deref(), Some("Delivery/Archive"));
+        assert_eq!(save.name, "Archive");
+        assert!(matches!(save.mode, ListTemplateMode::Save));
+        assert!(save.shift_dates);
+
+        let mut template = maham_engine::ListTemplate::new("Blueprint");
+        template.description = "Reusable launch plan".to_owned();
+        let apply = ListTemplateDialog::apply(
+            &template,
+            &["Delivery".to_owned()],
+            &["Delivery/Blueprint".to_owned()],
+        );
+        assert_eq!(apply.name, "Blueprint copy");
+        assert_eq!(apply.space.as_deref(), Some("Delivery"));
+        assert_eq!(apply.description, "Reusable launch plan");
+        assert!(matches!(apply.mode, ListTemplateMode::Use(id) if id == template.id));
+        assert!(apply.shift_dates);
     }
 
     #[test]

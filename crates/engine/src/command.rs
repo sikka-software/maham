@@ -30,6 +30,23 @@ pub enum Command {
         list: Option<String>,
         title: Option<String>,
     },
+    SaveListAsTemplate {
+        list: String,
+        name: String,
+        description: String,
+        /// Shift captured dates so the earliest due date lands on today.
+        shift_dates: bool,
+    },
+    DeleteListTemplate {
+        id: String,
+    },
+    CreateListFromTemplate {
+        template: String,
+        space: String,
+        folder: Option<String>,
+        name: Option<String>,
+        shift_dates: bool,
+    },
     CreateDoc {
         title: String,
         parent: Option<String>,

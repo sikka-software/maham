@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use chrono::Utc;
+
 use crate::filter::{DueFilter, Filter};
 use crate::model::{
     list_space, slugify, Automation, AutomationAction, AutomationTrigger, FieldValue, Person,
@@ -418,6 +420,51 @@ impl SortSpec {
     }
 }
 
+/// A reusable snapshot of one List: its task tree, minus comments, tracked
+/// time, and attachments. Stored in the workspace config so it travels with
+/// the Markdown folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListTemplate {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default = "Utc::now")]
+    pub created_at: chrono::DateTime<Utc>,
+    /// Top-level tasks; subtasks live in each task's `children`.
+    #[serde(default)]
+    pub tasks: Vec<TaskTemplate>,
+}
+
+impl ListTemplate {
+    pub fn new(name: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "lt{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: name.into().trim().to_owned(),
+            description: String::new(),
+            created_at: Utc::now(),
+            tasks: Vec::new(),
+        }
+    }
+
+    pub fn task_count(&self) -> usize {
+        fn count(tasks: &[TaskTemplate]) -> usize {
+            tasks
+                .iter()
+                .map(|task| 1 + count(&task.children))
+                .sum::<usize>()
+        }
+        count(&self.tasks)
+    }
+}
+
 /// Everything that describes how a workspace is presented and extended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -442,6 +489,9 @@ pub struct WorkspaceConfig {
     pub favorite_lists: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub task_templates: Vec<TaskTemplate>,
+    /// Reusable List snapshots created from the sidebar or Template Center.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub list_templates: Vec<ListTemplate>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -465,6 +515,7 @@ impl Default for WorkspaceConfig {
             automations: Vec::new(),
             favorite_lists: Vec::new(),
             task_templates: Vec::new(),
+            list_templates: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -559,6 +610,39 @@ impl WorkspaceConfig {
             template.watchers =
                 crate::model::normalize_assignees(template.watchers.iter().cloned());
             !template.id.is_empty() && seen_template_ids.insert(template.id.clone())
+        });
+
+        let mut seen_list_template_ids = std::collections::BTreeSet::new();
+        self.list_templates.retain_mut(|template| {
+            template.id = template.id.trim().to_owned();
+            template.name = template.name.trim().to_owned();
+            template.description = template.description.trim().to_owned();
+            if template.name.is_empty() {
+                template.name = "Untitled list template".to_owned();
+            }
+            if template.id.is_empty() {
+                template.id = slugify(&template.name);
+            }
+            if template.id.is_empty() || !seen_list_template_ids.insert(template.id.clone()) {
+                return false;
+            }
+            fn normalize_tasks(tasks: &mut Vec<TaskTemplate>) {
+                tasks.retain_mut(|task| {
+                    task.title = task.title.trim().to_owned();
+                    if task.title.is_empty() {
+                        return false;
+                    }
+                    task.tags = crate::model::normalize_tags(task.tags.iter().cloned());
+                    task.assignees =
+                        crate::model::normalize_assignees(task.assignees.iter().cloned());
+                    task.watchers =
+                        crate::model::normalize_assignees(task.watchers.iter().cloned());
+                    normalize_tasks(&mut task.children);
+                    true
+                });
+            }
+            normalize_tasks(&mut template.tasks);
+            true
         });
 
         if self.views.is_empty() {
