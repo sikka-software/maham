@@ -21,3 +21,5 @@ click "Crop square"
 shot attachment-cropped
 click "Resize 50%"
 shot attachment-resized
+click "Compress JPEG"
+shot attachment-compressed

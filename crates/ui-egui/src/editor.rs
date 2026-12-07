@@ -6605,6 +6605,40 @@ impl EditorState {
                                     }
                                 }
                             }
+                            if ui
+                                .small_button("Compress JPEG")
+                                .on_hover_text("Create a JPEG-compressed attachment")
+                                .clicked()
+                            {
+                                if let Ok(bytes) = engine.read_asset(&path) {
+                                    if let Ok(image) = image::load_from_memory(&bytes) {
+                                        let mut out = std::io::Cursor::new(Vec::new());
+                                        match image.write_to(&mut out, image::ImageFormat::Jpeg) {
+                                            Ok(()) => {
+                                                let stem = name
+                                                    .rsplit_once('.')
+                                                    .map(|(stem, _)| stem)
+                                                    .unwrap_or(&name);
+                                                match engine.execute(Command::AttachBytes {
+                                                    key: key.clone(),
+                                                    name: format!("{stem}-compressed.jpg"),
+                                                    bytes: out.into_inner(),
+                                                }) {
+                                                    Ok(_) => {
+                                                        toast.success("Compressed copy attached")
+                                                    }
+                                                    Err(err) => toast.error(format!(
+                                                        "Could not attach compressed copy: {err}"
+                                                    )),
+                                                }
+                                            }
+                                            Err(err) => {
+                                                toast.error(format!("Could not compress: {err}"))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         });
                     }
                     if is_image_name(&name) {
