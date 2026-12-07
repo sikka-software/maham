@@ -1159,6 +1159,9 @@ pub struct Task {
     /// lookup so the two sides cannot drift.
     #[serde(default)]
     pub waiting_on: Vec<TaskKey>,
+    /// Non-blocking related-task links. Reverse links are derived by lookup.
+    #[serde(default)]
+    pub related: Vec<TaskKey>,
     pub title: String,
     #[serde(default = "default_status_id")]
     pub status: String,
@@ -1348,6 +1351,7 @@ impl Task {
             list: None,
             parent: None,
             waiting_on: Vec::new(),
+            related: Vec::new(),
             title: title.into().trim().to_owned(),
             status: default_status_id(),
             status_kind: Status::Todo,

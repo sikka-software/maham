@@ -1178,6 +1178,7 @@ impl Engine {
             Command::ToggleFavoriteList { list } => self.toggle_favorite_list(&list),
             Command::CreateSubtask { parent, title } => self.create_subtask(&parent, title),
             Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
+            Command::SetRelated { key, related } => self.set_related(&key, related),
             Command::DuplicateTask { key } => self.duplicate_task(&key),
             Command::DuplicateTaskWithOptions { key, options } => {
                 self.duplicate_task_with_options(&key, options)
@@ -1859,6 +1860,16 @@ impl Engine {
                 format!(
                     "Updated {} dependencies of \"{}\"",
                     waiting_on.len(),
+                    title(key)
+                ),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::SetRelated { key, related } => Some(make(
+                "SetRelated",
+                format!(
+                    "Updated {} related links of \"{}\"",
+                    related.len(),
                     title(key)
                 ),
                 Some(key.clone()),
@@ -4391,7 +4402,37 @@ impl Engine {
         Ok(Outcome::updated(key))
     }
 
-    /// True when following `waiting_on` links from `from` reaches `target`.
+    fn set_related(&mut self, key: &str, related: Vec<TaskKey>) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut next = Vec::new();
+        for related_key in related {
+            let related_key = related_key.trim().to_owned();
+            if related_key.is_empty() {
+                continue;
+            }
+            if related_key == key {
+                return Err(EngineError::InvalidTask(
+                    "A task cannot be related to itself".to_owned(),
+                ));
+            }
+            if seen.insert(related_key.clone()) {
+                next.push(related_key);
+            }
+        }
+        let mut task = self.tasks[index].clone();
+        task.related = next;
+        let key = task.key();
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key))
+    }
     /// Dangling links are skipped, so an imported file cannot fake a cycle.
     fn dependency_chain_reaches(&self, from: &str, target: &str) -> bool {
         let mut pending = vec![from.to_owned()];
@@ -4504,6 +4545,7 @@ impl Engine {
                 .collect();
             copy.created_at = Utc::now();
             copy.archived = false;
+            copy.related.clear();
             if !options.include_comments {
                 copy.comments.clear();
             }
@@ -4615,6 +4657,7 @@ impl Engine {
         copy.comments.clear();
         copy.time_entries.clear();
         copy.waiting_on.clear();
+        copy.related.clear();
         copy.activity.clear();
         copy.activity.push(ActivityEntry::new(
             "created",
@@ -5949,10 +5992,11 @@ impl Engine {
 
         let mut changed = Vec::new();
         for task in &mut self.tasks {
-            let before = task.waiting_on.len();
+            let before = task.waiting_on.len() + task.related.len();
             task.waiting_on
                 .retain(|dependency| !keys.contains(dependency));
-            if task.waiting_on.len() != before {
+            task.related.retain(|related| !keys.contains(related));
+            if task.waiting_on.len() + task.related.len() != before {
                 changed.push(task.key());
             }
         }
@@ -13802,6 +13846,68 @@ mod tests {
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         assert!(reopened.config().space_templates.is_empty());
+    }
+
+    #[test]
+    fn related_tasks_persist_and_clean_up() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let a = engine
+            .execute(Command::CreateTask {
+                title: "Design".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let b = engine
+            .execute(Command::CreateTask {
+                title: "Build".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let c = engine
+            .execute(Command::CreateTask {
+                title: "Launch".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::SetRelated {
+                key: a.clone(),
+                related: vec![b.clone(), c.clone(), b.clone()],
+            })
+            .unwrap();
+        assert_eq!(engine.task(&a).unwrap().related, vec![b.clone(), c.clone()]);
+        assert!(engine
+            .execute(Command::SetRelated {
+                key: a.clone(),
+                related: vec![a.clone()],
+            })
+            .is_err());
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            reopened.task(&a).unwrap().related,
+            vec![b.clone(), c.clone()]
+        );
+
+        // Deleting a linked task removes the stale link from the survivor.
+        reopened
+            .execute(Command::DeleteTask { key: b.clone() })
+            .unwrap();
+        assert_eq!(reopened.task(&a).unwrap().related, vec![c.clone()]);
+
+        let copy = reopened
+            .execute(Command::DuplicateTask { key: a.clone() })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(reopened.task(&copy).unwrap().related.is_empty());
     }
 
     #[test]

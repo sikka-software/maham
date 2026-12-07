@@ -612,8 +612,9 @@ building more screens.
 - [x] Warn before closing a task that still has open subtasks, unresolved
       checklist items, or unfinished dependencies, with a consolidated bulk
       dialog and an explicit Complete anyway override.
-- [ ] Relationships: link related tasks and Docs, unlink, open in a side panel,
-      and show reverse links.
+- [x] **Partial:** related-task links stored in `related:` frontmatter with
+      clickable direct and reverse references and add/remove actions. Linking
+      Docs, side-panel previews, and link metadata remain.
 - [x] Duplicate task with a chooser for subtasks, comments, attachments,
       checklists, fields, time entries, and destination. Subtasks copy
       recursively with remapped parent and waiting-on links, attachments get

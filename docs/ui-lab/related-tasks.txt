@@ -1,0 +1,16 @@
+# Related tasks: open a task, add a non-blocking related link, and capture the
+# panel section with both the direct and reverse reference. Run from the
+# repository root with a populated scratch workspace:
+#
+#   Copy-Item -Recurse target\parity-workspace target\ui-lab\related-workspace
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/related-workspace `
+#       --script docs/ui-lab/related-tasks.txt --out target/ui-lab/related-tasks
+resize 1440x1000
+click "All Tasks"
+click "Book the dentist"
+scroll "Related" 500
+click "Add related task"
+click "Update the changelog"
+scroll "Related" 80
+shot related-tasks

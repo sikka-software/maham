@@ -28,6 +28,8 @@ struct Frontmatter {
     parent: Option<String>,
     #[serde(default)]
     waiting_on: Vec<String>,
+    #[serde(default)]
+    related: Vec<String>,
     title: Option<String>,
     #[serde(default = "default_status_id")]
     status: String,
@@ -369,6 +371,11 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
             .into_iter()
             .filter(|key| !key.trim().is_empty())
             .collect(),
+        related: frontmatter
+            .related
+            .into_iter()
+            .filter(|key| !key.trim().is_empty())
+            .collect(),
         title,
         status,
         status_kind,
@@ -414,6 +421,16 @@ pub fn serialize_task(task: &Task) -> String {
     if !task.waiting_on.is_empty() {
         out.push_str("waiting_on: [");
         for (index, key) in task.waiting_on.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&yaml_string(key));
+        }
+        out.push_str("]\n");
+    }
+    if !task.related.is_empty() {
+        out.push_str("related: [");
+        for (index, key) in task.related.iter().enumerate() {
             if index > 0 {
                 out.push_str(", ");
             }

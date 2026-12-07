@@ -7,8 +7,8 @@ use web_time::Instant;
 
 use chrono::{DateTime, Datelike, Days, Local, NaiveDate, NaiveDateTime, TimeZone, Utc, Weekday};
 use egui::{
-    pos2, vec2, Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
+    pos2, vec2, Align, Align2, Color32, CornerRadius, Frame, Label, Layout, Margin, Rect, RichText,
+    Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
 };
 use maham_engine::{
     format_duration, list_name, list_space, parse_duration, Checklist, Command, Comment, Engine,
@@ -613,6 +613,7 @@ impl EditorState {
                 self.show_notes(ui, tokens);
                 self.show_custom_fields(ui, tokens, engine, toast);
                 self.show_dependencies(ui, tokens, engine, toast);
+                self.show_relationships(ui, tokens, engine, toast);
                 self.show_subtasks(ui, tokens, engine, toast);
                 self.show_checklists(ui, tokens, engine, toast);
                 ui.add_space(SPACE_3);
@@ -4244,6 +4245,147 @@ impl EditorState {
                             waiting_on: next,
                         }) {
                             toast.error(format!("Could not add dependency: {err}"));
+                        }
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.add_space(SPACE_2);
+    }
+
+    fn show_relationships(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let Some(key) = self.task_key.clone() else {
+            return;
+        };
+        let Some(task) = engine.task(&key).cloned() else {
+            return;
+        };
+        let mut related: Vec<(String, String)> = Vec::new();
+        for related_key in &task.related {
+            if let Some(target) = engine.task(related_key) {
+                related.push((target.key(), target.title.clone()));
+            }
+        }
+        let reverse: Vec<(String, String)> = engine
+            .tasks()
+            .iter()
+            .filter(|candidate| candidate.key() != key && candidate.related.contains(&key))
+            .map(|candidate| (candidate.key(), candidate.title.clone()))
+            .collect();
+
+        ui.add_space(SPACE_4);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let (icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            widgets::paint_icon(
+                ui.painter(),
+                icon,
+                Icon::Connector,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            ui.label(
+                RichText::new("Related")
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+        });
+        ui.add_space(SPACE_1);
+
+        for (related_key, title) in &related {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                let label = ui.add(
+                    Label::new(
+                        RichText::new(title)
+                            .font(fonts::regular(12.0))
+                            .color(tokens.text),
+                    )
+                    .sense(Sense::click()),
+                );
+                if label.clicked() {
+                    let _ = engine.execute(Command::SelectTask {
+                        key: Some(related_key.clone()),
+                    });
+                }
+                if ui
+                    .small_button("x")
+                    .on_hover_text("Remove related task")
+                    .clicked()
+                {
+                    let mut next = task.related.clone();
+                    next.retain(|existing| existing != related_key);
+                    if let Err(err) = engine.execute(Command::SetRelated {
+                        key: key.clone(),
+                        related: next,
+                    }) {
+                        toast.error(format!("Could not remove related task: {err}"));
+                    }
+                }
+            });
+        }
+        for (source_key, title) in &reverse {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                let label = ui
+                    .add(
+                        Label::new(
+                            RichText::new(format!("{title} · related from another task"))
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_faint),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_text("This task links here");
+                if label.clicked() {
+                    let _ = engine.execute(Command::SelectTask {
+                        key: Some(source_key.clone()),
+                    });
+                }
+            });
+        }
+
+        let candidates: Vec<(String, String)> = engine
+            .tasks()
+            .iter()
+            .filter(|candidate| {
+                let candidate_key = candidate.key();
+                candidate_key != key
+                    && !task.related.contains(&candidate_key)
+                    && !candidate.related.contains(&key)
+            })
+            .map(|candidate| (candidate.key(), candidate.title.clone()))
+            .collect();
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            let add = widgets::button(ui, tokens, "Add related task", ButtonStyle::Ghost, false);
+            egui::Popup::menu(&add).show(|ui| {
+                widgets::menu_ui(ui, tokens);
+                if candidates.is_empty() {
+                    ui.label(
+                        RichText::new("No other tasks")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+                for (candidate_key, title) in &candidates {
+                    if widgets::menu_item(ui, tokens, Icon::Connector, title, tokens.text_muted)
+                        .clicked()
+                    {
+                        let mut next = task.related.clone();
+                        next.push(candidate_key.clone());
+                        if let Err(err) = engine.execute(Command::SetRelated {
+                            key: key.clone(),
+                            related: next,
+                        }) {
+                            toast.error(format!("Could not add related task: {err}"));
                         }
                         ui.close();
                     }

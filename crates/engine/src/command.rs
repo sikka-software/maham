@@ -172,6 +172,11 @@ pub enum Command {
         key: TaskKey,
         waiting_on: Vec<TaskKey>,
     },
+    /// Replaces this task's non-blocking related-task links.
+    SetRelated {
+        key: TaskKey,
+        related: Vec<TaskKey>,
+    },
     /// Copies a task into the same list under a new id with the quick defaults.
     DuplicateTask {
         key: TaskKey,
