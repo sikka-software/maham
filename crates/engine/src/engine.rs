@@ -42,11 +42,11 @@ use crate::store::FsTaskStore;
 use crate::store::StoreError;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
-    column_id_for_field, next_field_id, next_view_id, next_view_name, ColumnConfig, FieldDef,
-    FieldKind, FieldSpec, FolderTemplate, ListTemplate, SavedFilter, SortSpec, SpaceTemplate,
-    ViewConfig, ViewKind, ViewSettings, WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST,
-    COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE,
-    COL_TRACKED_TIME,
+    column_id_for_field, next_field_id, next_view_id, next_view_name, ChecklistTemplate,
+    ColumnConfig, FieldDef, FieldKind, FieldSpec, FolderTemplate, ListTemplate, SavedFilter,
+    SortSpec, SpaceTemplate, ViewConfig, ViewKind, ViewSettings, WorkspaceConfig, COL_CREATED_AT,
+    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE,
+    COL_TITLE, COL_TRACKED_TIME,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -1097,6 +1097,15 @@ impl Engine {
             Command::CreateTask { title, list } => self.create_task(title, list),
             Command::SaveTaskAsTemplate { key, name } => self.save_task_as_template(&key, name),
             Command::DeleteTaskTemplate { id } => self.delete_task_template(&id),
+            Command::SaveChecklistTemplate {
+                key,
+                checklist_id,
+                name,
+            } => self.save_checklist_template(&key, &checklist_id, name),
+            Command::DeleteChecklistTemplate { id } => self.delete_checklist_template(&id),
+            Command::AddChecklistFromTemplate { key, template } => {
+                self.add_checklist_from_template(&key, &template)
+            }
             Command::CreateTaskFromTemplate {
                 template,
                 list,
@@ -1649,6 +1658,55 @@ impl Engine {
                     format!("Deleted template \"{name}\""),
                     None,
                     AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::SaveChecklistTemplate {
+                key,
+                checklist_id,
+                name,
+            } => {
+                let checklist_name = checklist_name(key, checklist_id);
+                let name = name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(&checklist_name)
+                    .to_owned();
+                Some(make(
+                    "SaveChecklistTemplate",
+                    format!("Saved checklist \"{name}\" as a template"),
+                    Some(key.clone()),
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::DeleteChecklistTemplate { id } => {
+                let name = self
+                    .config
+                    .checklist_templates
+                    .iter()
+                    .find(|template| template.id == *id)
+                    .map(|template| template.name.clone())
+                    .unwrap_or_else(|| id.clone());
+                Some(make(
+                    "DeleteChecklistTemplate",
+                    format!("Deleted checklist template \"{name}\""),
+                    None,
+                    AuditSnapshot::config(self.config.clone()),
+                ))
+            }
+            Command::AddChecklistFromTemplate { key, template } => {
+                let name = self
+                    .config
+                    .checklist_templates
+                    .iter()
+                    .find(|candidate| candidate.id == *template)
+                    .map(|candidate| candidate.name.clone())
+                    .unwrap_or_else(|| template.clone());
+                Some(make(
+                    "AddChecklistFromTemplate",
+                    format!("Added checklist \"{name}\" to \"{}\"", title(key)),
+                    Some(key.clone()),
+                    AuditSnapshot::task(self.task(key).cloned()),
                 ))
             }
             Command::CreateTaskFromTemplate {
@@ -3066,6 +3124,87 @@ impl Engine {
             self.save_config()?;
         }
         Ok(Outcome::none())
+    }
+
+    fn save_checklist_template(
+        &mut self,
+        key: &str,
+        checklist_id: &str,
+        name: Option<String>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let checklist = self
+            .task(key)
+            .and_then(|task| {
+                task.checklists
+                    .iter()
+                    .find(|checklist| checklist.id == checklist_id)
+            })
+            .cloned()
+            .ok_or_else(|| EngineError::ChecklistNotFound(checklist_id.to_owned()))?;
+        let name = name
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| checklist.name.clone());
+        let mut template = ChecklistTemplate::new(name);
+        template.items = checklist
+            .items
+            .iter()
+            .map(|item| item.text.clone())
+            .filter(|text| !text.trim().is_empty())
+            .collect();
+        let id = template.id.clone();
+        self.config.checklist_templates.push(template);
+        self.save_config()?;
+        Ok(Outcome::notice(format!("Checklist template saved ({id})")))
+    }
+
+    fn delete_checklist_template(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        let before = self.config.checklist_templates.len();
+        self.config
+            .checklist_templates
+            .retain(|template| template.id != id);
+        if self.config.checklist_templates.len() == before {
+            return Err(EngineError::InvalidTask(format!(
+                "Checklist template '{id}' was not found"
+            )));
+        }
+        self.save_config()?;
+        Ok(Outcome::notice("Checklist template deleted"))
+    }
+
+    fn add_checklist_from_template(
+        &mut self,
+        key: &str,
+        template_id: &str,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let template = self
+            .config
+            .checklist_templates
+            .iter()
+            .find(|template| template.id == template_id)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::InvalidTask(format!(
+                    "Checklist template '{template_id}' was not found"
+                ))
+            })?;
+        let index = self.task_index(key)?;
+        let mut task = self.tasks[index].clone();
+        let mut checklist = Checklist::new(template.name);
+        for text in template.items {
+            checklist.items.push(ChecklistItem::new(text));
+        }
+        task.checklists.push(checklist);
+        task.activity.push(ActivityEntry::new(
+            "checklist",
+            "added a checklist from a template",
+        ));
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        Ok(Outcome::updated(key.to_owned()))
     }
 
     fn create_task_from_template(
@@ -14191,6 +14330,70 @@ mod tests {
         let kept = engine.task(&other).unwrap();
         assert_eq!(kept.body, "Keep me");
         assert!(kept.comments.is_empty());
+    }
+
+    #[test]
+    fn checklist_templates_save_apply_and_delete() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Release".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let mut checklist = Checklist::new("Release steps");
+        checklist.items.push(ChecklistItem::new("Draft notes"));
+        checklist.items.push(ChecklistItem::new("Ship build"));
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    checklists: Some(vec![checklist.clone()]),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::SaveChecklistTemplate {
+                key: key.clone(),
+                checklist_id: checklist.id.clone(),
+                name: None,
+            })
+            .unwrap();
+        let template = engine.config().checklist_templates[0].clone();
+        assert_eq!(template.name, "Release steps");
+        assert_eq!(template.items, ["Draft notes", "Ship build"]);
+
+        let other = engine
+            .execute(Command::CreateTask {
+                title: "Next release".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::AddChecklistFromTemplate {
+                key: other.clone(),
+                template: template.id.clone(),
+            })
+            .unwrap();
+        let task = engine.task(&other).unwrap();
+        assert_eq!(task.checklists.len(), 1);
+        assert_eq!(task.checklists[0].items.len(), 2);
+        assert!(!task.checklists[0].items[0].done);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.config().checklist_templates.len(), 1);
+        reopened
+            .execute(Command::DeleteChecklistTemplate {
+                id: template.id.clone(),
+            })
+            .unwrap();
+        assert!(reopened.config().checklist_templates.is_empty());
     }
 
     #[test]

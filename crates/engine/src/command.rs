@@ -25,6 +25,18 @@ pub enum Command {
     DeleteTaskTemplate {
         id: String,
     },
+    SaveChecklistTemplate {
+        key: TaskKey,
+        checklist_id: String,
+        name: Option<String>,
+    },
+    DeleteChecklistTemplate {
+        id: String,
+    },
+    AddChecklistFromTemplate {
+        key: TaskKey,
+        template: String,
+    },
     CreateTaskFromTemplate {
         template: String,
         list: Option<String>,

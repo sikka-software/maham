@@ -56,9 +56,9 @@ pub use store::FsTaskStore;
 pub use store::{MemoryTaskStore, StoreError, StoreKind, TaskStore};
 pub use view::{
     column_id_for_field, default_views, field_id_from_column, is_builtin_column, next_field_id,
-    next_view_id, next_view_name, ColumnConfig, FieldDef, FieldKind, FieldSpec, FolderTemplate,
-    ListTemplate, SavedFilter, SortSpec, SpaceTemplate, ViewConfig, ViewKind, ViewSettings,
-    WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST,
-    COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE,
+    next_view_id, next_view_name, ChecklistTemplate, ColumnConfig, FieldDef, FieldKind, FieldSpec,
+    FolderTemplate, ListTemplate, SavedFilter, SortSpec, SpaceTemplate, ViewConfig, ViewKind,
+    ViewSettings, WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE,
+    COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE,
     COL_TRACKED_TIME, COL_WATCHERS,
 };

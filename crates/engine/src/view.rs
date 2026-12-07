@@ -561,6 +561,32 @@ impl SpaceTemplate {
     }
 }
 
+/// A reusable checklist body: a name plus plain item texts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChecklistTemplate {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<String>,
+}
+
+impl ChecklistTemplate {
+    pub fn new(name: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "ct{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: name.into().trim().to_owned(),
+            items: Vec::new(),
+        }
+    }
+}
+
 /// Everything that describes how a workspace is presented and extended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -594,6 +620,9 @@ pub struct WorkspaceConfig {
     /// Reusable Space snapshots (statuses, folders, lists, and tasks).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub space_templates: Vec<SpaceTemplate>,
+    /// Reusable checklist item lists saved from a task.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checklist_templates: Vec<ChecklistTemplate>,
     pub fields: Vec<FieldDef>,
     pub columns: Vec<ColumnConfig>,
     /// Manual width of the flexible Name column, in points. `None` fills the
@@ -620,6 +649,7 @@ impl Default for WorkspaceConfig {
             list_templates: Vec::new(),
             folder_templates: Vec::new(),
             space_templates: Vec::new(),
+            checklist_templates: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
             title_width: None,
@@ -801,6 +831,20 @@ impl WorkspaceConfig {
                 !folder.name.is_empty()
             });
             true
+        });
+
+        let mut seen_checklist_template_ids = std::collections::BTreeSet::new();
+        self.checklist_templates.retain_mut(|template| {
+            template.id = template.id.trim().to_owned();
+            template.name = template.name.trim().to_owned();
+            template.items.retain_mut(|item| {
+                *item = item.trim().to_owned();
+                !item.is_empty()
+            });
+            if template.name.is_empty() || template.id.is_empty() {
+                return false;
+            }
+            seen_checklist_template_ids.insert(template.id.clone())
         });
 
         if self.views.is_empty() {

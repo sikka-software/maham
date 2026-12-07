@@ -601,8 +601,8 @@ building more screens.
 - [x] **Partial:** multiple checklists are stored in frontmatter and shown in
       the task panel with collapse/expand, inline rename, done/total progress,
       checklist reordering, add/delete items, item reordering, checkboxes,
-      assignee menus, and ISO due dates. Task templates still need a checklist
-      editor; saving and applying checklists already works.
+      assignee menus, ISO due dates, and reusable checklist templates.
+      Templates with item due/assignee metadata remain.
 - [x] Convert a checklist item to a subtask (assignee and due date move with
       it) and convert a direct subtask back into a checklist item. Both are
       confirmed inline, audited as one command, and the reverse conversion moves
@@ -1486,7 +1486,8 @@ Implement every non-AI ClickUp card:
       Templates copy title, priority, tags, assignees, watchers, body,
       checklists, fields, and estimate. Template Center, previews, editing,
       sharing, subtasks, attachments, and date remapping remain.
-- [ ] Checklist templates.
+- [x] Checklist templates: save any checklist from the task panel and add it
+      from the checklist menu; item text only.
 - [x] **Partial:** list templates capture tasks and nested subtasks with status
       names, fields, checklists, estimates, and absolute/relative dates, and
       apply into a space with fresh ids, remapped parents, optional date

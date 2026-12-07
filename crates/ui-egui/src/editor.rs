@@ -4797,6 +4797,8 @@ impl EditorState {
         let Some(key) = self.task_key.clone() else {
             return;
         };
+        let checklist_templates = engine.config().checklist_templates.clone();
+        let mut action: Option<Action> = None;
 
         ui.add_space(SPACE_4);
         ui.horizontal(|ui| {
@@ -4814,10 +4816,50 @@ impl EditorState {
                     .font(fonts::semibold(13.0))
                     .color(tokens.text),
             );
+            if !checklist_templates.is_empty() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let add = widgets::icon_button(ui, tokens, Icon::Plus, "Add checklist", false);
+                    egui::Popup::menu(&add).show(|ui| {
+                        widgets::menu_ui(ui, tokens);
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::CheckCheck,
+                            "Blank checklist",
+                            tokens.text,
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::AddChecklist);
+                            ui.close();
+                        }
+                        for template in &checklist_templates {
+                            if widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::Layers,
+                                &template.name,
+                                tokens.text,
+                            )
+                            .clicked()
+                            {
+                                if let Err(err) =
+                                    engine.execute(Command::AddChecklistFromTemplate {
+                                        key: key.clone(),
+                                        template: template.id.clone(),
+                                    })
+                                {
+                                    toast.error(format!("Could not add checklist: {err}"));
+                                }
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+            }
         });
         ui.add_space(SPACE_1);
 
-        let mut action: Option<Action> = None;
         let checklists = self.checklists.clone();
         if checklists.is_empty() {
             ui.horizontal(|ui| {
@@ -4925,6 +4967,23 @@ impl EditorState {
                             name: checklist.name.clone(),
                             items: checklist.items.len(),
                         });
+                    }
+                    if widgets::icon_button(
+                        ui,
+                        tokens,
+                        Icon::Layers,
+                        "Save checklist as template",
+                        false,
+                    )
+                    .clicked()
+                    {
+                        if let Err(err) = engine.execute(Command::SaveChecklistTemplate {
+                            key: key.clone(),
+                            checklist_id: checklist.id.clone(),
+                            name: Some(checklist.name.clone()),
+                        }) {
+                            toast.error(format!("Could not save checklist template: {err}"));
+                        }
                     }
                     let down = ui
                         .add_enabled_ui(checklist_index + 1 < checklists.len(), |ui| {

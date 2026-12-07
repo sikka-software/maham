@@ -1001,8 +1001,8 @@ still TODO.
   (assignee, due date, and completion move across) and direct subtasks convert
   back into checklist items after an inline confirmation; created subtasks
   report their key in a toast, and reverse conversions move the child to the
-  trash. Checklist editing in the template manager is still open; saving and
-  applying template checklists already works. Reference:
+  trash. Any checklist can be saved as a reusable template from its header and
+  added later from the checklist menu. Reference:
   `target/ui-lab/checklists/checklist-rename.png`,
   `target/ui-lab/checklists/checklist-assignee-due.png`,
   `target/ui-lab/checklists/checklist-item-menu.png`,
