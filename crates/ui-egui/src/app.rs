@@ -16223,7 +16223,46 @@ impl MahamApp {
         grouped: bool,
         row_numbers: bool,
     ) {
-        let config = self.engine.config().clone();
+        let mut config = self.engine.config().clone();
+        if let ListFilter::List(active) = self.engine.list_filter() {
+            if let Some(meta) = config.list_meta.get(active).cloned() {
+                let custom: Vec<ColumnConfig> = config
+                    .columns
+                    .iter()
+                    .filter(|column| column.id.starts_with("field:"))
+                    .cloned()
+                    .collect();
+                if !custom.is_empty() {
+                    let mut ordered = Vec::new();
+                    for field in &meta.field_order {
+                        let column_id = format!("field:{field}");
+                        if let Some(column) = custom.iter().find(|column| column.id == column_id) {
+                            ordered.push(column.clone());
+                        }
+                    }
+                    for column in &custom {
+                        if !ordered.iter().any(|existing| existing.id == column.id) {
+                            ordered.push(column.clone());
+                        }
+                    }
+                    let mut ordered = ordered.into_iter();
+                    for column in &mut config.columns {
+                        if column.id.starts_with("field:") {
+                            if let Some(next) = ordered.next() {
+                                *column = next;
+                            }
+                        }
+                    }
+                }
+                for column in &mut config.columns {
+                    if let Some(field) = column.id.strip_prefix("field:") {
+                        if meta.hidden_fields.iter().any(|hidden| hidden == field) {
+                            column.visible = false;
+                        }
+                    }
+                }
+            }
+        }
         let table_width = ui.available_width() + CENTRAL_PAD_LEFT + CENTRAL_PAD_RIGHT;
         let layout = table::TableLayout::new(table_width, &config, row_numbers);
         let today = self.engine.today();

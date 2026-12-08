@@ -1210,11 +1210,14 @@ still TODO.
   colours, groups, order, and a default. Reference:
   `target/ui-lab/list-statuses/list-statuses.png` and
   `list-status-added.png`.
-- List settings can mark workspace custom fields as **Required**. Completing a
-  task in that List counts empty required fields in the unresolved-work dialog
-  and offers **Complete anyway**. Warning totals also include required fields in
-  bulk completion. Reference:
-  `target/ui-lab/required-fields/required-fields-warning.png`.
+- List settings can mark workspace custom fields as **Required**, reorder them
+  with up/down controls, and hide them with **Show** checkboxes. The list view
+  applies the saved order and visibility only while that List is selected.
+  Completing a task in that List counts empty required fields in the
+  unresolved-work dialog and offers **Complete anyway**. Warning totals also
+  include required fields in bulk completion. Reference:
+  `target/ui-lab/required-fields/required-fields-warning.png` and
+  `target/ui-lab/list-field-order/list-field-order.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format
   (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
   (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task

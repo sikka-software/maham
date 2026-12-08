@@ -1,0 +1,8 @@
+# List field order: show the per-List field order and visibility controls. The
+# workspace needs `Client` and `Region` text fields; the runbook seeds them into
+# a copy of the parity workspace.
+resize 1440x1000
+right_click "Design"
+click "List settings"
+scroll "Save List" 180
+shot list-field-order

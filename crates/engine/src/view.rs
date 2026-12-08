@@ -621,6 +621,12 @@ pub struct ListMeta {
     /// Custom field ids that should be filled before a task is completed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_fields: Vec<String>,
+    /// Custom field ids in the order shown for this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field_order: Vec<String>,
+    /// Custom field ids hidden for this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_fields: Vec<String>,
     /// Local privacy label; Maham has no accounts or access control.
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
@@ -934,6 +940,20 @@ impl WorkspaceConfig {
             let mut seen = std::collections::BTreeSet::new();
             meta.required_fields = meta
                 .required_fields
+                .into_iter()
+                .map(|field| field.trim().to_owned())
+                .filter(|field| !field.is_empty() && seen.insert(field.clone()))
+                .collect();
+            let mut seen = std::collections::BTreeSet::new();
+            meta.field_order = meta
+                .field_order
+                .into_iter()
+                .map(|field| field.trim().to_owned())
+                .filter(|field| !field.is_empty() && seen.insert(field.clone()))
+                .collect();
+            let mut seen = std::collections::BTreeSet::new();
+            meta.hidden_fields = meta
+                .hidden_fields
                 .into_iter()
                 .map(|field| field.trim().to_owned())
                 .filter(|field| !field.is_empty() && seen.insert(field.clone()))

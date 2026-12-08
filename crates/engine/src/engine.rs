@@ -7238,6 +7238,18 @@ impl Engine {
             }
         }
         meta.required_fields = required;
+        let known: std::collections::BTreeSet<String> = self
+            .config
+            .fields
+            .iter()
+            .map(|field| field.id.clone())
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        meta.field_order
+            .retain(|id| known.contains(id) && seen.insert(id.clone()));
+        let mut seen = std::collections::BTreeSet::new();
+        meta.hidden_fields
+            .retain(|id| known.contains(id) && seen.insert(id.clone()));
         meta.private = self
             .config
             .list_meta
@@ -16352,6 +16364,53 @@ mod tests {
             })
             .unwrap();
         assert_eq!(engine.completion_warnings(&key).missing_fields, 1);
+    }
+
+    #[test]
+    fn list_field_order_filters_unknown_fields() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "Clients".to_owned(),
+            })
+            .unwrap();
+        for name in ["Client", "Region"] {
+            engine
+                .execute(Command::AddField {
+                    field: FieldSpec {
+                        name: name.to_owned(),
+                        kind: FieldKind::Text,
+                        options: Vec::new(),
+                        option_colors: Default::default(),
+                        description: String::new(),
+                        required: false,
+                        default_value: None,
+                    },
+                })
+                .unwrap();
+        }
+        let client = engine.fields()[0].id.clone();
+        let region = engine.fields()[1].id.clone();
+        engine
+            .execute(Command::SetListMeta {
+                list: "S/Clients".to_owned(),
+                meta: ListMeta {
+                    field_order: vec![region.clone(), client.clone(), "missing".to_owned()],
+                    hidden_fields: vec![client.clone(), "missing".to_owned()],
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let meta = engine.config().list_meta.get("S/Clients").unwrap();
+        assert_eq!(meta.field_order, vec![region, client.clone()]);
+        assert_eq!(meta.hidden_fields, vec![client]);
     }
 
     #[test]

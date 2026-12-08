@@ -1437,6 +1437,8 @@ struct ListMetaDraft {
     due: String,
     assignee: Option<String>,
     required_fields: Vec<String>,
+    field_order: Vec<String>,
+    hidden_fields: Vec<String>,
     export_format: ExportFormat,
     error: Option<String>,
 }
@@ -2104,6 +2106,8 @@ fn list_settings(
                     .unwrap_or_default();
                 draft.assignee = meta.assignee;
                 draft.required_fields = meta.required_fields;
+                draft.field_order = meta.field_order;
+                draft.hidden_fields = meta.hidden_fields;
                 draft.error = None;
             }
             ui.horizontal_wrapped(|ui| {
@@ -2265,6 +2269,69 @@ fn list_settings(
                     .font(fonts::regular(10.5))
                     .color(tokens.text_faint),
                 );
+                draft
+                    .field_order
+                    .retain(|id| custom_fields.iter().any(|field| &field.id == id));
+                draft
+                    .hidden_fields
+                    .retain(|id| custom_fields.iter().any(|field| &field.id == id));
+                for field in &custom_fields {
+                    if !draft.field_order.contains(&field.id) {
+                        draft.field_order.push(field.id.clone());
+                    }
+                }
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new("Field order and visibility")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                let ordered: Vec<_> = draft
+                    .field_order
+                    .iter()
+                    .filter_map(|id| custom_fields.iter().find(|field| &field.id == id))
+                    .collect();
+                for (index, field) in ordered.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let mut visible = !draft.hidden_fields.contains(&field.id);
+                        if ui
+                            .checkbox(&mut visible, format!("Show {}", field.name))
+                            .changed()
+                        {
+                            if visible {
+                                draft.hidden_fields.retain(|id| id != &field.id);
+                            } else {
+                                draft.hidden_fields.push(field.id.clone());
+                            }
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if index + 1 < ordered.len()
+                                && widgets::icon_button(
+                                    ui,
+                                    tokens,
+                                    Icon::ChevronDown,
+                                    &format!("Move {} down", field.name),
+                                    false,
+                                )
+                                .clicked()
+                            {
+                                draft.field_order.swap(index, index + 1);
+                            }
+                            if index > 0
+                                && widgets::icon_button(
+                                    ui,
+                                    tokens,
+                                    Icon::ChevronUp,
+                                    &format!("Move {} up", field.name),
+                                    false,
+                                )
+                                .clicked()
+                            {
+                                draft.field_order.swap(index, index - 1);
+                            }
+                        });
+                    });
+                }
             }
             if let Some(error) = &draft.error {
                 ui.add_space(SPACE_1);
@@ -2331,6 +2398,8 @@ fn list_settings(
                                     due_date: Some(due),
                                     assignee: draft.assignee.clone(),
                                     required_fields: draft.required_fields.clone(),
+                                    field_order: draft.field_order.clone(),
+                                    hidden_fields: draft.hidden_fields.clone(),
                                     ..Default::default()
                                 },
                             });
@@ -2347,6 +2416,8 @@ fn list_settings(
                                 due_date: due,
                                 assignee: draft.assignee.clone(),
                                 required_fields: draft.required_fields.clone(),
+                                field_order: draft.field_order.clone(),
+                                hidden_fields: draft.hidden_fields.clone(),
                                 ..Default::default()
                             },
                         });
