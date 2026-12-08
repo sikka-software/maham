@@ -648,6 +648,10 @@ pub enum Command {
         id: String,
         offset: isize,
     },
+    /// Advances a task to the next status in its effective catalogue.
+    AdvanceTaskStatus {
+        key: TaskKey,
+    },
     /// Marks one status as the default for new tasks.
     SetDefaultStatus {
         space: Option<String>,

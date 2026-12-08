@@ -2038,6 +2038,7 @@ impl MahamApp {
                 };
                 self.request_toggle(&key, Some(message));
             }
+            TaskAction::AdvanceStatus => self.advance_task_status(&key),
             TaskAction::AssignToMe => {
                 let Some(person) = self.engine.active_current_person().map(|p| p.name.clone())
                 else {
@@ -2146,6 +2147,19 @@ impl MahamApp {
                 // it, so a single Enter in the palette can never delete a task.
                 self.editor.request_delete();
             }
+        }
+    }
+
+    fn advance_task_status(&mut self, key: &str) {
+        match self.engine.execute(Command::AdvanceTaskStatus {
+            key: key.to_owned(),
+        }) {
+            Ok(outcome) => {
+                if let Some(notice) = outcome.notice {
+                    self.toast.success(notice);
+                }
+            }
+            Err(err) => self.toast.error(format!("Could not change status: {err}")),
         }
     }
 
@@ -18518,6 +18532,9 @@ impl MahamApp {
                     {
                         self.toast.error(format!("Could not change status: {err}"));
                     }
+                }
+                table::RowContextAction::AdvanceStatus => {
+                    self.advance_task_status(&key);
                 }
             }
         }

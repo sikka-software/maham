@@ -880,7 +880,10 @@ Implement every non-AI ClickUp field type:
       automation.
 - [x] Board WIP limits per status column with near/at/over indicators.
 - [ ] Status progress pie on tasks.
-- [ ] Quick status cycling from the checkbox/row.
+- [x] Quick status cycling: the task row context menu offers **Advance status**,
+      which moves to the next status in the effective Space/Folder/List
+      catalogue and wraps to the first; the command palette offers the same
+      action for the selected task.
 - [ ] Bulk status changes with mapping between status sets.
 - [ ] Status permissions and status-change automations.
 - [x] Preserve unknown status strings from external files and show a fallback:

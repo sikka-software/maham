@@ -1459,6 +1459,7 @@ impl Engine {
                 checklist_id,
             } => self.convert_subtask_to_checklist_item(&parent, &child, checklist_id),
             Command::ToggleStatus { key } => self.toggle_status(&key),
+            Command::AdvanceTaskStatus { key } => self.advance_task_status(&key),
             Command::DeleteTask { key } => self.delete_task(&key),
             Command::ListTrash => self.list_trash(),
             Command::RestoreTask { trash_id } => self.restore_task(&trash_id),
@@ -2579,6 +2580,12 @@ impl Engine {
             Command::ToggleStatus { key } => Some(make(
                 "ToggleStatus",
                 format!("Changed the status of \"{}\"", title(key)),
+                Some(key.clone()),
+                AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::AdvanceTaskStatus { key } => Some(make(
+                "AdvanceTaskStatus",
+                format!("Advanced the status of \"{}\"", title(key)),
                 Some(key.clone()),
                 AuditSnapshot::task(self.task(key).cloned()),
             )),
@@ -7109,6 +7116,48 @@ impl Engine {
             self.spawn_recurring_occurrence(&source)?;
         }
         Ok(Outcome::updated(key))
+    }
+
+    fn advance_task_status(&mut self, key: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .tasks
+            .iter()
+            .position(|task| task.key() == key)
+            .ok_or_else(|| EngineError::TaskNotFound(key.to_owned()))?;
+        let mut task = self.tasks[index].clone();
+        let statuses = self.config.statuses_for_list(task.list.as_deref());
+        if statuses.is_empty() {
+            return Err(EngineError::InvalidStatus(
+                "A catalogue needs at least one status".to_owned(),
+            ));
+        }
+        let next = statuses
+            .iter()
+            .position(|status| status.id == task.status)
+            .map(|position| (position + 1) % statuses.len())
+            .unwrap_or(0);
+        let target = statuses[next].clone();
+        let was_done = task.is_done();
+        task.status = target.id.clone();
+        task.status_kind = target.kind;
+        task.status_name = target.name.clone();
+        task.status_color = target.color.clone();
+        let recurring_occurrence = (!was_done
+            && target.kind == crate::model::Status::Done
+            && task.recurrence.is_some()
+            && task.due_date.is_some())
+        .then(|| task.clone());
+
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        store.write_task(&task)?;
+        self.tasks[index] = task;
+        self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
+        if let Some(source) = recurring_occurrence {
+            self.spawn_recurring_occurrence(&source)?;
+        }
+        Ok(Outcome::notice(format!("Status set to '{}'", target.name)))
     }
 
     fn delete_task(&mut self, key: &str) -> Result<Outcome, EngineError> {
@@ -12257,6 +12306,31 @@ mod tests {
             .execute(Command::DeleteTask { key: key.clone() })
             .unwrap();
         assert!(engine.task(&key).is_none());
+    }
+
+    #[test]
+    fn advance_status_cycles_through_the_effective_catalogue() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Cycle me".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let statuses = engine.config().statuses_for_list(None).to_vec();
+        assert!(statuses.len() >= 3);
+        for expected in statuses.iter().skip(1) {
+            engine
+                .execute(Command::AdvanceTaskStatus { key: key.clone() })
+                .unwrap();
+            assert_eq!(engine.task(&key).unwrap().status, expected.id);
+        }
+        engine
+            .execute(Command::AdvanceTaskStatus { key: key.clone() })
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().status, statuses[0].id);
     }
 
     #[test]

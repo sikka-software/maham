@@ -950,6 +950,12 @@ still TODO.
   status-grouped view adds a muted fallback group so the task never disappears.
   A status written as a display name is matched back to the catalogue.
   Reference: `target/ui-lab/unknown-status/unknown-status.png`.
+- **Advance status** in the task row context menu and command palette moves a
+  task to the next status in its effective catalogue, wraps at the end, and
+  starts from the first status when the current id is unknown. Completing into a
+  closed status still spawns the next recurring occurrence. Reference:
+  `target/ui-lab/advance-status/advance-status-menu.png` and
+  `advanced-status.png`.
 - Home now opens a ClickUp-style **My Tasks** dashboard instead of the raw
   All Tasks list: `My Tasks` header with Manage cards/settings, a time-based
   greeting, and a configurable two-column card grid. Recents, Agenda, My Work,

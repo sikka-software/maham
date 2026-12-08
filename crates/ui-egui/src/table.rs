@@ -907,6 +907,7 @@ pub enum RowContextAction {
     Duplicate,
     ToggleArchive,
     ToggleStatus,
+    AdvanceStatus,
 }
 
 #[derive(Debug, Default)]
@@ -1174,6 +1175,18 @@ pub fn row(
                     .clicked()
                     {
                         result.context_action = Some(RowContextAction::ToggleStatus);
+                        ui.close();
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Repeat,
+                        "Advance status",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::AdvanceStatus);
                         ui.close();
                     }
                 });

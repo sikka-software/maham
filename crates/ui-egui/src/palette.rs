@@ -165,6 +165,7 @@ pub enum PaletteAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskAction {
     ToggleStatus,
+    AdvanceStatus,
     AssignToMe,
     DueToday,
     DueTomorrow,
@@ -177,8 +178,9 @@ pub enum TaskAction {
 }
 
 impl TaskAction {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::ToggleStatus,
+        Self::AdvanceStatus,
         Self::AssignToMe,
         Self::DueToday,
         Self::DueTomorrow,
@@ -194,6 +196,7 @@ impl TaskAction {
         match self {
             Self::ToggleStatus if done => "Reopen task",
             Self::ToggleStatus => "Complete task",
+            Self::AdvanceStatus => "Advance status",
             Self::AssignToMe => "Assign to me",
             Self::DueToday => "Set due today",
             Self::DueTomorrow => "Set due tomorrow",
@@ -212,6 +215,7 @@ impl TaskAction {
     fn hint(self) -> &'static str {
         match self {
             Self::ToggleStatus => "Status",
+            Self::AdvanceStatus => "Cycle",
             Self::AssignToMe => "Assignee",
             Self::DueToday | Self::DueTomorrow => "Due",
             Self::ToggleWatch => "Watcher",
@@ -227,6 +231,7 @@ impl TaskAction {
         match self {
             Self::ToggleStatus if done => Icon::Repeat,
             Self::ToggleStatus => Icon::CheckCircle,
+            Self::AdvanceStatus => Icon::Repeat,
             Self::AssignToMe => Icon::UserCheck,
             Self::DueToday => Icon::Calendar,
             Self::DueTomorrow => Icon::CalendarDays,
@@ -242,6 +247,7 @@ impl TaskAction {
     fn keywords(self) -> &'static str {
         match self {
             Self::ToggleStatus => "complete reopen done close status task",
+            Self::AdvanceStatus => "advance next cycle status task",
             Self::AssignToMe => "assign me owner person task",
             Self::DueToday => "due today date deadline task",
             Self::DueTomorrow => "due tomorrow date deadline task",

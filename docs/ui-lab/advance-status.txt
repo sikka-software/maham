@@ -1,0 +1,12 @@
+# Quick status cycling: right-click a task row and advance its status. Run
+# from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/advance-status-workspace `
+#       --script docs/ui-lab/advance-status.txt --out target/ui-lab/advance-status
+resize 1440x1000
+click "All Tasks"
+right_click "Audit the design tokens"
+shot advance-status-menu
+click "Advance status"
+shot advanced-status
