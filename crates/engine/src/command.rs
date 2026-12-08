@@ -488,6 +488,18 @@ pub enum Command {
         list: String,
         private: bool,
     },
+    /// Saves local Folder description, colour, and icon.
+    SetFolderMeta {
+        folder: String,
+        description: String,
+        color: String,
+        icon: String,
+    },
+    /// Sets the local-only private label on a Folder.
+    SetFolderPrivate {
+        folder: String,
+        private: bool,
+    },
     SelectTask {
         key: Option<TaskKey>,
     },

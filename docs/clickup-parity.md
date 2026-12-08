@@ -1247,6 +1247,11 @@ still TODO.
   done/overdue counts, effective status breakdown, recent tasks, and a shortcut
   to List settings. Reference:
   `target/ui-lab/list-overview/list-overview.png`.
+- Settings → **Folders** edits a local Folder description, colour, icon, and
+  **Private Folder** label. The colour and icon paint the sidebar folder glyph;
+  private folders get a lock. Metadata follows Folder renames and Space renames,
+  and is removed when the Folder is deleted. Reference:
+  `target/ui-lab/folder-settings/folder-settings.png` and `folder-sidebar.png`.
 - List settings accepts a **Task ID prefix** of 1–10 letters/digits. It is
   uppercased and prepended to new task ids, which remain the Markdown file
   stems; existing files keep their names. Subtasks, template tasks, recurring

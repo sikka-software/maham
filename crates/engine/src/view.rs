@@ -650,6 +650,19 @@ pub struct ListMeta {
     pub private: bool,
 }
 
+/// Local Folder description, colour, icon, and privacy label.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderMeta {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub private: bool,
+}
+
 /// Everything that describes how a workspace is presented and extended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -693,6 +706,9 @@ pub struct WorkspaceConfig {
     /// Local List Info metadata keyed by list identity.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub list_meta: BTreeMap<String, ListMeta>,
+    /// Local Folder settings keyed by `Space/Folder`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folder_meta: BTreeMap<String, FolderMeta>,
     /// Reusable checklist item lists saved from a task.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checklist_templates: Vec<ChecklistTemplate>,
@@ -725,6 +741,7 @@ impl Default for WorkspaceConfig {
             space_templates: Vec::new(),
             space_meta: BTreeMap::new(),
             list_meta: BTreeMap::new(),
+            folder_meta: BTreeMap::new(),
             checklist_templates: Vec::new(),
             fields: Vec::new(),
             columns: default_columns(),
@@ -1015,6 +1032,25 @@ impl WorkspaceConfig {
                 continue;
             }
             self.list_meta.insert(list, meta);
+        }
+
+        let entries: Vec<_> = std::mem::take(&mut self.folder_meta).into_iter().collect();
+        for (folder, mut meta) in entries {
+            let folder = folder.trim().to_owned();
+            if folder.is_empty() {
+                continue;
+            }
+            meta.description = meta.description.trim().to_owned();
+            meta.color = meta.color.trim().to_owned();
+            meta.icon = meta.icon.trim().to_owned();
+            if meta.description.is_empty()
+                && meta.color.is_empty()
+                && meta.icon.is_empty()
+                && !meta.private
+            {
+                continue;
+            }
+            self.folder_meta.insert(folder, meta);
         }
 
         let mut seen_checklist_template_ids = std::collections::BTreeSet::new();
@@ -1697,6 +1733,31 @@ impl WorkspaceConfig {
         }
         self.rename_list_meta_prefix(from, to);
         self.rename_list_statuses_prefix(from, to);
+        self.rename_folder_meta_prefix(from, to);
+    }
+
+    /// Moves Folder settings when a Folder is renamed.
+    pub fn rename_folder_meta(&mut self, from: &str, to: &str) {
+        if let Some(meta) = self.folder_meta.remove(from) {
+            self.folder_meta.insert(to.to_owned(), meta);
+        }
+    }
+
+    /// Moves Folder settings for every Folder under a Space.
+    pub fn rename_folder_meta_prefix(&mut self, from: &str, to: &str) {
+        let prefix = format!("{from}/");
+        let entries: Vec<(String, FolderMeta)> = self
+            .folder_meta
+            .iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .map(|(key, meta)| (key.clone(), meta.clone()))
+            .collect();
+        for (key, meta) in entries {
+            self.folder_meta.remove(&key);
+            if let Some(rest) = key.strip_prefix(&prefix) {
+                self.folder_meta.insert(format!("{to}/{rest}"), meta);
+            }
+        }
     }
 
     /// Moves List Info metadata when a List is renamed or moved.

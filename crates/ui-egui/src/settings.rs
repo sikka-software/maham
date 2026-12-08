@@ -1055,6 +1055,18 @@ pub enum SettingsAction {
         list: String,
         private: bool,
     },
+    /// Saves local Folder description, colour, and icon.
+    SetFolderMeta {
+        folder: String,
+        description: String,
+        color: String,
+        icon: String,
+    },
+    /// Sets the local-only private label on a Folder.
+    SetFolderPrivate {
+        folder: String,
+        private: bool,
+    },
     /// Opens the status manager for one List.
     ManageListStatuses(String),
 }
@@ -1429,6 +1441,15 @@ struct SpaceMetaDraft {
 }
 
 #[derive(Debug, Default)]
+struct FolderMetaDraft {
+    folder: Option<String>,
+    loaded_for: Option<String>,
+    description: String,
+    color: String,
+    icon: String,
+}
+
+#[derive(Debug, Default)]
 struct ListMetaDraft {
     list: Option<String>,
     loaded_for: Option<String>,
@@ -1463,6 +1484,7 @@ pub struct SettingsPage {
     open: bool,
     custom_command: CustomCommandDraft,
     space_meta: SpaceMetaDraft,
+    folder_meta: FolderMetaDraft,
     list_meta: ListMetaDraft,
     /// Space awaiting an archive confirmation.
     space_archive_confirm: Option<String>,
@@ -1491,6 +1513,8 @@ pub struct SettingsPage {
     scroll_to_shortcuts: bool,
     /// A Space menu asked to scroll to the Spaces section.
     scroll_to_spaces: bool,
+    /// A Folder menu asked to scroll to the Folders section.
+    scroll_to_folders: bool,
     /// A List menu asked to scroll to the Lists section.
     scroll_to_lists: bool,
     /// Unsaved local bug report fields and preview state.
@@ -1530,6 +1554,14 @@ impl SettingsPage {
         self.scroll_to_lists = true;
     }
 
+    /// Opens Settings on the Folders section with `folder` selected.
+    pub fn open_folder(&mut self, folder: &str) {
+        self.open();
+        self.folder_meta.folder = Some(folder.to_owned());
+        self.folder_meta.loaded_for = None;
+        self.scroll_to_folders = true;
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         self.reset_profile_drafts();
@@ -1562,6 +1594,7 @@ impl SettingsPage {
         self.scroll_to_shortcuts = false;
         self.scroll_to_spaces = false;
         self.scroll_to_lists = false;
+        self.scroll_to_folders = false;
         self.bug_report = BugReportDraft::default();
         self.about_copied = false;
         self.app_lock = AppLockDraft::default();
@@ -1726,6 +1759,13 @@ impl SettingsPage {
                                 spaces_response.scroll_to_me(Some(Align::TOP));
                                 ui.ctx().request_repaint();
                                 self.scroll_to_spaces = false;
+                            }
+                            let folders_response =
+                                folder_meta(ui, tokens, engine, &mut self.folder_meta, &mut action);
+                            if self.scroll_to_folders {
+                                folders_response.scroll_to_me(Some(Align::TOP));
+                                ui.ctx().request_repaint();
+                                self.scroll_to_folders = false;
                             }
                             let lists_response = list_settings(
                                 ui,
@@ -2074,6 +2114,135 @@ fn space_meta(
             );
             ui.add_space(SPACE_4);
             archived_spaces(ui, tokens, engine, action);
+        },
+    )
+}
+
+fn folder_meta(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    draft: &mut FolderMetaDraft,
+    action: &mut Option<SettingsAction>,
+) -> egui::Response {
+    section(
+        ui,
+        tokens,
+        "Folders",
+        "Local description, colour, icon, and privacy for each Folder.",
+        |ui| {
+            let folders = engine.folders().to_vec();
+            if folders.is_empty() {
+                ui.label(
+                    RichText::new("No Folders yet.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                );
+                return;
+            }
+            let selected = draft
+                .folder
+                .clone()
+                .filter(|folder| folders.iter().any(|candidate| candidate == folder))
+                .unwrap_or_else(|| folders[0].clone());
+            if draft.loaded_for.as_deref() != Some(selected.as_str()) {
+                draft.folder = Some(selected.clone());
+                draft.loaded_for = Some(selected.clone());
+                let meta = engine
+                    .config()
+                    .folder_meta
+                    .get(&selected)
+                    .cloned()
+                    .unwrap_or_default();
+                draft.description = meta.description;
+                draft.color = meta.color;
+                draft.icon = meta.icon;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for folder in &folders {
+                    if ui
+                        .selectable_label(draft.folder.as_deref() == Some(folder.as_str()), folder)
+                        .clicked()
+                    {
+                        draft.folder = Some(folder.clone());
+                    }
+                }
+            });
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Description")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.add(
+                TextEdit::multiline(&mut draft.description)
+                    .desired_rows(2)
+                    .desired_width(380.0)
+                    .hint_text("What this Folder holds"),
+            )
+            .accessible_name("Folder description");
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Colour")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut draft.color)
+                            .desired_width(120.0)
+                            .hint_text("#RRGGBB"),
+                    )
+                    .accessible_name("Folder colour");
+                });
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Icon")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut draft.icon)
+                            .desired_width(160.0)
+                            .hint_text("sparkles"),
+                    )
+                    .accessible_name("Folder icon");
+                });
+            });
+            ui.add_space(SPACE_2);
+            let mut private = engine
+                .config()
+                .folder_meta
+                .get(&selected)
+                .is_some_and(|meta| meta.private);
+            if ui
+                .checkbox(&mut private, "Private Folder")
+                .on_hover_text("Local label only; there are no accounts or access rules.")
+                .changed()
+            {
+                *action = Some(SettingsAction::SetFolderPrivate {
+                    folder: selected.clone(),
+                    private,
+                });
+            }
+            ui.label(
+                RichText::new(
+                    "Local label only. Maham has no accounts or access control, so files stay readable on disk.",
+                )
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+            );
+            ui.add_space(SPACE_2);
+            if widgets::button(ui, tokens, "Save Folder", ButtonStyle::Secondary, false).clicked() {
+                *action = Some(SettingsAction::SetFolderMeta {
+                    folder: selected.clone(),
+                    description: draft.description.clone(),
+                    color: draft.color.clone(),
+                    icon: draft.icon.clone(),
+                });
+            }
         },
     )
 }

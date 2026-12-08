@@ -488,8 +488,11 @@ building more screens.
 
 ### 3.3 Folder settings
 
-- [ ] Folder name, colour, icon, description, and owner.
-- [ ] Folder privacy, members, and permissions.
+- [x] **Partial:** Folder name comes from inline rename; Settings → Folders edits
+      a local description, `#RRGGBB` colour, and built-in icon. Owner remains.
+- [x] **Partial:** a **Private Folder** checkbox stores a local-only privacy
+      label with a no-access-control warning. Members and permissions are out of
+      scope.
 - [ ] Folder statuses and inheritance from the Space.
 - [ ] Folder custom fields and task types.
 - [ ] Folder default views and required views.

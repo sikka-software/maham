@@ -5660,6 +5660,7 @@ impl MahamApp {
         let mut pending_list_overview: Option<String> = None;
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
+        let mut pending_folder_settings: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
         let mut pending_task_move: Option<(String, String)> = None;
         let mut pending_list_move: Option<(String, String, Option<String>)> = None;
@@ -6120,6 +6121,7 @@ impl MahamApp {
                                 collapsed,
                                 0.0,
                                 space_brand(&self.engine, space),
+                                FolderBrand::default(),
                             );
                             if row.toggle.clicked() {
                                 if collapsed {
@@ -6248,6 +6250,7 @@ impl MahamApp {
                                     folder_collapsed,
                                     20.0,
                                     SpaceBrand::default(),
+                                    folder_brand(&self.engine, &format!("{space}/{folder}")),
                                 );
                                 if folder_row.toggle.clicked() {
                                     if folder_collapsed {
@@ -6282,6 +6285,7 @@ impl MahamApp {
                                         &mut create_list_folder,
                                         &mut pending_folder_rename,
                                         &mut pending_folder_delete,
+                                        &mut pending_folder_settings,
                                     );
                                 });
                                 egui::Popup::menu(&folder_row.more).show(|ui| {
@@ -6294,6 +6298,7 @@ impl MahamApp {
                                         &mut create_list_folder,
                                         &mut pending_folder_rename,
                                         &mut pending_folder_delete,
+                                        &mut pending_folder_settings,
                                     );
                                 });
                                 egui::Popup::menu(&folder_row.add).show(|ui| {
@@ -6628,6 +6633,9 @@ impl MahamApp {
         if let Some(name) = pending_folder_delete {
             self.delete_folder(name);
         }
+        if let Some(folder) = pending_folder_settings {
+            self.settings.open_folder(&folder);
+        }
         if let Some((key, list)) = pending_task_move {
             match self.engine.execute(Command::MoveTaskToList {
                 key,
@@ -6677,6 +6685,7 @@ impl MahamApp {
         let mut pending_list_overview: Option<String> = None;
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
+        let mut pending_folder_settings: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
         let mut pending_task_move: Option<(String, String)> = None;
         let mut pending_list_move: Option<(String, String, Option<String>)> = None;
@@ -6829,6 +6838,7 @@ impl MahamApp {
                         collapsed,
                         0.0,
                         space_brand(&self.engine, space),
+                        FolderBrand::default(),
                     );
                     if row.toggle.clicked() {
                         if collapsed {
@@ -6943,6 +6953,7 @@ impl MahamApp {
                             folder_collapsed,
                             20.0,
                             SpaceBrand::default(),
+                            folder_brand(&self.engine, &format!("{space}/{folder}")),
                         );
                         if folder_row.toggle.clicked() {
                             if folder_collapsed {
@@ -6976,6 +6987,7 @@ impl MahamApp {
                                 &mut create_list_folder,
                                 &mut pending_folder_rename,
                                 &mut pending_folder_delete,
+                                &mut pending_folder_settings,
                             );
                         });
                         egui::Popup::menu(&folder_row.more).show(|ui| {
@@ -6988,6 +7000,7 @@ impl MahamApp {
                                 &mut create_list_folder,
                                 &mut pending_folder_rename,
                                 &mut pending_folder_delete,
+                                &mut pending_folder_settings,
                             );
                         });
                         egui::Popup::menu(&folder_row.add).show(|ui| {
@@ -7225,6 +7238,9 @@ impl MahamApp {
         }
         if let Some(name) = pending_folder_delete {
             self.delete_folder(name);
+        }
+        if let Some(folder) = pending_folder_settings {
+            self.settings.open_folder(&folder);
         }
         if let Some((key, list)) = pending_task_move {
             match self.engine.execute(Command::MoveTaskToList {
@@ -25704,6 +25720,39 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not update privacy: {err}")),
                 }
             }
+            SettingsAction::SetFolderMeta {
+                folder,
+                description,
+                color,
+                icon,
+            } => {
+                match self.engine.execute(Command::SetFolderMeta {
+                    folder,
+                    description,
+                    color,
+                    icon,
+                }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not save Folder: {err}")),
+                }
+            }
+            SettingsAction::SetFolderPrivate { folder, private } => {
+                match self
+                    .engine
+                    .execute(Command::SetFolderPrivate { folder, private })
+                {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not update privacy: {err}")),
+                }
+            }
             SettingsAction::ManageListStatuses(list) => {
                 self.settings.close();
                 self.status_manager.open_for_list(list);
@@ -28418,6 +28467,27 @@ fn space_icon(meta: &SpaceMeta) -> Option<Icon> {
     (!icon.is_empty()).then(|| widgets::task_type_icon(icon))
 }
 
+/// Sidebar colour and icon saved for a Folder.
+#[derive(Clone, Copy, Default)]
+struct FolderBrand {
+    color: Option<Color32>,
+    icon: Option<Icon>,
+    private: bool,
+}
+
+fn folder_brand(engine: &Engine, folder: &str) -> FolderBrand {
+    let Some(meta) = engine.config().folder_meta.get(folder) else {
+        return FolderBrand::default();
+    };
+    let icon = meta.icon.trim();
+    FolderBrand {
+        color: crate::theme::parse_color(&meta.color),
+        icon: (!icon.is_empty()).then(|| widgets::task_type_icon(icon)),
+        private: meta.private,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn sidebar_space_row(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -28426,6 +28496,7 @@ fn sidebar_space_row(
     selected: bool,
     collapsed: bool,
     brand: SpaceBrand,
+    folder_brand: FolderBrand,
 ) -> SidebarSpaceRow {
     let width = ui.available_width();
     let (rect, response) =
@@ -28537,15 +28608,29 @@ fn sidebar_space_row(
             widgets::paint_icon(
                 ui.painter(),
                 Rect::from_center_size(icon_center, egui::vec2(15.0, 15.0)),
-                Icon::FolderSymlink,
-                if selected {
+                folder_brand.icon.unwrap_or(Icon::FolderSymlink),
+                folder_brand.color.unwrap_or(if selected {
                     tokens.text
                 } else {
                     tokens.text_faint
-                },
+                }),
                 Color32::TRANSPARENT,
             );
-            rect.left() + 30.0
+            if folder_brand.private {
+                widgets::paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(
+                        egui::pos2(rect.left() + 26.0, rect.center().y),
+                        egui::vec2(10.0, 10.0),
+                    ),
+                    Icon::Lock,
+                    tokens.text_faint,
+                    Color32::TRANSPARENT,
+                );
+                rect.left() + 42.0
+            } else {
+                rect.left() + 30.0
+            }
         }
     };
     let text_right = rect.right() - if hovered { 56.0 } else { 8.0 };
@@ -28650,6 +28735,7 @@ fn sidebar_indented_space_row(
     collapsed: bool,
     indent: f32,
     brand: SpaceBrand,
+    folder_brand: FolderBrand,
 ) -> SidebarSpaceRow {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -28660,7 +28746,16 @@ fn sidebar_indented_space_row(
             Layout::top_down(Align::Min),
             |ui| {
                 ui.set_width(width);
-                sidebar_space_row(ui, tokens, label, kind, selected, collapsed, brand)
+                sidebar_space_row(
+                    ui,
+                    tokens,
+                    label,
+                    kind,
+                    selected,
+                    collapsed,
+                    brand,
+                    folder_brand,
+                )
             },
         )
         .inner
@@ -28751,6 +28846,7 @@ fn space_menu(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn folder_menu(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -28759,12 +28855,25 @@ fn folder_menu(
     create_list: &mut Option<(String, String)>,
     rename: &mut Option<String>,
     delete: &mut Option<String>,
+    settings: &mut Option<String>,
 ) {
     if widgets::menu_item(ui, tokens, Icon::List, "New list", MENU_BLUE).clicked() {
         *create_list = Some((space.to_owned(), folder.to_owned()));
         ui.close();
     }
     widgets::menu_separator(ui, tokens);
+    if widgets::menu_item(
+        ui,
+        tokens,
+        Icon::Settings,
+        "Folder settings",
+        tokens.text_muted,
+    )
+    .clicked()
+    {
+        *settings = Some(format!("{space}/{folder}"));
+        ui.close();
+    }
     if widgets::menu_item(ui, tokens, Icon::Pencil, "Rename folder", tokens.text_muted).clicked() {
         *rename = Some(folder.to_owned());
         ui.close();

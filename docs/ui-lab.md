@@ -447,6 +447,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/space-id-prefix.txt --out target/ui-lab/space-id-prefix
 ```
 
+[`folder-settings.txt`](ui-lab/folder-settings.txt) edits a Folder's local
+description, colour, and icon, then checks the sidebar glyph:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/folder-settings-workspace \
+    --script docs/ui-lab/folder-settings.txt --out target/ui-lab/folder-settings
+```
+
 [`related-tasks.txt`](ui-lab/related-tasks.txt) opens a task, adds a related-task
 link, and captures the panel section:
 

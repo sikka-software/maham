@@ -43,10 +43,10 @@ use crate::store::StoreError;
 use crate::store::{MemoryTaskStore, StoreKind, TaskStore};
 use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ChecklistTemplate,
-    ColumnConfig, FieldDef, FieldKind, FieldSpec, FolderTemplate, ListMeta, ListTemplate,
-    SavedFilter, SortSpec, SpaceMeta, SpaceTemplate, ViewConfig, ViewKind, ViewSettings,
-    WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
-    COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
+    ColumnConfig, FieldDef, FieldKind, FieldSpec, FolderMeta, FolderTemplate, ListMeta,
+    ListTemplate, SavedFilter, SortSpec, SpaceMeta, SpaceTemplate, ViewConfig, ViewKind,
+    ViewSettings, WorkspaceConfig, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY,
+    COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -1469,6 +1469,15 @@ impl Engine {
             Command::DuplicateList { name } => self.duplicate_list(name),
             Command::RestoreList { name } => self.restore_list(name),
             Command::SetListPrivate { list, private } => self.set_list_private(&list, private),
+            Command::SetFolderMeta {
+                folder,
+                description,
+                color,
+                icon,
+            } => self.set_folder_meta(&folder, description, color, icon),
+            Command::SetFolderPrivate { folder, private } => {
+                self.set_folder_private(&folder, private)
+            }
             Command::SelectTask { key } => self.select_task(key),
             Command::SetFilter { filter } => {
                 self.filter = filter;
@@ -2662,6 +2671,21 @@ impl Engine {
                 "SetListPrivate",
                 format!(
                     "Marked list \"{list}\" as {}",
+                    if *private { "private" } else { "shared" }
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetFolderMeta { folder, .. } => Some(make(
+                "SetFolderMeta",
+                format!("Updated Folder settings for \"{folder}\""),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetFolderPrivate { folder, private } => Some(make(
+                "SetFolderPrivate",
+                format!(
+                    "Marked folder \"{folder}\" as {}",
                     if *private { "private" } else { "shared" }
                 ),
                 None,
@@ -7537,6 +7561,85 @@ impl Engine {
         Ok(Outcome::notice(format!("{space} is marked {label}")))
     }
 
+    fn set_folder_meta(
+        &mut self,
+        folder: &str,
+        description: String,
+        color: String,
+        icon: String,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let folder = self
+            .folders
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(folder.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Folder '{folder}' was not found")))?;
+        let color = color.trim().to_owned();
+        if !color.is_empty()
+            && !(color.len() == 7
+                && color.starts_with('#')
+                && color[1..].chars().all(|ch| ch.is_ascii_hexdigit()))
+        {
+            return Err(EngineError::InvalidField(
+                "Folder colour must be #RRGGBB".to_owned(),
+            ));
+        }
+        let icon = icon.trim().to_owned();
+        if !icon.is_empty() && !crate::model::is_task_type_icon(&icon) {
+            return Err(EngineError::InvalidField(format!(
+                "Unknown Folder icon '{icon}'"
+            )));
+        }
+        let meta = FolderMeta {
+            description: description.trim().to_owned(),
+            color,
+            icon,
+            private: self
+                .config
+                .folder_meta
+                .get(&folder)
+                .is_some_and(|meta| meta.private),
+        };
+        if meta.description.is_empty()
+            && meta.color.is_empty()
+            && meta.icon.is_empty()
+            && !meta.private
+        {
+            self.config.folder_meta.remove(&folder);
+        } else {
+            self.config.folder_meta.insert(folder.clone(), meta);
+        }
+        self.save_config()?;
+        Ok(Outcome::notice(format!("{folder} settings saved")))
+    }
+
+    fn set_folder_private(&mut self, folder: &str, private: bool) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let folder = self
+            .folders
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(folder.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Folder '{folder}' was not found")))?;
+        let mut meta = self
+            .config
+            .folder_meta
+            .get(&folder)
+            .cloned()
+            .unwrap_or_default();
+        meta.private = private;
+        if meta.description.is_empty() && meta.color.is_empty() && meta.icon.is_empty() && !private
+        {
+            self.config.folder_meta.remove(&folder);
+        } else {
+            self.config.folder_meta.insert(folder.clone(), meta);
+        }
+        self.save_config()?;
+        let label = if private { "private" } else { "shared" };
+        Ok(Outcome::notice(format!("{folder} is marked {label}")))
+    }
+
     fn create_space(&mut self, name: String) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let name = name.trim().to_owned();
@@ -7880,6 +7983,7 @@ impl Engine {
         store.rename_folder(&from, &target)?;
         self.config.rename_list_meta_prefix(&from, &target);
         self.config.rename_list_statuses_prefix(&from, &target);
+        self.config.rename_folder_meta(&from, &target);
         self.save_config()?;
         self.folders.retain(|folder| folder != &from);
         self.folders.push(target.clone());
@@ -7921,6 +8025,9 @@ impl Engine {
         }
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.delete_folder(&name)?;
+        if self.config.folder_meta.remove(&name).is_some() {
+            self.save_config()?;
+        }
         self.folders.retain(|folder| folder != &name);
         if matches!(
             &self.list_filter,
@@ -16903,6 +17010,63 @@ mod tests {
             .created
             .unwrap();
         assert!(engine.task(&second).unwrap().id.starts_with("DEV-"));
+    }
+
+    #[test]
+    fn folder_meta_persists_and_follows_renames() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "S".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetFolderMeta {
+                folder: "S/Website".to_owned(),
+                description: "Public site".to_owned(),
+                color: "#4A9EFF".to_owned(),
+                icon: "sparkles".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetFolderPrivate {
+                folder: "S/Website".to_owned(),
+                private: true,
+            })
+            .unwrap();
+        let meta = engine.config().folder_meta.get("S/Website").unwrap();
+        assert_eq!(meta.description, "Public site");
+        assert!(meta.private);
+        assert!(engine
+            .execute(Command::SetFolderMeta {
+                folder: "S/Website".to_owned(),
+                description: String::new(),
+                color: "blue".to_owned(),
+                icon: String::new(),
+            })
+            .is_err());
+
+        engine
+            .execute(Command::RenameFolder {
+                from: "S/Website".to_owned(),
+                to: "Site".to_owned(),
+            })
+            .unwrap();
+        assert!(!engine.config().folder_meta.contains_key("S/Website"));
+        assert!(engine.config().folder_meta.get("S/Site").unwrap().private);
+
+        engine
+            .execute(Command::DeleteFolder {
+                name: "S/Site".to_owned(),
+            })
+            .unwrap();
+        assert!(!engine.config().folder_meta.contains_key("S/Site"));
     }
 
     #[test]

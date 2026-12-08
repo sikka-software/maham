@@ -1,0 +1,20 @@
+# Folder settings: edit a Folder's local description, colour, and icon, then
+# check the sidebar branding. Run from the repository root with a populated
+# workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/folder-settings-workspace `
+#       --script docs/ui-lab/folder-settings.txt --out target/ui-lab/folder-settings
+resize 1440x1000
+right_click "Website"
+click "Folder settings"
+click "Folder description"
+type "Public website"
+click "Folder colour"
+type "#2ECC71"
+click "Folder icon"
+type "folder"
+click "Save Folder"
+shot folder-settings
+click "Done"
+shot folder-sidebar
