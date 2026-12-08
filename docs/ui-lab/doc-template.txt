@@ -1,0 +1,20 @@
+# Doc templates: save a page as a reusable template, then create a new page
+# from it. Run from the repository root with an empty scratch workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/doc-template-workspace `
+#       --script docs/ui-lab/doc-template.txt --out target/ui-lab/doc-template
+resize 1440x1000
+click "Docs"
+click "New Doc"
+hotkey ctrl+a
+type "Weekly review"
+click "Doc body"
+type "What went well"
+hotkey ctrl+s
+click "Templates"
+click "Save page as template"
+shot doc-template-saved
+click "Templates"
+click "Weekly review template"
+shot doc-from-template

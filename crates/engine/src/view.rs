@@ -12,9 +12,9 @@ use chrono::{NaiveDate, Utc};
 
 use crate::filter::{DueFilter, Filter};
 use crate::model::{
-    list_folder, list_space, slugify, Automation, AutomationAction, AutomationTrigger, FieldValue,
-    Person, Priority, Status, StatusDef, TaskTemplate, TaskTypeDef, Whiteboard, WhiteboardNodeKind,
-    MAX_AUTOMATION_RUNS,
+    list_folder, list_space, slugify, Automation, AutomationAction, AutomationTrigger, DocTemplate,
+    FieldValue, Person, Priority, Status, StatusDef, TaskTemplate, TaskTypeDef, Whiteboard,
+    WhiteboardNodeKind, MAX_AUTOMATION_RUNS,
 };
 
 pub const COL_TITLE: &str = "title";
@@ -722,6 +722,9 @@ pub struct WorkspaceConfig {
     /// Reusable Space snapshots (statuses, folders, lists, and tasks).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub space_templates: Vec<SpaceTemplate>,
+    /// Reusable Docs page blueprints.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub doc_templates: Vec<DocTemplate>,
     /// Per-Space description, colour, and icon.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub space_meta: BTreeMap<String, SpaceMeta>,
@@ -762,6 +765,7 @@ impl Default for WorkspaceConfig {
             list_templates: Vec::new(),
             folder_templates: Vec::new(),
             space_templates: Vec::new(),
+            doc_templates: Vec::new(),
             space_meta: BTreeMap::new(),
             list_meta: BTreeMap::new(),
             folder_meta: BTreeMap::new(),
@@ -977,6 +981,31 @@ impl WorkspaceConfig {
                 });
                 !folder.name.is_empty()
             });
+            true
+        });
+
+        let mut seen_doc_template_ids = std::collections::BTreeSet::new();
+        self.doc_templates.retain_mut(|template| {
+            template.id = template.id.trim().to_owned();
+            template.name = template.name.trim().to_owned();
+            template.title = template.title.trim().to_owned();
+            if template.name.is_empty() {
+                template.name = if template.title.is_empty() {
+                    "Untitled doc template".to_owned()
+                } else {
+                    template.title.clone()
+                };
+            }
+            if template.title.is_empty() {
+                template.title = template.name.clone();
+            }
+            if template.id.is_empty() {
+                template.id = slugify(&template.name);
+            }
+            if template.id.is_empty() || !seen_doc_template_ids.insert(template.id.clone()) {
+                return false;
+            }
+            template.icon = template.icon.take().filter(|icon| !icon.trim().is_empty());
             true
         });
 

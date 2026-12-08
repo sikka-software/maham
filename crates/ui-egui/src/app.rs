@@ -10443,6 +10443,105 @@ impl MahamApp {
                 if widgets::button(ui, tokens, "New Doc", ButtonStyle::Primary, false).clicked() {
                     self.create_doc_page(None);
                 }
+                let doc_templates = self.engine.config().doc_templates.clone();
+                let templates = widgets::button(ui, tokens, "Templates", ButtonStyle::Ghost, false);
+                egui::Popup::menu(&templates).show(|ui| {
+                    widgets::menu_ui(ui, tokens);
+                    ui.label(
+                        RichText::new("Doc templates")
+                            .font(fonts::medium(10.5))
+                            .color(tokens.text_faint),
+                    );
+                    ui.add_space(2.0);
+                    if doc_templates.is_empty() {
+                        ui.label(
+                            RichText::new("No templates yet.")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    for template in &doc_templates {
+                        if widgets::menu_item(ui, tokens, Icon::Doc, &template.name, tokens.text)
+                            .clicked()
+                        {
+                            match self.engine.execute(Command::CreateDocFromTemplate {
+                                template_id: template.id.clone(),
+                                parent: None,
+                            }) {
+                                Ok(outcome) => {
+                                    if let Some(id) = outcome.doc {
+                                        self.open_docs();
+                                        self.select_doc(&id);
+                                        self.toast.success(format!(
+                                            "Doc created from '{}'",
+                                            template.name
+                                        ));
+                                    }
+                                }
+                                Err(err) => {
+                                    self.toast.error(format!("Could not create Doc: {err}"))
+                                }
+                            }
+                            ui.close();
+                        }
+                    }
+                    if !doc_templates.is_empty() {
+                        ui.menu_button("Manage templates", |ui| {
+                            widgets::menu_ui(ui, tokens);
+                            for template in &doc_templates {
+                                if widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::Trash,
+                                    &format!("Delete {}", template.name),
+                                    tokens.danger,
+                                )
+                                .clicked()
+                                {
+                                    match self.engine.execute(Command::DeleteDocTemplate {
+                                        id: template.id.clone(),
+                                    }) {
+                                        Ok(_) => {
+                                            self.toast.info(format!(
+                                                "Deleted '{}' template",
+                                                template.name
+                                            ));
+                                        }
+                                        Err(err) => self
+                                            .toast
+                                            .error(format!("Could not delete template: {err}")),
+                                    }
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                    if let Some(doc_id) = self.selected_doc.clone() {
+                        widgets::menu_separator(ui, tokens);
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Plus,
+                            "Save page as template",
+                            tokens.text,
+                        )
+                        .clicked()
+                        {
+                            self.save_doc();
+                            let name = format!("{} template", self.doc_title.trim());
+                            match self.engine.execute(Command::SaveDocAsTemplate {
+                                doc_id,
+                                name: name.clone(),
+                            }) {
+                                Ok(_) => self.toast.success(format!("Saved '{name}'")),
+                                Err(err) => {
+                                    self.toast.error(format!("Could not save template: {err}"))
+                                }
+                            }
+                            ui.close();
+                        }
+                    }
+                });
                 if crate::doc_comments::comments_button(ui, tokens, doc_comment_count).clicked() {
                     self.open_doc_comments();
                 }

@@ -127,6 +127,20 @@ pub enum Command {
         doc_id: String,
         destination: PathBuf,
     },
+    /// Saves a Doc's title, body, and icon as a reusable page template.
+    SaveDocAsTemplate {
+        doc_id: String,
+        name: String,
+    },
+    /// Removes a saved Docs page template.
+    DeleteDocTemplate {
+        id: String,
+    },
+    /// Creates a new Doc from a saved page template.
+    CreateDocFromTemplate {
+        template_id: String,
+        parent: Option<String>,
+    },
     /// Appends a local comment to a Doc page.
     AddDocComment {
         doc_id: String,

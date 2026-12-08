@@ -27,10 +27,10 @@ use crate::model::{
     doc_copy_title, doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name,
     list_space, slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry,
     Attachment, Automation, AutomationAction, AutomationRun, AutomationTrigger, Checklist,
-    ChecklistItem, Comment, CompletionWarnings, Doc, DocPatch, DocVersion, DocVersionContent,
-    DuplicateOptions, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate,
-    MergeOptions, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate, TaskTypeDef,
-    TrashEntry, Whiteboard,
+    ChecklistItem, Comment, CompletionWarnings, Doc, DocPatch, DocTemplate, DocVersion,
+    DocVersionContent, DuplicateOptions, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind,
+    GoalUpdate, MergeOptions, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate,
+    TaskTypeDef, TrashEntry, Whiteboard,
 };
 use crate::rollup::{
     direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, ParentBreadcrumb,
@@ -1318,6 +1318,12 @@ impl Engine {
                 doc_id,
                 destination,
             } => self.export_doc(&doc_id, destination),
+            Command::SaveDocAsTemplate { doc_id, name } => self.save_doc_as_template(&doc_id, name),
+            Command::DeleteDocTemplate { id } => self.delete_doc_template(&id),
+            Command::CreateDocFromTemplate {
+                template_id,
+                parent,
+            } => self.create_doc_from_template(&template_id, parent),
             Command::AddDocComment { doc_id, body } => self.add_doc_comment(&doc_id, &body),
             Command::UpdateDocComment {
                 doc_id,
@@ -4702,6 +4708,102 @@ impl Engine {
                 .unwrap_or_else(|| path.display().to_string());
             Ok(Outcome::notice(format!("Exported Doc to {file}")))
         }
+    }
+
+    fn save_doc_as_template(&mut self, doc_id: &str, name: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let doc = self
+            .docs
+            .iter()
+            .find(|doc| doc.id == doc_id)
+            .cloned()
+            .ok_or_else(|| EngineError::TaskNotFound(doc_id.to_owned()))?;
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A Doc template needs a name".to_owned(),
+            ));
+        }
+        let mut next = self.config.clone();
+        if let Some(template) = next
+            .doc_templates
+            .iter_mut()
+            .find(|template| template.name.eq_ignore_ascii_case(&name))
+        {
+            template.name = name.clone();
+            template.title = doc.title;
+            template.body = doc.body;
+            template.icon = doc.icon;
+        } else {
+            let base = format!("doc-template-{}", slugify(&name));
+            let mut id = base.clone();
+            let mut suffix = 2;
+            while next.doc_templates.iter().any(|template| template.id == id) {
+                id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            next.doc_templates.push(DocTemplate {
+                id,
+                name: name.clone(),
+                title: doc.title,
+                body: doc.body,
+                icon: doc.icon,
+            });
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::notice(format!("Doc template '{name}' saved")))
+    }
+
+    fn delete_doc_template(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let before = self.config.doc_templates.len();
+        self.config
+            .doc_templates
+            .retain(|template| template.id != id);
+        if self.config.doc_templates.len() == before {
+            return Err(EngineError::InvalidTask(format!(
+                "Doc template '{id}' was not found"
+            )));
+        }
+        self.save_config()?;
+        Ok(Outcome::notice("Doc template deleted"))
+    }
+
+    fn create_doc_from_template(
+        &mut self,
+        template_id: &str,
+        parent: Option<String>,
+    ) -> Result<Outcome, EngineError> {
+        let template = self
+            .config
+            .doc_templates
+            .iter()
+            .find(|template| template.id == template_id)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::InvalidTask(format!("Doc template '{template_id}' was not found"))
+            })?;
+        let title = if template.title.trim().is_empty() {
+            template.name.clone()
+        } else {
+            template.title.clone()
+        };
+        let mut id = doc_id_for(&title);
+        let mut suffix = 2;
+        while self.docs.iter().any(|doc| doc.id == id) {
+            id = format!("{}-{suffix}", doc_id_for(&title));
+            suffix += 1;
+        }
+        let mut doc = Doc::new(id, title);
+        doc.body = template.body;
+        doc.icon = template.icon;
+        doc.parent = parent.filter(|parent| !parent.trim().is_empty());
+        self.write_doc(&doc)?;
+        let id = doc.id.clone();
+        self.docs.push(doc);
+        self.docs
+            .sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
+        Ok(Outcome::doc(id))
     }
 
     fn delete_doc(&mut self, id: &str) -> Result<Outcome, EngineError> {
@@ -18838,6 +18940,74 @@ mod tests {
             })
             .unwrap();
         assert!(out.path().join("Launch Plan (2).md").exists());
+    }
+
+    #[test]
+    fn doc_templates_save_create_and_delete() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let source = create_test_doc(&mut engine, "Weekly review");
+        engine
+            .execute(Command::UpdateDoc {
+                id: source.clone(),
+                patch: DocPatch {
+                    body: Some("What went well\n".to_owned()),
+                    icon: Some(Some("📝".to_owned())),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::SaveDocAsTemplate {
+                doc_id: source,
+                name: "Weekly review template".to_owned(),
+            })
+            .unwrap();
+        let template = engine
+            .config()
+            .doc_templates
+            .iter()
+            .find(|template| template.name == "Weekly review template")
+            .unwrap()
+            .clone();
+        assert_eq!(template.title, "Weekly review");
+        assert_eq!(template.body, "What went well\n");
+        assert_eq!(template.icon.as_deref(), Some("📝"));
+
+        let first = engine
+            .execute(Command::CreateDocFromTemplate {
+                template_id: template.id.clone(),
+                parent: None,
+            })
+            .unwrap()
+            .doc
+            .unwrap();
+        let created = engine.doc(&first).unwrap();
+        assert_eq!(created.title, "Weekly review");
+        assert_eq!(created.body, "What went well\n");
+        assert_eq!(created.icon.as_deref(), Some("📝"));
+        let second = engine
+            .execute(Command::CreateDocFromTemplate {
+                template_id: template.id.clone(),
+                parent: Some(first.clone()),
+            })
+            .unwrap()
+            .doc
+            .unwrap();
+        assert_ne!(second, first);
+        assert_eq!(
+            engine.doc(&second).unwrap().parent.as_deref(),
+            Some(first.as_str())
+        );
+
+        engine
+            .execute(Command::DeleteDocTemplate {
+                id: template.id.clone(),
+            })
+            .unwrap();
+        assert!(engine.config().doc_templates.is_empty());
+        assert!(engine
+            .execute(Command::DeleteDocTemplate { id: template.id })
+            .is_err());
     }
 
     #[test]

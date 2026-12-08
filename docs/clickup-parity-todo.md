@@ -1256,8 +1256,8 @@ Implement every non-AI ClickUp field type:
       persist, pages carry emoji icons plus gradient, colour, or workspace-
       image covers, and every content save keeps the previous page in a local
       history capped at 20 versions. The hub sorts by Updated/Created/Title,
-      filters favorites, and archives/restores pages. Permissions, exports,
-      drag reorder, and wiki features remain.
+      filters favorites, and archives/restores pages. Permissions, drag reorder,
+      HTML/PDF export, and wiki features remain.
 - [x] **Partial:** Docs Hub browse, search, sort, favorites filter, create,
       duplicate, archive/restore, and delete. Bulk actions remain.
 - [x] **Partial:** the nested page tree covers indentation, expand/collapse,
@@ -1292,8 +1292,10 @@ Implement every non-AI ClickUp field type:
 - [ ] Page permissions, private Docs, protected/locked pages, and public links.
 - [x] Emoji page icons and gradient/colour/workspace-image covers with pickers,
       tree/breadcrumb display, and scroll-with-page banners.
-- [ ] Doc tags, templates, page templates, and wiki mode.
-- [ ] Doc covers and icons.
+- [x] **Partial:** Doc page templates: **Templates** → **Save page as template**
+      stores the current title, body, and icon in `doc_templates`; the menu
+      creates a new page from any template and can delete templates. Doc tags
+      and wiki mode remain.
 - [x] **Partial:** Docs **Export** writes the open page as a standalone Markdown
       file (frontmatter included) into a chosen folder, with unique filenames.
       PDF, HTML, and print remain.

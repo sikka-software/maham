@@ -141,6 +141,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/doc-backlinks.txt --out target/ui-lab/doc-backlinks
 ```
 
+[`doc-template.txt`](ui-lab/doc-template.txt) saves a page as a template and
+creates a new page from it:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/doc-template-workspace \
+    --script docs/ui-lab/doc-template.txt --out target/ui-lab/doc-template
+```
+
 The workspace folder must exist first; the script creates the Doc inside it.
 
 [`docs-icons-covers.txt`](ui-lab/docs-icons-covers.txt) creates a Doc, opens the
