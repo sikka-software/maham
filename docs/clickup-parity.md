@@ -1013,7 +1013,8 @@ still TODO.
   complete/reopen, advance status, assign to me, due today/tomorrow,
   watch/unwatch, duplicate, duplicate with options, archive, copy key, and
   delete through the inspector confirmation, plus **Set status: …** for every
-  effective catalogue status and **Set priority: …** for all five levels.
+  effective catalogue status, **Set priority: …** for all five levels, and
+  **Move to …** for every List.
   Reference:
   `target/ui-lab/palette/palette-commands.png`,
   `palette-commands-search.png`, and `palette-command-selected.png`,
@@ -1021,7 +1022,9 @@ still TODO.
   `target/ui-lab/palette-create/palette-new-space.png`,
   `new-space.png`, `new-folder.png`, and
   `target/ui-lab/palette-status/palette-status-choices.png`,
-  `palette-status-set.png`, and `palette-priority-choices.png`.
+  `palette-status-set.png`, and `palette-priority-choices.png`, and
+  `target/ui-lab/palette-move/palette-move-choices.png` and
+  `palette-task-moved.png`.
 - The rail **Search** item, `Ctrl/Cmd + J`, `Ctrl/Cmd + F`, `/`, the command
   palette, or Enter in the top search field opens a global search overlay.
   It ranks tasks, Docs, Whiteboards, Lists, Spaces, Goals, People, saved

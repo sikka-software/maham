@@ -1,0 +1,14 @@
+# Command palette task move: move the selected task to another List. Run from
+# the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/palette-move-workspace `
+#       --script docs/ui-lab/palette-move.txt --out target/ui-lab/palette-move
+resize 1440x1000
+click "All Tasks"
+click "Audit the design tokens"
+hotkey ctrl+k
+type "move"
+shot palette-move-choices
+click "Move to Work / General"
+shot palette-task-moved

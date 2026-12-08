@@ -160,6 +160,8 @@ pub enum PaletteAction {
     TaskStatus(String),
     /// Sets the selected task's priority.
     TaskPriority(Priority),
+    /// Moves the selected task to one list identity.
+    TaskMoveToList(String),
     /// A user-defined command from Settings.
     CustomCommand(CustomCommand),
 }
@@ -883,6 +885,23 @@ fn task_choice_items(engine: &Engine, query: &str) -> Vec<Item> {
             action: PaletteAction::TaskPriority(priority),
             enabled: true,
             leading: Some(PaletteLeading::Icon(Icon::Flag)),
+        });
+    }
+    let list_generic = ["move", "list", "location"]
+        .iter()
+        .any(|keyword| keyword.contains(query) || query.contains(keyword));
+    for list in engine.lists() {
+        let label = format!("Move to {}", display_list(list));
+        if !list_generic && !label.to_lowercase().contains(query) {
+            continue;
+        }
+        items.push(Item {
+            section: "List",
+            label,
+            hint: "Move".to_owned(),
+            action: PaletteAction::TaskMoveToList(list.clone()),
+            enabled: true,
+            leading: Some(PaletteLeading::Icon(Icon::List)),
         });
     }
     items
@@ -2344,6 +2363,19 @@ mod tests {
         assert!(items
             .iter()
             .any(|item| { matches!(item.action, PaletteAction::TaskPriority(Priority::High)) }));
+        let items = build_items(
+            &engine,
+            "move",
+            false,
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+            &[],
+        );
+        assert!(items
+            .iter()
+            .any(|item| matches!(item.action, PaletteAction::TaskMoveToList(_))));
     }
 
     #[test]

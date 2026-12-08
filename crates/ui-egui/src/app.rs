@@ -2040,6 +2040,23 @@ impl MahamApp {
                     }
                 }
             }
+            PaletteAction::TaskMoveToList(list) => {
+                if let Some(key) = self.engine.selected_key().map(str::to_owned) {
+                    match self.engine.execute(Command::MoveTaskToList {
+                        key,
+                        list: Some(list),
+                    }) {
+                        Ok(outcome) => {
+                            if let Some(notice) = outcome.notice {
+                                self.toast.success(notice);
+                            } else {
+                                self.toast.success("Task moved");
+                            }
+                        }
+                        Err(err) => self.toast.error(format!("Could not move task: {err}")),
+                    }
+                }
+            }
             PaletteAction::Task(action) => self.handle_task_action(ctx, action),
         }
     }
