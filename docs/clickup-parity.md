@@ -988,10 +988,11 @@ still TODO.
   `target/ui-lab/task-actions/palette-task-actions.png`.
 - The rail **Search** item, `Ctrl/Cmd + J`, `Ctrl/Cmd + F`, `/`, the command
   palette, or Enter in the top search field opens a global search overlay.
-  It ranks tasks, Docs, Whiteboards, Lists, Spaces, Goals, and People, filters
-  by type, and adds task filters for Assignee, Status, Tag, and List with
-  removable chips. Opening a Person result switches to People with that profile
-  selected. It supports arrow-key navigation and Enter to open, and closes with
+  It ranks tasks, Docs, Whiteboards, Lists, Spaces, Goals, People, and saved
+  views, filters by type, and adds task filters for Assignee, Status, Tag, and
+  List with removable chips. Opening a Person result switches to People with that
+  profile selected; opening a View result applies that saved view and its layout.
+  It supports arrow-key navigation and Enter to open, and closes with
   Escape. The empty overlay lists up to six recent queries with a Clear action;
   opening a result records the trimmed query, newest first, capped at eight
   case-insensitive entries. A non-empty query offers **Save search**, which pins
@@ -1012,7 +1013,8 @@ still TODO.
   `target/ui-lab/search-operators/search-operators.png`,
   `search-operators-assignee.png`, and `search-operators-due.png`. People
   evidence: `target/ui-lab/search-people/search-people.png` and
-  `search-person-profile.png`.
+  `search-person-profile.png`. View evidence:
+  `target/ui-lab/search-views/search-views.png` and `view-opened.png`.
 - Task names rename in place from the row pencil. The static and editable text
   share the same 500-weight 14 px face and baseline, and the editor is rendered
   in a child UI that cannot advance the row cursor, so row height and text

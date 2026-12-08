@@ -4684,6 +4684,7 @@ impl MahamApp {
                 self.open_people();
                 self.people_page.open_person(&hit.id);
             }
+            SearchKind::View => self.open_saved_view(&hit.id),
         }
     }
 
@@ -4810,7 +4811,7 @@ impl MahamApp {
                     height: 38.0,
                     text_size: 15.0,
                     icon_size: 18.0,
-                    placeholder: "Search tasks, Docs, Whiteboards, Lists, Spaces, Goals, and People. Try assignee:me or list:\"Work/Design\"",
+                    placeholder: "Search tasks, Docs, Lists, Spaces, Goals, Whiteboards, People, and Views. Try assignee:me or list:\"Work/Design\"",
                     hint: Some("Esc"),
                     hint_tooltip: Some("Close search"),
                     id_salt: "global-search-input",
@@ -4850,6 +4851,7 @@ impl MahamApp {
                     SearchKind::Goal,
                     SearchKind::Whiteboard,
                     SearchKind::Person,
+                    SearchKind::View,
                 ] {
                     let count = results.count(kind);
                     if count == 0 && self.global_filter != Some(kind) {
@@ -7467,6 +7469,46 @@ impl MahamApp {
         let _ = self.engine.execute(Command::SetListFilter {
             list: ListFilter::Any,
         });
+    }
+
+    /// Switches to a saved view selected from workspace search.
+    fn open_saved_view(&mut self, id: &str) {
+        let Some(view) = self
+            .engine
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.goals_view = false;
+        self.people_view = false;
+        self.whiteboards_view = false;
+        self.automations_view = false;
+        self.comment_page = None;
+        self.prefs.board_view = view.kind == ViewKind::Board;
+        self.prefs.calendar_view = view.kind == ViewKind::Calendar;
+        self.prefs.workload_view = view.kind == ViewKind::Workload;
+        self.prefs.gantt_view = view.kind == ViewKind::Gantt;
+        self.prefs.activity_view = view.kind == ViewKind::Activity;
+        self.prefs.timeline_view = view.kind == ViewKind::Timeline;
+        self.prefs.gallery_view = view.kind == ViewKind::Gallery;
+        self.prefs.mind_map_view = view.kind == ViewKind::MindMap;
+        self.prefs.team_view = view.kind == ViewKind::Team;
+        self.prefs.map_view = view.kind == ViewKind::Map;
+        self.prefs.active_view = view.id.clone();
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        self.close_view_picker();
     }
 
     fn open_whiteboards(&mut self) {
@@ -27300,6 +27342,8 @@ fn search_kind_label(kind: SearchKind, count: usize) -> &'static str {
         (SearchKind::Whiteboard, _) => "Whiteboards",
         (SearchKind::Person, 1) => "Person",
         (SearchKind::Person, _) => "People",
+        (SearchKind::View, 1) => "View",
+        (SearchKind::View, _) => "Views",
     }
 }
 
@@ -27312,6 +27356,7 @@ fn search_kind_color(kind: SearchKind, tokens: &Tokens) -> Color32 {
         SearchKind::Goal => tokens.success,
         SearchKind::Whiteboard => Color32::from_rgb(20, 184, 166),
         SearchKind::Person => Color32::from_rgb(236, 72, 153),
+        SearchKind::View => Color32::from_rgb(14, 165, 233),
     }
 }
 
@@ -27324,6 +27369,7 @@ fn search_kind_icon(kind: SearchKind) -> Icon {
         SearchKind::Goal => Icon::Trophy,
         SearchKind::Whiteboard => Icon::Board,
         SearchKind::Person => Icon::Users,
+        SearchKind::View => Icon::Eye,
     }
 }
 

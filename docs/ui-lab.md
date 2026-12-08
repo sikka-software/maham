@@ -321,6 +321,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/search-people.txt --out target/ui-lab/search-people
 ```
 
+[`search-views.txt`](ui-lab/search-views.txt) searches for a saved view and
+opens it:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/search-views-workspace \
+    --script docs/ui-lab/search-views.txt --out target/ui-lab/search-views
+```
+
 [`related-tasks.txt`](ui-lab/related-tasks.txt) opens a task, adds a related-task
 link, and captures the panel section:
 

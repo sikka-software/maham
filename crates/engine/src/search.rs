@@ -5,6 +5,7 @@
 //! plain hit records that any front end can render.
 
 use crate::model::{Doc, Goal, Person, Task, Whiteboard};
+use crate::view::ViewConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SearchKind {
@@ -15,6 +16,7 @@ pub enum SearchKind {
     Goal,
     Whiteboard,
     Person,
+    View,
 }
 
 impl SearchKind {
@@ -27,6 +29,7 @@ impl SearchKind {
             SearchKind::Goal => "Goal",
             SearchKind::Whiteboard => "Whiteboard",
             SearchKind::Person => "Person",
+            SearchKind::View => "View",
         }
     }
 }
@@ -300,6 +303,47 @@ pub fn search_people(query: &str, people: &[Person], limit: usize) -> Vec<Search
                 "Person".to_owned()
             },
             snippet,
+            score,
+        });
+    }
+    hits.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+    hits.truncate(limit);
+    hits
+}
+
+/// Matches saved views by name.
+pub fn search_views(query: &str, views: &[ViewConfig], limit: usize) -> Vec<SearchHit> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    for view in views {
+        let name = view.name.to_lowercase();
+        if !name.contains(&query) {
+            continue;
+        }
+        let score = if name == query {
+            110
+        } else if name.starts_with(&query) {
+            90
+        } else {
+            70
+        };
+        hits.push(SearchHit {
+            kind: SearchKind::View,
+            id: view.id.clone(),
+            title: view.name.clone(),
+            subtitle: format!("{} view", view.kind.label()),
+            snippet: if view.private {
+                "Private view".to_owned()
+            } else {
+                "Saved workspace view".to_owned()
+            },
             score,
         });
     }
