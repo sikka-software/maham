@@ -1542,6 +1542,8 @@ pub struct SettingsPage {
     list_archive_confirm: Option<String>,
     /// Folder awaiting an archive confirmation.
     folder_archive_confirm: Option<String>,
+    /// Search text for the archived Space/Folder/List sections.
+    archive_search: String,
     workspace_draft: Option<WorkspaceProfileDraft>,
     person_draft: Option<PersonProfileDraft>,
     /// Unsaved quiet-hours text, committed to preferences on blur.
@@ -1806,6 +1808,7 @@ impl SettingsPage {
                                 engine,
                                 can_export,
                                 &mut self.space_meta,
+                                &mut self.archive_search,
                                 &mut self.space_archive_confirm,
                                 &mut action,
                             );
@@ -1820,6 +1823,7 @@ impl SettingsPage {
                                 engine,
                                 can_export,
                                 &mut self.folder_meta,
+                                &mut self.archive_search,
                                 &mut self.folder_archive_confirm,
                                 &mut action,
                             );
@@ -1835,6 +1839,7 @@ impl SettingsPage {
                                 prefs,
                                 can_export,
                                 &mut self.list_meta,
+                                &mut self.archive_search,
                                 &mut self.list_archive_confirm,
                                 &mut action,
                             );
@@ -2077,12 +2082,14 @@ fn custom_field_settings(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn space_meta(
     ui: &mut Ui,
     tokens: &Tokens,
     engine: &Engine,
     can_export: bool,
     draft: &mut SpaceMetaDraft,
+    archive_search: &mut String,
     archive_confirm: &mut Option<String>,
     action: &mut Option<SettingsAction>,
 ) -> egui::Response {
@@ -2104,7 +2111,7 @@ fn space_meta(
                         .color(tokens.text_faint),
                 );
                 ui.add_space(SPACE_4);
-                archived_spaces(ui, tokens, engine, action);
+                archived_spaces(ui, tokens, engine, archive_search, action);
                 return;
             }
             let selected = draft
@@ -2479,17 +2486,19 @@ fn space_meta(
                 });
             }
             ui.add_space(SPACE_4);
-            archived_spaces(ui, tokens, engine, action);
+            archived_spaces(ui, tokens, engine, archive_search, action);
         },
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn folder_meta(
     ui: &mut Ui,
     tokens: &Tokens,
     engine: &Engine,
     can_export: bool,
     draft: &mut FolderMetaDraft,
+    archive_search: &mut String,
     archive_confirm: &mut Option<String>,
     action: &mut Option<SettingsAction>,
 ) -> egui::Response {
@@ -2511,7 +2520,7 @@ fn folder_meta(
                         .color(tokens.text_faint),
                 );
                 ui.add_space(SPACE_4);
-                archived_folders(ui, tokens, engine, action);
+                archived_folders(ui, tokens, engine, archive_search, action);
                 return;
             }
             let selected = draft
@@ -2787,15 +2796,28 @@ fn folder_meta(
                 }
             });
             ui.add_space(SPACE_4);
-            archived_folders(ui, tokens, engine, action);
+            archived_folders(ui, tokens, engine, archive_search, action);
         },
     )
+}
+
+fn archive_search_field(ui: &mut Ui, search: &mut String, hint: &str, salt: &str) {
+    ui.add(
+        egui::TextEdit::singleline(search)
+            .hint_text(hint)
+            .font(fonts::regular(11.5))
+            .desired_width(220.0)
+            .id_salt(salt),
+    )
+    .accessible_name(hint);
+    ui.add_space(SPACE_1);
 }
 
 fn archived_folders(
     ui: &mut Ui,
     tokens: &Tokens,
     engine: &Engine,
+    search: &mut String,
     action: &mut Option<SettingsAction>,
 ) {
     let archived = engine.archived_folders();
@@ -2808,10 +2830,30 @@ fn archived_folders(
             .color(tokens.text_muted),
     );
     ui.add_space(SPACE_1);
-    for folder in archived {
+    archive_search_field(
+        ui,
+        search,
+        "Search archived folders",
+        "archive-search-folders",
+    );
+    let query = search.trim().to_lowercase();
+    let filtered: Vec<String> = archived
+        .iter()
+        .filter(|folder| query.is_empty() || folder.to_lowercase().contains(&query))
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        ui.label(
+            RichText::new("No archived folders match.")
+                .font(fonts::regular(11.0))
+                .color(tokens.text_faint),
+        );
+        return;
+    }
+    for folder in filtered {
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(folder)
+                RichText::new(&folder)
                     .font(fonts::regular(11.5))
                     .color(tokens.text_faint),
             );
@@ -2831,6 +2873,7 @@ fn list_settings(
     prefs: &Preferences,
     can_export: bool,
     draft: &mut ListMetaDraft,
+    archive_search: &mut String,
     archive_confirm: &mut Option<String>,
     action: &mut Option<SettingsAction>,
 ) -> egui::Response {
@@ -2852,7 +2895,7 @@ fn list_settings(
                         .color(tokens.text_faint),
                 );
                 ui.add_space(SPACE_4);
-                archived_lists(ui, tokens, engine, action);
+                archived_lists(ui, tokens, engine, archive_search, action);
                 return;
             }
             let selected = draft
@@ -3474,7 +3517,7 @@ fn list_settings(
                 });
             }
             ui.add_space(SPACE_4);
-            archived_lists(ui, tokens, engine, action);
+            archived_lists(ui, tokens, engine, archive_search, action);
         },
     )
 }
@@ -3484,6 +3527,7 @@ fn archived_lists(
     ui: &mut Ui,
     tokens: &Tokens,
     engine: &Engine,
+    search: &mut String,
     action: &mut Option<SettingsAction>,
 ) {
     let archived = engine.archived_lists();
@@ -3496,10 +3540,25 @@ fn archived_lists(
             .color(tokens.text_muted),
     );
     ui.add_space(SPACE_1);
-    for list in archived {
+    archive_search_field(ui, search, "Search archived lists", "archive-search-lists");
+    let query = search.trim().to_lowercase();
+    let filtered: Vec<String> = archived
+        .iter()
+        .filter(|list| query.is_empty() || list.to_lowercase().contains(&query))
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        ui.label(
+            RichText::new("No archived lists match.")
+                .font(fonts::regular(11.0))
+                .color(tokens.text_faint),
+        );
+        return;
+    }
+    for list in filtered {
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(list)
+                RichText::new(&list)
                     .font(fonts::regular(11.5))
                     .color(tokens.text_faint),
             );
@@ -3516,6 +3575,7 @@ fn archived_spaces(
     ui: &mut Ui,
     tokens: &Tokens,
     engine: &Engine,
+    search: &mut String,
     action: &mut Option<SettingsAction>,
 ) {
     let archived = engine.archived_spaces();
@@ -3528,10 +3588,30 @@ fn archived_spaces(
             .color(tokens.text_muted),
     );
     ui.add_space(SPACE_1);
-    for space in archived {
+    archive_search_field(
+        ui,
+        search,
+        "Search archived Spaces",
+        "archive-search-spaces",
+    );
+    let query = search.trim().to_lowercase();
+    let filtered: Vec<String> = archived
+        .iter()
+        .filter(|space| query.is_empty() || space.to_lowercase().contains(&query))
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        ui.label(
+            RichText::new("No archived Spaces match.")
+                .font(fonts::regular(11.0))
+                .color(tokens.text_faint),
+        );
+        return;
+    }
+    for space in filtered {
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(space)
+                RichText::new(&space)
                     .font(fonts::regular(11.5))
                     .color(tokens.text_faint),
             );

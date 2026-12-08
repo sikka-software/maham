@@ -364,6 +364,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/space-settings.txt --out target/ui-lab/space-settings
 ```
 
+[`archive-search.txt`](ui-lab/archive-search.txt) archives a Space and filters
+the archived list:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/archive-search-workspace \
+    --script docs/ui-lab/archive-search.txt --out target/ui-lab/archive-search
+```
+
 [`space-settings-menu.txt`](ui-lab/space-settings-menu.txt) opens a Space's
 sidebar context menu and jumps to its settings:
 

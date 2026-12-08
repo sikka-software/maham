@@ -1231,8 +1231,8 @@ still TODO.
   colour and icon paint that Space’s sidebar tile. In the desktop app,
   **Archive Space** hides the whole directory under
   `tasks/.maham-archive/` without deleting files; archived Spaces list under
-  **Archived** with **Restore**. The GitHub-backed web build leaves archive
-  hidden. A **Private Space** checkbox records a local label and explains that
+  **Archived** with a name search and **Restore**. The GitHub-backed web build
+  leaves archive hidden. A **Private Space** checkbox records a local label and explains that
   Maham has no accounts or access control. The sidebar Space menu →
   **Space settings** opens this section with that Space selected. A private
   Space shows a small lock badge on its sidebar tile. Space settings also
@@ -1241,7 +1241,8 @@ still TODO.
   `target/ui-lab/space-settings/space-settings.png`,
   `space-sidebar-color.png`, `space-archive-confirm.png`, `space-archived.png`,
   `space-restored.png`, and `space-settings-menu.png`. Space prefix evidence:
-  `target/ui-lab/space-id-prefix/space-id-prefix.png`.
+  `target/ui-lab/space-id-prefix/space-id-prefix.png`. Archive search:
+  `target/ui-lab/archive-search/archived-search.png`.
 - **Duplicate Space** copies Space metadata and statuses, every Folder with its
   metadata and statuses, every List with List Info and statuses, and all tasks
   with subtasks and attachments. Copies are named `Space copy`, `Space copy 2`,

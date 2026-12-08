@@ -570,7 +570,8 @@ building more screens.
 
 - [ ] Archive any Space, Folder, Subfolder, List, task, Doc, Whiteboard,
       Dashboard, Goal, Form, or view.
-- [ ] Archive search and restore.
+- [x] Archive search and restore: Settings → Spaces, Folders, and Lists filter
+      their archived entries by name and restore any match in place.
 - [ ] Trash every deleted entity; restore individual items or restore all.
 - [ ] Permanent delete, empty trash, confirmation dialogs, and retention
       settings.
