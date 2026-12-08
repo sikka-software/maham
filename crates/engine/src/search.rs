@@ -686,36 +686,18 @@ pub fn doc_backlinks(docs: &[Doc], target_id: &str) -> Vec<DocBacklink> {
     }
     let mut hits = Vec::new();
     for doc in docs {
-        if doc.id == target.id || doc.archived {
+        if doc.id == target.id || doc.archived || !links_to(doc, target_title) {
             continue;
         }
-        let mut search_from = 0;
-        let mut linked = false;
-        while let Some(relative) = doc.body[search_from..].find("[[") {
-            let start = search_from + relative;
-            let rest = &doc.body[start + 2..];
-            let Some(end) = rest.find("]]") else {
-                break;
-            };
-            let inside = &rest[..end];
-            let title = inside.split('|').next().unwrap_or_default().trim();
-            if title.eq_ignore_ascii_case(target_title) {
-                linked = true;
-                break;
-            }
-            search_from = start + 2 + end + 2;
-        }
-        if linked {
-            hits.push(DocBacklink {
-                doc_id: doc.id.clone(),
-                title: doc.title.clone(),
-                snippet: snippet(
-                    &doc.body.to_lowercase(),
-                    &target_title.to_lowercase(),
-                    &doc.body,
-                ),
-            });
-        }
+        hits.push(DocBacklink {
+            doc_id: doc.id.clone(),
+            title: doc.title.clone(),
+            snippet: snippet(
+                &doc.body.to_lowercase(),
+                &target_title.to_lowercase(),
+                &doc.body,
+            ),
+        });
     }
     hits.sort_by(|a, b| {
         a.title
@@ -724,6 +706,58 @@ pub fn doc_backlinks(docs: &[Doc], target_id: &str) -> Vec<DocBacklink> {
             .then_with(|| a.doc_id.cmp(&b.doc_id))
     });
     hits
+}
+
+/// Pages that mention the title in plain text without a wiki link.
+pub fn doc_unlinked_references(docs: &[Doc], target_id: &str) -> Vec<DocBacklink> {
+    let Some(target) = docs.iter().find(|doc| doc.id == target_id) else {
+        return Vec::new();
+    };
+    let target_title = target.title.trim();
+    if target_title.is_empty() {
+        return Vec::new();
+    }
+    let needle = target_title.to_lowercase();
+    let mut hits = Vec::new();
+    for doc in docs {
+        if doc.id == target.id || doc.archived || links_to(doc, target_title) {
+            continue;
+        }
+        let body = doc.body.to_lowercase();
+        if !body.contains(&needle) {
+            continue;
+        }
+        hits.push(DocBacklink {
+            doc_id: doc.id.clone(),
+            title: doc.title.clone(),
+            snippet: snippet(&body, &needle, &doc.body),
+        });
+    }
+    hits.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.doc_id.cmp(&b.doc_id))
+    });
+    hits
+}
+
+fn links_to(doc: &Doc, target_title: &str) -> bool {
+    let mut search_from = 0;
+    while let Some(relative) = doc.body[search_from..].find("[[") {
+        let start = search_from + relative;
+        let rest = &doc.body[start + 2..];
+        let Some(end) = rest.find("]]") else {
+            break;
+        };
+        let inside = &rest[..end];
+        let title = inside.split('|').next().unwrap_or_default().trim();
+        if title.eq_ignore_ascii_case(target_title) {
+            return true;
+        }
+        search_from = start + 2 + end + 2;
+    }
+    false
 }
 
 fn display_list(key: &str) -> String {
@@ -1008,10 +1042,12 @@ mod tests {
         other.body = "See [[Launch Plan]] and again [[Launch Plan]].".to_owned();
         let mut unrelated = Doc::new("unrelated", "Elsewhere");
         unrelated.body = "Nothing links here.".to_owned();
+        let mut mention = Doc::new("mention", "Planning notes");
+        mention.body = "The launch plan is coming together.".to_owned();
         let mut archived = Doc::new("archived", "Old notes");
         archived.body = "[[Launch Plan]]".to_owned();
         archived.archived = true;
-        let docs = vec![target.clone(), source, other, unrelated, archived];
+        let docs = vec![target.clone(), source, other, unrelated, mention, archived];
 
         let hits = doc_backlinks(&docs, "target");
 
@@ -1020,5 +1056,9 @@ mod tests {
         assert_eq!(hits[1].title, "Weekly notes");
         assert!(hits[0].snippet.contains("Launch Plan"));
         assert!(doc_backlinks(&docs, "missing").is_empty());
+        let mentions = doc_unlinked_references(&docs, "target");
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(mentions[0].title, "Planning notes");
+        assert!(mentions[0].snippet.contains("launch plan"));
     }
 }

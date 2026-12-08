@@ -1328,9 +1328,10 @@ Implement every non-AI ClickUp field type:
       emphasis, lists, task lists, code, tables, links, and images. PDF and print
       remain.
 - [x] **Partial:** the Docs hub search matches both page titles and body text,
-      and the page header's **Backlinks** menu lists non-archived pages that
-      link to it with `[[Title]]` or `[[Title|alias]]`. Unlinked references
-      remain.
+      and the page header lists **Backlinks** for `[[Title]]` links plus
+      **Mentions** for plain-text references to the page title. Mention
+      detection is case-insensitive and skips pages already linked and archived
+      pages.
 - [ ] Link Docs to tasks and show linked Docs in the task panel.
 - [ ] Notepad: private notes and to-dos; convert a note to a task or Doc.
 - [ ] Sheets: spreadsheet pages with formulas and linked workspace data.

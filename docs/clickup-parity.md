@@ -705,9 +705,10 @@ still TODO.
   `target/ui-lab/doc-html-export/doc-export-menu.png`.
 - A page's **Backlinks (N)** header menu lists every non-archived page whose
   body links to it with `[[Title]]` or `[[Title|alias]]`, resolving titles
-  case-insensitively and opening the source page on click. Reference:
-  `target/ui-lab/doc-backlinks/doc-backlinks-button.png` and
-  `doc-backlinks.png`.
+  case-insensitively and opening the source page on click. A parallel
+  **Mentions (N)** menu lists pages that name the title in plain text without a
+  wiki link. Reference: `target/ui-lab/doc-backlinks/doc-backlinks-button.png`,
+  `doc-backlinks.png`, and `target/ui-lab/doc-mentions/doc-mentions.png`.
 - **Templates** in the Docs header saves the current page as a named page
   template (the title becomes `<name> template`) with its body, tags, and icon,
   creates a new page from any saved template, and deletes templates from
