@@ -1181,10 +1181,13 @@ still TODO.
   hidden. A **Private Space** checkbox records a local label and explains that
   Maham has no accounts or access control. The sidebar Space menu →
   **Space settings** opens this section with that Space selected. A private
-  Space shows a small lock badge on its sidebar tile. Reference:
+  Space shows a small lock badge on its sidebar tile. Space settings also
+  accepts a **Task ID prefix** that Lists without their own prefix inherit.
+  Reference:
   `target/ui-lab/space-settings/space-settings.png`,
   `space-sidebar-color.png`, `space-archive-confirm.png`, `space-archived.png`,
-  `space-restored.png`, and `space-settings-menu.png`.
+  `space-restored.png`, and `space-settings-menu.png`. Space prefix evidence:
+  `target/ui-lab/space-id-prefix/space-id-prefix.png`.
 - Settings → **Lists** edits local List Info: description, `#RRGGBB` colour,
   built-in icon, start date, due date, and owner, persisted in `list_meta` in
   the workspace config. The colour and icon paint that List’s sidebar row, and

@@ -849,7 +849,7 @@ impl Engine {
     /// Builds a new task id with the list's optional prefix.
     fn task_id_with_prefix(&self, title: &str, list: Option<&str>, today: NaiveDate) -> String {
         let base = task_id_for(title, today);
-        let prefix = list
+        let list_prefix = list
             .and_then(|list| {
                 self.config
                     .list_meta
@@ -858,6 +858,15 @@ impl Engine {
                     .map(|(_, meta)| meta)
             })
             .and_then(|meta| meta.id_prefix.clone());
+        let prefix = list_prefix.or_else(|| {
+            list.and_then(list_space).and_then(|space| {
+                self.config
+                    .space_meta
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(space))
+                    .and_then(|(_, meta)| meta.id_prefix.clone())
+            })
+        });
         match prefix {
             Some(prefix) => format!("{prefix}-{base}"),
             None => base,
@@ -1449,7 +1458,8 @@ impl Engine {
                 description,
                 color,
                 icon,
-            } => self.set_space_meta(&space, description, color, icon),
+                id_prefix,
+            } => self.set_space_meta(&space, description, color, icon, id_prefix),
             Command::RenameSpace { from, to } => self.rename_space(from, to),
             Command::DeleteSpace { name } => self.delete_space(name),
             Command::ArchiveSpace { name } => self.archive_space(name),
@@ -7441,6 +7451,7 @@ impl Engine {
         description: String,
         color: String,
         icon: String,
+        id_prefix: Option<String>,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let space = self
@@ -7465,6 +7476,16 @@ impl Engine {
                 "Unknown Space icon '{icon}'"
             )));
         }
+        let id_prefix = id_prefix
+            .map(|value| value.trim().to_ascii_uppercase())
+            .filter(|value| !value.is_empty());
+        if let Some(prefix) = &id_prefix {
+            if prefix.len() > 10 || !prefix.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+                return Err(EngineError::InvalidField(
+                    "Task ID prefix must be 1-10 letters or digits".to_owned(),
+                ));
+            }
+        }
         let meta = SpaceMeta {
             description: description.trim().to_owned(),
             color,
@@ -7474,10 +7495,12 @@ impl Engine {
                 .space_meta
                 .get(&space)
                 .is_some_and(|meta| meta.private),
+            id_prefix,
         };
         if meta.description.is_empty()
             && meta.color.is_empty()
             && meta.icon.is_empty()
+            && meta.id_prefix.is_none()
             && !meta.private
         {
             self.config.space_meta.remove(&space);
@@ -15817,6 +15840,7 @@ mod tests {
                 description: "Product design".to_owned(),
                 color: "#4A9EFF".to_owned(),
                 icon: "sparkles".to_owned(),
+                id_prefix: None,
             })
             .unwrap();
         let meta = engine.config().space_meta.get("Design").unwrap().clone();
@@ -15836,6 +15860,7 @@ mod tests {
                 description: String::new(),
                 color: "blue".to_owned(),
                 icon: String::new(),
+                id_prefix: None,
             })
             .is_err());
 
@@ -15857,6 +15882,7 @@ mod tests {
                 description: String::new(),
                 color: String::new(),
                 icon: String::new(),
+                id_prefix: None,
             })
             .unwrap();
         assert!(reopened.config().space_meta.get("Design").unwrap().private);
@@ -16814,6 +16840,69 @@ mod tests {
                 },
             })
             .is_err());
+    }
+
+    #[test]
+    fn space_id_prefix_is_a_fallback_for_lists() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Ops".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetSpaceMeta {
+                space: "Ops".to_owned(),
+                description: String::new(),
+                color: String::new(),
+                icon: String::new(),
+                id_prefix: Some("ops".to_owned()),
+            })
+            .unwrap();
+        assert_eq!(
+            engine
+                .config()
+                .space_meta
+                .get("Ops")
+                .unwrap()
+                .id_prefix
+                .as_deref(),
+            Some("OPS")
+        );
+        engine
+            .execute(Command::CreateList {
+                space: "Ops".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let first = engine
+            .execute(Command::CreateTask {
+                title: "Inherit prefix".to_owned(),
+                list: Some("Ops/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(engine.task(&first).unwrap().id.starts_with("OPS-"));
+        engine
+            .execute(Command::SetListMeta {
+                list: "Ops/Work".to_owned(),
+                meta: ListMeta {
+                    id_prefix: Some("dev".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let second = engine
+            .execute(Command::CreateTask {
+                title: "Override prefix".to_owned(),
+                list: Some("Ops/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(engine.task(&second).unwrap().id.starts_with("DEV-"));
     }
 
     #[test]

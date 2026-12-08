@@ -600,6 +600,9 @@ pub struct SpaceMeta {
     /// only marks the Space in the workspace config.
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
+    /// Default task ID prefix inherited by Lists without their own prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_prefix: Option<String>,
 }
 
 /// Local List Info metadata edited from List settings.
@@ -928,9 +931,15 @@ impl WorkspaceConfig {
             meta.description = meta.description.trim().to_owned();
             meta.color = meta.color.trim().to_owned();
             meta.icon = meta.icon.trim().to_owned();
+            meta.id_prefix = meta
+                .id_prefix
+                .take()
+                .map(|value| value.trim().to_ascii_uppercase())
+                .filter(|value| !value.is_empty());
             if meta.description.is_empty()
                 && meta.color.is_empty()
                 && meta.icon.is_empty()
+                && meta.id_prefix.is_none()
                 && !meta.private
             {
                 continue;

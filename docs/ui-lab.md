@@ -438,6 +438,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/list-overview.txt --out target/ui-lab/list-overview
 ```
 
+[`space-id-prefix.txt`](ui-lab/space-id-prefix.txt) sets a Space default task
+ID prefix for its Lists:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/space-id-prefix-workspace \
+    --script docs/ui-lab/space-id-prefix.txt --out target/ui-lab/space-id-prefix
+```
+
 [`related-tasks.txt`](ui-lab/related-tasks.txt) opens a task, adds a related-task
 link, and captures the panel section:
 

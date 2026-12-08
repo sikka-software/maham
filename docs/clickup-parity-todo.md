@@ -475,7 +475,8 @@ building more screens.
 - [ ] Space ClickApps: enable/disable sprints, points, time tracking, tags,
       priorities, dependencies, milestones, reminders, custom IDs, multiple
       assignees, workload, and other optional capabilities.
-- [ ] Space task ID prefix and task ID format.
+- [x] **Partial:** Space settings sets a default task ID prefix inherited by
+      Lists without their own prefix. A custom task ID format remains.
 - [ ] Space default views, default view, and required views.
 - [ ] Space custom fields and field visibility.
 - [ ] Space task types.

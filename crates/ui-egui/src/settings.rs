@@ -1025,6 +1025,7 @@ pub enum SettingsAction {
         description: String,
         color: String,
         icon: String,
+        id_prefix: Option<String>,
     },
     /// Hides a Space and its tasks without deleting files.
     ArchiveSpace(String),
@@ -1424,6 +1425,7 @@ struct SpaceMetaDraft {
     description: String,
     color: String,
     icon: String,
+    id_prefix: String,
 }
 
 #[derive(Debug, Default)]
@@ -1922,6 +1924,10 @@ fn space_meta(
                     .unwrap_or_default();
                 draft.color = meta.as_ref().map(|m| m.color.clone()).unwrap_or_default();
                 draft.icon = meta.as_ref().map(|m| m.icon.clone()).unwrap_or_default();
+                draft.id_prefix = meta
+                    .as_ref()
+                    .and_then(|m| m.id_prefix.clone())
+                    .unwrap_or_default();
             }
             ui.horizontal_wrapped(|ui| {
                 for space in &spaces {
@@ -1978,6 +1984,25 @@ fn space_meta(
                 });
             });
             ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Task ID prefix")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut draft.id_prefix)
+                        .desired_width(100.0)
+                        .hint_text("OPS"),
+                )
+                .accessible_name("Space task ID prefix");
+                ui.label(
+                    RichText::new("Default for lists without their own prefix.")
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                );
+            });
+            ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
                 if widgets::button(ui, tokens, "Save Space", ButtonStyle::Secondary, false)
                     .clicked()
@@ -1987,6 +2012,8 @@ fn space_meta(
                         description: draft.description.clone(),
                         color: draft.color.clone(),
                         icon: draft.icon.clone(),
+                        id_prefix: (!draft.id_prefix.trim().is_empty())
+                            .then(|| draft.id_prefix.clone()),
                     });
                 }
                 ui.add_space(SPACE_2);

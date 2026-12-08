@@ -448,6 +448,7 @@ pub enum Command {
         description: String,
         color: String,
         icon: String,
+        id_prefix: Option<String>,
     },
     RenameSpace {
         from: String,

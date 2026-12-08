@@ -25608,12 +25608,14 @@ impl MahamApp {
                 description,
                 color,
                 icon,
+                id_prefix,
             } => {
                 match self.engine.execute(Command::SetSpaceMeta {
                     space,
                     description,
                     color,
                     icon,
+                    id_prefix,
                 }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {
