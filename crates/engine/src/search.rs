@@ -46,6 +46,14 @@ pub struct SearchHit {
     pub score: u32,
 }
 
+/// A Doc page that links to another page with `[[Title]]` or `[[Title|alias]]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocBacklink {
+    pub doc_id: String,
+    pub title: String,
+    pub snippet: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchResults {
     pub hits: Vec<SearchHit>,
@@ -655,6 +663,58 @@ fn task_haystack(task: &Task) -> String {
     text.to_lowercase()
 }
 
+/// Finds non-archived Docs whose body links to `target_id` with a wiki link.
+/// The first link in each page is reported so a page appears once.
+pub fn doc_backlinks(docs: &[Doc], target_id: &str) -> Vec<DocBacklink> {
+    let Some(target) = docs.iter().find(|doc| doc.id == target_id) else {
+        return Vec::new();
+    };
+    let target_title = target.title.trim();
+    if target_title.is_empty() {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    for doc in docs {
+        if doc.id == target.id || doc.archived {
+            continue;
+        }
+        let mut search_from = 0;
+        let mut linked = false;
+        while let Some(relative) = doc.body[search_from..].find("[[") {
+            let start = search_from + relative;
+            let rest = &doc.body[start + 2..];
+            let Some(end) = rest.find("]]") else {
+                break;
+            };
+            let inside = &rest[..end];
+            let title = inside.split('|').next().unwrap_or_default().trim();
+            if title.eq_ignore_ascii_case(target_title) {
+                linked = true;
+                break;
+            }
+            search_from = start + 2 + end + 2;
+        }
+        if linked {
+            hits.push(DocBacklink {
+                doc_id: doc.id.clone(),
+                title: doc.title.clone(),
+                snippet: snippet(
+                    &doc.body.to_lowercase(),
+                    &target_title.to_lowercase(),
+                    &doc.body,
+                ),
+            });
+        }
+    }
+    hits.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.doc_id.cmp(&b.doc_id))
+    });
+    hits
+}
+
 fn display_list(key: &str) -> String {
     let mut parts = key.rsplitn(3, '/').collect::<Vec<_>>();
     parts.reverse();
@@ -925,5 +985,29 @@ mod tests {
             10,
         );
         assert_eq!(coordinates.count(SearchKind::Task), 1);
+    }
+
+    #[test]
+    fn doc_backlinks_match_wiki_links_and_aliases() {
+        let mut target = Doc::new("target", "Launch plan");
+        target.body = "Ship it.".to_owned();
+        let mut source = Doc::new("source", "Weekly notes");
+        source.body = "See [[launch plan|the plan]] for details.".to_owned();
+        let mut other = Doc::new("other", "Reference");
+        other.body = "See [[Launch Plan]] and again [[Launch Plan]].".to_owned();
+        let mut unrelated = Doc::new("unrelated", "Elsewhere");
+        unrelated.body = "Nothing links here.".to_owned();
+        let mut archived = Doc::new("archived", "Old notes");
+        archived.body = "[[Launch Plan]]".to_owned();
+        archived.archived = true;
+        let docs = vec![target.clone(), source, other, unrelated, archived];
+
+        let hits = doc_backlinks(&docs, "target");
+
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].title, "Reference");
+        assert_eq!(hits[1].title, "Weekly notes");
+        assert!(hits[0].snippet.contains("Launch Plan"));
+        assert!(doc_backlinks(&docs, "missing").is_empty());
     }
 }

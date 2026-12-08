@@ -1,0 +1,23 @@
+# Doc backlinks: link one page to another with a wiki link, then open the
+# target page and inspect its Backlinks menu. Run from the repository root with
+# an empty scratch workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/doc-backlinks-workspace `
+#       --script docs/ui-lab/doc-backlinks.txt --out target/ui-lab/doc-backlinks
+resize 1440x1000
+click "Docs"
+click "New Doc"
+hotkey ctrl+a
+type "Launch plan"
+hotkey ctrl+s
+click "New Doc"
+hotkey ctrl+a
+type "Weekly notes"
+click "Doc body"
+type "See [[Launch plan]] for details."
+hotkey ctrl+s
+click "Launch plan"
+shot doc-backlinks-button
+click "Backlinks (1)"
+shot doc-backlinks

@@ -11278,6 +11278,11 @@ impl MahamApp {
                                         icon_anchor = Some(response);
                                     }
                                     ui.add_space(4.0);
+                                    let backlinks = self
+                                        .selected_doc
+                                        .as_deref()
+                                        .map(|id| self.engine.doc_backlinks(id))
+                                        .unwrap_or_default();
                                     ui.horizontal(|ui| {
                                         let title_response = ui
                                             .add(
@@ -11341,6 +11346,41 @@ impl MahamApp {
                                                     if let Some(id) = self.selected_doc.clone() {
                                                         self.export_doc_page(&id);
                                                     }
+                                                }
+                                                if !backlinks.is_empty() {
+                                                    let button = widgets::button(
+                                                        ui,
+                                                        tokens,
+                                                        &format!(
+                                                            "Backlinks ({})",
+                                                            backlinks.len()
+                                                        ),
+                                                        ButtonStyle::Ghost,
+                                                        false,
+                                                    );
+                                                    egui::Popup::menu(&button).show(|ui| {
+                                                        widgets::menu_ui(ui, tokens);
+                                                        ui.label(
+                                                            RichText::new("Backlinks")
+                                                                .font(fonts::medium(10.5))
+                                                                .color(tokens.text_faint),
+                                                        );
+                                                        ui.add_space(2.0);
+                                                        for link in &backlinks {
+                                                            if widgets::menu_item(
+                                                                ui,
+                                                                tokens,
+                                                                Icon::Doc,
+                                                                &link.title,
+                                                                tokens.text,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                self.select_doc(&link.doc_id);
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                    });
                                                 }
                                             },
                                         );

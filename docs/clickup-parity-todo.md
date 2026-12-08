@@ -1294,8 +1294,10 @@ Implement every non-AI ClickUp field type:
 - [x] **Partial:** Docs **Export** writes the open page as a standalone Markdown
       file (frontmatter included) into a chosen folder, with unique filenames.
       PDF, HTML, and print remain.
-- [x] **Partial:** the Docs hub search matches both page titles and body text.
-      Backlinks and unlinked references remain.
+- [x] **Partial:** the Docs hub search matches both page titles and body text,
+      and the page header's **Backlinks** menu lists non-archived pages that
+      link to it with `[[Title]]` or `[[Title|alias]]`. Unlinked references
+      remain.
 - [ ] Link Docs to tasks and show linked Docs in the task panel.
 - [ ] Notepad: private notes and to-dos; convert a note to a task or Doc.
 - [ ] Sheets: spreadsheet pages with formulas and linked workspace data.

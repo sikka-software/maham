@@ -697,6 +697,11 @@ still TODO.
   Markdown file with its frontmatter into the folder chosen in the native
   picker, adding ` (2)`, ` (3)` to avoid overwriting. Reference:
   `target/ui-lab/doc-export/doc-export.png` and `doc-search-body.png`.
+- A page's **Backlinks (N)** header menu lists every non-archived page whose
+  body links to it with `[[Title]]` or `[[Title|alias]]`, resolving titles
+  case-insensitively and opening the source page on click. Reference:
+  `target/ui-lab/doc-backlinks/doc-backlinks-button.png` and
+  `doc-backlinks.png`.
 - Docs has a floating slash menu at the start of a line or after whitespace.
   Typing filters the sixteen block and inline commands, arrow keys navigate,
   Enter or a click inserts, and Esc closes. The menu never opens inside a code

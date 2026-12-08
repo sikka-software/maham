@@ -426,6 +426,10 @@ impl Engine {
         self.docs.iter().find(|doc| doc.id == id)
     }
 
+    pub fn doc_backlinks(&self, doc_id: &str) -> Vec<crate::search::DocBacklink> {
+        crate::search::doc_backlinks(&self.docs, doc_id)
+    }
+
     /// Saved versions of a Doc, newest first. History is local-only, so the
     /// web build returns an empty list.
     pub fn doc_versions(&self, doc_id: &str) -> Vec<DocVersion> {
