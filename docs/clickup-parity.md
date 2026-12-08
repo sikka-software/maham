@@ -1156,7 +1156,8 @@ still TODO.
   **Archived** with **Restore**. The GitHub-backed web build leaves archive
   hidden. A **Private Space** checkbox records a local label and explains that
   Maham has no accounts or access control. The sidebar Space menu →
-  **Space settings** opens this section with that Space selected. Reference:
+  **Space settings** opens this section with that Space selected. A private
+  Space shows a small lock badge on its sidebar tile. Reference:
   `target/ui-lab/space-settings/space-settings.png`,
   `space-sidebar-color.png`, `space-archive-confirm.png`, `space-archived.png`,
   `space-restored.png`, and `space-settings-menu.png`.
@@ -1171,8 +1172,9 @@ still TODO.
   tasks, subtasks, attachments, and List Info into a new list with a unique
   name. **Export List** writes only that list's tasks as CSV or JSON through the
   native folder picker. A **Private List** checkbox records a local label with
-  the same no-access-control warning as Spaces. The GitHub-backed web build
-  leaves both archive actions hidden.
+  the same no-access-control warning as Spaces. A private List shows a small
+  lock next to its sidebar icon. The GitHub-backed web build leaves both archive
+  actions hidden.
   Reference:
   `target/ui-lab/list-settings/list-settings.png`,
   `list-archive-confirm.png`, `list-archived.png`, `list-restored.png`,

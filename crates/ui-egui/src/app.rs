@@ -28130,6 +28130,7 @@ struct SidebarSpaceRow {
 struct SpaceBrand {
     color: Option<Color32>,
     icon: Option<Icon>,
+    private: bool,
 }
 
 fn space_brand(engine: &Engine, space: &str) -> SpaceBrand {
@@ -28139,6 +28140,7 @@ fn space_brand(engine: &Engine, space: &str) -> SpaceBrand {
     SpaceBrand {
         color: crate::theme::parse_color(&meta.color),
         icon: space_icon(meta),
+        private: meta.private,
     }
 }
 
@@ -28238,6 +28240,21 @@ fn sidebar_space_row(
                         .unwrap_or_else(|| "S".to_owned()),
                     fonts::semibold(11.0),
                     Color32::WHITE,
+                );
+            }
+            if brand.private {
+                let badge = Rect::from_center_size(
+                    egui::pos2(tile.right() - 1.0, tile.bottom() - 1.0),
+                    egui::vec2(9.0, 9.0),
+                );
+                ui.painter()
+                    .circle_filled(badge.center(), 5.0, tokens.panel);
+                widgets::paint_icon(
+                    ui.painter(),
+                    badge.shrink(1.0),
+                    Icon::Lock,
+                    tokens.text_muted,
+                    Color32::TRANSPARENT,
                 );
             }
             rect.left() + 34.0
@@ -28663,6 +28680,7 @@ fn list_row_task_drop(ui: &Ui, tokens: &Tokens, row: &SidebarListRow) -> Option<
 struct ListRowBrand {
     color: Color32,
     icon: Option<Icon>,
+    private: bool,
 }
 
 /// Saved List Info colour and icon, falling back to the caller's row colour.
@@ -28671,12 +28689,14 @@ fn list_row_brand(engine: &Engine, key: &str, fallback: Color32) -> ListRowBrand
         return ListRowBrand {
             color: fallback,
             icon: None,
+            private: false,
         };
     };
     let icon = meta.icon.trim();
     ListRowBrand {
         color: crate::theme::parse_color(&meta.color).unwrap_or(fallback),
         icon: (!icon.is_empty()).then(|| widgets::task_type_icon(icon)),
+        private: meta.private,
     }
 }
 
@@ -28745,6 +28765,21 @@ fn sidebar_list_row_at(
                     Color32::TRANSPARENT,
                 );
                 let text_right = rect.right() - 18.0;
+                let text_left = if brand.private {
+                    widgets::paint_icon(
+                        ui.painter(),
+                        Rect::from_center_size(
+                            egui::pos2(rect.left() + 26.0, rect.center().y),
+                            egui::vec2(10.0, 10.0),
+                        ),
+                        Icon::Lock,
+                        tokens.text_faint,
+                        Color32::TRANSPARENT,
+                    );
+                    rect.left() + 38.0
+                } else {
+                    rect.left() + 30.0
+                };
                 let galley = ui.painter().layout_no_wrap(
                     label.to_owned(),
                     fonts::regular(14.0),
@@ -28756,11 +28791,11 @@ fn sidebar_list_row_at(
                 );
                 ui.painter()
                     .with_clip_rect(Rect::from_min_max(
-                        egui::pos2(rect.left() + 30.0, rect.top()),
+                        egui::pos2(text_left, rect.top()),
                         egui::pos2(text_right, rect.bottom()),
                     ))
                     .galley(
-                        egui::pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0),
+                        egui::pos2(text_left, rect.center().y - galley.size().y / 2.0),
                         galley,
                         tokens.text,
                     );

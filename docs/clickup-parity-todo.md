@@ -447,8 +447,9 @@ building more screens.
       handling.
 - [ ] Add tree keyboard navigation: up/down/left/right, expand/collapse, Enter,
       context menu key, type-ahead.
-- [ ] Add tree row badges: open/total counts, unread, assigned, overdue,
-      favourites, private, archived.
+- [x] **Partial:** tree rows show task counts, and private Spaces and Lists
+      carry a lock badge. Unread, assigned, overdue, favourite, and archived
+      badges remain.
 - [ ] Add the "Spaces" page and per-Space Overview page.
 
 ### 3.2 Space settings
