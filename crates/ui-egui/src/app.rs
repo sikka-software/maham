@@ -32,6 +32,7 @@ use crate::duplicate::{self, DuplicateDialogState};
 use crate::editor::{DueShiftRequest, EditorOptions, EditorState, PendingStatusChange};
 use crate::fonts;
 use crate::gallery::{self, GalleryCard, GalleryCardAction, GalleryCardCover, GallerySize};
+use crate::list_overview::{ListOverview, ListOverviewAction};
 use crate::map::{self, MapAction, MapState};
 use crate::mind_map::{self, MindMapAction, MindMapState, MindMapTask};
 use crate::palette::{
@@ -332,6 +333,7 @@ pub struct MahamApp {
     /// Decoded `.maham/assets` cover images, keyed by asset path.
     gallery_textures: HashMap<String, Option<egui::TextureHandle>>,
     status_manager: StatusManager,
+    list_overview: ListOverview,
     task_type_manager: TaskTypeManager,
     tag_manager: TagManager,
     column_manager: ColumnManagerState,
@@ -1059,6 +1061,7 @@ impl MahamApp {
             app_lock,
             gallery_textures: HashMap::new(),
             status_manager: StatusManager::new(),
+            list_overview: ListOverview::default(),
             task_type_manager: TaskTypeManager::new(),
             tag_manager: TagManager::new(),
             column_manager: ColumnManagerState::default(),
@@ -5654,6 +5657,7 @@ impl MahamApp {
         let mut pending_space_settings: Option<String> = None;
         let mut pending_list_settings: Option<String> = None;
         let mut pending_list_duplicate: Option<String> = None;
+        let mut pending_list_overview: Option<String> = None;
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
@@ -6392,6 +6396,7 @@ impl MahamApp {
                                             &mut pending_delete,
                                             &mut pending_list_settings,
                                             &mut pending_list_duplicate,
+                                            &mut pending_list_overview,
                                         );
                                     });
                                     egui::Popup::menu(&list_row.more).show(|ui| {
@@ -6404,6 +6409,7 @@ impl MahamApp {
                                             &mut pending_delete,
                                             &mut pending_list_settings,
                                             &mut pending_list_duplicate,
+                                            &mut pending_list_overview,
                                         );
                                     });
                                     if let Some(task) = list_row_task_drop(ui, &tokens, &list_row) {
@@ -6450,6 +6456,7 @@ impl MahamApp {
                                         &mut pending_delete,
                                         &mut pending_list_settings,
                                         &mut pending_list_duplicate,
+                                        &mut pending_list_overview,
                                     );
                                 });
                                 egui::Popup::menu(&list_row.more).show(|ui| {
@@ -6462,6 +6469,7 @@ impl MahamApp {
                                         &mut pending_delete,
                                         &mut pending_list_settings,
                                         &mut pending_list_duplicate,
+                                        &mut pending_list_overview,
                                     );
                                 });
                                 if let Some(task) = list_row_task_drop(ui, &tokens, &list_row) {
@@ -6515,6 +6523,7 @@ impl MahamApp {
                                         &mut pending_delete,
                                         &mut pending_list_settings,
                                         &mut pending_list_duplicate,
+                                        &mut pending_list_overview,
                                     );
                                 });
                                 egui::Popup::menu(&row.more).show(|ui| {
@@ -6527,6 +6536,7 @@ impl MahamApp {
                                         &mut pending_delete,
                                         &mut pending_list_settings,
                                         &mut pending_list_duplicate,
+                                        &mut pending_list_overview,
                                     );
                                 });
                             }
@@ -6609,6 +6619,9 @@ impl MahamApp {
                 Err(err) => self.toast.error(format!("Could not duplicate list: {err}")),
             }
         }
+        if let Some(list) = pending_list_overview {
+            self.list_overview.open(&list);
+        }
         if let Some(name) = pending_folder_rename {
             self.open_rename_folder(&name);
         }
@@ -6661,6 +6674,7 @@ impl MahamApp {
         let mut pending_space_settings: Option<String> = None;
         let mut pending_list_settings: Option<String> = None;
         let mut pending_list_duplicate: Option<String> = None;
+        let mut pending_list_overview: Option<String> = None;
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
@@ -7060,6 +7074,7 @@ impl MahamApp {
                                     &mut pending_delete,
                                     &mut pending_list_settings,
                                     &mut pending_list_duplicate,
+                                    &mut pending_list_overview,
                                 );
                             });
                             egui::Popup::menu(&list_row.more).show(|ui| {
@@ -7072,6 +7087,7 @@ impl MahamApp {
                                     &mut pending_delete,
                                     &mut pending_list_settings,
                                     &mut pending_list_duplicate,
+                                    &mut pending_list_overview,
                                 );
                             });
                             if let Some(task) = list_row_task_drop(ui, tokens, &list_row) {
@@ -7123,6 +7139,7 @@ impl MahamApp {
                                 &mut pending_delete,
                                 &mut pending_list_settings,
                                 &mut pending_list_duplicate,
+                                &mut pending_list_overview,
                             );
                         });
                         egui::Popup::menu(&list_row.more).show(|ui| {
@@ -7135,6 +7152,7 @@ impl MahamApp {
                                 &mut pending_delete,
                                 &mut pending_list_settings,
                                 &mut pending_list_duplicate,
+                                &mut pending_list_overview,
                             );
                         });
                         if let Some(task) = list_row_task_drop(ui, tokens, &list_row) {
@@ -7198,6 +7216,9 @@ impl MahamApp {
                 }
                 Err(err) => self.toast.error(format!("Could not duplicate list: {err}")),
             }
+        }
+        if let Some(list) = pending_list_overview {
+            self.list_overview.open(&list);
         }
         if let Some(name) = pending_folder_rename {
             self.open_rename_folder(&name);
@@ -26237,6 +26258,15 @@ impl eframe::App for MahamApp {
         self.task_type_manager
             .show(&ctx, &self.tokens, &mut self.engine);
         self.tag_manager.show(&ctx, &self.tokens, &mut self.engine);
+        if let Some(action) =
+            self.list_overview
+                .show(&ctx, &self.tokens, &self.engine, self.prefs.formats())
+        {
+            match action {
+                ListOverviewAction::Close => {}
+                ListOverviewAction::OpenSettings(list) => self.settings.open_list(&list),
+            }
+        }
         let tokens = self.tokens;
         self.show_search_overlay(&ctx, &tokens);
         self.show_view_rename(&ctx);
@@ -28743,6 +28773,7 @@ fn folder_menu(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn list_menu(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -28751,7 +28782,12 @@ fn list_menu(
     delete: &mut Option<String>,
     settings: &mut Option<String>,
     duplicate: &mut Option<String>,
+    overview: &mut Option<String>,
 ) {
+    if widgets::menu_item(ui, tokens, Icon::Eye, "List overview", tokens.text_muted).clicked() {
+        *overview = Some(key.to_owned());
+        ui.close();
+    }
     if widgets::menu_item(
         ui,
         tokens,

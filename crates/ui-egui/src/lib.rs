@@ -21,6 +21,7 @@ mod editor;
 mod fonts;
 mod formats;
 mod gallery;
+mod list_overview;
 mod map;
 mod markdown_format;
 mod mind_map;

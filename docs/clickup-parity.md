@@ -1239,6 +1239,11 @@ still TODO.
   **Shift dates to today**; the created List becomes the active view. Reference:
   `target/ui-lab/list-templates-create/list-template-picker.png` and
   `list-template-created.png`.
+- The sidebar List menu → **List overview** opens a read-only panel with the
+  Space/Folder breadcrumb, description, dates, owner, privacy label, total/open/
+  done/overdue counts, effective status breakdown, recent tasks, and a shortcut
+  to List settings. Reference:
+  `target/ui-lab/list-overview/list-overview.png`.
 - List settings accepts a **Task ID prefix** of 1–10 letters/digits. It is
   uppercased and prepended to new task ids, which remain the Markdown file
   stems; existing files keep their names. Subtasks, template tasks, recurring

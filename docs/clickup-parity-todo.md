@@ -527,13 +527,15 @@ building more screens.
       `tasks/.maham-list-archive/` without deleting files (desktop).
       **Duplicate list** copies tasks, subtasks, attachments, and List Info into
       a new list. **Export List** writes only that list's tasks as CSV or JSON.
-      Template and print remain.
+      Print remains out of scope for the local build.
 - [ ] List in Multiple Locations.
 - [x] **Partial:** moving a List between Spaces keeps its tasks and remaps
       statuses that no longer exist in the target Space to a matching group or
       default. Duplicate List copies tasks and catalogues. Custom fields are
       workspace-global, so no field remap is needed.
-- [ ] List-level Overview page.
+- [x] List-level Overview page: the sidebar List menu opens a read-only panel
+      with breadcrumb, dates, owner, privacy, task counts, status breakdown, and
+      recent tasks, plus a shortcut to List settings.
 - [x] List creation dialog parity: choose a Space/Folder, start from a blank
       list or a saved List template, prefill the template name, and shift template
       dates to today.
