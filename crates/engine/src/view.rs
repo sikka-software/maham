@@ -12,8 +12,8 @@ use chrono::{NaiveDate, Utc};
 
 use crate::filter::{DueFilter, Filter};
 use crate::model::{
-    list_space, slugify, Automation, AutomationAction, AutomationTrigger, FieldValue, Person,
-    Priority, Status, StatusDef, TaskTemplate, TaskTypeDef, Whiteboard, WhiteboardNodeKind,
+    list_folder, list_space, slugify, Automation, AutomationAction, AutomationTrigger, FieldValue,
+    Person, Priority, Status, StatusDef, TaskTemplate, TaskTypeDef, Whiteboard, WhiteboardNodeKind,
     MAX_AUTOMATION_RUNS,
 };
 
@@ -685,6 +685,10 @@ pub struct WorkspaceConfig {
     /// workspace catalogue; a Space rename moves its entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub space_statuses: BTreeMap<String, Vec<StatusDef>>,
+    /// Folder-specific status catalogues, keyed by `Space/Folder`. A Folder
+    /// without an entry inherits its Space, then the workspace catalogue.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folder_statuses: BTreeMap<String, Vec<StatusDef>>,
     /// List-specific status catalogues. A list without an entry inherits its
     /// Space, then the workspace catalogue.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -739,6 +743,7 @@ impl Default for WorkspaceConfig {
             statuses: default_statuses(),
             task_types: default_task_types(),
             space_statuses: BTreeMap::new(),
+            folder_statuses: BTreeMap::new(),
             list_statuses: BTreeMap::new(),
             people: default_people(),
             whiteboards: Vec::new(),
@@ -816,6 +821,24 @@ impl WorkspaceConfig {
                 continue;
             }
             self.space_statuses.insert(name, statuses);
+        }
+
+        let mut seen_folders = std::collections::BTreeSet::new();
+        let entries: Vec<_> = std::mem::take(&mut self.folder_statuses)
+            .into_iter()
+            .collect();
+        for (name, mut statuses) in entries {
+            let name = name.trim().to_owned();
+            let valid =
+                name.split('/').count() == 2 && name.split('/').all(|part| !part.trim().is_empty());
+            if !valid || statuses.is_empty() || !seen_folders.insert(name.to_lowercase()) {
+                continue;
+            }
+            normalize_status_list(&mut statuses);
+            if statuses.is_empty() {
+                continue;
+            }
+            self.folder_statuses.insert(name, statuses);
         }
 
         let mut seen_lists = std::collections::BTreeSet::new();
@@ -1581,6 +1604,22 @@ impl WorkspaceConfig {
             .unwrap_or_else(|| self.default_status())
     }
 
+    /// Effective catalogue for a Folder key such as `Work/Website`.
+    pub fn statuses_for_folder(&self, folder: &str) -> &[StatusDef] {
+        if let Some(statuses) = self
+            .folder_statuses
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(folder))
+            .map(|(_, statuses)| statuses.as_slice())
+        {
+            return statuses;
+        }
+        match list_space(folder) {
+            Some(space) => self.statuses_for_space(space),
+            None => &self.statuses,
+        }
+    }
+
     /// Effective catalogue for a list key such as `Work/Projects`.
     pub fn statuses_for_list(&self, list: Option<&str>) -> &[StatusDef] {
         if let Some(list) = list {
@@ -1591,6 +1630,17 @@ impl WorkspaceConfig {
                 .map(|(_, statuses)| statuses.as_slice())
             {
                 return statuses;
+            }
+            if let Some((space, folder)) = list_space(list).zip(list_folder(list)) {
+                let key = format!("{space}/{folder}");
+                if let Some(statuses) = self
+                    .folder_statuses
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(&key))
+                    .map(|(_, statuses)| statuses.as_slice())
+                {
+                    return statuses;
+                }
             }
         }
         match list.and_then(list_space) {
@@ -1619,6 +1669,13 @@ impl WorkspaceConfig {
     pub fn all_statuses(&self) -> Vec<StatusDef> {
         let mut result = self.statuses.clone();
         for statuses in self.space_statuses.values() {
+            for status in statuses {
+                if !result.iter().any(|existing| existing.id == status.id) {
+                    result.push(status.clone());
+                }
+            }
+        }
+        for statuses in self.folder_statuses.values() {
             for status in statuses {
                 if !result.iter().any(|existing| existing.id == status.id) {
                     result.push(status.clone());
@@ -1664,6 +1721,68 @@ impl WorkspaceConfig {
             .find(|name| name.eq_ignore_ascii_case(space))
             .cloned();
         key.is_some_and(|key| self.space_statuses.remove(&key).is_some())
+    }
+
+    /// Returns a Folder catalogue for editing, seeding it from the folder's
+    /// current effective catalogue the first time the Folder is customized.
+    pub fn ensure_folder_statuses(&mut self, folder: &str) -> &mut Vec<StatusDef> {
+        let existing = self
+            .folder_statuses
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(folder))
+            .cloned();
+        if let Some(key) = existing {
+            return self
+                .folder_statuses
+                .get_mut(&key)
+                .expect("folder catalogue exists");
+        }
+        let seed = self.statuses_for_folder(folder).to_vec();
+        self.folder_statuses.insert(folder.to_owned(), seed);
+        self.folder_statuses
+            .get_mut(folder)
+            .expect("folder catalogue was inserted")
+    }
+
+    /// Drops a Folder override so it inherits its Space or workspace.
+    pub fn clear_folder_statuses(&mut self, folder: &str) -> bool {
+        let key = self
+            .folder_statuses
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(folder))
+            .cloned();
+        key.is_some_and(|key| self.folder_statuses.remove(&key).is_some())
+    }
+
+    pub fn rename_folder_statuses(&mut self, from: &str, to: &str) {
+        let key = self
+            .folder_statuses
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(from))
+            .cloned();
+        if let Some(key) = key {
+            if let Some(statuses) = self.folder_statuses.remove(&key) {
+                self.folder_statuses.insert(to.to_owned(), statuses);
+            }
+        }
+    }
+
+    /// Moves Folder status overrides when a Space is renamed.
+    pub fn rename_folder_statuses_prefix(&mut self, from: &str, to: &str) {
+        let prefix = format!("{from}/");
+        let entries: Vec<(String, Vec<StatusDef>)> = self
+            .folder_statuses
+            .iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .map(|(key, statuses)| (key.clone(), statuses.clone()))
+            .collect();
+        for (key, statuses) in entries {
+            self.folder_statuses.remove(&key);
+            if let Some(rest) = key.strip_prefix(&prefix) {
+                self.folder_statuses
+                    .insert(format!("{to}/{rest}"), statuses);
+            }
+        }
     }
 
     /// Returns a List catalogue for editing, seeding it from the list's current
@@ -1764,6 +1883,7 @@ impl WorkspaceConfig {
         }
         self.rename_list_meta_prefix(from, to);
         self.rename_list_statuses_prefix(from, to);
+        self.rename_folder_statuses_prefix(from, to);
         self.rename_folder_meta_prefix(from, to);
     }
 
@@ -1772,6 +1892,7 @@ impl WorkspaceConfig {
         if let Some(meta) = self.folder_meta.remove(from) {
             self.folder_meta.insert(to.to_owned(), meta);
         }
+        self.rename_folder_statuses(from, to);
     }
 
     /// Moves Folder settings for every Folder under a Space.

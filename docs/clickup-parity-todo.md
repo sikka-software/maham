@@ -493,7 +493,11 @@ building more screens.
 - [x] **Partial:** a **Private Folder** checkbox stores a local-only privacy
       label with a no-access-control warning. Members and permissions are out of
       scope.
-- [ ] Folder statuses and inheritance from the Space.
+- [x] Folder statuses and inheritance from the Space: each Folder can own a
+      catalogue with names, colours, status groups, order, and a default. Lists
+      inside the Folder inherit it unless they override it; without a Folder
+      catalogue they inherit the Space. Reset remaps affected tasks, and Folder,
+      Space, and List renames move the stored catalogues.
 - [ ] Folder custom fields and task types.
 - [x] Folder default and required views: Folder settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to

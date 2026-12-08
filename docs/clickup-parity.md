@@ -1268,6 +1268,12 @@ still TODO.
   folder as CSV or JSON through the native folder picker. References:
   `target/ui-lab/folder-default-view/folder-default-view.png` and
   `target/ui-lab/folder-view-order/folder-view-order.png`.
+- The sidebar Folder menu → **Folder statuses** and Settings → Folders →
+  **Manage statuses** open the status catalogue for one Folder. Lists inside the
+  Folder inherit it unless they override it; Folders without a catalogue inherit
+  their Space, then the workspace. Reset remaps affected tasks, and Folder/Space
+  renames move the catalogues. Reference:
+  `target/ui-lab/folder-statuses/folder-statuses.png`.
 - The sidebar Folder menu → **Folder overview** opens a read-only panel with the
   Space breadcrumb, privacy label, list/task/open/done/overdue counts, per-list
   open totals with **Open** links, recent tasks, and a Folder settings shortcut.

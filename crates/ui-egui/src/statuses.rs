@@ -56,6 +56,7 @@ enum StatusScope {
     #[default]
     Workspace,
     Space(String),
+    Folder(String),
     List(String),
 }
 
@@ -63,6 +64,13 @@ impl StatusScope {
     fn space(&self) -> Option<&str> {
         match self {
             StatusScope::Space(space) => Some(space),
+            _ => None,
+        }
+    }
+
+    fn folder(&self) -> Option<&str> {
+        match self {
+            StatusScope::Folder(folder) => Some(folder),
             _ => None,
         }
     }
@@ -78,6 +86,7 @@ impl StatusScope {
         match self {
             StatusScope::Workspace => "Workspace",
             StatusScope::Space(space) => space,
+            StatusScope::Folder(folder) => folder,
             StatusScope::List(list) => list,
         }
     }
@@ -136,6 +145,15 @@ impl StatusManager {
         self.error = None;
     }
 
+    pub fn open_for_folder(&mut self, folder: String) {
+        self.open = true;
+        self.scope = StatusScope::Folder(folder);
+        self.editor = None;
+        self.confirm_delete = None;
+        self.confirm_reset = false;
+        self.error = None;
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, tokens: &Tokens, engine: &mut Engine) {
         if !self.open {
             return;
@@ -155,10 +173,12 @@ impl StatusManager {
         }
 
         let space = self.scope.space().map(str::to_owned);
+        let folder = self.scope.folder().map(str::to_owned);
         let list = self.scope.list().map(str::to_owned);
         let statuses = match &self.scope {
             StatusScope::Workspace => engine.config().statuses.clone(),
             StatusScope::Space(space) => engine.config().statuses_for_space(space).to_vec(),
+            StatusScope::Folder(folder) => engine.config().statuses_for_folder(folder).to_vec(),
             StatusScope::List(list) => engine.config().statuses_for_list(Some(list)).to_vec(),
         };
         let inherited = match &self.scope {
@@ -168,6 +188,11 @@ impl StatusManager {
                 .space_statuses
                 .keys()
                 .any(|name| name.eq_ignore_ascii_case(space)),
+            StatusScope::Folder(folder) => !engine
+                .config()
+                .folder_statuses
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(folder)),
             StatusScope::List(list) => !engine
                 .config()
                 .list_statuses
@@ -175,6 +200,7 @@ impl StatusManager {
                 .any(|name| name.eq_ignore_ascii_case(list)),
         };
         let spaces = engine.spaces().to_vec();
+        let folders = engine.folders().to_vec();
         let lists = engine.lists().to_vec();
         let scope_label = self.scope.label().to_owned();
         let delete_target = self
@@ -198,24 +224,40 @@ impl StatusManager {
                         if task.status != target.id {
                             return false;
                         }
-                        match (&space, &list) {
-                            (_, Some(list)) => task.list.as_deref() == Some(list.as_str()),
-                            (Some(space), None) => task
+                        match (&space, &folder, &list) {
+                            (_, _, Some(list)) => task.list.as_deref() == Some(list.as_str()),
+                            (_, Some(folder), None) => task.list.as_deref().is_some_and(|list| {
+                                maham_engine::list_space(list)
+                                    .zip(maham_engine::list_folder(list))
+                                    .is_some_and(|(space, name)| {
+                                        format!("{space}/{name}").eq_ignore_ascii_case(folder)
+                                    })
+                            }),
+                            (Some(space), None, None) => task
                                 .list
                                 .as_deref()
                                 .and_then(maham_engine::list_space)
                                 .is_some_and(|name| name.eq_ignore_ascii_case(space)),
-                            (None, None) => task
-                                .list
-                                .as_deref()
-                                .and_then(maham_engine::list_space)
-                                .is_none_or(|name| {
-                                    !engine
+                            (None, None, None) => task.list.as_deref().is_none_or(|list| {
+                                let space = maham_engine::list_space(list).filter(|name| {
+                                    engine
                                         .config()
                                         .space_statuses
                                         .keys()
                                         .any(|key| key.eq_ignore_ascii_case(name))
-                                }),
+                                });
+                                let folder = maham_engine::list_space(list)
+                                    .zip(maham_engine::list_folder(list))
+                                    .map(|(space, name)| format!("{space}/{name}"))
+                                    .filter(|key| {
+                                        engine
+                                            .config()
+                                            .folder_statuses
+                                            .keys()
+                                            .any(|name| name.eq_ignore_ascii_case(key))
+                                    });
+                                space.is_none() && folder.is_none()
+                            }),
                         }
                     })
                     .count()
@@ -259,7 +301,9 @@ impl StatusManager {
             });
             ui.add_space(SPACE_1);
             ui.label(
-                RichText::new("Statuses apply to the whole workspace, one Space, or one List.")
+                RichText::new(
+                    "Statuses apply to the whole workspace, one Space, Folder, or List.",
+                )
                     .font(fonts::regular(12.0))
                     .color(tokens.text_muted),
             );
@@ -307,6 +351,27 @@ impl StatusManager {
                             ui.close();
                         }
                     }
+                    if !folders.is_empty() {
+                        ui.menu_button("Folders", |ui| {
+                            widgets::menu_ui(ui, tokens);
+                            for name in &folders {
+                                if widgets::menu_item_selected(
+                                    ui,
+                                    tokens,
+                                    Icon::Folder,
+                                    name,
+                                    tokens.text_muted,
+                                    self.scope == StatusScope::Folder(name.clone()),
+                                )
+                                .clicked()
+                                {
+                                    action =
+                                        Some(Action::SetScope(StatusScope::Folder(name.clone())));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
                     if !lists.is_empty() {
                         ui.menu_button("Lists", |ui| {
                             widgets::menu_ui(ui, tokens);
@@ -329,7 +394,7 @@ impl StatusManager {
                         });
                     }
                 });
-                if let Some(name) = space.as_ref().or(list.as_ref()) {
+                if let Some(name) = space.as_ref().or(folder.as_ref()).or(list.as_ref()) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if inherited {
                             ui.label(
@@ -359,6 +424,8 @@ impl StatusManager {
                 ui.label(
                     RichText::new(if list.is_some() {
                         "Editing a status creates a copy for this list."
+                    } else if folder.is_some() {
+                        "Editing a status creates a copy for this folder."
                     } else {
                         "Editing a status creates a copy for this space."
                     })
@@ -458,7 +525,7 @@ impl StatusManager {
             }
 
             if self.confirm_reset {
-                if let Some(name) = space.as_ref().or(list.as_ref()) {
+                if let Some(name) = space.as_ref().or(folder.as_ref()).or(list.as_ref()) {
                     ui.add_space(SPACE_3);
                     Frame::NONE
                         .fill(tokens.danger_soft)
@@ -538,28 +605,43 @@ impl StatusManager {
             }
             Some(Action::Save) => {
                 if let Some(editor) = self.editor.clone() {
-                    let result = match (&editor.id, &list) {
-                        (Some(id), Some(list)) => engine.execute(Command::UpdateListStatus {
+                    let result = match (&editor.id, &folder, &list) {
+                        (Some(id), _, Some(list)) => engine.execute(Command::UpdateListStatus {
                             list: list.clone(),
                             id: id.clone(),
                             name: editor.name.clone(),
                             color: editor.color.clone(),
                             kind: editor.kind,
                         }),
-                        (None, Some(list)) => engine.execute(Command::AddListStatus {
+                        (None, _, Some(list)) => engine.execute(Command::AddListStatus {
                             list: list.clone(),
                             name: editor.name.clone(),
                             color: editor.color.clone(),
                             kind: editor.kind,
                         }),
-                        (Some(id), None) => engine.execute(Command::UpdateStatus {
+                        (Some(id), Some(folder), None) => {
+                            engine.execute(Command::UpdateFolderStatus {
+                                folder: folder.clone(),
+                                id: id.clone(),
+                                name: editor.name.clone(),
+                                color: editor.color.clone(),
+                                kind: editor.kind,
+                            })
+                        }
+                        (None, Some(folder), None) => engine.execute(Command::AddFolderStatus {
+                            folder: folder.clone(),
+                            name: editor.name.clone(),
+                            color: editor.color.clone(),
+                            kind: editor.kind,
+                        }),
+                        (Some(id), None, None) => engine.execute(Command::UpdateStatus {
                             space: space.clone(),
                             id: id.clone(),
                             name: editor.name.clone(),
                             color: editor.color.clone(),
                             kind: editor.kind,
                         }),
-                        (None, None) => engine.execute(Command::AddStatus {
+                        (None, None, None) => engine.execute(Command::AddStatus {
                             space: space.clone(),
                             name: editor.name.clone(),
                             color: editor.color.clone(),
@@ -590,10 +672,16 @@ impl StatusManager {
                             list: list.clone(),
                             id,
                         }),
-                        None => engine.execute(Command::DeleteStatus {
-                            space: space.clone(),
-                            id,
-                        }),
+                        None => match &folder {
+                            Some(folder) => engine.execute(Command::DeleteFolderStatus {
+                                folder: folder.clone(),
+                                id,
+                            }),
+                            None => engine.execute(Command::DeleteStatus {
+                                space: space.clone(),
+                                id,
+                            }),
+                        },
                     };
                     match result {
                         Ok(_) => {
@@ -611,11 +699,18 @@ impl StatusManager {
                         id,
                         offset,
                     }),
-                    None => engine.execute(Command::ReorderStatus {
-                        space: space.clone(),
-                        id,
-                        offset,
-                    }),
+                    None => match &folder {
+                        Some(folder) => engine.execute(Command::ReorderFolderStatus {
+                            folder: folder.clone(),
+                            id,
+                            offset,
+                        }),
+                        None => engine.execute(Command::ReorderStatus {
+                            space: space.clone(),
+                            id,
+                            offset,
+                        }),
+                    },
                 };
                 if let Err(err) = result {
                     self.error = Some(err.to_string());
@@ -627,10 +722,16 @@ impl StatusManager {
                         list: list.clone(),
                         id,
                     }),
-                    None => engine.execute(Command::SetDefaultStatus {
-                        space: space.clone(),
-                        id,
-                    }),
+                    None => match &folder {
+                        Some(folder) => engine.execute(Command::SetDefaultFolderStatus {
+                            folder: folder.clone(),
+                            id,
+                        }),
+                        None => engine.execute(Command::SetDefaultStatus {
+                            space: space.clone(),
+                            id,
+                        }),
+                    },
                 };
                 if let Err(err) = result {
                     self.error = Some(err.to_string());
@@ -654,6 +755,8 @@ impl StatusManager {
             Some(Action::ConfirmReset) => {
                 let result = if let Some(list) = list.clone() {
                     Some(engine.execute(Command::ResetListStatuses { list }))
+                } else if let Some(folder) = folder.clone() {
+                    Some(engine.execute(Command::ResetFolderStatuses { folder }))
                 } else {
                     space
                         .clone()

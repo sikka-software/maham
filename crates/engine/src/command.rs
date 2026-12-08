@@ -666,6 +666,41 @@ pub enum Command {
     ResetListStatuses {
         list: String,
     },
+    /// Adds a status to one Folder catalogue.
+    AddFolderStatus {
+        folder: String,
+        name: String,
+        color: String,
+        kind: crate::model::Status,
+    },
+    /// Renames or recolours an existing folder status.
+    UpdateFolderStatus {
+        folder: String,
+        id: String,
+        name: String,
+        color: String,
+        kind: crate::model::Status,
+    },
+    /// Removes a folder status and reassigns its tasks to the folder default.
+    DeleteFolderStatus {
+        folder: String,
+        id: String,
+    },
+    /// Moves a folder status earlier or later.
+    ReorderFolderStatus {
+        folder: String,
+        id: String,
+        offset: isize,
+    },
+    /// Marks one folder status as the default for new tasks.
+    SetDefaultFolderStatus {
+        folder: String,
+        id: String,
+    },
+    /// Drops a Folder catalogue so the folder inherits its Space or workspace.
+    ResetFolderStatuses {
+        folder: String,
+    },
     /// Adds a workspace task type with a generated stable id.
     AddTaskType {
         name: String,

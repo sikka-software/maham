@@ -1568,41 +1568,68 @@ impl Engine {
                 name,
                 color,
                 kind,
-            } => self.add_status(space, None, name, color, kind),
+            } => self.add_status(space, None, None, name, color, kind),
             Command::UpdateStatus {
                 space,
                 id,
                 name,
                 color,
                 kind,
-            } => self.update_status(space, None, &id, name, color, kind),
-            Command::DeleteStatus { space, id } => self.delete_status(space, None, &id),
+            } => self.update_status(space, None, None, &id, name, color, kind),
+            Command::DeleteStatus { space, id } => self.delete_status(space, None, None, &id),
             Command::ReorderStatus { space, id, offset } => {
-                self.reorder_status(space, None, &id, offset)
+                self.reorder_status(space, None, None, &id, offset)
             }
-            Command::SetDefaultStatus { space, id } => self.set_default_status(space, None, &id),
+            Command::SetDefaultStatus { space, id } => {
+                self.set_default_status(space, None, None, &id)
+            }
             Command::ResetStatuses { space } => self.reset_statuses(&space),
             Command::AddListStatus {
                 list,
                 name,
                 color,
                 kind,
-            } => self.add_status(None, Some(list), name, color, kind),
+            } => self.add_status(None, None, Some(list), name, color, kind),
             Command::UpdateListStatus {
                 list,
                 id,
                 name,
                 color,
                 kind,
-            } => self.update_status(None, Some(list), &id, name, color, kind),
-            Command::DeleteListStatus { list, id } => self.delete_status(None, Some(list), &id),
+            } => self.update_status(None, None, Some(list), &id, name, color, kind),
+            Command::DeleteListStatus { list, id } => {
+                self.delete_status(None, None, Some(list), &id)
+            }
             Command::ReorderListStatus { list, id, offset } => {
-                self.reorder_status(None, Some(list), &id, offset)
+                self.reorder_status(None, None, Some(list), &id, offset)
             }
             Command::SetDefaultListStatus { list, id } => {
-                self.set_default_status(None, Some(list), &id)
+                self.set_default_status(None, None, Some(list), &id)
             }
             Command::ResetListStatuses { list } => self.reset_list_statuses(&list),
+            Command::AddFolderStatus {
+                folder,
+                name,
+                color,
+                kind,
+            } => self.add_status(None, Some(folder), None, name, color, kind),
+            Command::UpdateFolderStatus {
+                folder,
+                id,
+                name,
+                color,
+                kind,
+            } => self.update_status(None, Some(folder), None, &id, name, color, kind),
+            Command::DeleteFolderStatus { folder, id } => {
+                self.delete_status(None, Some(folder), None, &id)
+            }
+            Command::ReorderFolderStatus { folder, id, offset } => {
+                self.reorder_status(None, Some(folder), None, &id, offset)
+            }
+            Command::SetDefaultFolderStatus { folder, id } => {
+                self.set_default_status(None, Some(folder), None, &id)
+            }
+            Command::ResetFolderStatuses { folder } => self.reset_folder_statuses(&folder),
             Command::AddTaskType { name, color, icon } => self.add_task_type(name, color, icon),
             Command::UpdateTaskType {
                 id,
@@ -2932,6 +2959,42 @@ impl Engine {
             Command::ResetListStatuses { list } => Some(make(
                 "ResetListStatuses",
                 format!("Reset statuses for list \"{list}\""),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::AddFolderStatus { folder, name, .. } => Some(make(
+                "AddFolderStatus",
+                format!("Added status \"{}\" to folder \"{folder}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::UpdateFolderStatus { folder, name, .. } => Some(make(
+                "UpdateFolderStatus",
+                format!("Updated status \"{}\" for folder \"{folder}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::DeleteFolderStatus { folder, id } => Some(make(
+                "DeleteFolderStatus",
+                format!("Deleted status \"{id}\" from folder \"{folder}\""),
+                None,
+                AuditSnapshot::tasks_and_config(self.tasks.clone(), self.config.clone()),
+            )),
+            Command::ReorderFolderStatus { folder, id, .. } => Some(make(
+                "ReorderFolderStatus",
+                format!("Reordered status \"{id}\" for folder \"{folder}\""),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetDefaultFolderStatus { folder, id } => Some(make(
+                "SetDefaultFolderStatus",
+                format!("Made \"{id}\" the default status for folder \"{folder}\""),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::ResetFolderStatuses { folder } => Some(make(
+                "ResetFolderStatuses",
+                format!("Reset statuses for folder \"{folder}\""),
                 None,
                 AuditSnapshot::config(self.config.clone()),
             )),
@@ -7852,9 +7915,24 @@ impl Engine {
             .space_statuses
             .keys()
             .any(|space| space.eq_ignore_ascii_case(&name))
+            || self
+                .config
+                .folder_statuses
+                .keys()
+                .any(|folder| folder.starts_with(&format!("{name}/")))
+            || self
+                .config
+                .list_statuses
+                .keys()
+                .any(|list| list.starts_with(&format!("{name}/")))
         {
             let mut next = self.config.clone();
             next.clear_space_statuses(&name);
+            let prefix = format!("{name}/");
+            next.folder_statuses
+                .retain(|key, _| !key.starts_with(&prefix));
+            next.list_statuses
+                .retain(|key, _| !key.starts_with(&prefix));
             self.replace_config(next)?;
         }
         Ok(Outcome::notice(format!("Space '{name}' deleted")))
@@ -8121,7 +8199,9 @@ impl Engine {
         }
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.delete_folder(&name)?;
-        if self.config.folder_meta.remove(&name).is_some() {
+        let removed_meta = self.config.folder_meta.remove(&name).is_some();
+        let removed_statuses = self.config.clear_folder_statuses(&name);
+        if removed_meta || removed_statuses {
             self.save_config()?;
         }
         self.folders.retain(|folder| folder != &name);
@@ -8569,28 +8649,43 @@ impl Engine {
             .ok_or_else(|| EngineError::InvalidStatus(format!("List '{list}' was not found")))
     }
 
+    fn canonical_status_folder(&self, folder: &str) -> Result<String, EngineError> {
+        self.folders
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(folder))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidStatus(format!("Folder '{folder}' was not found")))
+    }
+
     fn status_target(
         &self,
         space: Option<&str>,
+        folder: Option<&str>,
         list: Option<&str>,
     ) -> Result<StatusTarget, EngineError> {
-        match (space, list) {
-            (_, Some(list)) => Ok(StatusTarget::List(self.canonical_status_list(list)?)),
-            (Some(space), None) => Ok(StatusTarget::Space(self.canonical_status_space(space)?)),
-            (None, None) => Ok(StatusTarget::Workspace),
+        match (space, folder, list) {
+            (_, _, Some(list)) => Ok(StatusTarget::List(self.canonical_status_list(list)?)),
+            (_, Some(folder), None) => {
+                Ok(StatusTarget::Folder(self.canonical_status_folder(folder)?))
+            }
+            (Some(space), None, None) => {
+                Ok(StatusTarget::Space(self.canonical_status_space(space)?))
+            }
+            (None, None, None) => Ok(StatusTarget::Workspace),
         }
     }
 
     fn add_status(
         &mut self,
         space: Option<String>,
+        folder: Option<String>,
         list: Option<String>,
         name: String,
         color: String,
         kind: Status,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
-        let target = self.status_target(space.as_deref(), list.as_deref())?;
+        let target = self.status_target(space.as_deref(), folder.as_deref(), list.as_deref())?;
         let name = validate_status_name(name)?;
         let mut next = self.config.clone();
         let statuses = status_catalogue_mut(&mut next, &target);
@@ -8630,9 +8725,11 @@ impl Engine {
         Ok(Outcome::notice(format!("Status '{name}' added")))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update_status(
         &mut self,
         space: Option<String>,
+        folder: Option<String>,
         list: Option<String>,
         id: &str,
         name: String,
@@ -8640,7 +8737,7 @@ impl Engine {
         kind: Status,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
-        let target = self.status_target(space.as_deref(), list.as_deref())?;
+        let target = self.status_target(space.as_deref(), folder.as_deref(), list.as_deref())?;
         let name = validate_status_name(name)?;
         let mut next = self.config.clone();
         let statuses = status_catalogue_mut(&mut next, &target);
@@ -8666,11 +8763,12 @@ impl Engine {
     fn delete_status(
         &mut self,
         space: Option<String>,
+        folder: Option<String>,
         list: Option<String>,
         id: &str,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
-        let target = self.status_target(space.as_deref(), list.as_deref())?;
+        let target = self.status_target(space.as_deref(), folder.as_deref(), list.as_deref())?;
         let mut next = self.config.clone();
         let statuses = status_catalogue_mut(&mut next, &target);
         let position = statuses
@@ -8733,12 +8831,13 @@ impl Engine {
     fn reorder_status(
         &mut self,
         space: Option<String>,
+        folder: Option<String>,
         list: Option<String>,
         id: &str,
         offset: isize,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
-        let target = self.status_target(space.as_deref(), list.as_deref())?;
+        let target = self.status_target(space.as_deref(), folder.as_deref(), list.as_deref())?;
         let mut next = self.config.clone();
         let statuses = status_catalogue_mut(&mut next, &target);
         let index = statuses
@@ -8761,11 +8860,12 @@ impl Engine {
     fn set_default_status(
         &mut self,
         space: Option<String>,
+        folder: Option<String>,
         list: Option<String>,
         id: &str,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
-        let target = self.status_target(space.as_deref(), list.as_deref())?;
+        let target = self.status_target(space.as_deref(), folder.as_deref(), list.as_deref())?;
         let mut next = self.config.clone();
         let statuses = status_catalogue_mut(&mut next, &target);
         if !statuses.iter().any(|status| status.id == id) {
@@ -8792,6 +8892,12 @@ impl Engine {
         self.reset_status_target(StatusTarget::List(list))
     }
 
+    fn reset_folder_statuses(&mut self, folder: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let folder = self.canonical_status_folder(folder)?;
+        self.reset_status_target(StatusTarget::Folder(folder))
+    }
+
     fn reset_status_target(&mut self, target: StatusTarget) -> Result<Outcome, EngineError> {
         let mut next = self.config.clone();
         let (cleared, label, inherited) = match &target {
@@ -8804,6 +8910,11 @@ impl Engine {
                 next.clear_space_statuses(space),
                 format!("Space '{space}'"),
                 next.statuses_for_space(space).to_vec(),
+            ),
+            StatusTarget::Folder(folder) => (
+                next.clear_folder_statuses(folder),
+                format!("Folder '{folder}'"),
+                next.statuses_for_folder(folder).to_vec(),
             ),
             StatusTarget::List(list) => (
                 next.clear_list_statuses(list),
@@ -10356,6 +10467,7 @@ fn parse_checklist_due(due: Option<String>) -> Result<Option<NaiveDate>, EngineE
 enum StatusTarget {
     Workspace,
     Space(String),
+    Folder(String),
     List(String),
 }
 
@@ -10366,6 +10478,7 @@ fn status_catalogue_mut<'a>(
     match target {
         StatusTarget::Workspace => &mut config.statuses,
         StatusTarget::Space(space) => config.ensure_space_statuses(space),
+        StatusTarget::Folder(folder) => config.ensure_folder_statuses(folder),
         StatusTarget::List(list) => config.ensure_list_statuses(list),
     }
 }
@@ -10378,20 +10491,33 @@ fn task_in_status_scope(config: &WorkspaceConfig, task: &Task, target: &StatusTa
             .as_deref()
             .and_then(list_space)
             .is_some_and(|name| name.eq_ignore_ascii_case(space)),
+        StatusTarget::Folder(folder) => task.list.as_deref().is_some_and(|list| {
+            list_space(list)
+                .zip(list_folder(list))
+                .is_some_and(|(space, name)| list_key(space, name).eq_ignore_ascii_case(folder))
+        }),
         StatusTarget::List(list) => task.list.as_deref() == Some(list.as_str()),
     }
 }
 
 fn task_uses_workspace_catalogue(config: &WorkspaceConfig, task: &Task) -> bool {
-    task.list
-        .as_deref()
-        .and_then(list_space)
-        .is_none_or(|space| {
-            !config
+    task.list.as_deref().is_none_or(|list| {
+        let space = list_space(list);
+        let folder = space
+            .zip(list_folder(list))
+            .map(|(space, folder)| list_key(space, folder));
+        !space.is_some_and(|space| {
+            config
                 .space_statuses
                 .keys()
                 .any(|name| name.eq_ignore_ascii_case(space))
+        }) && !folder.is_some_and(|folder| {
+            config
+                .folder_statuses
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(&folder))
         })
+    })
 }
 
 fn validate_status_name(name: String) -> Result<String, EngineError> {
@@ -19678,6 +19804,130 @@ mod tests {
         let task = engine.task(&key).unwrap();
         assert_eq!(task.status, "in_progress");
         assert_eq!(task.status_name, "In progress");
+    }
+
+    #[test]
+    fn folder_statuses_override_and_inherit() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Work".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        for name in ["Design", "Marketing"] {
+            engine
+                .execute(Command::CreateList {
+                    space: "Work".to_owned(),
+                    folder: Some("Website".to_owned()),
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: None,
+                name: "General".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddFolderStatus {
+                folder: "Work/Website".to_owned(),
+                name: "Review".to_owned(),
+                color: "#B36BFF".to_owned(),
+                kind: Status::InProgress,
+            })
+            .unwrap();
+        assert!(engine.config().folder_statuses.contains_key("Work/Website"));
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Folder task".to_owned(),
+                list: Some("Work/Website/Design".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    status: Some("Review".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().status_name, "Review");
+
+        let general = engine
+            .execute(Command::CreateTask {
+                title: "General task".to_owned(),
+                list: Some("Work/General".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(engine
+            .execute(Command::UpdateTask {
+                key: general,
+                patch: TaskPatch {
+                    status: Some("Review".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .is_err());
+
+        engine
+            .execute(Command::RenameFolder {
+                from: "Work/Website".to_owned(),
+                to: "Site".to_owned(),
+            })
+            .unwrap();
+        assert!(!engine.config().folder_statuses.contains_key("Work/Website"));
+        assert!(engine.config().folder_statuses.contains_key("Work/Site"));
+        let key = engine
+            .tasks()
+            .iter()
+            .find(|task| task.title == "Folder task")
+            .unwrap()
+            .key();
+        assert_eq!(engine.task(&key).unwrap().status_name, "Review");
+
+        engine
+            .execute(Command::ResetFolderStatuses {
+                folder: "Work/Site".to_owned(),
+            })
+            .unwrap();
+        assert!(!engine.config().folder_statuses.contains_key("Work/Site"));
+        let task = engine.task(&key).unwrap();
+        assert_eq!(task.status, "in_progress");
+        assert_eq!(task.status_name, "In progress");
+
+        engine
+            .execute(Command::CreateFolder {
+                space: "Work".to_owned(),
+                name: "Empty".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddFolderStatus {
+                folder: "Work/Empty".to_owned(),
+                name: "Blocked".to_owned(),
+                color: "#E5484D".to_owned(),
+                kind: Status::Todo,
+            })
+            .unwrap();
+        engine
+            .execute(Command::DeleteFolder {
+                name: "Work/Empty".to_owned(),
+            })
+            .unwrap();
+        assert!(!engine.config().folder_statuses.contains_key("Work/Empty"));
     }
 
     #[test]

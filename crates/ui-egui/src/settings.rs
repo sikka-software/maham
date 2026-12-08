@@ -1081,6 +1081,8 @@ pub enum SettingsAction {
     RestoreFolder(String),
     /// Opens the status manager for one List.
     ManageListStatuses(String),
+    /// Opens the status manager for one Folder.
+    ManageFolderStatuses(String),
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -3039,6 +3041,19 @@ fn list_settings(
                     .clicked()
                 {
                     *action = Some(SettingsAction::ManageListStatuses(selected.clone()));
+                }
+            });
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Statuses")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
+                    .clicked()
+                {
+                    *action = Some(SettingsAction::ManageFolderStatuses(selected.clone()));
                 }
             });
             if can_export {

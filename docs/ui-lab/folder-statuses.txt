@@ -1,0 +1,14 @@
+# Folder statuses: add a status to one Folder and confirm it inherits into the
+# Folder's lists. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/folder-statuses-workspace `
+#       --script docs/ui-lab/folder-statuses.txt --out target/ui-lab/folder-statuses
+resize 1440x1000
+right_click "Website"
+click "Folder statuses"
+click "Add status"
+type "Review"
+shot folder-status-editor
+click "Save"
+shot folder-statuses
