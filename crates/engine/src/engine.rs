@@ -10223,10 +10223,25 @@ impl Engine {
         let config = &self.config;
         for task in &mut self.tasks {
             let statuses = config.statuses_for_list(task.list.as_deref());
-            if let Some(def) = statuses.iter().find(|status| status.id == task.status) {
+            let known = statuses
+                .iter()
+                .find(|status| status.id == task.status)
+                .or_else(|| {
+                    statuses
+                        .iter()
+                        .find(|status| status.name.eq_ignore_ascii_case(task.status.trim()))
+                });
+            if let Some(def) = known {
+                task.status = def.id.clone();
                 task.status_kind = def.kind;
                 task.status_name = def.name.clone();
                 task.status_color = def.color.clone();
+            } else if !task.status.trim().is_empty() {
+                // Keep status strings written by another tool instead of
+                // silently changing the file's meaning.
+                task.status_kind = Status::Todo;
+                task.status_name = task.status.clone();
+                task.status_color = "#87909E".to_owned();
             } else {
                 let fallback = statuses
                     .iter()
@@ -14897,6 +14912,18 @@ mod tests {
         .unwrap();
         engine.execute(Command::Refresh).unwrap();
         assert!(engine.task("2026-01-01-external").is_some());
+
+        std::fs::write(
+            dir.path().join("tasks/2026-01-02-external.md"),
+            "---\ntitle: \"External review\"\nstatus: external-review\n---\n",
+        )
+        .unwrap();
+        engine.execute(Command::Refresh).unwrap();
+        let external = engine.task("2026-01-02-external").unwrap();
+        assert_eq!(external.status, "external-review");
+        assert_eq!(external.status_name, "external-review");
+        assert_eq!(external.status_kind, Status::Todo);
+        assert_eq!(external.status_color, "#87909E");
     }
 
     #[test]

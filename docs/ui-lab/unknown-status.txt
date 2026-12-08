@@ -1,0 +1,9 @@
+# Unknown status fallback: a task file written by another tool keeps its status
+# string and appears in a muted fallback group. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/unknown-status-workspace `
+#       --script docs/ui-lab/unknown-status.txt --out target/ui-lab/unknown-status
+resize 1440x1000
+click "All Tasks"
+shot unknown-status

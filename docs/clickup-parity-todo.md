@@ -883,7 +883,10 @@ Implement every non-AI ClickUp field type:
 - [ ] Quick status cycling from the checkbox/row.
 - [ ] Bulk status changes with mapping between status sets.
 - [ ] Status permissions and status-change automations.
-- [ ] Preserve unknown status strings from external files and show a fallback.
+- [x] Preserve unknown status strings from external files and show a fallback:
+      the status id stays in the file, the row/panel shows its raw name in a
+      muted pill, and grouped views place it in a muted fallback group instead
+      of hiding it. A status written by display name is matched to the catalogue.
 
 ### 5.4 Priorities, tags, and task types
 

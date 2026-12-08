@@ -929,13 +929,18 @@ still TODO.
   writes the chosen type to frontmatter; the panel header pill shows the type
   name and icon. Reference: `target/ui-lab/task-type/task-type-menu.png` and
   `task-type-pill.png`.
-- **Statuses** opens from the status picker footer or the command palette. The
-  manager edits names, colours, kinds, order, and the default status for the
-  workspace or any Space, deletes a status by reassigning its tasks to the
-  default, and resets a Space to workspace inheritance. The scope picker shows
-  which Space the catalogue belongs to. Reference:
-  `target/ui-lab/space-status/engineering-manager.png` and
+- **Statuses** opens from the status picker footer or the command palette, and
+  Space/Folder settings add **Manage statuses**. The manager edits names,
+  colours, kinds, order, and the default status for the workspace, a Space, a
+  Folder, or a List, deletes a status by reassigning its tasks to the default,
+  and resets a scope to inheritance. The scope picker labels the scope.
+  Reference: `target/ui-lab/space-status/engineering-manager.png` and
   `target/ui-lab/status-catalogue/catalogue-manager.png`.
+- Unknown status strings from external task files are preserved: the status id
+  stays in the file, the row and panel show its raw name in a muted pill, and a
+  status-grouped view adds a muted fallback group so the task never disappears.
+  A status written as a display name is matched back to the catalogue.
+  Reference: `target/ui-lab/unknown-status/unknown-status.png`.
 - Home now opens a ClickUp-style **My Tasks** dashboard instead of the raw
   All Tasks list: `My Tasks` header with Manage cards/settings, a time-based
   greeting, and a configurable two-column card grid. Recents, Agenda, My Work,

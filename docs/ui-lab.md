@@ -411,6 +411,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/list-statuses.txt --out target/ui-lab/list-statuses
 ```
 
+[`unknown-status.txt`](ui-lab/unknown-status.txt) shows a task whose status was
+written by another tool in a muted fallback group:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/unknown-status-workspace \
+    --script docs/ui-lab/unknown-status.txt --out target/ui-lab/unknown-status
+```
+
 [`required-fields.txt`](ui-lab/required-fields.txt) marks a custom field required
 and completes an empty task to show the warning. It expects a `Client` text
 field in the workspace:

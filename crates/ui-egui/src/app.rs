@@ -1383,7 +1383,9 @@ impl MahamApp {
         match self.engine.list_filter() {
             ListFilter::List(name) => config.statuses_for_list(Some(name)).to_vec(),
             ListFilter::Space(space) => config.statuses_for_space(space).to_vec(),
-            ListFilter::Folder { space, .. } => config.statuses_for_space(space).to_vec(),
+            ListFilter::Folder { space, folder } => config
+                .statuses_for_folder(&format!("{space}/{folder}"))
+                .to_vec(),
             ListFilter::Inbox => config.statuses.clone(),
             ListFilter::Any => config.all_statuses(),
         }
@@ -15903,7 +15905,10 @@ impl MahamApp {
         let mut groups: Vec<ListGroup<'a>> = Vec::new();
         match self.prefs.group_by.as_str() {
             "status" => {
-                for status in self.scope_statuses() {
+                let statuses = self.scope_statuses();
+                let known: HashSet<String> =
+                    statuses.iter().map(|status| status.id.clone()).collect();
+                for status in &statuses {
                     let label = status.name.to_uppercase();
                     groups.push(ListGroup {
                         key: label.clone(),
@@ -15912,12 +15917,40 @@ impl MahamApp {
                             .iter()
                             .filter(|task| task.status == status.id)
                             .collect(),
-                        color: tokens.status_def_color(&status),
+                        color: tokens.status_def_color(status),
                         filled: true,
                         icon: None,
                         avatar: None,
                         status: Some(status.kind),
                         value: GroupValue::Status(status.id.clone()),
+                    });
+                }
+                let mut preserved: BTreeMap<String, (String, Vec<&Task>)> = BTreeMap::new();
+                for task in visible {
+                    if known.contains(&task.status) {
+                        continue;
+                    }
+                    let entry = preserved
+                        .entry(task.status.clone())
+                        .or_insert_with(|| (task.status_name.clone(), Vec::new()));
+                    entry.1.push(task);
+                }
+                for (id, (name, tasks)) in preserved {
+                    let label = if name.trim().is_empty() {
+                        id.to_uppercase()
+                    } else {
+                        name.to_uppercase()
+                    };
+                    groups.push(ListGroup {
+                        key: format!("status:{id}"),
+                        label,
+                        tasks,
+                        color: tokens.text_muted,
+                        filled: true,
+                        icon: None,
+                        avatar: None,
+                        status: Some(Status::Todo),
+                        value: GroupValue::None,
                     });
                 }
             }
