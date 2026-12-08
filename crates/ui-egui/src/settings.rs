@@ -1009,6 +1009,11 @@ pub enum SettingsAction {
         list: String,
         format: ExportFormat,
     },
+    /// Sets the local-only private label on a List.
+    SetListPrivate {
+        list: String,
+        private: bool,
+    },
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -2188,6 +2193,29 @@ fn list_settings(
                 );
             }
             ui.add_space(SPACE_2);
+            let mut private = engine
+                .config()
+                .list_meta
+                .get(&selected)
+                .is_some_and(|meta| meta.private);
+            if ui
+                .checkbox(&mut private, "Private List")
+                .on_hover_text("Local label only; there are no accounts or access rules.")
+                .changed()
+            {
+                *action = Some(SettingsAction::SetListPrivate {
+                    list: selected.clone(),
+                    private,
+                });
+            }
+            ui.label(
+                RichText::new(
+                    "Local label only. Maham has no accounts or access control, so files stay readable on disk.",
+                )
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+            );
+            ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
                 if widgets::button(ui, tokens, "Save List", ButtonStyle::Secondary, false).clicked()
                 {
@@ -2220,6 +2248,7 @@ fn list_settings(
                                     start_date: Some(start),
                                     due_date: Some(due),
                                     assignee: draft.assignee.clone(),
+                                    ..Default::default()
                                 },
                             });
                         }
@@ -2234,6 +2263,7 @@ fn list_settings(
                                 start_date: start,
                                 due_date: due,
                                 assignee: draft.assignee.clone(),
+                                ..Default::default()
                             },
                         });
                     }

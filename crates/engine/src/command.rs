@@ -482,6 +482,11 @@ pub enum Command {
     RestoreList {
         name: String,
     },
+    /// Sets the local-only private label on a List.
+    SetListPrivate {
+        list: String,
+        private: bool,
+    },
     SelectTask {
         key: Option<TaskKey>,
     },

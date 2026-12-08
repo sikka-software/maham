@@ -618,6 +618,9 @@ pub struct ListMeta {
     /// Person id from the workspace People registry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<String>,
+    /// Local privacy label; Maham has no accounts or access control.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub private: bool,
 }
 
 /// Everything that describes how a workspace is presented and extended.

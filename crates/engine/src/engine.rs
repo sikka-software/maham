@@ -1399,6 +1399,7 @@ impl Engine {
             Command::ArchiveList { name } => self.archive_list(name),
             Command::DuplicateList { name } => self.duplicate_list(name),
             Command::RestoreList { name } => self.restore_list(name),
+            Command::SetListPrivate { list, private } => self.set_list_private(&list, private),
             Command::SelectTask { key } => self.select_task(key),
             Command::SetFilter { filter } => {
                 self.filter = filter;
@@ -2564,6 +2565,15 @@ impl Engine {
                 format!("Restored list \"{name}\""),
                 None,
                 AuditSnapshot::Always,
+            )),
+            Command::SetListPrivate { list, private } => Some(make(
+                "SetListPrivate",
+                format!(
+                    "Marked list \"{list}\" as {}",
+                    if *private { "private" } else { "shared" }
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
             )),
             Command::ToggleFavoriteList { list } => Some(make(
                 "ToggleFavoriteList",
@@ -7089,6 +7099,11 @@ impl Engine {
         meta.description = meta.description.trim().to_owned();
         meta.color = meta.color.trim().to_owned();
         meta.icon = meta.icon.trim().to_owned();
+        meta.private = self
+            .config
+            .list_meta
+            .get(&list)
+            .is_some_and(|existing| existing.private);
         if !meta.color.is_empty()
             && !(meta.color.len() == 7
                 && meta.color.starts_with('#')
@@ -7135,6 +7150,31 @@ impl Engine {
         }
         self.save_config()?;
         Ok(Outcome::notice(format!("{list} settings saved")))
+    }
+
+    fn set_list_private(&mut self, list: &str, private: bool) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let list = self
+            .lists
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(list.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::ListNotFound(list.trim().to_owned()))?;
+        let mut meta = self
+            .config
+            .list_meta
+            .get(&list)
+            .cloned()
+            .unwrap_or_default();
+        meta.private = private;
+        if meta == ListMeta::default() {
+            self.config.list_meta.remove(&list);
+        } else {
+            self.config.list_meta.insert(list.clone(), meta);
+        }
+        self.save_config()?;
+        let label = if private { "private" } else { "shared" };
+        Ok(Outcome::notice(format!("{list} is marked {label}")))
     }
 
     fn set_space_meta(
@@ -15574,6 +15614,7 @@ mod tests {
                     start_date: Some(start),
                     due_date: Some(due),
                     assignee: Some("you".to_owned()),
+                    ..Default::default()
                 },
             })
             .unwrap();
@@ -15596,6 +15637,51 @@ mod tests {
             })
             .unwrap();
         assert!(engine.config().list_meta.contains_key("Brand/Studio"));
+        engine
+            .execute(Command::SetListPrivate {
+                list: "Brand/Studio".to_owned(),
+                private: true,
+            })
+            .unwrap();
+        assert!(
+            engine
+                .config()
+                .list_meta
+                .get("Brand/Studio")
+                .unwrap()
+                .private
+        );
+        engine
+            .execute(Command::SetListMeta {
+                list: "Brand/Studio".to_owned(),
+                meta: ListMeta {
+                    description: "Updated".to_owned(),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(
+            engine
+                .config()
+                .list_meta
+                .get("Brand/Studio")
+                .unwrap()
+                .private
+        );
+        engine
+            .execute(Command::SetListPrivate {
+                list: "Brand/Studio".to_owned(),
+                private: false,
+            })
+            .unwrap();
+        assert!(
+            !engine
+                .config()
+                .list_meta
+                .get("Brand/Studio")
+                .unwrap()
+                .private
+        );
 
         assert!(engine
             .execute(Command::SetListMeta {

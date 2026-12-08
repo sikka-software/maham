@@ -493,7 +493,9 @@ building more screens.
       icon, start date, due date, and owner in `list_meta`; the colour and icon
       paint the sidebar row and the metadata follows list/space/folder renames.
       Statuses, privacy, required fields, views, and task ID prefixes remain.
-- [ ] List privacy, members, permissions, and public link.
+- [x] **Partial:** a **Private List** checkbox stores a local-only privacy
+      label with a no-access-control warning. Members, permissions, and public
+      links are out of scope.
 - [ ] List statuses and status groups.
 - [ ] List custom fields, required fields, and field order.
 - [ ] List task types and default task type.

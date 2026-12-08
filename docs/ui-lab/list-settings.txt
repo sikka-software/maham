@@ -19,6 +19,7 @@ type "Dec 1, 2026"
 click "List due date"
 type "Dec 10, 2026"
 click "Save List"
+click "Private List"
 shot list-settings
 click "Archive List"
 shot list-archive-confirm

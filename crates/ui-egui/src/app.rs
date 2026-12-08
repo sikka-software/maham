@@ -25449,6 +25449,19 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not restore List: {err}")),
                 }
             }
+            SettingsAction::SetListPrivate { list, private } => {
+                match self
+                    .engine
+                    .execute(Command::SetListPrivate { list, private })
+                {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not update privacy: {err}")),
+                }
+            }
             SettingsAction::OpenSaveSpaceTemplate => self.open_save_space_template(),
             SettingsAction::OpenUseSpaceTemplate(id) => self.open_use_space_template(&id),
             SettingsAction::DeleteSpaceTemplate(id) => {
