@@ -1310,6 +1310,10 @@ impl Engine {
                 self.restore_doc_version(&doc_id, &version_id)
             }
             Command::ClearDocHistory { doc_id } => self.clear_doc_history(&doc_id),
+            Command::ExportDoc {
+                doc_id,
+                destination,
+            } => self.export_doc(&doc_id, destination),
             Command::AddDocComment { doc_id, body } => self.add_doc_comment(&doc_id, &body),
             Command::UpdateDocComment {
                 doc_id,
@@ -4649,6 +4653,38 @@ impl Engine {
             let dir = self.docs_root().ok_or(EngineError::NoWorkspace)?;
             crate::doc_history::clear(&dir, doc_id).map_err(EngineError::InvalidTask)?;
             Ok(Outcome::notice("Doc history cleared"))
+        }
+    }
+
+    fn export_doc(&self, doc_id: &str, destination: PathBuf) -> Result<Outcome, EngineError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (doc_id, destination);
+            return Err(EngineError::UnsupportedOnWeb);
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.local_workspace_root()?;
+            let doc = self
+                .docs
+                .iter()
+                .find(|doc| doc.id == doc_id)
+                .ok_or_else(|| EngineError::TaskNotFound(doc_id.to_owned()))?;
+            let stem = doc_export_stem(&doc.title);
+            let mut path = destination.join(format!("{stem}.md"));
+            let mut suffix = 2;
+            while path.exists() {
+                path = destination.join(format!("{stem} ({suffix}).md"));
+                suffix += 1;
+            }
+            crate::doc_history::write_atomic(&path, &serialize_doc(doc))
+                .map_err(|err| EngineError::InvalidTask(format!("Could not export Doc: {err}")))?;
+            let file = path
+                .file_name()
+                .map(|file| file.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            Ok(Outcome::notice(format!("Exported Doc to {file}")))
         }
     }
 
@@ -10692,6 +10728,56 @@ fn task_uses_workspace_catalogue(config: &WorkspaceConfig, task: &Task) -> bool 
                 .any(|name| name.eq_ignore_ascii_case(&folder))
         })
     })
+}
+
+/// Safe filename stem for an exported Doc. Keeps letters, digits, spaces,
+/// dashes, and underscores; everything else becomes a dash.
+#[cfg(not(target_arch = "wasm32"))]
+fn doc_export_stem(title: &str) -> String {
+    let mut stem: String = title
+        .chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    stem = stem.trim().trim_matches('.').trim().to_owned();
+    if stem.is_empty() {
+        return "Untitled Doc".to_owned();
+    }
+    let upper = stem.to_ascii_uppercase();
+    let reserved = matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if reserved {
+        stem.push_str(" Doc");
+    }
+    stem
 }
 
 fn validate_status_name(name: String) -> Result<String, EngineError> {
@@ -18617,6 +18703,32 @@ mod tests {
             .open_workspace(dir.path().to_path_buf())
             .unwrap();
         assert!(!reopened_again.doc(&id).unwrap().archived);
+    }
+
+    #[test]
+    fn export_doc_writes_markdown_with_unique_names() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let id = create_test_doc(&mut engine, "Launch Plan");
+        update_test_doc_body(&mut engine, &id, "# Steps\n\nShip it.\n");
+        let out = crate::test_support::tempdir();
+        let outcome = engine
+            .execute(Command::ExportDoc {
+                doc_id: id.clone(),
+                destination: out.path().to_path_buf(),
+            })
+            .unwrap();
+        assert!(outcome.notice.unwrap().contains("Launch Plan.md"));
+        let path = out.path().join("Launch Plan.md");
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("Launch Plan"));
+        assert!(raw.contains("Ship it."));
+        engine
+            .execute(Command::ExportDoc {
+                doc_id: id,
+                destination: out.path().to_path_buf(),
+            })
+            .unwrap();
+        assert!(out.path().join("Launch Plan (2).md").exists());
     }
 
     #[test]

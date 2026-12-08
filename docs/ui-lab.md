@@ -114,6 +114,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/docs-toolbar.txt --out target/ui-lab/docs-toolbar
 ```
 
+[`doc-export.txt`](ui-lab/doc-export.txt) creates a page, saves body text,
+captures the **Export** action, then searches for a body-only word:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/doc-export-workspace \
+    --script docs/ui-lab/doc-export.txt --out target/ui-lab/doc-export
+```
+
 The workspace folder must exist first; the script creates the Doc inside it.
 
 [`docs-icons-covers.txt`](ui-lab/docs-icons-covers.txt) creates a Doc, opens the

@@ -692,6 +692,11 @@ still TODO.
   parent kept, comments and history cleared) and Archive/Unarchive. Reference:
   `target/ui-lab/docs-management/docs-favorites-sorted.png`,
   `docs-archived.png`, and `docs-duplicate.png`.
+- The Docs tree search matches page titles and body text. The open page's
+  **Export** action saves the current editor text, then writes a standalone
+  Markdown file with its frontmatter into the folder chosen in the native
+  picker, adding ` (2)`, ` (3)` to avoid overwriting. Reference:
+  `target/ui-lab/doc-export/doc-export.png` and `doc-search-body.png`.
 - Docs has a floating slash menu at the start of a line or after whitespace.
   Typing filters the sixteen block and inline commands, arrow keys navigate,
   Enter or a click inserts, and Esc closes. The menu never opens inside a code

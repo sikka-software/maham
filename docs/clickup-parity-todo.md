@@ -1289,8 +1289,11 @@ Implement every non-AI ClickUp field type:
       tree/breadcrumb display, and scroll-with-page banners.
 - [ ] Doc tags, templates, page templates, and wiki mode.
 - [ ] Doc covers and icons.
-- [ ] Export as PDF, HTML, and Markdown; print.
-- [ ] Search across Docs; backlinks and unlinked references.
+- [x] **Partial:** Docs **Export** writes the open page as a standalone Markdown
+      file (frontmatter included) into a chosen folder, with unique filenames.
+      PDF, HTML, and print remain.
+- [x] **Partial:** the Docs hub search matches both page titles and body text.
+      Backlinks and unlinked references remain.
 - [ ] Link Docs to tasks and show linked Docs in the task panel.
 - [ ] Notepad: private notes and to-dos; convert a note to a task or Doc.
 - [ ] Sheets: spreadsheet pages with formulas and linked workspace data.
@@ -1711,7 +1714,7 @@ Implement every non-AI ClickUp card:
 - [ ] Workspace export as CSV/JSON/Markdown/ZIP with attachments.
 - [ ] Export selected Spaces/Folders/Lists/tasks.
 - [ ] Per-view export as CSV/Excel.
-- [ ] Docs export as PDF/HTML/Markdown; print.
+- [x] **Partial:** Docs export as Markdown per page; PDF/HTML and print remain.
 - [ ] Gantt PDF; Dashboard PDF/PNG/JPEG/SVG/CSV; Calendar print.
 - [ ] Full backup and restore, including `.maham` metadata and assets.
 - [ ] Git-friendly export and import.

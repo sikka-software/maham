@@ -9266,6 +9266,30 @@ impl MahamApp {
         }
     }
 
+    /// Saves the open Doc, then writes it as Markdown into a chosen folder.
+    fn export_doc_page(&mut self, id: &str) {
+        self.save_doc();
+        if !self.platform.supports_file_export() {
+            self.toast
+                .info("Exporting a Doc is only available in the desktop app");
+            return;
+        }
+        let Some(destination) = self.platform.pick_export_folder() else {
+            return;
+        };
+        match self.engine.execute(Command::ExportDoc {
+            doc_id: id.to_owned(),
+            destination,
+        }) {
+            Ok(outcome) => {
+                if let Some(notice) = outcome.notice {
+                    self.toast.success(notice);
+                }
+            }
+            Err(err) => self.toast.error(format!("Could not export Doc: {err}")),
+        }
+    }
+
     /// Copies a page and opens the copy, keeping it visible in the normal tree.
     fn duplicate_doc_page(&mut self, id: &str) {
         self.save_doc();
@@ -10355,6 +10379,7 @@ impl MahamApp {
             .map(|doc| DocTreeItem {
                 id: doc.id.clone(),
                 title: doc.title.clone(),
+                body: doc.body.clone(),
                 favorite: doc.favorite,
                 parent: doc.parent.clone(),
                 icon: doc.icon.clone(),
@@ -11283,6 +11308,19 @@ impl MahamApp {
                                                 {
                                                     if let Some(id) = self.selected_doc.clone() {
                                                         self.delete_doc_page(&id);
+                                                    }
+                                                }
+                                                if widgets::button(
+                                                    ui,
+                                                    tokens,
+                                                    "Export",
+                                                    ButtonStyle::Ghost,
+                                                    false,
+                                                )
+                                                .clicked()
+                                                {
+                                                    if let Some(id) = self.selected_doc.clone() {
+                                                        self.export_doc_page(&id);
                                                     }
                                                 }
                                             },
@@ -27207,6 +27245,7 @@ struct DocTreeRow {
 struct DocTreeItem {
     id: String,
     title: String,
+    body: String,
     favorite: bool,
     parent: Option<String>,
     icon: Option<String>,
@@ -27324,7 +27363,11 @@ fn doc_tree_rows(
         .iter()
         .filter(|doc| doc.archived == filter.archived)
         .filter(|doc| !filter.favorites_only || doc.favorite)
-        .filter(|doc| query.is_empty() || doc.title.to_lowercase().contains(&query))
+        .filter(|doc| {
+            query.is_empty()
+                || doc.title.to_lowercase().contains(&query)
+                || doc.body.to_lowercase().contains(&query)
+        })
         .collect();
     let known: HashSet<&str> = visible_docs.iter().map(|doc| doc.id.as_str()).collect();
     let mut roots: Vec<&DocTreeItem> = visible_docs
@@ -30685,6 +30728,7 @@ mod tests {
         DocTreeItem {
             id: id.to_owned(),
             title: title.to_owned(),
+            body: String::new(),
             favorite,
             parent: parent.map(str::to_owned),
             icon: None,
@@ -30750,6 +30794,24 @@ mod tests {
         assert_eq!(root.icon.as_deref(), Some("🚀"));
         let child = rows.iter().find(|row| row.id == "child").expect("child");
         assert_eq!(child.icon, None);
+    }
+
+    #[test]
+    fn doc_tree_search_matches_titles_and_bodies() {
+        let mut docs = vec![
+            doc_row("alpha", "Alpha", None, false),
+            doc_row("beta", "Meeting notes", None, false),
+        ];
+        docs[1].body = "The launch checklist lives here".to_owned();
+        let filter = DocTreeFilter {
+            query: "launch".to_owned(),
+            ..Default::default()
+        };
+
+        let rows = doc_tree_rows(&docs, &HashSet::new(), DocSort::Title, &filter);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "beta");
     }
 
     #[test]

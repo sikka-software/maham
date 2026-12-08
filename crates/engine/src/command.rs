@@ -122,6 +122,11 @@ pub enum Command {
     ClearDocHistory {
         doc_id: String,
     },
+    /// Writes one Doc as a Markdown file into a chosen folder.
+    ExportDoc {
+        doc_id: String,
+        destination: PathBuf,
+    },
     /// Appends a local comment to a Doc page.
     AddDocComment {
         doc_id: String,
