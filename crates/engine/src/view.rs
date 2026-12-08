@@ -1006,6 +1006,7 @@ impl WorkspaceConfig {
                 return false;
             }
             template.icon = template.icon.take().filter(|icon| !icon.trim().is_empty());
+            template.tags = crate::model::normalize_tags(template.tags.iter().cloned());
             true
         });
 

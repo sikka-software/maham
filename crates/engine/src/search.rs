@@ -480,9 +480,15 @@ pub fn search_workspace(
     for doc in docs {
         let title = doc.title.to_lowercase();
         let body = doc.body.to_lowercase();
+        let tags = doc
+            .tags
+            .iter()
+            .map(|tag| tag.to_lowercase())
+            .collect::<Vec<_>>()
+            .join(" ");
         if !terms
             .iter()
-            .all(|term| title.contains(term) || body.contains(term))
+            .all(|term| title.contains(term) || body.contains(term) || tags.contains(term))
         {
             continue;
         }
@@ -497,7 +503,12 @@ pub fn search_workspace(
             kind: SearchKind::Doc,
             id: doc.id.clone(),
             title: doc.title.clone(),
-            subtitle: String::new(),
+            subtitle: doc
+                .tags
+                .iter()
+                .map(|tag| format!("#{tag}"))
+                .collect::<Vec<_>>()
+                .join(" "),
             snippet,
             score,
         });

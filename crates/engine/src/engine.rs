@@ -4436,6 +4436,9 @@ impl Engine {
         if let Some(favorite) = patch.favorite {
             doc.favorite = favorite;
         }
+        if let Some(tags) = patch.tags {
+            doc.tags = crate::model::normalize_tags(tags);
+        }
         if changes_content {
             doc.updated_at = Utc::now();
         }
@@ -4733,6 +4736,7 @@ impl Engine {
             template.name = name.clone();
             template.title = doc.title;
             template.body = doc.body;
+            template.tags = doc.tags;
             template.icon = doc.icon;
         } else {
             let base = format!("doc-template-{}", slugify(&name));
@@ -4747,6 +4751,7 @@ impl Engine {
                 name: name.clone(),
                 title: doc.title,
                 body: doc.body,
+                tags: doc.tags,
                 icon: doc.icon,
             });
         }
@@ -4796,6 +4801,7 @@ impl Engine {
         }
         let mut doc = Doc::new(id, title);
         doc.body = template.body;
+        doc.tags = template.tags;
         doc.icon = template.icon;
         doc.parent = parent.filter(|parent| !parent.trim().is_empty());
         self.write_doc(&doc)?;
@@ -18952,6 +18958,7 @@ mod tests {
                 patch: DocPatch {
                     body: Some("What went well\n".to_owned()),
                     icon: Some(Some("📝".to_owned())),
+                    tags: Some(vec!["retro".to_owned(), "#team".to_owned()]),
                     ..Default::default()
                 },
             })
@@ -18972,6 +18979,7 @@ mod tests {
         assert_eq!(template.title, "Weekly review");
         assert_eq!(template.body, "What went well\n");
         assert_eq!(template.icon.as_deref(), Some("📝"));
+        assert_eq!(template.tags, vec!["retro", "team"]);
 
         let first = engine
             .execute(Command::CreateDocFromTemplate {
@@ -18984,6 +18992,7 @@ mod tests {
         let created = engine.doc(&first).unwrap();
         assert_eq!(created.title, "Weekly review");
         assert_eq!(created.body, "What went well\n");
+        assert_eq!(created.tags, vec!["retro", "team"]);
         assert_eq!(created.icon.as_deref(), Some("📝"));
         let second = engine
             .execute(Command::CreateDocFromTemplate {

@@ -446,6 +446,7 @@ pub struct MahamApp {
     selected_doc: Option<String>,
     doc_title: String,
     doc_body: String,
+    doc_tag_input: String,
     doc_dirty: bool,
     doc_search: String,
     doc_sort: DocSort,
@@ -1163,6 +1164,7 @@ impl MahamApp {
             selected_doc: None,
             doc_title: String::new(),
             doc_body: String::new(),
+            doc_tag_input: String::new(),
             doc_dirty: false,
             doc_search: String::new(),
             doc_sort: DocSort::Updated,
@@ -9177,6 +9179,7 @@ impl MahamApp {
         self.selected_doc = Some(doc.id);
         self.doc_title = doc.title;
         self.doc_body = doc.body;
+        self.doc_tag_input.clear();
         self.doc_dirty = false;
         self.doc_preview = false;
         self.doc_selection = None;
@@ -9356,6 +9359,7 @@ impl MahamApp {
         self.selected_doc = None;
         self.doc_title.clear();
         self.doc_body.clear();
+        self.doc_tag_input.clear();
         self.doc_dirty = false;
         self.doc_comments.close();
         self.doc_history.close();
@@ -10401,6 +10405,7 @@ impl MahamApp {
                 id: doc.id.clone(),
                 title: doc.title.clone(),
                 body: doc.body.clone(),
+                tags: doc.tags.clone(),
                 favorite: doc.favorite,
                 parent: doc.parent.clone(),
                 icon: doc.icon.clone(),
@@ -11384,6 +11389,94 @@ impl MahamApp {
                                         .as_deref()
                                         .map(|id| self.engine.doc_backlinks(id))
                                         .unwrap_or_default();
+                                    let doc_tags = self
+                                        .selected_doc
+                                        .as_deref()
+                                        .and_then(|id| self.engine.doc(id))
+                                        .map(|doc| doc.tags.clone())
+                                        .unwrap_or_default();
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            RichText::new("Tags")
+                                                .font(fonts::regular(10.5))
+                                                .color(tokens.text_faint),
+                                        );
+                                        let mut remove = None;
+                                        for tag in &doc_tags {
+                                            if crate::editor::removable_tag(ui, tokens, tag) {
+                                                remove = Some(tag.clone());
+                                            }
+                                        }
+                                        if let Some(tag) = remove {
+                                            let next: Vec<String> = doc_tags
+                                                .iter()
+                                                .filter(|existing| **existing != tag)
+                                                .cloned()
+                                                .collect();
+                                            if let Some(id) = self.selected_doc.clone() {
+                                                match self.engine.execute(Command::UpdateDoc {
+                                                    id,
+                                                    patch: maham_engine::DocPatch {
+                                                        tags: Some(next),
+                                                        ..Default::default()
+                                                    },
+                                                }) {
+                                                    Ok(_) => self.toast.info(format!(
+                                                        "Removed tag #{tag}"
+                                                    )),
+                                                    Err(err) => self.toast.error(format!(
+                                                        "Could not update tags: {err}"
+                                                    )),
+                                                }
+                                            }
+                                        }
+                                        let response = ui
+                                            .add(
+                                                egui::TextEdit::singleline(
+                                                    &mut self.doc_tag_input,
+                                                )
+                                                .font(fonts::regular(11.0))
+                                                .text_color(tokens.text)
+                                                .hint_text("+ Add tag")
+                                                .frame(Frame::NONE)
+                                                .desired_width(100.0)
+                                                .id_salt("doc-tag-input"),
+                                            )
+                                            .accessible_name("Add a Doc tag");
+                                        let enter = ui.input(|input| {
+                                            input.key_pressed(egui::Key::Enter)
+                                        });
+                                        if enter
+                                            && (response.has_focus()
+                                                || response.lost_focus())
+                                            && !self.doc_tag_input.trim().is_empty()
+                                        {
+                                            let mut next = doc_tags.clone();
+                                            next.extend(
+                                                self.doc_tag_input
+                                                    .split(',')
+                                                    .map(str::to_owned),
+                                            );
+                                            if let Some(id) = self.selected_doc.clone() {
+                                                match self.engine.execute(Command::UpdateDoc {
+                                                    id,
+                                                    patch: maham_engine::DocPatch {
+                                                        tags: Some(next),
+                                                        ..Default::default()
+                                                    },
+                                                }) {
+                                                    Ok(_) => {
+                                                        self.doc_tag_input.clear();
+                                                        self.toast
+                                                            .info("Doc tags updated");
+                                                    }
+                                                    Err(err) => self.toast.error(format!(
+                                                        "Could not update tags: {err}"
+                                                    )),
+                                                }
+                                            }
+                                        }
+                                    });
                                     ui.horizontal(|ui| {
                                         let title_response = ui
                                             .add(
@@ -27487,6 +27580,7 @@ struct DocTreeItem {
     id: String,
     title: String,
     body: String,
+    tags: Vec<String>,
     favorite: bool,
     parent: Option<String>,
     icon: Option<String>,
@@ -27608,6 +27702,10 @@ fn doc_tree_rows(
             query.is_empty()
                 || doc.title.to_lowercase().contains(&query)
                 || doc.body.to_lowercase().contains(&query)
+                || doc
+                    .tags
+                    .iter()
+                    .any(|tag| tag.to_lowercase().contains(&query))
         })
         .collect();
     let known: HashSet<&str> = visible_docs.iter().map(|doc| doc.id.as_str()).collect();
@@ -30970,6 +31068,7 @@ mod tests {
             id: id.to_owned(),
             title: title.to_owned(),
             body: String::new(),
+            tags: Vec::new(),
             favorite,
             parent: parent.map(str::to_owned),
             icon: None,
@@ -31046,6 +31145,24 @@ mod tests {
         docs[1].body = "The launch checklist lives here".to_owned();
         let filter = DocTreeFilter {
             query: "launch".to_owned(),
+            ..Default::default()
+        };
+
+        let rows = doc_tree_rows(&docs, &HashSet::new(), DocSort::Title, &filter);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "beta");
+    }
+
+    #[test]
+    fn doc_tree_search_matches_tags() {
+        let mut docs = vec![
+            doc_row("alpha", "Alpha", None, false),
+            doc_row("beta", "Beta", None, false),
+        ];
+        docs[1].tags = vec!["planning".to_owned(), "q1".to_owned()];
+        let filter = DocTreeFilter {
+            query: "planning".to_owned(),
             ..Default::default()
         };
 

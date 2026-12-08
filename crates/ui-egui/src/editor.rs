@@ -8961,7 +8961,7 @@ fn assignee_color(name: &str) -> Color32 {
     }
 }
 
-fn removable_tag(ui: &mut Ui, tokens: &Tokens, tag: &str) -> bool {
+pub(crate) fn removable_tag(ui: &mut Ui, tokens: &Tokens, tag: &str) -> bool {
     let label = format!("#{tag}");
     let galley =
         ui.painter()

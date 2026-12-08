@@ -703,10 +703,14 @@ still TODO.
   `target/ui-lab/doc-backlinks/doc-backlinks-button.png` and
   `doc-backlinks.png`.
 - **Templates** in the Docs header saves the current page as a named page
-  template (the title becomes `<name> template`) with its body and icon, creates
-  a new page from any saved template, and deletes templates from **Manage
-  templates**. Reference: `target/ui-lab/doc-template/doc-template-saved.png`
+  template (the title becomes `<name> template`) with its body, tags, and icon,
+  creates a new page from any saved template, and deletes templates from
+  **Manage templates**. Reference: `target/ui-lab/doc-template/doc-template-saved.png`
   and `doc-from-template.png`.
+- Docs pages carry tags in frontmatter. The page header shows removable
+  `#tag` pills and a **+ Add tag** input; Enter saves the normalized list. The
+  Docs tree and global search match tags. Reference:
+  `target/ui-lab/doc-tags/doc-tags.png` and `doc-tags-filter.png`.
 - Docs has a floating slash menu at the start of a line or after whitespace.
   Typing filters the sixteen block and inline commands, arrow keys navigate,
   Enter or a click inserts, and Esc closes. The menu never opens inside a code

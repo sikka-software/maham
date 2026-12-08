@@ -147,6 +147,8 @@ struct DocFrontmatter {
     favorite: bool,
     #[serde(default)]
     archived: bool,
+    #[serde(default)]
+    tags: Vec<String>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
     created_at: Option<DateTime<Utc>>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
@@ -202,6 +204,7 @@ pub fn parse_doc(source: &str, fallback_id: &str) -> Result<Doc, MarkdownError> 
             .or(frontmatter.created_at)
             .unwrap_or_else(Utc::now),
         body: body.to_owned(),
+        tags: normalize_tags(frontmatter.tags),
         comments: frontmatter.comments,
     })
 }
@@ -230,6 +233,16 @@ pub fn serialize_doc(doc: &Doc) -> String {
     }
     if doc.archived {
         out.push_str("archived: true\n");
+    }
+    if !doc.tags.is_empty() {
+        out.push_str("tags: [");
+        for (index, tag) in doc.tags.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&yaml_string(tag));
+        }
+        out.push_str("]\n");
     }
     let _ = writeln!(
         out,
@@ -892,6 +905,17 @@ mod tests {
         .unwrap();
         assert!(parsed.comments.is_empty());
         assert!(!serialize_doc(&parsed).contains("comments:"));
+    }
+
+    #[test]
+    fn round_trips_doc_tags() {
+        let mut doc = Doc::new("page", "Tagged page");
+        doc.tags = vec!["work".to_owned(), "retro".to_owned()];
+        let text = serialize_doc(&doc);
+        assert!(text.contains("tags: [\"work\", \"retro\"]"));
+        let parsed = parse_doc(&text, "fallback-id").unwrap();
+        assert_eq!(parsed.tags, doc.tags);
+        assert_eq!(parsed, doc);
     }
 
     #[test]

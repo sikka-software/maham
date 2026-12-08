@@ -1806,6 +1806,9 @@ pub struct Doc {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub body: String,
+    /// Local tags for the page, stored in its frontmatter.
+    #[serde(default)]
+    pub tags: Vec<String>,
     /// Local comments, stored in the page's YAML frontmatter.
     #[serde(default)]
     pub comments: Vec<Comment>,
@@ -1825,6 +1828,7 @@ impl Doc {
             created_at: now,
             updated_at: now,
             body: String::new(),
+            tags: Vec::new(),
             comments: Vec::new(),
         }
     }
@@ -1839,6 +1843,8 @@ pub struct DocTemplate {
     pub title: String,
     #[serde(default)]
     pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
 }
@@ -1871,6 +1877,7 @@ pub struct DocPatch {
     pub icon: Option<Option<String>>,
     pub cover: Option<Option<String>>,
     pub favorite: Option<bool>,
+    pub tags: Option<Vec<String>>,
 }
 
 /// A target inside a Goal.

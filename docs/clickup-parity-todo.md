@@ -1293,9 +1293,11 @@ Implement every non-AI ClickUp field type:
 - [x] Emoji page icons and gradient/colour/workspace-image covers with pickers,
       tree/breadcrumb display, and scroll-with-page banners.
 - [x] **Partial:** Doc page templates: **Templates** → **Save page as template**
-      stores the current title, body, and icon in `doc_templates`; the menu
-      creates a new page from any template and can delete templates. Doc tags
-      and wiki mode remain.
+      stores the current title, body, tags, and icon in `doc_templates`; the
+      menu creates a new page from any template and can delete templates.
+- [x] **Partial:** Doc tags: pages store normalized tags in frontmatter, the page
+      header adds/removes tag pills, the Docs tree searches tags, and global
+      search matches them. Wiki mode remains.
 - [x] **Partial:** Docs **Export** writes the open page as a standalone Markdown
       file (frontmatter included) into a chosen folder, with unique filenames.
       PDF, HTML, and print remain.
