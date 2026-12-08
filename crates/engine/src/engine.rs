@@ -4506,6 +4506,9 @@ impl Engine {
         if let Some(favorite) = patch.favorite {
             doc.favorite = favorite;
         }
+        if let Some(wiki) = patch.wiki {
+            doc.wiki = wiki;
+        }
         if let Some(tags) = patch.tags {
             doc.tags = crate::model::normalize_tags(tags);
         }
@@ -4819,6 +4822,7 @@ impl Engine {
             template.title = doc.title;
             template.body = doc.body;
             template.tags = doc.tags;
+            template.wiki = doc.wiki;
             template.icon = doc.icon;
         } else {
             let base = format!("doc-template-{}", slugify(&name));
@@ -4834,6 +4838,7 @@ impl Engine {
                 title: doc.title,
                 body: doc.body,
                 tags: doc.tags,
+                wiki: doc.wiki,
                 icon: doc.icon,
             });
         }
@@ -4884,6 +4889,7 @@ impl Engine {
         let mut doc = Doc::new(id, title);
         doc.body = template.body;
         doc.tags = template.tags;
+        doc.wiki = template.wiki;
         doc.icon = template.icon;
         doc.parent = parent.filter(|parent| !parent.trim().is_empty());
         self.write_doc(&doc)?;

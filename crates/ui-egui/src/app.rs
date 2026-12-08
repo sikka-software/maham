@@ -463,6 +463,7 @@ pub struct MahamApp {
     doc_search: String,
     doc_sort: DocSort,
     doc_favorites_only: bool,
+    doc_wiki_only: bool,
     doc_archived_view: bool,
     doc_icon_search: String,
     doc_icon_custom: String,
@@ -1190,6 +1191,7 @@ impl MahamApp {
             doc_search: String::new(),
             doc_sort: DocSort::Updated,
             doc_favorites_only: false,
+            doc_wiki_only: false,
             doc_archived_view: false,
             doc_icon_search: String::new(),
             doc_icon_custom: String::new(),
@@ -10605,6 +10607,7 @@ impl MahamApp {
                 body: doc.body.clone(),
                 tags: doc.tags.clone(),
                 favorite: doc.favorite,
+                wiki: doc.wiki,
                 parent: doc.parent.clone(),
                 icon: doc.icon.clone(),
                 created_at: doc.created_at,
@@ -10842,6 +10845,20 @@ impl MahamApp {
                                 if favorites.clicked() {
                                     self.doc_favorites_only = !self.doc_favorites_only;
                                 }
+                                let wiki = widgets::button(
+                                    ui,
+                                    tokens,
+                                    "Wiki",
+                                    if self.doc_wiki_only {
+                                        ButtonStyle::Secondary
+                                    } else {
+                                        ButtonStyle::Ghost
+                                    },
+                                    false,
+                                );
+                                if wiki.clicked() {
+                                    self.doc_wiki_only = !self.doc_wiki_only;
+                                }
                                 let archived = widgets::button(
                                     ui,
                                     tokens,
@@ -10866,6 +10883,7 @@ impl MahamApp {
                                         query: search_query.clone(),
                                         favorites_only: self.doc_favorites_only,
                                         archived: self.doc_archived_view,
+                                        wiki_only: self.doc_wiki_only,
                                     };
                                     let rows = {
                                         let no_collapsed = HashSet::new();
@@ -11680,6 +11698,31 @@ impl MahamApp {
                                             }
                                         }
                                     });
+                                    let mut doc_wiki = self
+                                        .selected_doc
+                                        .as_deref()
+                                        .and_then(|id| self.engine.doc(id))
+                                        .is_some_and(|doc| doc.wiki);
+                                    if ui.checkbox(&mut doc_wiki, "Wiki page").changed() {
+                                        if let Some(id) = self.selected_doc.clone() {
+                                            match self.engine.execute(Command::UpdateDoc {
+                                                id,
+                                                patch: maham_engine::DocPatch {
+                                                    wiki: Some(doc_wiki),
+                                                    ..Default::default()
+                                                },
+                                            }) {
+                                                Ok(_) => self.toast.info(if doc_wiki {
+                                                    "Marked as a Wiki page"
+                                                } else {
+                                                    "Wiki flag removed"
+                                                }),
+                                                Err(err) => self.toast.error(format!(
+                                                    "Could not update Wiki flag: {err}"
+                                                )),
+                                            }
+                                        }
+                                    }
                                     ui.horizontal(|ui| {
                                         let title_response = ui
                                             .add(
@@ -27988,6 +28031,7 @@ struct DocTreeItem {
     body: String,
     tags: Vec<String>,
     favorite: bool,
+    wiki: bool,
     parent: Option<String>,
     icon: Option<String>,
     created_at: DateTime<Utc>,
@@ -28021,6 +28065,7 @@ struct DocTreeFilter {
     query: String,
     favorites_only: bool,
     archived: bool,
+    wiki_only: bool,
 }
 
 /// Flattens Docs into root-first tree order. Pages hidden by the filter are
@@ -28104,6 +28149,7 @@ fn doc_tree_rows(
         .iter()
         .filter(|doc| doc.archived == filter.archived)
         .filter(|doc| !filter.favorites_only || doc.favorite)
+        .filter(|doc| !filter.wiki_only || doc.wiki)
         .filter(|doc| {
             query.is_empty()
                 || doc.title.to_lowercase().contains(&query)
@@ -31514,6 +31560,7 @@ mod tests {
             body: String::new(),
             tags: Vec::new(),
             favorite,
+            wiki: false,
             parent: parent.map(str::to_owned),
             icon: None,
             created_at: doc_timestamp(1, 9),
@@ -31607,6 +31654,24 @@ mod tests {
         docs[1].tags = vec!["planning".to_owned(), "q1".to_owned()];
         let filter = DocTreeFilter {
             query: "planning".to_owned(),
+            ..Default::default()
+        };
+
+        let rows = doc_tree_rows(&docs, &HashSet::new(), DocSort::Title, &filter);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "beta");
+    }
+
+    #[test]
+    fn doc_tree_filters_wiki_pages() {
+        let mut docs = vec![
+            doc_row("alpha", "Alpha", None, false),
+            doc_row("beta", "Beta", None, false),
+        ];
+        docs[1].wiki = true;
+        let filter = DocTreeFilter {
+            wiki_only: true,
             ..Default::default()
         };
 

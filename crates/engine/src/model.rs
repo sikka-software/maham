@@ -1800,6 +1800,9 @@ pub struct Doc {
     pub cover: Option<String>,
     #[serde(default)]
     pub favorite: bool,
+    /// Wiki pages are shown by the Docs hub Wiki filter.
+    #[serde(default)]
+    pub wiki: bool,
     /// Archived pages stay on disk but are hidden from the normal Docs tree.
     #[serde(default)]
     pub archived: bool,
@@ -1824,6 +1827,7 @@ impl Doc {
             icon: None,
             cover: None,
             favorite: false,
+            wiki: false,
             archived: false,
             created_at: now,
             updated_at: now,
@@ -1868,6 +1872,8 @@ pub struct DocTemplate {
     pub body: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub wiki: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
 }
@@ -1908,6 +1914,7 @@ pub struct DocPatch {
     pub icon: Option<Option<String>>,
     pub cover: Option<Option<String>>,
     pub favorite: Option<bool>,
+    pub wiki: Option<bool>,
     pub tags: Option<Vec<String>>,
 }
 

@@ -203,6 +203,14 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/doc-tags.txt --out target/ui-lab/doc-tags
 ```
 
+[`doc-wiki.txt`](ui-lab/doc-wiki.txt) marks a page as a Wiki page and filters:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/doc-wiki-workspace \
+    --script docs/ui-lab/doc-wiki.txt --out target/ui-lab/doc-wiki
+```
+
 The workspace folder must exist first; the script creates the Doc inside it.
 
 [`docs-icons-covers.txt`](ui-lab/docs-icons-covers.txt) creates a Doc, opens the

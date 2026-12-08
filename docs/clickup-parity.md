@@ -718,6 +718,9 @@ still TODO.
   `#tag` pills and a **+ Add tag** input; Enter saves the normalized list. The
   Docs tree and global search match tags. Reference:
   `target/ui-lab/doc-tags/doc-tags.png` and `doc-tags-filter.png`.
+- Docs pages can be marked **Wiki page**. The flag lives in frontmatter, copies
+  through page templates, and the Docs hub **Wiki** filter narrows the tree to
+  wiki pages. Reference: `target/ui-lab/doc-wiki/doc-wiki.png`.
 - Docs has a floating slash menu at the start of a line or after whitespace.
   Typing filters the sixteen block and inline commands, arrow keys navigate,
   Enter or a click inserts, and Esc closes. The menu never opens inside a code

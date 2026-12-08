@@ -146,6 +146,8 @@ struct DocFrontmatter {
     #[serde(default)]
     favorite: bool,
     #[serde(default)]
+    wiki: bool,
+    #[serde(default)]
     archived: bool,
     #[serde(default)]
     tags: Vec<String>,
@@ -197,6 +199,7 @@ pub fn parse_doc(source: &str, fallback_id: &str) -> Result<Doc, MarkdownError> 
         icon: normalize_doc_value(frontmatter.icon),
         cover: normalize_doc_value(frontmatter.cover),
         favorite: frontmatter.favorite,
+        wiki: frontmatter.wiki,
         archived: frontmatter.archived,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
         updated_at: frontmatter
@@ -230,6 +233,9 @@ pub fn serialize_doc(doc: &Doc) -> String {
     }
     if doc.favorite {
         out.push_str("favorite: true\n");
+    }
+    if doc.wiki {
+        out.push_str("wiki: true\n");
     }
     if doc.archived {
         out.push_str("archived: true\n");
@@ -1299,6 +1305,17 @@ mod tests {
         assert!(html.contains("language-rust"));
         assert!(html.contains("<table>"));
         assert!(html.contains("&lt;B&gt;"));
+    }
+
+    #[test]
+    fn round_trips_doc_wiki_flag() {
+        let mut doc = Doc::new("page", "Wiki page");
+        doc.wiki = true;
+        let text = serialize_doc(&doc);
+        assert!(text.contains("wiki: true"));
+        let parsed = parse_doc(&text, "fallback-id").unwrap();
+        assert!(parsed.wiki);
+        assert_eq!(parsed, doc);
     }
 
     #[test]

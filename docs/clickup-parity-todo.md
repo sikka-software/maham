@@ -1322,7 +1322,10 @@ Implement every non-AI ClickUp field type:
       menu creates a new page from any template and can delete templates.
 - [x] **Partial:** Doc tags: pages store normalized tags in frontmatter, the page
       header adds/removes tag pills, the Docs tree searches tags, and global
-      search matches them. Wiki mode remains.
+      search matches them.
+- [x] Docs wiki mode: a page can be marked **Wiki page**, the flag round-trips in
+      frontmatter and page templates, and the Docs hub **Wiki** filter shows only
+      wiki pages.
 - [x] **Partial:** Docs **Export** writes the open page as Markdown or a
       standalone HTML document with built-in styles and rendered headings,
       emphasis, lists, task lists, code, tables, links, and images. PDF and print
