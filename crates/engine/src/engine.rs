@@ -5834,10 +5834,34 @@ impl Engine {
                     .is_some_and(|dependency| !dependency.is_done())
             })
             .count();
+        let missing_fields = task
+            .list
+            .as_deref()
+            .and_then(|list| {
+                self.config
+                    .list_meta
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(list))
+                    .map(|(_, meta)| meta)
+            })
+            .map(|meta| {
+                meta.required_fields
+                    .iter()
+                    .filter(|field| {
+                        task.fields.get(*field).is_none_or(|value| match value {
+                            FieldValue::Text(text) => text.trim().is_empty(),
+                            FieldValue::List(values) => values.is_empty(),
+                            FieldValue::Number(_) | FieldValue::Bool(_) => false,
+                        })
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
         CompletionWarnings {
             open_subtasks,
             open_checklist_items,
             unfinished_dependencies,
+            missing_fields,
         }
     }
 
@@ -7203,6 +7227,17 @@ impl Engine {
         meta.description = meta.description.trim().to_owned();
         meta.color = meta.color.trim().to_owned();
         meta.icon = meta.icon.trim().to_owned();
+        let mut required = Vec::new();
+        for field in meta.required_fields.drain(..) {
+            let field = field.trim().to_owned();
+            if !field.is_empty()
+                && self.config.fields.iter().any(|known| known.id == field)
+                && !required.contains(&field)
+            {
+                required.push(field);
+            }
+        }
+        meta.required_fields = required;
         meta.private = self
             .config
             .list_meta
@@ -16243,6 +16278,80 @@ mod tests {
             .statuses_for_list(Some("S/Three"))
             .iter()
             .any(|status| status.id == "review"));
+    }
+
+    #[test]
+    fn required_list_fields_warn_until_filled() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "Clients".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddField {
+                field: FieldSpec {
+                    name: "Client".to_owned(),
+                    kind: FieldKind::Text,
+                    options: Vec::new(),
+                    option_colors: Default::default(),
+                    description: String::new(),
+                    required: false,
+                    default_value: None,
+                },
+            })
+            .unwrap();
+        let field = engine.fields()[0].id.clone();
+        engine
+            .execute(Command::SetListMeta {
+                list: "S/Clients".to_owned(),
+                meta: ListMeta {
+                    required_fields: vec![field.clone(), "missing".to_owned()],
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            engine
+                .config()
+                .list_meta
+                .get("S/Clients")
+                .unwrap()
+                .required_fields,
+            vec![field.clone()]
+        );
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Client kickoff".to_owned(),
+                list: Some("S/Clients".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.completion_warnings(&key).missing_fields, 1);
+        engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field: field.clone(),
+                value: Some(FieldValue::Text("Acme".to_owned())),
+            })
+            .unwrap();
+        assert_eq!(engine.completion_warnings(&key).missing_fields, 0);
+        engine
+            .execute(Command::SetTaskField {
+                key: key.clone(),
+                field,
+                value: Some(FieldValue::Text("  ".to_owned())),
+            })
+            .unwrap();
+        assert_eq!(engine.completion_warnings(&key).missing_fields, 1);
     }
 
     #[test]

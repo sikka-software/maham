@@ -233,6 +233,7 @@ struct BulkCompletionWarnings {
     open_subtasks: usize,
     open_checklist_items: usize,
     unfinished_dependencies: usize,
+    missing_fields: usize,
 }
 
 impl BulkCompletionWarnings {
@@ -244,6 +245,7 @@ impl BulkCompletionWarnings {
         self.open_subtasks += warnings.open_subtasks;
         self.open_checklist_items += warnings.open_checklist_items;
         self.unfinished_dependencies += warnings.unfinished_dependencies;
+        self.missing_fields += warnings.missing_fields;
     }
 
     fn summary(&self) -> CompletionWarnings {
@@ -251,6 +253,7 @@ impl BulkCompletionWarnings {
             open_subtasks: self.open_subtasks,
             open_checklist_items: self.open_checklist_items,
             unfinished_dependencies: self.unfinished_dependencies,
+            missing_fields: self.missing_fields,
         }
     }
 }
@@ -2460,6 +2463,7 @@ impl MahamApp {
                         "Unfinished dependencies",
                         prompt.summary.unfinished_dependencies,
                     ),
+                    ("Required fields", prompt.summary.missing_fields),
                 ] {
                     if count == 0 {
                         continue;

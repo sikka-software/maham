@@ -1,0 +1,16 @@
+# Required fields: mark a custom field required on a List, then complete a task
+# without that field to see the warning. The workspace needs a `Client` text
+# field; the runbook note below seeds it into a copy of the parity workspace.
+resize 1440x1000
+right_click "Design"
+click "List settings"
+scroll "Save List" 300
+click "Client"
+click "Save List"
+click "Done"
+click "Design"
+click "Audit the design tokens"
+hotkey ctrl+k
+type "complete task"
+key Enter
+shot required-fields-warning

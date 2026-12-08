@@ -87,6 +87,7 @@ pub struct CompletionWarnings {
     pub open_subtasks: usize,
     pub open_checklist_items: usize,
     pub unfinished_dependencies: usize,
+    pub missing_fields: usize,
 }
 
 impl CompletionWarnings {
@@ -94,10 +95,14 @@ impl CompletionWarnings {
         self.open_subtasks == 0
             && self.open_checklist_items == 0
             && self.unfinished_dependencies == 0
+            && self.missing_fields == 0
     }
 
     pub fn total(&self) -> usize {
-        self.open_subtasks + self.open_checklist_items + self.unfinished_dependencies
+        self.open_subtasks
+            + self.open_checklist_items
+            + self.unfinished_dependencies
+            + self.missing_fields
     }
 }
 

@@ -1436,6 +1436,7 @@ struct ListMetaDraft {
     start: String,
     due: String,
     assignee: Option<String>,
+    required_fields: Vec<String>,
     export_format: ExportFormat,
     error: Option<String>,
 }
@@ -2102,6 +2103,7 @@ fn list_settings(
                     .map(|date| formats.date(date))
                     .unwrap_or_default();
                 draft.assignee = meta.assignee;
+                draft.required_fields = meta.required_fields;
                 draft.error = None;
             }
             ui.horizontal_wrapped(|ui| {
@@ -2236,6 +2238,34 @@ fn list_settings(
                         });
                 });
             });
+            let custom_fields = engine.fields().to_vec();
+            if !custom_fields.is_empty() {
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new("Required fields")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    for field in &custom_fields {
+                        let mut required = draft.required_fields.contains(&field.id);
+                        if ui.checkbox(&mut required, &field.name).changed() {
+                            if required {
+                                draft.required_fields.push(field.id.clone());
+                            } else {
+                                draft.required_fields.retain(|id| id != &field.id);
+                            }
+                        }
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "Completing a task in this list warns when these fields are empty.",
+                    )
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+                );
+            }
             if let Some(error) = &draft.error {
                 ui.add_space(SPACE_1);
                 ui.label(
@@ -2300,6 +2330,7 @@ fn list_settings(
                                     start_date: Some(start),
                                     due_date: Some(due),
                                     assignee: draft.assignee.clone(),
+                                    required_fields: draft.required_fields.clone(),
                                     ..Default::default()
                                 },
                             });
@@ -2315,6 +2346,7 @@ fn list_settings(
                                 start_date: start,
                                 due_date: due,
                                 assignee: draft.assignee.clone(),
+                                required_fields: draft.required_fields.clone(),
                                 ..Default::default()
                             },
                         });

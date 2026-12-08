@@ -509,7 +509,9 @@ building more screens.
       names, colours, Not started/Active/Closed groups, order, and a default;
       without one it inherits its Space or workspace catalogue. Reset returns
       to the inherited catalogue and remaps affected tasks.
-- [ ] List custom fields, required fields, and field order.
+- [x] **Partial:** List settings can mark custom fields **Required**; completing a
+      task warns with the number of missing required fields and can proceed
+      anyway. Per-list field order and field visibility remain.
 - [ ] List task types and default task type.
 - [ ] List default view, required views, and view order.
 - [ ] List task ID prefix.

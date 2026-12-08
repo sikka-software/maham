@@ -618,6 +618,9 @@ pub struct ListMeta {
     /// Person id from the workspace People registry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignee: Option<String>,
+    /// Custom field ids that should be filled before a task is completed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_fields: Vec<String>,
     /// Local privacy label; Maham has no accounts or access control.
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
@@ -928,6 +931,13 @@ impl WorkspaceConfig {
                 .take()
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty());
+            let mut seen = std::collections::BTreeSet::new();
+            meta.required_fields = meta
+                .required_fields
+                .into_iter()
+                .map(|field| field.trim().to_owned())
+                .filter(|field| !field.is_empty() && seen.insert(field.clone()))
+                .collect();
             if meta == ListMeta::default() {
                 continue;
             }
