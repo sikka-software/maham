@@ -1440,6 +1440,7 @@ struct ListMetaDraft {
     field_order: Vec<String>,
     hidden_fields: Vec<String>,
     default_task_type: Option<String>,
+    default_view: Option<String>,
     export_format: ExportFormat,
     error: Option<String>,
 }
@@ -2110,6 +2111,7 @@ fn list_settings(
                 draft.field_order = meta.field_order;
                 draft.hidden_fields = meta.hidden_fields;
                 draft.default_task_type = meta.default_task_type;
+                draft.default_view = meta.default_view;
                 draft.error = None;
             }
             ui.horizontal_wrapped(|ui| {
@@ -2276,6 +2278,32 @@ fn list_settings(
                     Some(task_types[index - 1].id.clone())
                 };
             }
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Default view")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let views = engine.config().views.clone();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .selectable_label(draft.default_view.is_none(), "Default")
+                    .clicked()
+                {
+                    draft.default_view = None;
+                }
+                for view in &views {
+                    if ui
+                        .selectable_label(
+                            draft.default_view.as_deref() == Some(view.id.as_str()),
+                            format!("{} view", view.name),
+                        )
+                        .clicked()
+                    {
+                        draft.default_view = Some(view.id.clone());
+                    }
+                }
+            });
             let custom_fields = engine.fields().to_vec();
             if !custom_fields.is_empty() {
                 ui.add_space(SPACE_2);
@@ -2435,6 +2463,7 @@ fn list_settings(
                                     field_order: draft.field_order.clone(),
                                     hidden_fields: draft.hidden_fields.clone(),
                                     default_task_type: draft.default_task_type.clone(),
+                                    default_view: draft.default_view.clone(),
                                     ..Default::default()
                                 },
                             });
@@ -2454,6 +2483,7 @@ fn list_settings(
                                 field_order: draft.field_order.clone(),
                                 hidden_fields: draft.hidden_fields.clone(),
                                 default_task_type: draft.default_task_type.clone(),
+                                default_view: draft.default_view.clone(),
                                 ..Default::default()
                             },
                         });

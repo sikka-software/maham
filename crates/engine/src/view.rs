@@ -630,6 +630,9 @@ pub struct ListMeta {
     /// Task type id used for new tasks in this list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_task_type: Option<String>,
+    /// Saved view id applied when this list is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_view: Option<String>,
     /// Local privacy label; Maham has no accounts or access control.
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
@@ -963,6 +966,11 @@ impl WorkspaceConfig {
                 .collect();
             meta.default_task_type = meta
                 .default_task_type
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            meta.default_view = meta
+                .default_view
                 .take()
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty());

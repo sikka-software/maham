@@ -501,6 +501,8 @@ pub struct MahamApp {
     last_git_status: GitStatus,
     last_view_id: Option<String>,
     last_view_workspace: String,
+    /// List whose default view has already been applied.
+    last_list_default: Option<String>,
     rename_view: Option<RenameViewState>,
     rename_view_focus: bool,
     tree_edit: Option<TreeEditState>,
@@ -1208,6 +1210,7 @@ impl MahamApp {
             last_git_status,
             last_view_id: None,
             last_view_workspace: String::new(),
+            last_list_default: None,
             rename_view: None,
             rename_view_focus: false,
             tree_edit: None,
@@ -20641,6 +20644,39 @@ impl MahamApp {
             .unwrap_or_default()
     }
 
+    /// Applies a List's configured default view when that List becomes active.
+    fn sync_list_default_view(&mut self) {
+        let current = match self.engine.list_filter() {
+            ListFilter::List(list) => Some(list.clone()),
+            _ => None,
+        };
+        if current == self.last_list_default {
+            return;
+        }
+        self.last_list_default = current.clone();
+        let Some(list) = current else {
+            return;
+        };
+        let Some(view) = self
+            .engine
+            .config()
+            .list_meta
+            .get(&list)
+            .and_then(|meta| meta.default_view.clone())
+        else {
+            return;
+        };
+        if self
+            .engine
+            .config()
+            .views
+            .iter()
+            .any(|saved| saved.id == view)
+        {
+            self.open_saved_view(&view);
+        }
+    }
+
     fn sync_view_state(&mut self) {
         let workspace = self.workspace_identity();
         if workspace != self.last_view_workspace {
@@ -26173,6 +26209,7 @@ impl eframe::App for MahamApp {
         }
         self.editor
             .maybe_autosave(&mut self.engine, &mut self.toast);
+        self.sync_list_default_view();
         self.sync_view_state();
         paint_status_bar(&ctx, &self.tokens);
         self.toast.show(&ctx, &self.tokens);

@@ -394,6 +394,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/list-task-type.txt --out target/ui-lab/list-task-type
 ```
 
+[`list-default-view.txt`](ui-lab/list-default-view.txt) sets a List's default
+view and reopens the List to apply it:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/list-default-view-workspace \
+    --script docs/ui-lab/list-default-view.txt --out target/ui-lab/list-default-view
+```
+
 [`related-tasks.txt`](ui-lab/related-tasks.txt) opens a task, adds a related-task
 link, and captures the panel section:
 

@@ -7271,6 +7271,13 @@ impl Engine {
                         .iter()
                         .any(|task_type| task_type.id == *value)
             });
+        meta.default_view = meta
+            .default_view
+            .take()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| {
+                !value.is_empty() && self.config.views.iter().any(|view| view.id == *value)
+            });
         meta.private = self
             .config
             .list_meta
@@ -16482,6 +16489,56 @@ mod tests {
             .list_meta
             .get("S/Bugs")
             .is_none_or(|meta| meta.default_task_type.is_none()));
+    }
+
+    #[test]
+    fn list_default_view_filters_unknown_views() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "Planning".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetListMeta {
+                list: "S/Planning".to_owned(),
+                meta: ListMeta {
+                    default_view: Some("view-calendar".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            engine
+                .config()
+                .list_meta
+                .get("S/Planning")
+                .unwrap()
+                .default_view
+                .as_deref(),
+            Some("view-calendar")
+        );
+        engine
+            .execute(Command::SetListMeta {
+                list: "S/Planning".to_owned(),
+                meta: ListMeta {
+                    default_view: Some("missing".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(engine
+            .config()
+            .list_meta
+            .get("S/Planning")
+            .is_none_or(|meta| meta.default_view.is_none()));
     }
 
     #[test]

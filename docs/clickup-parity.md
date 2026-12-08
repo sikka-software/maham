@@ -1222,6 +1222,10 @@ still TODO.
   tasks created in that List receive the type in the engine, and the New task
   dialog preselects it unless a task-type filter already chose one. Reference:
   `target/ui-lab/list-task-type/list-default-task-type.png`.
+- List settings chooses a **Default view** from saved views. When that List
+  becomes active, the app applies the view and its layout once; manually
+  switching views for the same List is not overridden until the List is reopened.
+  Reference: `target/ui-lab/list-default-view/list-default-view.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format
   (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
   (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task
