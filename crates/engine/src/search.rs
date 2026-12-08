@@ -17,6 +17,7 @@ pub enum SearchKind {
     Whiteboard,
     Person,
     View,
+    Dashboard,
 }
 
 impl SearchKind {
@@ -30,6 +31,7 @@ impl SearchKind {
             SearchKind::Whiteboard => "Whiteboard",
             SearchKind::Person => "Person",
             SearchKind::View => "View",
+            SearchKind::Dashboard => "Dashboard",
         }
     }
 }
@@ -354,6 +356,22 @@ pub fn search_views(query: &str, views: &[ViewConfig], limit: usize) -> Vec<Sear
     });
     hits.truncate(limit);
     hits
+}
+
+/// Matches the built-in Dashboard page by name.
+pub fn search_dashboard(query: &str, limit: usize) -> Vec<SearchHit> {
+    let query = query.trim().to_lowercase();
+    if limit == 0 || query.is_empty() || !"dashboard".contains(&query) {
+        return Vec::new();
+    }
+    vec![SearchHit {
+        kind: SearchKind::Dashboard,
+        id: "dashboard".to_owned(),
+        title: "Dashboard".to_owned(),
+        subtitle: "Workspace page".to_owned(),
+        snippet: "Totals, charts, and status breakdown".to_owned(),
+        score: if query == "dashboard" { 108 } else { 65 },
+    }]
 }
 
 #[allow(clippy::too_many_arguments)]

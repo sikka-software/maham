@@ -4685,6 +4685,7 @@ impl MahamApp {
                 self.people_page.open_person(&hit.id);
             }
             SearchKind::View => self.open_saved_view(&hit.id),
+            SearchKind::Dashboard => self.open_dashboard(),
         }
     }
 
@@ -4811,7 +4812,7 @@ impl MahamApp {
                     height: 38.0,
                     text_size: 15.0,
                     icon_size: 18.0,
-                    placeholder: "Search tasks, Docs, Lists, Spaces, Goals, Whiteboards, People, and Views. Try assignee:me or list:\"Work/Design\"",
+                    placeholder: "Search tasks, Docs, Lists, Spaces, Goals, Whiteboards, People, Views, and Dashboard. Try assignee:me or list:\"Work/Design\"",
                     hint: Some("Esc"),
                     hint_tooltip: Some("Close search"),
                     id_salt: "global-search-input",
@@ -4852,6 +4853,7 @@ impl MahamApp {
                     SearchKind::Whiteboard,
                     SearchKind::Person,
                     SearchKind::View,
+                    SearchKind::Dashboard,
                 ] {
                     let count = results.count(kind);
                     if count == 0 && self.global_filter != Some(kind) {
@@ -27344,6 +27346,8 @@ fn search_kind_label(kind: SearchKind, count: usize) -> &'static str {
         (SearchKind::Person, _) => "People",
         (SearchKind::View, 1) => "View",
         (SearchKind::View, _) => "Views",
+        (SearchKind::Dashboard, 1) => "Dashboard",
+        (SearchKind::Dashboard, _) => "Dashboards",
     }
 }
 
@@ -27357,6 +27361,7 @@ fn search_kind_color(kind: SearchKind, tokens: &Tokens) -> Color32 {
         SearchKind::Whiteboard => Color32::from_rgb(20, 184, 166),
         SearchKind::Person => Color32::from_rgb(236, 72, 153),
         SearchKind::View => Color32::from_rgb(14, 165, 233),
+        SearchKind::Dashboard => Color32::from_rgb(245, 158, 11),
     }
 }
 
@@ -27370,6 +27375,7 @@ fn search_kind_icon(kind: SearchKind) -> Icon {
         SearchKind::Whiteboard => Icon::Board,
         SearchKind::Person => Icon::Users,
         SearchKind::View => Icon::Eye,
+        SearchKind::Dashboard => Icon::Chart,
     }
 }
 

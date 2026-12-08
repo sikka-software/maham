@@ -932,8 +932,8 @@ impl Engine {
         parent_breadcrumb(&self.tasks, key)
     }
 
-    /// Searches tasks, Docs, Lists, Spaces, Goals, Whiteboards, People, and
-    /// saved views in the loaded workspace.
+    /// Searches tasks, Docs, Lists, Spaces, Goals, Whiteboards, People, saved
+    /// views, and the Dashboard page in the loaded workspace.
     pub fn search(&self, query: &str, limit: usize) -> crate::search::SearchResults {
         self.search_filtered(query, &crate::search::SearchFilters::default(), limit)
     }
@@ -963,6 +963,7 @@ impl Engine {
                 &self.config.views,
                 limit,
             ));
+            extra.extend(crate::search::search_dashboard(query, limit));
             if !extra.is_empty() {
                 results.hits.append(&mut extra);
                 results.hits.sort_by(|left, right| {
@@ -16028,6 +16029,16 @@ mod tests {
             .hits
             .iter()
             .any(|hit| { hit.kind == crate::search::SearchKind::View && hit.title == "Calendar" }));
+    }
+
+    #[test]
+    fn search_includes_the_dashboard_page() {
+        let (engine, _dir) = engine_with_temp_workspace();
+        let results = engine.search("Dashboard", 20);
+        assert!(results
+            .hits
+            .iter()
+            .any(|hit| hit.kind == crate::search::SearchKind::Dashboard));
     }
 
     #[test]

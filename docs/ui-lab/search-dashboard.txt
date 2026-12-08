@@ -1,0 +1,12 @@
+# Dashboard search: find the built-in Dashboard page and open it. Run from the
+# repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/search-dashboard-workspace `
+#       --script docs/ui-lab/search-dashboard.txt --out target/ui-lab/search-dashboard
+resize 1440x1000
+hotkey ctrl+f
+type "Dashboard"
+shot search-dashboard
+key Enter
+shot dashboard-opened
