@@ -186,6 +186,23 @@ pub trait TaskStore: Send {
     /// Removes an empty folder. Callers delete or move its lists first.
     fn delete_folder(&mut self, folder: &str) -> Result<(), StoreError>;
 
+    /// Identities of archived folders, sorted for display.
+    fn list_archived_folders(&self) -> Result<Vec<String>, StoreError> {
+        Ok(Vec::new())
+    }
+    /// Moves a whole folder and its lists out of the live tree.
+    fn archive_folder(&mut self, _folder: &str) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "Folder archive is only available in the desktop app".to_owned(),
+        ))
+    }
+    /// Moves an archived folder back into its Space.
+    fn restore_folder(&mut self, _folder: &str) -> Result<(), StoreError> {
+        Err(StoreError::Unsupported(
+            "Folder archive is only available in the desktop app".to_owned(),
+        ))
+    }
+
     /// Loads the workspace's custom fields and list-view configuration.
     ///
     /// Stores without a persistent configuration return the defaults.

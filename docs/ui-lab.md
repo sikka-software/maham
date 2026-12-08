@@ -448,7 +448,8 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 ```
 
 [`folder-settings.txt`](ui-lab/folder-settings.txt) edits a Folder's local
-description, colour, and icon, then checks the sidebar glyph:
+description, colour, and icon, archives and restores it, then checks the sidebar
+glyph:
 
 ```sh
 cargo run -p maham-ui --features ui-lab --example ui_lab -- \

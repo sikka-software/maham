@@ -1252,6 +1252,11 @@ still TODO.
   private folders get a lock. Metadata follows Folder renames and Space renames,
   and is removed when the Folder is deleted. Reference:
   `target/ui-lab/folder-settings/folder-settings.png` and `folder-sidebar.png`.
+- **Archive Folder** moves the folder tree to
+  `tasks/.maham-folder-archive/` without deleting files. Archived folders list
+  in Settings → Folders with **Restore**; lists and tasks come back together.
+  Reference: `target/ui-lab/folder-settings/folder-archived.png` and
+  `folder-restored.png`.
 - List settings accepts a **Task ID prefix** of 1–10 letters/digits. It is
   uppercased and prepended to new task ids, which remain the Markdown file
   stems; existing files keep their names. Subtasks, template tasks, recurring

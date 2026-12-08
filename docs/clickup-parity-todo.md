@@ -496,7 +496,9 @@ building more screens.
 - [ ] Folder statuses and inheritance from the Space.
 - [ ] Folder custom fields and task types.
 - [ ] Folder default views and required views.
-- [ ] Folder archive, restore, duplicate, template, export, and delete.
+- [x] **Partial:** Folder archive and restore move the folder tree to
+      `tasks/.maham-folder-archive/` without deleting files (desktop).
+      Duplicate, template, export, and delete parity remain.
 - [ ] Folder drag between Spaces; subfolder drag within a Folder.
 - [ ] Folder-level Overview page.
 

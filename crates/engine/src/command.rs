@@ -439,6 +439,14 @@ pub enum Command {
     DeleteFolder {
         name: String,
     },
+    /// Hides a folder and its lists/tasks without deleting files.
+    ArchiveFolder {
+        folder: String,
+    },
+    /// Moves an archived folder back into its Space.
+    RestoreFolder {
+        folder: String,
+    },
     CreateSpace {
         name: String,
     },

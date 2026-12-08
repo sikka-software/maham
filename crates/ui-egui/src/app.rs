@@ -25753,6 +25753,26 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not update privacy: {err}")),
                 }
             }
+            SettingsAction::ArchiveFolder(folder) => {
+                match self.engine.execute(Command::ArchiveFolder { folder }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not archive Folder: {err}")),
+                }
+            }
+            SettingsAction::RestoreFolder(folder) => {
+                match self.engine.execute(Command::RestoreFolder { folder }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not restore Folder: {err}")),
+                }
+            }
             SettingsAction::ManageListStatuses(list) => {
                 self.settings.close();
                 self.status_manager.open_for_list(list);

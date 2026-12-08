@@ -16,5 +16,10 @@ click "Folder icon"
 type "folder"
 click "Save Folder"
 shot folder-settings
+click "Archive Folder"
+click "Confirm archive"
+shot folder-archived
+click "Restore"
+shot folder-restored
 click "Done"
 shot folder-sidebar

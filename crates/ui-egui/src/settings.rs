@@ -1067,6 +1067,10 @@ pub enum SettingsAction {
         folder: String,
         private: bool,
     },
+    /// Hides a Folder and its lists without deleting files.
+    ArchiveFolder(String),
+    /// Returns an archived Folder to its Space.
+    RestoreFolder(String),
     /// Opens the status manager for one List.
     ManageListStatuses(String),
 }
@@ -1490,6 +1494,8 @@ pub struct SettingsPage {
     space_archive_confirm: Option<String>,
     /// List awaiting an archive confirmation.
     list_archive_confirm: Option<String>,
+    /// Folder awaiting an archive confirmation.
+    folder_archive_confirm: Option<String>,
     workspace_draft: Option<WorkspaceProfileDraft>,
     person_draft: Option<PersonProfileDraft>,
     /// Unsaved quiet-hours text, committed to preferences on blur.
@@ -1585,6 +1591,7 @@ impl SettingsPage {
         self.trash_confirm = None;
         self.space_archive_confirm = None;
         self.list_archive_confirm = None;
+        self.folder_archive_confirm = None;
         self.trash_confirm_empty = false;
         self.audit.confirm_clear = false;
         self.audit.copied_example = false;
@@ -1760,8 +1767,14 @@ impl SettingsPage {
                                 ui.ctx().request_repaint();
                                 self.scroll_to_spaces = false;
                             }
-                            let folders_response =
-                                folder_meta(ui, tokens, engine, &mut self.folder_meta, &mut action);
+                            let folders_response = folder_meta(
+                                ui,
+                                tokens,
+                                engine,
+                                &mut self.folder_meta,
+                                &mut self.folder_archive_confirm,
+                                &mut action,
+                            );
                             if self.scroll_to_folders {
                                 folders_response.scroll_to_me(Some(Align::TOP));
                                 ui.ctx().request_repaint();
@@ -2123,6 +2136,7 @@ fn folder_meta(
     tokens: &Tokens,
     engine: &Engine,
     draft: &mut FolderMetaDraft,
+    archive_confirm: &mut Option<String>,
     action: &mut Option<SettingsAction>,
 ) -> egui::Response {
     section(
@@ -2131,6 +2145,10 @@ fn folder_meta(
         "Folders",
         "Local description, colour, icon, and privacy for each Folder.",
         |ui| {
+            let can_archive = !matches!(
+                engine.workspace().map(|workspace| workspace.kind),
+                Some(StoreKind::GitHub)
+            );
             let folders = engine.folders().to_vec();
             if folders.is_empty() {
                 ui.label(
@@ -2138,6 +2156,8 @@ fn folder_meta(
                         .font(fonts::regular(11.5))
                         .color(tokens.text_faint),
                 );
+                ui.add_space(SPACE_4);
+                archived_folders(ui, tokens, engine, action);
                 return;
             }
             let selected = draft
@@ -2235,16 +2255,85 @@ fn folder_meta(
                 .color(tokens.text_faint),
             );
             ui.add_space(SPACE_2);
-            if widgets::button(ui, tokens, "Save Folder", ButtonStyle::Secondary, false).clicked() {
-                *action = Some(SettingsAction::SetFolderMeta {
-                    folder: selected.clone(),
-                    description: draft.description.clone(),
-                    color: draft.color.clone(),
-                    icon: draft.icon.clone(),
-                });
-            }
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "Save Folder", ButtonStyle::Secondary, false)
+                    .clicked()
+                {
+                    *action = Some(SettingsAction::SetFolderMeta {
+                        folder: selected.clone(),
+                        description: draft.description.clone(),
+                        color: draft.color.clone(),
+                        icon: draft.icon.clone(),
+                    });
+                }
+                ui.add_space(SPACE_2);
+                if can_archive {
+                    if archive_confirm.as_deref() == Some(selected.as_str()) {
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Confirm archive",
+                            ButtonStyle::Danger,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            *archive_confirm = None;
+                            *action = Some(SettingsAction::ArchiveFolder(selected.clone()));
+                        }
+                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                            .clicked()
+                        {
+                            *archive_confirm = None;
+                        }
+                    } else if widgets::button(
+                        ui,
+                        tokens,
+                        "Archive Folder",
+                        ButtonStyle::Ghost,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        *archive_confirm = Some(selected.clone());
+                    }
+                }
+            });
+            ui.add_space(SPACE_4);
+            archived_folders(ui, tokens, engine, action);
         },
     )
+}
+
+fn archived_folders(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    action: &mut Option<SettingsAction>,
+) {
+    let archived = engine.archived_folders();
+    if archived.is_empty() {
+        return;
+    }
+    ui.label(
+        RichText::new("Archived folders")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    ui.add_space(SPACE_1);
+    for folder in archived {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(folder)
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+            );
+            ui.add_space(SPACE_2);
+            if widgets::button(ui, tokens, "Restore", ButtonStyle::Secondary, false).clicked() {
+                *action = Some(SettingsAction::RestoreFolder(folder.clone()));
+            }
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
