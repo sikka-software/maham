@@ -983,7 +983,10 @@ Implement every non-AI ClickUp field type:
 - [x] Clear all, remove individual chips, edit a chip inline.
 - [x] **Partial:** pre-fill new tasks with an active concrete status, priority,
       assignee, tag, task type, and Today due date. Other due conditions remain.
-- [ ] Search within a filtered view.
+- [x] Search within a filtered view: a **Search view** field narrows the current
+      List/Board/Table result set by title, description, status, assignee, or
+      tag without changing the workspace filter; the clear button restores the
+      full view.
 - [ ] Empty-state copy that explains which filters are hiding tasks.
 
 ### 6.3 Grouping, sorting, and display

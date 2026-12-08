@@ -1008,6 +1008,10 @@ still TODO.
   `target/ui-lab/filter-value-menu/filter-value-open.png`,
   `target/ui-lab/saved-filter/saved-filter-list.png`, and
   `target/clickup/clickup-filter-menu.png`.
+- The task toolbar also has a transient **Search view** field. It narrows the
+  current List/Board/Table results by title, description, status, assignee, or
+  tag without touching workspace filters, and its clear control restores the
+  full view. Reference: `target/ui-lab/view-search/view-search.png`.
 - The command palette (`Ctrl/Cmd + K`) lists create, navigation, and action
   commands above task results. Commands cover new task/space/folder/list/doc/
   whiteboard/dashboard/goal/person/automation; Home, Inbox, Docs, Whiteboards,

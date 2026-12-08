@@ -1,0 +1,11 @@
+# View search: narrow the current list without changing workspace filters. Run
+# from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/view-search-workspace `
+#       --script docs/ui-lab/view-search.txt --out target/ui-lab/view-search
+resize 1440x1000
+click "All Tasks"
+click "Search view"
+type "design"
+shot view-search

@@ -412,6 +412,8 @@ pub struct MahamApp {
     home_cards_open: bool,
     dashboard_cards_open: bool,
     view_picker_open: bool,
+    /// Transient text filter for the current task view.
+    view_search: String,
     /// View that was active when the picker opened. Switching tabs closes it.
     view_picker_from: String,
     view_picker_scope: ListFilter,
@@ -1143,6 +1145,7 @@ impl MahamApp {
             home_cards_open: false,
             dashboard_cards_open: false,
             view_picker_open: false,
+            view_search: String::new(),
             view_picker_from: String::new(),
             view_picker_scope: ListFilter::Any,
             view_picker_focus: false,
@@ -15589,12 +15592,16 @@ impl MahamApp {
                     }
                     return;
                 }
-                let visible: Vec<Task> = self
+                let mut visible: Vec<Task> = self
                     .engine
                     .visible_tasks_for_view(self.active_view_kind(), self.prefs.show_subtasks)
                     .into_iter()
                     .cloned()
                     .collect();
+                if !self.view_search.trim().is_empty() {
+                    let query = self.view_search.trim().to_lowercase();
+                    visible.retain(|task| task_matches_view_search(task, &query));
+                }
                 self.handle_list_keyboard(ui, &visible);
                 let tabs_bottom = self.central_header(ui, &tokens, &visible);
                 self.last_tabs_bottom = tabs_bottom;
@@ -20367,6 +20374,7 @@ impl MahamApp {
                         }
                     });
 
+                    self.view_search_field(ui, tokens);
                     let customize =
                         toolbar_pill(ui, tokens, Icon::Sliders, "Customize", false, false);
                     if customize.clicked() {
@@ -22093,6 +22101,23 @@ impl MahamApp {
         }
     }
 
+    fn view_search_field(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let clear = !self.view_search.is_empty();
+        ui.add(
+            egui::TextEdit::singleline(&mut self.view_search)
+                .hint_text("Search view")
+                .font(fonts::regular(11.5))
+                .desired_width(if clear { 130.0 } else { 156.0 })
+                .id_salt("view-search"),
+        )
+        .accessible_name("Search view");
+        if clear
+            && widgets::icon_button(ui, tokens, Icon::Close, "Clear view search", false).clicked()
+        {
+            self.view_search.clear();
+        }
+    }
+
     fn central_header(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) -> f32 {
         self.sync_view_mode();
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -22896,6 +22921,7 @@ impl MahamApp {
                         }
                     });
 
+                    self.view_search_field(ui, tokens);
                     let customize =
                         toolbar_pill(ui, tokens, Icon::Sliders, "Customize", false, false);
                     if customize.clicked() {
@@ -30641,6 +30667,21 @@ fn add_task_split(ui: &mut Ui, tokens: &Tokens) -> (egui::Response, egui::Respon
     )
 }
 
+fn task_matches_view_search(task: &Task, query: &str) -> bool {
+    query.is_empty()
+        || task.title.to_lowercase().contains(query)
+        || task.body.to_lowercase().contains(query)
+        || task.status_name.to_lowercase().contains(query)
+        || task
+            .assignees
+            .iter()
+            .any(|name| name.to_lowercase().contains(query))
+        || task
+            .tags
+            .iter()
+            .any(|tag| tag.to_lowercase().contains(query))
+}
+
 fn toolbar_pill(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -31043,6 +31084,21 @@ mod tests {
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).expect("valid test date")
+    }
+
+    #[test]
+    fn view_search_matches_task_text_and_people() {
+        let mut task = Task::new("id", "Ship release", Utc::now());
+        assert!(task_matches_view_search(&task, "ship"));
+        task.body = "Includes the migration".to_owned();
+        assert!(task_matches_view_search(&task, "migration"));
+        task.status_name = "In progress".to_owned();
+        assert!(task_matches_view_search(&task, "progress"));
+        task.assignees = vec!["Layla".to_owned()];
+        assert!(task_matches_view_search(&task, "layla"));
+        task.tags = vec!["launch".to_owned()];
+        assert!(task_matches_view_search(&task, "launch"));
+        assert!(!task_matches_view_search(&task, "missing"));
     }
 
     #[test]

@@ -491,6 +491,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/status-template.txt --out target/ui-lab/status-template
 ```
 
+[`view-search.txt`](ui-lab/view-search.txt) narrows the current list with the
+view search field:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/view-search-workspace \
+    --script docs/ui-lab/view-search.txt --out target/ui-lab/view-search
+```
+
 [`required-fields.txt`](ui-lab/required-fields.txt) marks a custom field required
 and completes an empty task to show the warning. It expects a `Client` text
 field in the workspace:
