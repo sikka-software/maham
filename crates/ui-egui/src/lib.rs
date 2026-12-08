@@ -18,6 +18,7 @@ mod docs_media;
 mod docs_slash;
 mod duplicate;
 mod editor;
+mod folder_overview;
 mod fonts;
 mod formats;
 mod gallery;

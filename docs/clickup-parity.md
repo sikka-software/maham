@@ -1257,6 +1257,10 @@ still TODO.
   in Settings → Folders with **Restore**; lists and tasks come back together.
   Reference: `target/ui-lab/folder-settings/folder-archived.png` and
   `folder-restored.png`.
+- The sidebar Folder menu → **Folder overview** opens a read-only panel with the
+  Space breadcrumb, privacy label, list/task/open/done/overdue counts, per-list
+  open totals with **Open** links, recent tasks, and a Folder settings shortcut.
+  Reference: `target/ui-lab/folder-overview/folder-overview.png`.
 - List settings accepts a **Task ID prefix** of 1–10 letters/digits. It is
   uppercased and prepended to new task ids, which remain the Markdown file
   stems; existing files keep their names. Subtasks, template tasks, recurring

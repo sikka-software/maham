@@ -1,0 +1,10 @@
+# Folder overview: open a read-only Folder summary from the sidebar menu. Run
+# from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/folder-overview-workspace `
+#       --script docs/ui-lab/folder-overview.txt --out target/ui-lab/folder-overview
+resize 1440x1000
+right_click "Website"
+click "Folder overview"
+shot folder-overview

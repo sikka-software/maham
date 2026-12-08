@@ -500,7 +500,9 @@ building more screens.
       `tasks/.maham-folder-archive/` without deleting files (desktop).
       Duplicate, template, export, and delete parity remain.
 - [ ] Folder drag between Spaces; subfolder drag within a Folder.
-- [ ] Folder-level Overview page.
+- [x] Folder-level Overview page: the sidebar Folder menu opens a read-only
+      panel with task/list counts, per-list open totals, recent tasks, and a
+      Folder settings shortcut.
 
 ### 3.4 List settings
 

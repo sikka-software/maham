@@ -30,6 +30,7 @@ use crate::docs_media::{self, AssetPickerAction, MediaHost, PreviewAction};
 use crate::docs_slash::{self, SlashCommand, SlashResult};
 use crate::duplicate::{self, DuplicateDialogState};
 use crate::editor::{DueShiftRequest, EditorOptions, EditorState, PendingStatusChange};
+use crate::folder_overview::{FolderOverview, FolderOverviewAction};
 use crate::fonts;
 use crate::gallery::{self, GalleryCard, GalleryCardAction, GalleryCardCover, GallerySize};
 use crate::list_overview::{ListOverview, ListOverviewAction};
@@ -334,6 +335,7 @@ pub struct MahamApp {
     gallery_textures: HashMap<String, Option<egui::TextureHandle>>,
     status_manager: StatusManager,
     list_overview: ListOverview,
+    folder_overview: FolderOverview,
     task_type_manager: TaskTypeManager,
     tag_manager: TagManager,
     column_manager: ColumnManagerState,
@@ -1062,6 +1064,7 @@ impl MahamApp {
             gallery_textures: HashMap::new(),
             status_manager: StatusManager::new(),
             list_overview: ListOverview::default(),
+            folder_overview: FolderOverview::default(),
             task_type_manager: TaskTypeManager::new(),
             tag_manager: TagManager::new(),
             column_manager: ColumnManagerState::default(),
@@ -5661,6 +5664,7 @@ impl MahamApp {
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_settings: Option<String> = None;
+        let mut pending_folder_overview: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
         let mut pending_task_move: Option<(String, String)> = None;
         let mut pending_list_move: Option<(String, String, Option<String>)> = None;
@@ -6250,7 +6254,7 @@ impl MahamApp {
                                     folder_collapsed,
                                     20.0,
                                     SpaceBrand::default(),
-                                    folder_brand(&self.engine, &format!("{space}/{folder}")),
+                                    folder_brand(&self.engine, folder),
                                 );
                                 if folder_row.toggle.clicked() {
                                     if folder_collapsed {
@@ -6286,6 +6290,7 @@ impl MahamApp {
                                         &mut pending_folder_rename,
                                         &mut pending_folder_delete,
                                         &mut pending_folder_settings,
+                                        &mut pending_folder_overview,
                                     );
                                 });
                                 egui::Popup::menu(&folder_row.more).show(|ui| {
@@ -6299,6 +6304,7 @@ impl MahamApp {
                                         &mut pending_folder_rename,
                                         &mut pending_folder_delete,
                                         &mut pending_folder_settings,
+                                        &mut pending_folder_overview,
                                     );
                                 });
                                 egui::Popup::menu(&folder_row.add).show(|ui| {
@@ -6636,6 +6642,9 @@ impl MahamApp {
         if let Some(folder) = pending_folder_settings {
             self.settings.open_folder(&folder);
         }
+        if let Some(folder) = pending_folder_overview {
+            self.folder_overview.open(&folder);
+        }
         if let Some((key, list)) = pending_task_move {
             match self.engine.execute(Command::MoveTaskToList {
                 key,
@@ -6686,6 +6695,7 @@ impl MahamApp {
         let mut pending_space_delete: Option<String> = None;
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_settings: Option<String> = None;
+        let mut pending_folder_overview: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
         let mut pending_task_move: Option<(String, String)> = None;
         let mut pending_list_move: Option<(String, String, Option<String>)> = None;
@@ -6953,7 +6963,7 @@ impl MahamApp {
                             folder_collapsed,
                             20.0,
                             SpaceBrand::default(),
-                            folder_brand(&self.engine, &format!("{space}/{folder}")),
+                            folder_brand(&self.engine, folder),
                         );
                         if folder_row.toggle.clicked() {
                             if folder_collapsed {
@@ -6988,6 +6998,7 @@ impl MahamApp {
                                 &mut pending_folder_rename,
                                 &mut pending_folder_delete,
                                 &mut pending_folder_settings,
+                                &mut pending_folder_overview,
                             );
                         });
                         egui::Popup::menu(&folder_row.more).show(|ui| {
@@ -7001,6 +7012,7 @@ impl MahamApp {
                                 &mut pending_folder_rename,
                                 &mut pending_folder_delete,
                                 &mut pending_folder_settings,
+                                &mut pending_folder_overview,
                             );
                         });
                         egui::Popup::menu(&folder_row.add).show(|ui| {
@@ -7241,6 +7253,9 @@ impl MahamApp {
         }
         if let Some(folder) = pending_folder_settings {
             self.settings.open_folder(&folder);
+        }
+        if let Some(folder) = pending_folder_overview {
+            self.folder_overview.open(&folder);
         }
         if let Some((key, list)) = pending_task_move {
             match self.engine.execute(Command::MoveTaskToList {
@@ -26338,6 +26353,18 @@ impl eframe::App for MahamApp {
                 ListOverviewAction::OpenSettings(list) => self.settings.open_list(&list),
             }
         }
+        if let Some(action) =
+            self.folder_overview
+                .show(&ctx, &self.tokens, &self.engine, self.prefs.formats())
+        {
+            match action {
+                FolderOverviewAction::Close => {}
+                FolderOverviewAction::OpenSettings(folder) => self.settings.open_folder(&folder),
+                FolderOverviewAction::OpenList(list) => {
+                    self.show_search_location(ListFilter::List(list));
+                }
+            }
+        }
         let tokens = self.tokens;
         self.show_search_overlay(&ctx, &tokens);
         self.show_view_rename(&ctx);
@@ -28876,9 +28903,14 @@ fn folder_menu(
     rename: &mut Option<String>,
     delete: &mut Option<String>,
     settings: &mut Option<String>,
+    overview: &mut Option<String>,
 ) {
+    if widgets::menu_item(ui, tokens, Icon::Eye, "Folder overview", tokens.text_muted).clicked() {
+        *overview = Some(folder.to_owned());
+        ui.close();
+    }
     if widgets::menu_item(ui, tokens, Icon::List, "New list", MENU_BLUE).clicked() {
-        *create_list = Some((space.to_owned(), folder.to_owned()));
+        *create_list = Some((space.to_owned(), list_name(folder).to_owned()));
         ui.close();
     }
     widgets::menu_separator(ui, tokens);
@@ -28891,7 +28923,7 @@ fn folder_menu(
     )
     .clicked()
     {
-        *settings = Some(format!("{space}/{folder}"));
+        *settings = Some(folder.to_owned());
         ui.close();
     }
     if widgets::menu_item(ui, tokens, Icon::Pencil, "Rename folder", tokens.text_muted).clicked() {
