@@ -100,6 +100,7 @@ pub struct StatusManager {
     confirm_delete: Option<String>,
     confirm_reset: bool,
     error: Option<String>,
+    notice: Option<String>,
 }
 
 enum Action {
@@ -116,6 +117,9 @@ enum Action {
     RequestReset,
     ConfirmReset,
     CancelReset,
+    SaveTemplate,
+    ApplyTemplate(String),
+    DeleteTemplate(String),
     Close,
 }
 
@@ -134,6 +138,7 @@ impl StatusManager {
         self.confirm_delete = None;
         self.confirm_reset = false;
         self.error = None;
+        self.notice = None;
     }
 
     pub fn open_for_list(&mut self, list: String) {
@@ -143,6 +148,7 @@ impl StatusManager {
         self.confirm_delete = None;
         self.confirm_reset = false;
         self.error = None;
+        self.notice = None;
     }
 
     pub fn open_for_folder(&mut self, folder: String) {
@@ -152,6 +158,7 @@ impl StatusManager {
         self.confirm_delete = None;
         self.confirm_reset = false;
         self.error = None;
+        self.notice = None;
     }
 
     pub fn show(&mut self, ctx: &egui::Context, tokens: &Tokens, engine: &mut Engine) {
@@ -470,8 +477,78 @@ impl StatusManager {
                 });
 
             ui.add_space(SPACE_2);
-            if widgets::button(ui, tokens, "Add status", ButtonStyle::Secondary, false).clicked() {
-                action = Some(Action::Add);
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "Add status", ButtonStyle::Secondary, false)
+                    .clicked()
+                {
+                    action = Some(Action::Add);
+                }
+                if widgets::button(ui, tokens, "Save as template", ButtonStyle::Ghost, false)
+                    .clicked()
+                {
+                    action = Some(Action::SaveTemplate);
+                }
+                let templates = engine.config().status_templates.clone();
+                let templates_button =
+                    widgets::button(ui, tokens, "Templates", ButtonStyle::Ghost, false);
+                egui::Popup::menu(&templates_button).show(|ui| {
+                    widgets::menu_ui(ui, tokens);
+                    ui.label(
+                        RichText::new("Status templates")
+                            .font(fonts::medium(10.5))
+                            .color(tokens.text_faint),
+                    );
+                    ui.add_space(2.0);
+                    if templates.is_empty() {
+                        ui.label(
+                            RichText::new("No templates yet.")
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    for template in &templates {
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Sliders,
+                            &format!("Apply {}", template.name),
+                            tokens.text,
+                        )
+                        .clicked()
+                        {
+                            action = Some(Action::ApplyTemplate(template.id.clone()));
+                            ui.close();
+                        }
+                    }
+                    if !templates.is_empty() {
+                        ui.menu_button("Manage templates", |ui| {
+                            widgets::menu_ui(ui, tokens);
+                            for template in &templates {
+                                if widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::Trash,
+                                    &format!("Delete {}", template.name),
+                                    tokens.danger,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(Action::DeleteTemplate(template.id.clone()));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                });
+            });
+
+            if let Some(notice) = &self.notice {
+                ui.add_space(SPACE_2);
+                ui.label(
+                    RichText::new(notice)
+                        .font(fonts::regular(11.0))
+                        .color(tokens.success),
+                );
             }
 
             if let Some(target) = &delete_target {
@@ -652,6 +729,7 @@ impl StatusManager {
                         Ok(_) => {
                             self.editor = None;
                             self.error = None;
+                            self.notice = Some("Status saved".to_owned());
                         }
                         Err(err) => self.error = Some(err.to_string()),
                     }
@@ -661,6 +739,7 @@ impl StatusManager {
                 self.confirm_delete = Some(id);
                 self.confirm_reset = false;
                 self.error = None;
+                self.notice = None;
             }
             Some(Action::CancelDelete) => {
                 self.confirm_delete = None;
@@ -687,6 +766,7 @@ impl StatusManager {
                         Ok(_) => {
                             self.editor = None;
                             self.error = None;
+                            self.notice = Some("Status deleted".to_owned());
                         }
                         Err(err) => self.error = Some(err.to_string()),
                     }
@@ -743,14 +823,55 @@ impl StatusManager {
                 self.confirm_delete = None;
                 self.confirm_reset = false;
                 self.error = None;
+                self.notice = None;
             }
             Some(Action::RequestReset) => {
                 self.confirm_delete = None;
                 self.confirm_reset = true;
                 self.error = None;
+                self.notice = None;
             }
             Some(Action::CancelReset) => {
                 self.confirm_reset = false;
+            }
+            Some(Action::SaveTemplate) => {
+                let name = format!("{scope_label} template");
+                match engine.execute(Command::SaveStatusTemplate {
+                    name: name.clone(),
+                    statuses: statuses.clone(),
+                }) {
+                    Ok(_) => {
+                        self.error = None;
+                        self.notice = Some(format!("Saved '{name}'"));
+                    }
+                    Err(err) => self.error = Some(err.to_string()),
+                }
+            }
+            Some(Action::ApplyTemplate(id)) => {
+                match engine.execute(Command::ApplyStatusTemplate {
+                    id,
+                    space: space.clone(),
+                    folder: folder.clone(),
+                    list: list.clone(),
+                }) {
+                    Ok(_) => {
+                        self.editor = None;
+                        self.confirm_delete = None;
+                        self.confirm_reset = false;
+                        self.error = None;
+                        self.notice = Some("Status template applied".to_owned());
+                    }
+                    Err(err) => self.error = Some(err.to_string()),
+                }
+            }
+            Some(Action::DeleteTemplate(id)) => {
+                match engine.execute(Command::DeleteStatusTemplate { id }) {
+                    Ok(_) => {
+                        self.error = None;
+                        self.notice = Some("Status template deleted".to_owned());
+                    }
+                    Err(err) => self.error = Some(err.to_string()),
+                }
             }
             Some(Action::ConfirmReset) => {
                 let result = if let Some(list) = list.clone() {
@@ -769,6 +890,7 @@ impl StatusManager {
                             self.confirm_delete = None;
                             self.confirm_reset = false;
                             self.error = None;
+                            self.notice = Some("Statuses now inherit their parent".to_owned());
                         }
                         Err(err) => self.error = Some(err.to_string()),
                     }

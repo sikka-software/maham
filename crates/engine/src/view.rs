@@ -13,8 +13,8 @@ use chrono::{NaiveDate, Utc};
 use crate::filter::{DueFilter, Filter};
 use crate::model::{
     list_folder, list_space, slugify, Automation, AutomationAction, AutomationTrigger, DocTemplate,
-    FieldValue, Person, Priority, Status, StatusDef, TaskTemplate, TaskTypeDef, Whiteboard,
-    WhiteboardNodeKind, MAX_AUTOMATION_RUNS,
+    FieldValue, Person, Priority, Status, StatusDef, StatusTemplate, TaskTemplate, TaskTypeDef,
+    Whiteboard, WhiteboardNodeKind, MAX_AUTOMATION_RUNS,
 };
 
 pub const COL_TITLE: &str = "title";
@@ -702,6 +702,9 @@ pub struct WorkspaceConfig {
     /// Space, then the workspace catalogue.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub list_statuses: BTreeMap<String, Vec<StatusDef>>,
+    /// Reusable status catalogues saved from any scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub status_templates: Vec<StatusTemplate>,
     #[serde(default = "default_people")]
     pub people: Vec<Person>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -757,6 +760,7 @@ impl Default for WorkspaceConfig {
             space_statuses: BTreeMap::new(),
             folder_statuses: BTreeMap::new(),
             list_statuses: BTreeMap::new(),
+            status_templates: Vec::new(),
             people: default_people(),
             whiteboards: Vec::new(),
             automations: Vec::new(),
@@ -1008,6 +1012,23 @@ impl WorkspaceConfig {
             template.icon = template.icon.take().filter(|icon| !icon.trim().is_empty());
             template.tags = crate::model::normalize_tags(template.tags.iter().cloned());
             true
+        });
+
+        let mut seen_status_template_ids = std::collections::BTreeSet::new();
+        self.status_templates.retain_mut(|template| {
+            template.id = template.id.trim().to_owned();
+            template.name = template.name.trim().to_owned();
+            if template.name.is_empty() {
+                template.name = "Untitled status template".to_owned();
+            }
+            if template.id.is_empty() {
+                template.id = format!("status-template-{}", slugify(&template.name));
+            }
+            if template.id.is_empty() || !seen_status_template_ids.insert(template.id.clone()) {
+                return false;
+            }
+            normalize_status_list(&mut template.statuses);
+            !template.statuses.is_empty()
         });
 
         let entries: Vec<_> = std::mem::take(&mut self.space_meta).into_iter().collect();
@@ -2233,7 +2254,7 @@ fn default_statuses() -> Vec<StatusDef> {
         .collect()
 }
 
-fn normalize_status_list(statuses: &mut Vec<StatusDef>) {
+pub(crate) fn normalize_status_list(statuses: &mut Vec<StatusDef>) {
     let mut seen = std::collections::BTreeSet::new();
     statuses.retain_mut(|status| {
         status.id = status.id.trim().to_owned();

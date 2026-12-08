@@ -942,9 +942,14 @@ still TODO.
   Space/Folder settings add **Manage statuses**. The manager edits names,
   colours, kinds, order, and the default status for the workspace, a Space, a
   Folder, or a List, deletes a status by reassigning its tasks to the default,
-  and resets a scope to inheritance. The scope picker labels the scope.
-  Reference: `target/ui-lab/space-status/engineering-manager.png` and
-  `target/ui-lab/status-catalogue/catalogue-manager.png`.
+  and resets a scope to inheritance. **Save as template** stores the current
+  catalogue; **Templates** applies one to the current scope and remaps tasks to
+  the nearest status, with a Manage templates submenu for deletion. The scope
+  picker labels the scope. Reference:
+  `target/ui-lab/space-status/engineering-manager.png`,
+  `target/ui-lab/status-catalogue/catalogue-manager.png`, and
+  `target/ui-lab/status-template/status-template-saved.png` and
+  `status-template-applied.png`.
 - Unknown status strings from external task files are preserved: the status id
   stays in the file, the row and panel show its raw name in a muted pill, and a
   status-grouped view adds a muted fallback group so the task never disappears.

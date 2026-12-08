@@ -875,7 +875,10 @@ Implement every non-AI ClickUp field type:
       aliases. Names, colours, order, default, and the kind are editable from
       the workspace or any Space; Spaces inherit the workspace catalogue until
       their first edit, and a Space can reset to inheritance.
-- [ ] Status templates.
+- [x] Status templates: **Save as template** stores the current scope catalogue
+      under `<scope> template`; **Templates** applies a saved catalogue to the
+      current scope (remapping tasks by kind to the nearest new status) and
+      deletes templates.
 - [ ] Status groups drive reports, dependencies, "done" behaviour, and
       automation.
 - [x] Board WIP limits per status column with near/at/over indicators.

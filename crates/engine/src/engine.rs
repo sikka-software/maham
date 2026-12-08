@@ -1663,6 +1663,16 @@ impl Engine {
                 self.set_default_status(None, Some(folder), None, &id)
             }
             Command::ResetFolderStatuses { folder } => self.reset_folder_statuses(&folder),
+            Command::SaveStatusTemplate { name, statuses } => {
+                self.save_status_template(name, statuses)
+            }
+            Command::DeleteStatusTemplate { id } => self.delete_status_template(&id),
+            Command::ApplyStatusTemplate {
+                id,
+                space,
+                folder,
+                list,
+            } => self.apply_status_template(&id, space, folder, list),
             Command::AddTaskType { name, color, icon } => self.add_task_type(name, color, icon),
             Command::UpdateTaskType {
                 id,
@@ -3046,6 +3056,24 @@ impl Engine {
             Command::ResetFolderStatuses { folder } => Some(make(
                 "ResetFolderStatuses",
                 format!("Reset statuses for folder \"{folder}\""),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SaveStatusTemplate { name, .. } => Some(make(
+                "SaveStatusTemplate",
+                format!("Saved status template \"{}\"", name.trim()),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::DeleteStatusTemplate { id } => Some(make(
+                "DeleteStatusTemplate",
+                format!("Deleted status template \"{id}\""),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::ApplyStatusTemplate { id, .. } => Some(make(
+                "ApplyStatusTemplate",
+                format!("Applied status template \"{id}\""),
                 None,
                 AuditSnapshot::config(self.config.clone()),
             )),
@@ -9284,6 +9312,180 @@ impl Engine {
         self.require_store()?;
         let folder = self.canonical_status_folder(folder)?;
         self.reset_status_target(StatusTarget::Folder(folder))
+    }
+
+    fn save_status_template(
+        &mut self,
+        name: String,
+        mut statuses: Vec<StatusDef>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let name = validate_status_name(name)?;
+        crate::view::normalize_status_list(&mut statuses);
+        if statuses.is_empty() {
+            return Err(EngineError::InvalidStatus(
+                "A status template needs at least one status".to_owned(),
+            ));
+        }
+        let mut seen_names = std::collections::BTreeSet::new();
+        if !statuses
+            .iter()
+            .all(|status| seen_names.insert(status.name.to_lowercase()))
+        {
+            return Err(EngineError::InvalidStatus(
+                "Status names in a template must be unique".to_owned(),
+            ));
+        }
+        let mut next = self.config.clone();
+        if let Some(template) = next
+            .status_templates
+            .iter_mut()
+            .find(|template| template.name.eq_ignore_ascii_case(&name))
+        {
+            template.name = name.clone();
+            template.statuses = statuses;
+        } else {
+            let base = format!("status-template-{}", slugify(&name));
+            let mut id = base.clone();
+            let mut suffix = 2;
+            while next
+                .status_templates
+                .iter()
+                .any(|template| template.id == id)
+            {
+                id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            next.status_templates.push(crate::model::StatusTemplate {
+                id,
+                name: name.clone(),
+                statuses,
+            });
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::notice(format!("Status template '{name}' saved")))
+    }
+
+    fn delete_status_template(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let before = self.config.status_templates.len();
+        self.config
+            .status_templates
+            .retain(|template| template.id != id);
+        if self.config.status_templates.len() == before {
+            return Err(EngineError::InvalidStatus(format!(
+                "Status template '{id}' was not found"
+            )));
+        }
+        self.save_config()?;
+        Ok(Outcome::notice("Status template deleted"))
+    }
+
+    fn apply_status_template(
+        &mut self,
+        id: &str,
+        space: Option<String>,
+        folder: Option<String>,
+        list: Option<String>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let template = self
+            .config
+            .status_templates
+            .iter()
+            .find(|template| template.id == id)
+            .cloned()
+            .ok_or_else(|| {
+                EngineError::InvalidStatus(format!("Status template '{id}' was not found"))
+            })?;
+        let target = self.status_target(space.as_deref(), folder.as_deref(), list.as_deref())?;
+        let mut statuses = template.statuses.clone();
+        crate::view::normalize_status_list(&mut statuses);
+        if statuses.is_empty() {
+            return Err(EngineError::InvalidStatus(
+                "A status template needs at least one status".to_owned(),
+            ));
+        }
+        let mut next = self.config.clone();
+        match &target {
+            StatusTarget::Workspace => next.statuses = statuses.clone(),
+            StatusTarget::Space(space) => {
+                let key = next
+                    .space_statuses
+                    .keys()
+                    .find(|key| key.eq_ignore_ascii_case(space))
+                    .cloned()
+                    .unwrap_or_else(|| space.clone());
+                next.space_statuses.insert(key, statuses.clone());
+            }
+            StatusTarget::Folder(folder) => {
+                let key = next
+                    .folder_statuses
+                    .keys()
+                    .find(|key| key.eq_ignore_ascii_case(folder))
+                    .cloned()
+                    .unwrap_or_else(|| folder.clone());
+                next.folder_statuses.insert(key, statuses.clone());
+            }
+            StatusTarget::List(list) => {
+                let key = next
+                    .list_statuses
+                    .keys()
+                    .find(|key| key.eq_ignore_ascii_case(list))
+                    .cloned()
+                    .unwrap_or_else(|| list.clone());
+                next.list_statuses.insert(key, statuses.clone());
+            }
+        }
+        let config = self.config.clone();
+        let in_scope = |task: &Task| task_in_status_scope(&config, task, &target);
+        let updates: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| in_scope(task))
+            .filter_map(|task| {
+                if statuses.iter().any(|status| status.id == task.status) {
+                    return None;
+                }
+                let fallback = statuses
+                    .iter()
+                    .find(|status| status.kind == task.status_kind)
+                    .or_else(|| statuses.iter().find(|status| status.default))
+                    .or_else(|| statuses.first())?;
+                let mut task = task.clone();
+                task.status = fallback.id.clone();
+                task.activity
+                    .push(ActivityEntry::new("status", "changed the status"));
+                Some(task)
+            })
+            .collect();
+        for task in &mut self.tasks {
+            if !in_scope(task) || statuses.iter().any(|status| status.id == task.status) {
+                continue;
+            }
+            if let Some(fallback) = statuses
+                .iter()
+                .find(|status| status.kind == task.status_kind)
+                .or_else(|| statuses.iter().find(|status| status.default))
+                .or_else(|| statuses.first())
+            {
+                task.status = fallback.id.clone();
+            }
+        }
+        if self.status_filter.is_some() {
+            self.status_filter = None;
+        }
+        self.replace_config(next)?;
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        for task in &updates {
+            store.write_task(task)?;
+        }
+        self.tasks.sort_by(compare_tasks);
+        self.apply_status_catalog();
+        Ok(Outcome::notice(format!(
+            "Applied status template '{}'",
+            template.name
+        )))
     }
 
     fn reset_status_target(&mut self, target: StatusTarget) -> Result<Outcome, EngineError> {
@@ -20576,6 +20778,115 @@ mod tests {
         let task = reopened.task(&key).unwrap();
         assert_eq!(task.status, "todo");
         assert_eq!(task.status_name, "To do");
+    }
+
+    #[test]
+    fn status_templates_save_apply_and_delete() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: None,
+                name: "Projects".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Review me".to_owned(),
+                list: Some("Work/Projects".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    status: Some("in_progress".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let template_statuses = vec![
+            StatusDef {
+                id: "backlog".to_owned(),
+                name: "Backlog".to_owned(),
+                color: "#87909E".to_owned(),
+                kind: Status::Todo,
+                order: 0,
+                default: true,
+            },
+            StatusDef {
+                id: "review".to_owned(),
+                name: "Review".to_owned(),
+                color: "#B36BFF".to_owned(),
+                kind: Status::InProgress,
+                order: 1,
+                default: false,
+            },
+            StatusDef {
+                id: "shipped".to_owned(),
+                name: "Shipped".to_owned(),
+                color: "#2ECC71".to_owned(),
+                kind: Status::Done,
+                order: 2,
+                default: false,
+            },
+        ];
+        engine
+            .execute(Command::SaveStatusTemplate {
+                name: "Delivery".to_owned(),
+                statuses: template_statuses,
+            })
+            .unwrap();
+        let template = engine
+            .config()
+            .status_templates
+            .iter()
+            .find(|template| template.name == "Delivery")
+            .unwrap()
+            .clone();
+        assert_eq!(template.statuses.len(), 3);
+
+        engine
+            .execute(Command::ApplyStatusTemplate {
+                id: template.id.clone(),
+                space: Some("Work".to_owned()),
+                folder: None,
+                list: None,
+            })
+            .unwrap();
+        assert_eq!(
+            engine
+                .config()
+                .statuses_for_space("Work")
+                .iter()
+                .map(|status| status.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["backlog", "review", "shipped"]
+        );
+        assert_eq!(engine.task(&key).unwrap().status, "review");
+        assert_eq!(engine.task(&key).unwrap().status_name, "Review");
+
+        engine
+            .execute(Command::DeleteStatusTemplate {
+                id: template.id.clone(),
+            })
+            .unwrap();
+        assert!(engine.config().status_templates.is_empty());
+        assert!(engine
+            .execute(Command::ApplyStatusTemplate {
+                id: template.id,
+                space: Some("Work".to_owned()),
+                folder: None,
+                list: None,
+            })
+            .is_err());
     }
 
     #[test]

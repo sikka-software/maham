@@ -1,0 +1,22 @@
+# Status templates: save the Work catalogue as a template, then apply it while
+# editing another Space. Run from the repository root with a populated
+# workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/status-template-workspace `
+#       --script docs/ui-lab/status-template.txt --out target/ui-lab/status-template
+resize 1440x1000
+click "Work"
+hotkey ctrl+k
+type "manage statuses"
+key Enter
+click "Save as template"
+shot status-template-saved
+key Escape
+click "Personal"
+hotkey ctrl+k
+type "manage statuses"
+key Enter
+click "Templates"
+click "Apply Work template"
+shot status-template-applied

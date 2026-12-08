@@ -1849,6 +1849,14 @@ pub struct DocTemplate {
     pub icon: Option<String>,
 }
 
+/// A reusable status catalogue stored in the workspace config.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusTemplate {
+    pub id: String,
+    pub name: String,
+    pub statuses: Vec<StatusDef>,
+}
+
 /// Metadata for one saved version of a Docs page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocVersion {

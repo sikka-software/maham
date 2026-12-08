@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use crate::backup::ExportFormat;
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
-use crate::model::{DocPatch, DocVersion, FieldValue, GoalPatch, TaskKey, TaskPatch};
+use crate::model::{DocPatch, DocVersion, FieldValue, GoalPatch, StatusDef, TaskKey, TaskPatch};
 use crate::view::{ColumnConfig, ListMeta, ViewKind};
 
 #[derive(Debug, Clone)]
@@ -730,6 +730,22 @@ pub enum Command {
     /// Drops a Folder catalogue so the folder inherits its Space or workspace.
     ResetFolderStatuses {
         folder: String,
+    },
+    /// Saves a status catalogue as a reusable template.
+    SaveStatusTemplate {
+        name: String,
+        statuses: Vec<StatusDef>,
+    },
+    /// Removes a saved status template.
+    DeleteStatusTemplate {
+        id: String,
+    },
+    /// Replaces one scope's catalogue with a saved status template.
+    ApplyStatusTemplate {
+        id: String,
+        space: Option<String>,
+        folder: Option<String>,
+        list: Option<String>,
     },
     /// Adds a workspace task type with a generated stable id.
     AddTaskType {

@@ -473,6 +473,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/advance-status.txt --out target/ui-lab/advance-status
 ```
 
+[`status-template.txt`](ui-lab/status-template.txt) saves and reapplies a status
+catalogue:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/status-template-workspace \
+    --script docs/ui-lab/status-template.txt --out target/ui-lab/status-template
+```
+
 [`required-fields.txt`](ui-lab/required-fields.txt) marks a custom field required
 and completes an empty task to show the warning. It expects a `Client` text
 field in the workspace:
