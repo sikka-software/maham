@@ -1498,6 +1498,8 @@ impl Engine {
                 required_views,
                 default_task_type,
                 required_fields,
+                field_order,
+                hidden_fields,
             } => self.set_space_meta(
                 &space,
                 description,
@@ -1509,6 +1511,8 @@ impl Engine {
                 required_views,
                 default_task_type,
                 required_fields,
+                field_order,
+                hidden_fields,
             ),
             Command::RenameSpace { from, to } => self.rename_space(from, to),
             Command::DeleteSpace { name } => self.delete_space(name),
@@ -1535,6 +1539,8 @@ impl Engine {
                 required_views,
                 default_task_type,
                 required_fields,
+                field_order,
+                hidden_fields,
             } => self.set_folder_meta(
                 &folder,
                 description,
@@ -1545,6 +1551,8 @@ impl Engine {
                 required_views,
                 default_task_type,
                 required_fields,
+                field_order,
+                hidden_fields,
             ),
             Command::SetFolderPrivate { folder, private } => {
                 self.set_folder_private(&folder, private)
@@ -7854,6 +7862,8 @@ impl Engine {
         required_views: Vec<String>,
         default_task_type: Option<String>,
         required_fields: Vec<String>,
+        field_order: Vec<String>,
+        hidden_fields: Vec<String>,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let space = self
@@ -7931,6 +7941,18 @@ impl Engine {
             .map(|value| value.trim().to_owned())
             .filter(|value| known_fields.contains(value) && seen_fields.insert(value.clone()))
             .collect();
+        let mut seen_order = std::collections::BTreeSet::new();
+        let field_order: Vec<String> = field_order
+            .into_iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| known_fields.contains(value) && seen_order.insert(value.clone()))
+            .collect();
+        let mut seen_hidden = std::collections::BTreeSet::new();
+        let hidden_fields: Vec<String> = hidden_fields
+            .into_iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| known_fields.contains(value) && seen_hidden.insert(value.clone()))
+            .collect();
         let meta = SpaceMeta {
             description: description.trim().to_owned(),
             color,
@@ -7946,6 +7968,8 @@ impl Engine {
             required_views,
             default_task_type,
             required_fields,
+            field_order,
+            hidden_fields,
         };
         if meta.description.is_empty()
             && meta.color.is_empty()
@@ -7956,6 +7980,8 @@ impl Engine {
             && meta.required_views.is_empty()
             && meta.default_task_type.is_none()
             && meta.required_fields.is_empty()
+            && meta.field_order.is_empty()
+            && meta.hidden_fields.is_empty()
             && !meta.private
         {
             self.config.space_meta.remove(&space);
@@ -7990,6 +8016,8 @@ impl Engine {
             && meta.required_views.is_empty()
             && meta.default_task_type.is_none()
             && meta.required_fields.is_empty()
+            && meta.field_order.is_empty()
+            && meta.hidden_fields.is_empty()
             && !private
         {
             self.config.space_meta.remove(&space);
@@ -8013,6 +8041,8 @@ impl Engine {
         required_views: Vec<String>,
         default_task_type: Option<String>,
         required_fields: Vec<String>,
+        field_order: Vec<String>,
+        hidden_fields: Vec<String>,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let folder = self
@@ -8080,6 +8110,18 @@ impl Engine {
             .map(|value| value.trim().to_owned())
             .filter(|value| known_fields.contains(value) && seen_fields.insert(value.clone()))
             .collect();
+        let mut seen_order = std::collections::BTreeSet::new();
+        let field_order: Vec<String> = field_order
+            .into_iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| known_fields.contains(value) && seen_order.insert(value.clone()))
+            .collect();
+        let mut seen_hidden = std::collections::BTreeSet::new();
+        let hidden_fields: Vec<String> = hidden_fields
+            .into_iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| known_fields.contains(value) && seen_hidden.insert(value.clone()))
+            .collect();
         let meta = FolderMeta {
             description: description.trim().to_owned(),
             color,
@@ -8094,6 +8136,8 @@ impl Engine {
             required_views,
             default_task_type,
             required_fields,
+            field_order,
+            hidden_fields,
         };
         if meta.description.is_empty()
             && meta.color.is_empty()
@@ -8103,6 +8147,8 @@ impl Engine {
             && meta.required_views.is_empty()
             && meta.default_task_type.is_none()
             && meta.required_fields.is_empty()
+            && meta.field_order.is_empty()
+            && meta.hidden_fields.is_empty()
             && !meta.private
         {
             self.config.folder_meta.remove(&folder);
@@ -8136,6 +8182,8 @@ impl Engine {
             && meta.required_views.is_empty()
             && meta.default_task_type.is_none()
             && meta.required_fields.is_empty()
+            && meta.field_order.is_empty()
+            && meta.hidden_fields.is_empty()
             && !private
         {
             self.config.folder_meta.remove(&folder);
@@ -17157,6 +17205,8 @@ mod tests {
                 required_views: vec!["view-calendar".to_owned()],
                 default_task_type: None,
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         let meta = engine.config().space_meta.get("Design").unwrap().clone();
@@ -17188,6 +17238,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: None,
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .is_err());
 
@@ -17215,6 +17267,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: None,
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         assert!(reopened.config().space_meta.get("Design").unwrap().private);
@@ -17775,6 +17829,96 @@ mod tests {
     }
 
     #[test]
+    fn space_and_folder_field_order_and_visibility_inherit() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "S".to_owned(),
+                name: "F".to_owned(),
+            })
+            .unwrap();
+        for (folder, name) in [(Some("F"), "One"), (None, "General")] {
+            engine
+                .execute(Command::CreateList {
+                    space: "S".to_owned(),
+                    folder: folder.map(str::to_owned),
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        for name in ["Client", "Region"] {
+            engine
+                .execute(Command::AddField {
+                    field: FieldSpec {
+                        name: name.to_owned(),
+                        kind: FieldKind::Text,
+                        options: Vec::new(),
+                        option_colors: Default::default(),
+                        description: String::new(),
+                        required: false,
+                        default_value: None,
+                    },
+                })
+                .unwrap();
+        }
+        let client = engine.fields()[0].id.clone();
+        let region = engine.fields()[1].id.clone();
+        engine
+            .execute(Command::SetSpaceMeta {
+                space: "S".to_owned(),
+                description: String::new(),
+                color: String::new(),
+                icon: String::new(),
+                id_prefix: None,
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
+                default_task_type: None,
+                required_fields: Vec::new(),
+                field_order: vec![region.clone(), client.clone()],
+                hidden_fields: vec![client.clone()],
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetFolderMeta {
+                folder: "S/F".to_owned(),
+                description: String::new(),
+                color: String::new(),
+                icon: String::new(),
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
+                default_task_type: None,
+                required_fields: Vec::new(),
+                field_order: vec![client.clone()],
+                hidden_fields: vec![region.clone()],
+            })
+            .unwrap();
+        let config = engine.config();
+        assert_eq!(
+            config.field_order_for_location(Some("S"), Some("F"), Some("S/F/One")),
+            vec![client.as_str()]
+        );
+        assert_eq!(
+            config.field_order_for_location(Some("S"), None, Some("S/General")),
+            vec![region.as_str(), client.as_str()]
+        );
+        assert_eq!(
+            config.hidden_fields_for_location(Some("S"), Some("F"), Some("S/F/One")),
+            vec![region.as_str(), client.as_str()]
+        );
+        assert_eq!(
+            config.hidden_fields_for_location(Some("S"), None, Some("S/General")),
+            vec![client.as_str()]
+        );
+    }
+
+    #[test]
     fn space_and_folder_required_fields_warn_together() {
         let (mut engine, _dir) = engine_with_temp_workspace();
         engine
@@ -17826,6 +17970,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: None,
                 required_fields: vec![client.clone()],
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -17839,6 +17985,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: None,
                 required_fields: vec![budget.clone()],
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         let folder_task = engine
@@ -18025,6 +18173,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: Some("bug".to_owned()),
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -18038,6 +18188,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: Some("feature".to_owned()),
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -18076,6 +18228,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: Some("missing".to_owned()),
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         assert!(engine
@@ -18384,6 +18538,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: None,
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         assert_eq!(
@@ -18457,6 +18613,8 @@ mod tests {
                 required_views: vec!["view-calendar".to_owned()],
                 default_task_type: None,
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         assert_eq!(
@@ -18494,6 +18652,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: None,
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .is_err());
         engine
@@ -18507,6 +18667,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: None,
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -18628,6 +18790,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: None,
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -18803,6 +18967,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: None,
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -18824,6 +18990,8 @@ mod tests {
                 required_views: Vec::new(),
                 default_task_type: None,
                 required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
             })
             .unwrap();
         engine

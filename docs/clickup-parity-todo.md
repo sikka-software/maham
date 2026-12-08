@@ -480,10 +480,10 @@ building more screens.
 - [x] Space default and required views: Space settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from Space ordering and defaults.
-- [x] **Partial:** Space required fields: Space settings marks workspace custom
-      fields required, and completing a task in any List under that Space warns
-      until they are filled. Field order, hidden fields, and Space-specific
-      field definitions remain.
+- [x] **Partial:** Space custom fields: Space settings marks workspace fields
+      required, orders them, and hides them from tables in every List under the
+      Space. Roles of required fields are additive; the nearest field order
+      wins. Space-specific field definitions remain.
 - [x] **Partial:** Space task types: Space settings chooses a default task type
       inherited by Folders and Lists without their own default. Space-specific
       task type definitions remain.
@@ -508,10 +508,10 @@ building more screens.
       inside the Folder inherit it unless they override it; without a Folder
       catalogue they inherit the Space. Reset remaps affected tasks, and Folder,
       Space, and List renames move the stored catalogues.
-- [x] **Partial:** Folder task types choose a default inherited by its Lists,
-      and Folder required fields are added to the Space and List requirements
-      when completing tasks. Folder field order, hidden fields, and
-      Folder-specific field definitions remain.
+- [x] **Partial:** Folder task types choose a default inherited by its Lists;
+      Folder required fields add to Space and List requirements; Folder field
+      order overrides Space order, and Folder hidden fields union with Space and
+      List visibility. Folder-specific field definitions remain.
 - [x] Folder default and required views: Folder settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from folder ordering and defaults.

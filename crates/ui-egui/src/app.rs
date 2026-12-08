@@ -16888,42 +16888,60 @@ impl MahamApp {
         row_numbers: bool,
     ) {
         let mut config = self.engine.config().clone();
-        if let ListFilter::List(active) = self.engine.list_filter() {
-            if let Some(meta) = config.list_meta.get(active).cloned() {
-                let custom: Vec<ColumnConfig> = config
-                    .columns
-                    .iter()
-                    .filter(|column| column.id.starts_with("field:"))
-                    .cloned()
-                    .collect();
-                if !custom.is_empty() {
-                    let mut ordered = Vec::new();
-                    for field in &meta.field_order {
-                        let column_id = format!("field:{field}");
-                        if let Some(column) = custom.iter().find(|column| column.id == column_id) {
-                            ordered.push(column.clone());
-                        }
-                    }
-                    for column in &custom {
-                        if !ordered.iter().any(|existing| existing.id == column.id) {
-                            ordered.push(column.clone());
-                        }
-                    }
-                    let mut ordered = ordered.into_iter();
-                    for column in &mut config.columns {
-                        if column.id.starts_with("field:") {
-                            if let Some(next) = ordered.next() {
-                                *column = next;
-                            }
-                        }
+        let (space, folder, list) = match self.engine.list_filter() {
+            ListFilter::List(list) => (
+                list_space(list).map(str::to_owned),
+                list_folder(list).map(str::to_owned),
+                Some(list.clone()),
+            ),
+            ListFilter::Folder { space, folder } => {
+                (Some(space.clone()), Some(folder.clone()), None)
+            }
+            ListFilter::Space(space) => (Some(space.clone()), None, None),
+            _ => (None, None, None),
+        };
+        let field_order: Vec<String> = config
+            .field_order_for_location(space.as_deref(), folder.as_deref(), list.as_deref())
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let hidden_fields: Vec<String> = config
+            .hidden_fields_for_location(space.as_deref(), folder.as_deref(), list.as_deref())
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let custom: Vec<ColumnConfig> = config
+            .columns
+            .iter()
+            .filter(|column| column.id.starts_with("field:"))
+            .cloned()
+            .collect();
+        if !custom.is_empty() && !field_order.is_empty() {
+            let mut ordered = Vec::new();
+            for field in &field_order {
+                let column_id = format!("field:{field}");
+                if let Some(column) = custom.iter().find(|column| column.id == column_id) {
+                    ordered.push(column.clone());
+                }
+            }
+            for column in &custom {
+                if !ordered.iter().any(|existing| existing.id == column.id) {
+                    ordered.push(column.clone());
+                }
+            }
+            let mut ordered = ordered.into_iter();
+            for column in &mut config.columns {
+                if column.id.starts_with("field:") {
+                    if let Some(next) = ordered.next() {
+                        *column = next;
                     }
                 }
-                for column in &mut config.columns {
-                    if let Some(field) = column.id.strip_prefix("field:") {
-                        if meta.hidden_fields.iter().any(|hidden| hidden == field) {
-                            column.visible = false;
-                        }
-                    }
+            }
+        }
+        for column in &mut config.columns {
+            if let Some(field) = column.id.strip_prefix("field:") {
+                if hidden_fields.iter().any(|hidden| hidden == field) {
+                    column.visible = false;
                 }
             }
         }
@@ -26313,6 +26331,8 @@ impl MahamApp {
                 required_views,
                 default_task_type,
                 required_fields,
+                field_order,
+                hidden_fields,
             } => {
                 match self.engine.execute(Command::SetSpaceMeta {
                     space,
@@ -26325,6 +26345,8 @@ impl MahamApp {
                     required_views,
                     default_task_type,
                     required_fields,
+                    field_order,
+                    hidden_fields,
                 }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {
@@ -26457,6 +26479,8 @@ impl MahamApp {
                 required_views,
                 default_task_type,
                 required_fields,
+                field_order,
+                hidden_fields,
             } => {
                 match self.engine.execute(Command::SetFolderMeta {
                     folder,
@@ -26468,6 +26492,8 @@ impl MahamApp {
                     required_views,
                     default_task_type,
                     required_fields,
+                    field_order,
+                    hidden_fields,
                 }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {

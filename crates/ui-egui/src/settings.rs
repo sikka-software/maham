@@ -1031,6 +1031,8 @@ pub enum SettingsAction {
         required_views: Vec<String>,
         default_task_type: Option<String>,
         required_fields: Vec<String>,
+        field_order: Vec<String>,
+        hidden_fields: Vec<String>,
     },
     /// Opens the status manager for one Space.
     ManageSpaceStatuses(String),
@@ -1080,6 +1082,8 @@ pub enum SettingsAction {
         required_views: Vec<String>,
         default_task_type: Option<String>,
         required_fields: Vec<String>,
+        field_order: Vec<String>,
+        hidden_fields: Vec<String>,
     },
     /// Sets the local-only private label on a Folder.
     SetFolderPrivate {
@@ -1473,6 +1477,8 @@ struct SpaceMetaDraft {
     required_views: Vec<String>,
     default_task_type: Option<String>,
     required_fields: Vec<String>,
+    field_order: Vec<String>,
+    hidden_fields: Vec<String>,
     export_format: ExportFormat,
 }
 
@@ -1488,6 +1494,8 @@ struct FolderMetaDraft {
     required_views: Vec<String>,
     default_task_type: Option<String>,
     required_fields: Vec<String>,
+    field_order: Vec<String>,
+    hidden_fields: Vec<String>,
     export_format: ExportFormat,
 }
 
@@ -1973,11 +1981,13 @@ fn workspace_badge(ui: &mut Ui, tokens: &Tokens, name: &str, color: Option<Color
         });
 }
 
-fn required_fields_picker(
+fn custom_field_settings(
     ui: &mut Ui,
     tokens: &Tokens,
     engine: &Engine,
     required: &mut Vec<String>,
+    order: &mut Vec<String>,
+    hidden: &mut Vec<String>,
     hint: &str,
 ) {
     let custom_fields = engine.fields().to_vec();
@@ -2007,6 +2017,64 @@ fn required_fields_picker(
             .font(fonts::regular(10.5))
             .color(tokens.text_faint),
     );
+    order.retain(|id| custom_fields.iter().any(|field| &field.id == id));
+    hidden.retain(|id| custom_fields.iter().any(|field| &field.id == id));
+    for field in &custom_fields {
+        if !order.contains(&field.id) {
+            order.push(field.id.clone());
+        }
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Field order and visibility")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    let ordered: Vec<_> = order
+        .iter()
+        .filter_map(|id| custom_fields.iter().find(|field| &field.id == id))
+        .collect();
+    for (index, field) in ordered.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let mut visible = !hidden.contains(&field.id);
+            if ui
+                .checkbox(&mut visible, format!("Show {}", field.name))
+                .changed()
+            {
+                if visible {
+                    hidden.retain(|id| id != &field.id);
+                } else {
+                    hidden.push(field.id.clone());
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if index + 1 < ordered.len()
+                    && widgets::icon_button(
+                        ui,
+                        tokens,
+                        Icon::ChevronDown,
+                        &format!("Move {} down", field.name),
+                        false,
+                    )
+                    .clicked()
+                {
+                    order.swap(index, index + 1);
+                }
+                if index > 0
+                    && widgets::icon_button(
+                        ui,
+                        tokens,
+                        Icon::ChevronUp,
+                        &format!("Move {} up", field.name),
+                        false,
+                    )
+                    .clicked()
+                {
+                    order.swap(index, index - 1);
+                }
+            });
+        });
+    }
 }
 
 fn space_meta(
@@ -2071,6 +2139,14 @@ fn space_meta(
                 draft.required_fields = meta
                     .as_ref()
                     .map(|m| m.required_fields.clone())
+                    .unwrap_or_default();
+                draft.field_order = meta
+                    .as_ref()
+                    .map(|m| m.field_order.clone())
+                    .unwrap_or_default();
+                draft.hidden_fields = meta
+                    .as_ref()
+                    .map(|m| m.hidden_fields.clone())
                     .unwrap_or_default();
             }
             ui.horizontal_wrapped(|ui| {
@@ -2267,11 +2343,13 @@ fn space_meta(
                     Some(task_types[index - 1].id.clone())
                 };
             }
-            required_fields_picker(
+            custom_field_settings(
                 ui,
                 tokens,
                 engine,
                 &mut draft.required_fields,
+                &mut draft.field_order,
+                &mut draft.hidden_fields,
                 "Completing a task in this Space warns when these fields are empty.",
             );
             ui.add_space(SPACE_2);
@@ -2304,6 +2382,8 @@ fn space_meta(
                         required_views: draft.required_views.clone(),
                         default_task_type: draft.default_task_type.clone(),
                         required_fields: draft.required_fields.clone(),
+                        field_order: draft.field_order.clone(),
+                        hidden_fields: draft.hidden_fields.clone(),
                     });
                 }
                 ui.add_space(SPACE_2);
@@ -2456,6 +2536,8 @@ fn folder_meta(
                 draft.required_views = meta.required_views;
                 draft.default_task_type = meta.default_task_type;
                 draft.required_fields = meta.required_fields;
+                draft.field_order = meta.field_order;
+                draft.hidden_fields = meta.hidden_fields;
             }
             ui.horizontal_wrapped(|ui| {
                 for folder in &folders {
@@ -2667,6 +2749,8 @@ fn folder_meta(
                         required_views: draft.required_views.clone(),
                         default_task_type: draft.default_task_type.clone(),
                         required_fields: draft.required_fields.clone(),
+                        field_order: draft.field_order.clone(),
+                        hidden_fields: draft.hidden_fields.clone(),
                     });
                 }
                 ui.add_space(SPACE_2);
@@ -3337,11 +3421,13 @@ fn list_settings(
                     Some(task_types[index - 1].id.clone())
                 };
             }
-            required_fields_picker(
+            custom_field_settings(
                 ui,
                 tokens,
                 engine,
                 &mut draft.required_fields,
+                &mut draft.field_order,
+                &mut draft.hidden_fields,
                 "Completing a task in this Folder warns when these fields are empty.",
             );
             ui.add_space(SPACE_2);

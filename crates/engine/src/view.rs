@@ -618,6 +618,12 @@ pub struct SpaceMeta {
     /// Custom fields that must be filled before completing tasks in this Space.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_fields: Vec<String>,
+    /// Custom field ids in the order shown for this Space.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field_order: Vec<String>,
+    /// Custom field ids hidden for this Space.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_fields: Vec<String>,
 }
 
 /// Local List Info metadata edited from List settings.
@@ -691,6 +697,12 @@ pub struct FolderMeta {
     /// Custom fields that must be filled before completing tasks in this Folder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_fields: Vec<String>,
+    /// Custom field ids in the order shown for this Folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field_order: Vec<String>,
+    /// Custom field ids hidden for this Folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_fields: Vec<String>,
 }
 
 /// Everything that describes how a workspace is presented and extended.
@@ -1094,6 +1106,20 @@ impl WorkspaceConfig {
                 .map(|value| value.trim().to_owned())
                 .filter(|value| known_fields.contains(value) && seen_fields.insert(value.clone()))
                 .collect();
+            let mut seen_order = std::collections::BTreeSet::new();
+            meta.field_order = meta
+                .field_order
+                .into_iter()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| known_fields.contains(value) && seen_order.insert(value.clone()))
+                .collect();
+            let mut seen_hidden = std::collections::BTreeSet::new();
+            meta.hidden_fields = meta
+                .hidden_fields
+                .into_iter()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| known_fields.contains(value) && seen_hidden.insert(value.clone()))
+                .collect();
             if meta.description.is_empty()
                 && meta.color.is_empty()
                 && meta.icon.is_empty()
@@ -1103,6 +1129,8 @@ impl WorkspaceConfig {
                 && meta.required_views.is_empty()
                 && meta.default_task_type.is_none()
                 && meta.required_fields.is_empty()
+                && meta.field_order.is_empty()
+                && meta.hidden_fields.is_empty()
                 && !meta.private
             {
                 continue;
@@ -1226,6 +1254,20 @@ impl WorkspaceConfig {
                 .map(|value| value.trim().to_owned())
                 .filter(|value| known_fields.contains(value) && seen_fields.insert(value.clone()))
                 .collect();
+            let mut seen_order = std::collections::BTreeSet::new();
+            meta.field_order = meta
+                .field_order
+                .into_iter()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| known_fields.contains(value) && seen_order.insert(value.clone()))
+                .collect();
+            let mut seen_hidden = std::collections::BTreeSet::new();
+            meta.hidden_fields = meta
+                .hidden_fields
+                .into_iter()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| known_fields.contains(value) && seen_hidden.insert(value.clone()))
+                .collect();
             if meta.description.is_empty()
                 && meta.color.is_empty()
                 && meta.icon.is_empty()
@@ -1234,6 +1276,8 @@ impl WorkspaceConfig {
                 && meta.required_views.is_empty()
                 && meta.default_task_type.is_none()
                 && meta.required_fields.is_empty()
+                && meta.field_order.is_empty()
+                && meta.hidden_fields.is_empty()
                 && !meta.private
             {
                 continue;
@@ -1883,6 +1927,108 @@ impl WorkspaceConfig {
             }
         }
         required
+    }
+
+    /// Custom field order for a List, Folder, or Space scope. The nearest
+    /// non-empty order wins.
+    pub fn field_order_for_location(
+        &self,
+        space: Option<&str>,
+        folder: Option<&str>,
+        list: Option<&str>,
+    ) -> Vec<&str> {
+        if let Some(list) = list {
+            if let Some(meta) = self
+                .list_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(list))
+                .map(|(_, meta)| meta)
+            {
+                if !meta.field_order.is_empty() {
+                    return meta.field_order.iter().map(String::as_str).collect();
+                }
+            }
+        }
+        if let (Some(space), Some(folder)) = (space, folder) {
+            let key = format!("{space}/{folder}");
+            if let Some(meta) = self
+                .folder_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&key))
+                .map(|(_, meta)| meta)
+            {
+                if !meta.field_order.is_empty() {
+                    return meta.field_order.iter().map(String::as_str).collect();
+                }
+            }
+        }
+        if let Some(space) = space {
+            if let Some(meta) = self
+                .space_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(space))
+                .map(|(_, meta)| meta)
+            {
+                if !meta.field_order.is_empty() {
+                    return meta.field_order.iter().map(String::as_str).collect();
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    /// Fields hidden by the List, its Folder, or its Space.
+    pub fn hidden_fields_for_location(
+        &self,
+        space: Option<&str>,
+        folder: Option<&str>,
+        list: Option<&str>,
+    ) -> Vec<&str> {
+        let mut hidden: Vec<&str> = Vec::new();
+        if let Some(list) = list {
+            if let Some(meta) = self
+                .list_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(list))
+                .map(|(_, meta)| meta)
+            {
+                for id in &meta.hidden_fields {
+                    if !hidden.contains(&id.as_str()) {
+                        hidden.push(id);
+                    }
+                }
+            }
+        }
+        if let (Some(space), Some(folder)) = (space, folder) {
+            let key = format!("{space}/{folder}");
+            if let Some(meta) = self
+                .folder_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&key))
+                .map(|(_, meta)| meta)
+            {
+                for id in &meta.hidden_fields {
+                    if !hidden.contains(&id.as_str()) {
+                        hidden.push(id);
+                    }
+                }
+            }
+        }
+        if let Some(space) = space {
+            if let Some(meta) = self
+                .space_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(space))
+                .map(|(_, meta)| meta)
+            {
+                for id in &meta.hidden_fields {
+                    if !hidden.contains(&id.as_str()) {
+                        hidden.push(id);
+                    }
+                }
+            }
+        }
+        hidden
     }
 
     /// Every unique status definition across the workspace and its spaces.

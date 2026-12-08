@@ -1250,11 +1250,13 @@ still TODO.
   requirement, and default. It also opens the Space status catalogue through
   **Manage statuses** and chooses a **Default task type** inherited by its
   Folders and Lists. **Required fields** can mark workspace custom fields that
-  must be filled before completing any task in the Space. Reference:
+  must be filled before completing any task in the Space; **Field order and
+  visibility** reorder those columns and hide them across the Space. Reference:
   `target/ui-lab/space-view-order/space-view-settings.png`,
   `space-default-view.png`,
-  `target/ui-lab/space-task-type/space-default-task-type.png`, and
-  `target/ui-lab/space-required-fields/required-field-warning.png`.
+  `target/ui-lab/space-task-type/space-default-task-type.png`,
+  `target/ui-lab/space-required-fields/required-field-warning.png`, and
+  `target/ui-lab/space-field-visibility/space-field-visibility.png`.
 - Settings → **Lists** edits local List Info: description, `#RRGGBB` colour,
   built-in icon, start date, due date, and owner, persisted in `list_meta` in
   the workspace config. The colour and icon paint that List’s sidebar row, and
@@ -1335,7 +1337,8 @@ still TODO.
   folder as CSV or JSON through the native folder picker, and **Default task
   type** is inherited by the Folder's Lists unless they override it. **Required
   fields** add to the Space and List requirements for completing tasks in the
-  Folder. References:
+  Folder, and **Field order and visibility** override or extend the Space
+  settings for tables in the Folder. References:
   `target/ui-lab/folder-default-view/folder-default-view.png`,
   `target/ui-lab/folder-view-order/folder-view-order.png`, and
   `target/ui-lab/space-task-type/space-default-task-type.png`.

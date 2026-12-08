@@ -400,6 +400,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/space-required-fields.txt --out target/ui-lab/space-required-fields
 ```
 
+[`space-field-visibility.txt`](ui-lab/space-field-visibility.txt) hides a custom
+field at the Space level:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/space-field-visibility-workspace \
+    --script docs/ui-lab/space-field-visibility.txt --out target/ui-lab/space-field-visibility
+```
+
 [`list-settings.txt`](ui-lab/list-settings.txt) edits a List's description,
 colour, icon, dates, and owner, archives and restores it, duplicates it, then
 checks the sidebar branding:

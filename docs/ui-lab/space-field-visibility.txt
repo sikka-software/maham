@@ -1,0 +1,17 @@
+# Space field visibility: hide a custom field at the Space level and inspect the
+# table columns. Run from the repository root with a workspace that has Client
+# and Region fields:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/space-field-visibility-workspace `
+#       --script docs/ui-lab/space-field-visibility.txt --out target/ui-lab/space-field-visibility
+resize 1440x1000
+right_click "Work"
+click "Space settings"
+scroll "Field order and visibility" 340
+click_nth "Show Client" 0
+scroll "Save Space" 200
+click "Save Space"
+key Escape
+click "Work"
+shot space-field-visibility
