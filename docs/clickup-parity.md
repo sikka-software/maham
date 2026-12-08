@@ -297,6 +297,10 @@ still TODO.
   `target/ui-lab/view-filter/list-filter-restored.png`,
   `target/ui-lab/view-columns2/list-no-priority-restored.png`, and
   `target/ui-lab/picker-create/calendar-tabs.png`.
+- The view `...` menu sorts by any visible column and adds any number of
+  **Then by** tie-breakers; each level keeps its own direction. The full chain
+  persists in `sort.then_by` and in saved view settings, and clearing the
+  primary sort clears the chain.
 - `+ View` opens ClickUp's full picker sheet in the central pane instead of a
   small menu: a 668 x 40 px capsule search field with a 34 px Private/Pin bar,
   and a 690 px three-column grid of view tiles (List, Gantt, Calendar / Board,

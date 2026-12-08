@@ -937,6 +937,13 @@ pub enum Command {
     SetSort {
         column: Option<String>,
         descending: bool,
+        #[allow(missing_docs)]
+        then_by: Vec<crate::view::SortSpec>,
+    },
+    /// Appends a tie-breaker sort after the current primary sort.
+    AddSort {
+        column: String,
+        descending: bool,
     },
     /// Assigns a manual order to the listed tasks, in display order.
     SetTaskOrder {

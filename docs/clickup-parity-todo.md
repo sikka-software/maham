@@ -1012,7 +1012,9 @@ Implement every non-AI ClickUp field type:
       Drops between status, priority, assignee, and custom-field groups remain.
 - [ ] **Partial:** manual drag order within a group/list is stored in task
       frontmatter and survives reloads. Resetting manual order remains.
-- [ ] Multi-column sorting with direction and priority.
+- [x] Multi-column sorting with direction and priority: the view menu sets a
+      primary column, **Then by** appends tie-breakers with their own direction,
+      and saved views preserve the full sort chain.
 - [ ] **Partial:** manual drag order per view works within the visible group;
       reset and the other cross-group moves remain.
 - [ ] **Partial:** display settings cover columns/fields, order, widths, row

@@ -18622,6 +18622,7 @@ impl MahamApp {
             if let Err(err) = self.engine.execute(Command::SetSort {
                 column: Some(column),
                 descending,
+                then_by: Vec::new(),
             }) {
                 self.toast.error(format!("Could not sort: {err}"));
             }
@@ -20850,6 +20851,7 @@ impl MahamApp {
                         if let Err(err) = self.engine.execute(Command::SetSort {
                             column: None,
                             descending: false,
+                            then_by: Vec::new(),
                         }) {
                             self.toast.error(format!("Could not clear the sort: {err}"));
                         }
@@ -21327,6 +21329,11 @@ impl MahamApp {
                     .as_ref()
                     .map(|sort| sort.descending)
                     .unwrap_or(false),
+                then_by: settings
+                    .sort
+                    .as_ref()
+                    .map(|sort| sort.then_by.clone())
+                    .unwrap_or_default(),
             });
         }
         if !settings.columns.is_empty() && self.engine.config().columns != settings.columns {
@@ -22400,8 +22407,8 @@ impl MahamApp {
                             .and_then(|id| self.engine.config().field(id));
                         columns.push((column.id.clone(), table::column_title(&column.id, field)));
                     }
-                    for (id, label) in columns {
-                        let active = self.engine.sort().is_some_and(|sort| sort.column == id);
+                    for (id, label) in &columns {
+                        let active = self.engine.sort().is_some_and(|sort| sort.column == *id);
                         let icon = if active {
                             Icon::SortDesc
                         } else {
@@ -22424,13 +22431,73 @@ impl MahamApp {
                             let descending = self
                                 .engine
                                 .sort()
-                                .is_some_and(|sort| sort.column == id && !sort.descending);
+                                .is_some_and(|sort| sort.column == *id && !sort.descending);
                             let _ = self.engine.execute(Command::SetSort {
-                                column: Some(id),
+                                column: Some(id.clone()),
                                 descending,
+                                then_by: Vec::new(),
                             });
                             ui.close();
                         }
+                    }
+                    if self.engine.sort().is_some() {
+                        let secondary: Vec<String> = self
+                            .engine
+                            .sort()
+                            .map(|sort| {
+                                sort.then_by
+                                    .iter()
+                                    .map(|then| then.column.clone())
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        ui.menu_button("Then by", |ui| {
+                            widgets::menu_ui(ui, tokens);
+                            for (id, label) in &columns {
+                                let active = secondary.iter().any(|column| column == id);
+                                if widgets::menu_item_selected(
+                                    ui,
+                                    tokens,
+                                    Icon::SortAsc,
+                                    &format!("Then by {label}"),
+                                    if active {
+                                        tokens.accent
+                                    } else {
+                                        tokens.text_muted
+                                    },
+                                    active,
+                                )
+                                .clicked()
+                                {
+                                    let _ = self.engine.execute(Command::AddSort {
+                                        column: id.clone(),
+                                        descending: false,
+                                    });
+                                    ui.close();
+                                }
+                            }
+                            if !secondary.is_empty() {
+                                widgets::menu_separator(ui, tokens);
+                                if widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::Close,
+                                    "Clear secondary sorts",
+                                    tokens.text_muted,
+                                )
+                                .clicked()
+                                {
+                                    if let Some(sort) = self.engine.sort().cloned() {
+                                        let _ = self.engine.execute(Command::SetSort {
+                                            column: Some(sort.column),
+                                            descending: sort.descending,
+                                            then_by: Vec::new(),
+                                        });
+                                    }
+                                    ui.close();
+                                }
+                            }
+                        });
                     }
                 });
                 if widgets::icon_button(ui, tokens, Icon::Plus, "Add task", false).clicked() {

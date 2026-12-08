@@ -409,6 +409,9 @@ pub struct SortSpec {
     pub column: String,
     #[serde(default)]
     pub descending: bool,
+    /// Tie-breaker sorts applied after this column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub then_by: Vec<SortSpec>,
 }
 
 impl SortSpec {
@@ -416,6 +419,7 @@ impl SortSpec {
         Self {
             column: column.into(),
             descending,
+            then_by: Vec::new(),
         }
     }
 }

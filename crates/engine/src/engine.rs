@@ -1758,7 +1758,12 @@ impl Engine {
                 resolved,
             } => self.resolve_comment(&key, &comment, resolved),
             Command::DeleteComment { key, comment } => self.delete_comment(&key, &comment),
-            Command::SetSort { column, descending } => self.set_sort(column, descending),
+            Command::SetSort {
+                column,
+                descending,
+                then_by,
+            } => self.set_sort(column, descending, then_by),
+            Command::AddSort { column, descending } => self.add_sort(column, descending),
             Command::SetTaskOrder { keys } => self.set_task_order(keys),
             Command::OpenWorkspace { path } => self.open_workspace(path),
             Command::CreateBackup => self.create_backup(),
@@ -2943,7 +2948,9 @@ impl Engine {
                 None,
                 AuditSnapshot::config(self.config.clone()),
             )),
-            Command::SetSort { column, descending } => {
+            Command::SetSort {
+                column, descending, ..
+            } => {
                 let summary = match column {
                     Some(column) => format!(
                         "Sorted by {column} ({})",
@@ -10701,10 +10708,33 @@ impl Engine {
         &mut self,
         column: Option<String>,
         descending: bool,
+        then_by: Vec<SortSpec>,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let mut next = self.config.clone();
-        next.sort = column.map(|column| SortSpec::new(column, descending));
+        next.sort = column.map(|column| {
+            let mut sort = SortSpec::new(column, descending);
+            sort.then_by = then_by;
+            sort
+        });
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn add_sort(&mut self, column: String, descending: bool) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        match &mut next.sort {
+            Some(sort) => {
+                if sort.column == column {
+                    sort.descending = descending;
+                } else {
+                    sort.then_by.retain(|then| then.column != column);
+                    sort.then_by.push(SortSpec::new(column, descending));
+                }
+            }
+            None => next.sort = Some(SortSpec::new(column, descending)),
+        }
         self.replace_config(next)?;
         Ok(Outcome::none())
     }
@@ -11873,7 +11903,7 @@ fn invalid_field_value(field: &FieldDef, value: &FieldValue) -> EngineError {
     ))
 }
 
-fn compare_by_column(
+fn compare_single_column(
     a: &Task,
     b: &Task,
     sort: &SortSpec,
@@ -11889,8 +11919,7 @@ fn compare_by_column(
             b.time_estimate.as_ref(),
             |a, b| a.cmp(b),
             descending,
-        )
-        .then_with(|| compare_tasks(a, b));
+        );
     }
     if sort.column == COL_TRACKED_TIME {
         let ordering = a.tracked_seconds().cmp(&b.tracked_seconds());
@@ -11898,8 +11927,7 @@ fn compare_by_column(
             ordering.reverse()
         } else {
             ordering
-        }
-        .then_with(|| compare_tasks(a, b));
+        };
     }
     if sort.column == COL_DUE_DATE {
         return compare_optional(
@@ -11907,8 +11935,7 @@ fn compare_by_column(
             b.due_date.as_ref(),
             |a, b| a.cmp(b),
             descending,
-        )
-        .then_with(|| compare_tasks(a, b));
+        );
     }
     if let Some(field) =
         crate::view::field_id_from_column(&sort.column).and_then(|id| config.field(id))
@@ -11918,8 +11945,7 @@ fn compare_by_column(
             b.field(&field.id),
             |a, b| compare_field_value(field.kind, a, b),
             descending,
-        )
-        .then_with(|| compare_tasks(a, b));
+        );
     }
 
     let ordering = match sort.column.as_str() {
@@ -11967,15 +11993,31 @@ fn compare_by_column(
 
     match ordering {
         Some(ordering) => {
-            let ordering = if descending {
+            if descending {
                 ordering.reverse()
             } else {
                 ordering
-            };
-            ordering.then_with(|| compare_tasks(a, b))
+            }
         }
-        None => compare_tasks(a, b),
+        None => std::cmp::Ordering::Equal,
     }
+}
+
+fn compare_by_column(
+    a: &Task,
+    b: &Task,
+    sort: &SortSpec,
+    config: &WorkspaceConfig,
+) -> std::cmp::Ordering {
+    compare_single_column(a, b, sort, config).then_with(|| {
+        for next in &sort.then_by {
+            let ordering = compare_single_column(a, b, next, config);
+            if ordering != std::cmp::Ordering::Equal {
+                return ordering;
+            }
+        }
+        compare_tasks(a, b)
+    })
 }
 
 fn compare_optional<T>(
@@ -15368,6 +15410,7 @@ mod tests {
             .execute(Command::SetSort {
                 column: Some(COL_TASK_TYPE.to_owned()),
                 descending: false,
+                then_by: Vec::new(),
             })
             .unwrap();
         let titles: Vec<String> = engine
@@ -15381,6 +15424,7 @@ mod tests {
             .execute(Command::SetSort {
                 column: Some(COL_TASK_TYPE.to_owned()),
                 descending: true,
+                then_by: Vec::new(),
             })
             .unwrap();
         let titles: Vec<String> = engine
@@ -15389,6 +15433,47 @@ mod tests {
             .map(|task| task.title.clone())
             .collect();
         assert_eq!(titles, vec!["Feature one", "Bug one", "Task one"]);
+    }
+
+    #[test]
+    fn sorts_by_secondary_column() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        for (title, priority) in [
+            ("Zebra", Priority::High),
+            ("Alpha", Priority::High),
+            ("Beta", Priority::Low),
+        ] {
+            let key = engine
+                .execute(Command::CreateTask {
+                    title: title.to_owned(),
+                    list: None,
+                })
+                .unwrap()
+                .created
+                .unwrap();
+            engine
+                .execute(Command::UpdateTask {
+                    key,
+                    patch: TaskPatch {
+                        priority: Some(priority),
+                        ..Default::default()
+                    },
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::SetSort {
+                column: Some(COL_PRIORITY.to_owned()),
+                descending: true,
+                then_by: vec![SortSpec::new(COL_TITLE, false)],
+            })
+            .unwrap();
+        let titles: Vec<String> = engine
+            .visible_tasks()
+            .iter()
+            .map(|task| task.title.clone())
+            .collect();
+        assert_eq!(titles, vec!["Alpha", "Zebra", "Beta"]);
     }
 
     #[test]
@@ -21134,6 +21219,7 @@ mod tests {
             .execute(Command::SetSort {
                 column: Some(column.clone()),
                 descending: false,
+                then_by: Vec::new(),
             })
             .unwrap();
         let titles: Vec<String> = engine
@@ -21147,6 +21233,7 @@ mod tests {
             .execute(Command::SetSort {
                 column: Some(column),
                 descending: true,
+                then_by: Vec::new(),
             })
             .unwrap();
         let titles: Vec<String> = engine
