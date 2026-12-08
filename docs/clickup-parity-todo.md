@@ -895,7 +895,10 @@ Implement every non-AI ClickUp field type:
       which moves to the next status in the effective Space/Folder/List
       catalogue and wraps to the first; the command palette offers the same
       action for the selected task.
-- [ ] Bulk status changes with mapping between status sets.
+- [x] Bulk status changes with mapping between status sets: when selected tasks
+      live in Lists with different catalogues, the chosen status id is used where
+      it exists and otherwise mapped by status kind, then that catalogue's
+      default and first status.
 - [ ] Status permissions and status-change automations.
 - [x] Preserve unknown status strings from external files and show a fallback:
       the status id stays in the file, the row/panel shows its raw name in a

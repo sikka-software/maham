@@ -1461,6 +1461,9 @@ impl Engine {
             } => self.convert_subtask_to_checklist_item(&parent, &child, checklist_id),
             Command::ToggleStatus { key } => self.toggle_status(&key),
             Command::AdvanceTaskStatus { key } => self.advance_task_status(&key),
+            Command::SetTasksStatus { keys, status, kind } => {
+                self.set_tasks_status(keys, status, kind)
+            }
             Command::DeleteTask { key } => self.delete_task(&key),
             Command::ListTrash => self.list_trash(),
             Command::RestoreTask { trash_id } => self.restore_task(&trash_id),
@@ -2615,6 +2618,12 @@ impl Engine {
                 format!("Advanced the status of \"{}\"", title(key)),
                 Some(key.clone()),
                 AuditSnapshot::task(self.task(key).cloned()),
+            )),
+            Command::SetTasksStatus { keys, .. } => Some(make(
+                "SetTasksStatus",
+                format!("Updated the status of {} tasks", keys.len()),
+                None,
+                AuditSnapshot::tasks(self.tasks.clone()),
             )),
             Command::DeleteTask { key } => Some(make(
                 "DeleteTask",
@@ -7160,6 +7169,45 @@ impl Engine {
             self.spawn_recurring_occurrence(&source)?;
         }
         Ok(Outcome::updated(key))
+    }
+
+    fn set_tasks_status(
+        &mut self,
+        keys: Vec<TaskKey>,
+        status: String,
+        kind: Status,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut updated = 0;
+        for key in keys {
+            let list = self.task(&key).and_then(|task| task.list.clone());
+            let target = {
+                let statuses = self.config.statuses_for_list(list.as_deref());
+                if statuses.iter().any(|candidate| candidate.id == status) {
+                    status.clone()
+                } else {
+                    statuses
+                        .iter()
+                        .find(|candidate| candidate.kind == kind)
+                        .or_else(|| statuses.iter().find(|candidate| candidate.default))
+                        .or_else(|| statuses.first())
+                        .map(|candidate| candidate.id.clone())
+                        .unwrap_or_else(|| status.clone())
+                }
+            };
+            self.update_task(
+                &key,
+                TaskPatch {
+                    status: Some(target),
+                    ..Default::default()
+                },
+            )?;
+            updated += 1;
+        }
+        Ok(Outcome::notice(format!(
+            "Status updated on {updated} task{}",
+            if updated == 1 { "" } else { "s" }
+        )))
     }
 
     fn advance_task_status(&mut self, key: &str) -> Result<Outcome, EngineError> {
@@ -21237,6 +21285,99 @@ mod tests {
         let task = reopened.task(&key).unwrap();
         assert_eq!(task.status, "todo");
         assert_eq!(task.status_name, "To do");
+    }
+
+    #[test]
+    fn bulk_status_maps_across_list_catalogues() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        for name in ["A", "B"] {
+            engine
+                .execute(Command::CreateList {
+                    space: "S".to_owned(),
+                    folder: None,
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::SaveStatusTemplate {
+                name: "Delivery".to_owned(),
+                statuses: vec![
+                    StatusDef {
+                        id: "backlog".to_owned(),
+                        name: "Backlog".to_owned(),
+                        color: "#87909E".to_owned(),
+                        kind: Status::Todo,
+                        order: 0,
+                        default: true,
+                    },
+                    StatusDef {
+                        id: "review".to_owned(),
+                        name: "Review".to_owned(),
+                        color: "#B36BFF".to_owned(),
+                        kind: Status::InProgress,
+                        order: 1,
+                        default: false,
+                    },
+                    StatusDef {
+                        id: "shipped".to_owned(),
+                        name: "Shipped".to_owned(),
+                        color: "#2ECC71".to_owned(),
+                        kind: Status::Done,
+                        order: 2,
+                        default: false,
+                    },
+                ],
+            })
+            .unwrap();
+        let template = engine.config().status_templates[0].id.clone();
+        engine
+            .execute(Command::ApplyStatusTemplate {
+                id: template,
+                space: None,
+                folder: None,
+                list: Some("S/B".to_owned()),
+            })
+            .unwrap();
+        let a = engine
+            .execute(Command::CreateTask {
+                title: "A task".to_owned(),
+                list: Some("S/A".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let b = engine
+            .execute(Command::CreateTask {
+                title: "B task".to_owned(),
+                list: Some("S/B".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::SetTasksStatus {
+                keys: vec![a.clone(), b.clone()],
+                status: "done".to_owned(),
+                kind: Status::Done,
+            })
+            .unwrap();
+        assert_eq!(engine.task(&a).unwrap().status, "done");
+        assert_eq!(engine.task(&b).unwrap().status, "shipped");
+        engine
+            .execute(Command::SetTasksStatus {
+                keys: vec![a.clone(), b.clone()],
+                status: "in_progress".to_owned(),
+                kind: Status::InProgress,
+            })
+            .unwrap();
+        assert_eq!(engine.task(&a).unwrap().status, "in_progress");
+        assert_eq!(engine.task(&b).unwrap().status, "review");
     }
 
     #[test]

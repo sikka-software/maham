@@ -211,9 +211,18 @@ struct GanttResizeDrag {
 /// What should happen after a close-warning dialog is confirmed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CompletionIntent {
-    Status { key: String, status: String },
-    Toggle { key: String },
-    BulkStatus { keys: Vec<String>, status: String },
+    Status {
+        key: String,
+        status: String,
+    },
+    Toggle {
+        key: String,
+    },
+    BulkStatus {
+        keys: Vec<String>,
+        status: String,
+        kind: Status,
+    },
 }
 
 /// A pending close warning. `summary` carries the aggregate reason counts, and
@@ -2414,11 +2423,11 @@ impl MahamApp {
     }
 
     /// Bulk status picker. One dialog covers every warned task.
-    fn request_bulk_status(&mut self, keys: Vec<String>, status: String) {
-        let warnings = bulk_completion_warnings(&self.engine, &keys, &status);
+    fn request_bulk_status(&mut self, keys: Vec<String>, status: String, kind: Status) {
+        let warnings = bulk_completion_warnings(&self.engine, &keys, status.as_str(), kind);
         if warnings.warned_tasks > 0 {
             self.completion_prompt = Some(CompletionPrompt {
-                intent: CompletionIntent::BulkStatus { keys, status },
+                intent: CompletionIntent::BulkStatus { keys, status, kind },
                 summary: warnings.summary(),
                 warned_tasks: warnings.warned_tasks,
                 total_tasks: warnings.closing_tasks,
@@ -2427,7 +2436,7 @@ impl MahamApp {
             });
             return;
         }
-        self.apply_completion(CompletionIntent::BulkStatus { keys, status }, None);
+        self.apply_completion(CompletionIntent::BulkStatus { keys, status, kind }, None);
     }
 
     fn apply_completion(&mut self, intent: CompletionIntent, success_message: Option<String>) {
@@ -2458,24 +2467,19 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not update task: {err}")),
                 }
             }
-            CompletionIntent::BulkStatus { keys, status } => {
-                let mut first_error = None;
-                for key in keys {
-                    if let Err(err) = self.engine.execute(Command::UpdateTask {
-                        key,
-                        patch: TaskPatch {
-                            status: Some(status.clone()),
-                            ..Default::default()
-                        },
-                    }) {
-                        first_error.get_or_insert(err);
+            CompletionIntent::BulkStatus { keys, status, kind } => {
+                match self
+                    .engine
+                    .execute(Command::SetTasksStatus { keys, status, kind })
+                {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
                     }
+                    Err(err) => self.toast.error(format!("Could not update tasks: {err}")),
                 }
                 self.selected_tasks.clear();
-                if let Some(err) = first_error {
-                    self.toast
-                        .error(format!("Could not update some tasks: {err}"));
-                }
             }
         }
     }
@@ -15731,7 +15735,7 @@ impl MahamApp {
         }
 
         enum BulkAction {
-            Status(String),
+            Status(String, Status),
             Priority(Priority),
             Assign(String),
             Due(Option<chrono::NaiveDate>),
@@ -15844,7 +15848,10 @@ impl MahamApp {
                                     )
                                     .clicked()
                                     {
-                                        action = Some(BulkAction::Status(status.id.clone()));
+                                        action = Some(BulkAction::Status(
+                                            status.id.clone(),
+                                            status.kind,
+                                        ));
                                         ui.close();
                                     }
                                 }
@@ -16177,8 +16184,8 @@ impl MahamApp {
             });
 
         match action {
-            Some(BulkAction::Status(status)) => {
-                self.request_bulk_status(keys.clone(), status);
+            Some(BulkAction::Status(status, kind)) => {
+                self.request_bulk_status(keys.clone(), status, kind);
             }
             Some(BulkAction::Priority(priority)) => {
                 for key in &keys {
@@ -31123,6 +31130,7 @@ fn bulk_completion_warnings(
     engine: &Engine,
     keys: &[String],
     status: &str,
+    kind: Status,
 ) -> BulkCompletionWarnings {
     let mut summary = BulkCompletionWarnings::default();
     for key in keys {
@@ -31134,7 +31142,7 @@ fn bulk_completion_warnings(
         }
         let closes = engine
             .status_definition(task.list.as_deref(), status)
-            .is_some_and(|definition| definition.kind.is_done());
+            .map_or(kind.is_done(), |definition| definition.kind.is_done());
         if !closes {
             continue;
         }
@@ -31297,6 +31305,7 @@ mod tests {
             &engine,
             &[warned_a.clone(), warned_b, clean.clone()],
             Status::Done.as_str(),
+            Status::Done,
         );
         assert_eq!(summary.closing_tasks, 3);
         assert_eq!(summary.warned_tasks, 2);
@@ -31322,12 +31331,18 @@ mod tests {
                 },
             })
             .unwrap();
-        let summary = bulk_completion_warnings(&engine, &[warned_a, done], Status::Done.as_str());
+        let summary = bulk_completion_warnings(
+            &engine,
+            &[warned_a, done],
+            Status::Done.as_str(),
+            Status::Done,
+        );
         assert_eq!(summary.closing_tasks, 1);
         assert_eq!(summary.warned_tasks, 1);
         assert_eq!(summary.unfinished_dependencies, 1);
 
-        let clean_summary = bulk_completion_warnings(&engine, &[clean], Status::Done.as_str());
+        let clean_summary =
+            bulk_completion_warnings(&engine, &[clean], Status::Done.as_str(), Status::Done);
         assert_eq!(clean_summary.warned_tasks, 0);
         assert!(clean_summary.summary().is_empty());
     }

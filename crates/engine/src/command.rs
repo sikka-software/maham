@@ -663,6 +663,13 @@ pub enum Command {
     AdvanceTaskStatus {
         key: TaskKey,
     },
+    /// Applies a status to many tasks, mapping by kind where the target id is
+    /// absent from a task's own catalogue.
+    SetTasksStatus {
+        keys: Vec<TaskKey>,
+        status: String,
+        kind: crate::model::Status,
+    },
     /// Marks one status as the default for new tasks.
     SetDefaultStatus {
         space: Option<String>,

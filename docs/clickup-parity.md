@@ -898,7 +898,9 @@ still TODO.
 - Multi-select: each row has ClickUp's selection checkbox, each group header
   has a select-all checkbox, Ctrl/Cmd-click toggles rows, selected rows are
   highlighted, and the bottom bulk bar has status, priority, assignee, date,
-  tag, move/add, copy, duplicate, archive, delete, and clear actions.
+  tag, move/add, copy, duplicate, archive, delete, and clear actions. Bulk
+  status changes use the chosen id where a task's catalogue has it and otherwise
+  map by status kind, then that catalogue's default and first status.
 - Duplicate now has a chooser. The task panel's More menu opens **Duplicate…**
   with a destination picker grouped by Space and folder and checkboxes for
   subtasks (recursive), comments, attachments, checklists, custom fields, and
