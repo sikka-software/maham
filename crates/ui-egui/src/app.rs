@@ -509,6 +509,8 @@ pub struct MahamApp {
     last_list_default: Option<String>,
     /// Folder whose default view has already been applied.
     last_folder_default: Option<String>,
+    /// Space whose default view has already been applied.
+    last_space_default: Option<String>,
     rename_view: Option<RenameViewState>,
     rename_view_focus: bool,
     tree_edit: Option<TreeEditState>,
@@ -1220,6 +1222,7 @@ impl MahamApp {
             last_view_workspace: String::new(),
             last_list_default: None,
             last_folder_default: None,
+            last_space_default: None,
             rename_view: None,
             rename_view_focus: false,
             tree_edit: None,
@@ -20869,6 +20872,39 @@ impl MahamApp {
         }
     }
 
+    /// Applies a Space's configured default view when that Space becomes active.
+    fn sync_space_default_view(&mut self) {
+        let current = match self.engine.list_filter() {
+            ListFilter::Space(space) => Some(space.clone()),
+            _ => None,
+        };
+        if current == self.last_space_default {
+            return;
+        }
+        self.last_space_default = current.clone();
+        let Some(space) = current else {
+            return;
+        };
+        let Some(view) = self
+            .engine
+            .config()
+            .space_meta
+            .get(&space)
+            .and_then(|meta| meta.default_view.clone())
+        else {
+            return;
+        };
+        if self
+            .engine
+            .config()
+            .views
+            .iter()
+            .any(|saved| saved.id == view)
+        {
+            self.open_saved_view(&view);
+        }
+    }
+
     fn sync_view_state(&mut self) {
         let workspace = self.workspace_identity();
         if workspace != self.last_view_workspace {
@@ -21862,6 +21898,12 @@ impl MahamApp {
                         .config()
                         .folder_meta
                         .get(&format!("{space}/{folder}"))
+                        .map(|meta| meta.view_order.clone()),
+                    ListFilter::Space(space) => self
+                        .engine
+                        .config()
+                        .space_meta
+                        .get(space)
                         .map(|meta| meta.view_order.clone()),
                     _ => None,
                 };
@@ -25765,6 +25807,9 @@ impl MahamApp {
                 color,
                 icon,
                 id_prefix,
+                default_view,
+                view_order,
+                required_views,
             } => {
                 match self.engine.execute(Command::SetSpaceMeta {
                     space,
@@ -25772,6 +25817,9 @@ impl MahamApp {
                     color,
                     icon,
                     id_prefix,
+                    default_view,
+                    view_order,
+                    required_views,
                 }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {
@@ -25960,6 +26008,10 @@ impl MahamApp {
             SettingsAction::ManageFolderStatuses(folder) => {
                 self.settings.close();
                 self.status_manager.open_for_folder(folder);
+            }
+            SettingsAction::ManageSpaceStatuses(space) => {
+                self.settings.close();
+                self.status_manager.open_for(Some(space));
             }
             SettingsAction::OpenSaveSpaceTemplate => self.open_save_space_template(),
             SettingsAction::OpenUseSpaceTemplate(id) => self.open_use_space_template(&id),
@@ -26580,6 +26632,7 @@ impl eframe::App for MahamApp {
             .maybe_autosave(&mut self.engine, &mut self.toast);
         self.sync_list_default_view();
         self.sync_folder_default_view();
+        self.sync_space_default_view();
         self.sync_view_state();
         paint_status_bar(&ctx, &self.tokens);
         self.toast.show(&ctx, &self.tokens);

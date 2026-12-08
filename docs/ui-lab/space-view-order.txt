@@ -1,0 +1,20 @@
+# Space view order: set a Space's default view, reorder its tabs, and require
+# one view. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/space-view-order-workspace `
+#       --script docs/ui-lab/space-view-order.txt --out target/ui-lab/space-view-order
+resize 1440x1000
+right_click "Work"
+click "Space settings"
+scroll "Default view" 180
+click_nth "Calendar view" 0
+scroll "Require Calendar" 240
+click_nth "Require Calendar" 0
+click_nth "Move Calendar view down" 0
+scroll "Save Space" 140
+click "Save Space"
+shot space-view-settings
+click "Done"
+click "Work"
+shot space-default-view

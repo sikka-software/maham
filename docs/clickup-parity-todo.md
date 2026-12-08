@@ -477,7 +477,9 @@ building more screens.
       assignees, workload, and other optional capabilities.
 - [x] **Partial:** Space settings sets a default task ID prefix inherited by
       Lists without their own prefix. A custom task ID format remains.
-- [ ] Space default views, default view, and required views.
+- [x] Space default and required views: Space settings chooses a default view,
+      reorders view tabs, and marks views required so the engine refuses to
+      delete them. Deleting a view clears it from Space ordering and defaults.
 - [ ] Space custom fields and field visibility.
 - [ ] Space task types.
 - [ ] Space automations and forms.

@@ -9,8 +9,8 @@ resize 1440x1000
 right_click "Website"
 click "Folder settings"
 scroll "Require Calendar" 260
-click "Require Calendar"
-click "Move Calendar view down"
+click_nth "Require Calendar" 1
+click_nth "Move Calendar view down" 1
 scroll "Save Folder" 240
 shot folder-view-order-settings
 click "Save Folder"

@@ -311,6 +311,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/space-duplicate.txt --out target/ui-lab/space-duplicate
 ```
 
+[`space-view-order.txt`](ui-lab/space-view-order.txt) sets a Space default view,
+reorders tabs, and marks one view required:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/space-view-order-workspace \
+    --script docs/ui-lab/space-view-order.txt --out target/ui-lab/space-view-order
+```
+
 [`list-settings.txt`](ui-lab/list-settings.txt) edits a List's description,
 colour, icon, dates, and owner, archives and restores it, duplicates it, then
 checks the sidebar branding:

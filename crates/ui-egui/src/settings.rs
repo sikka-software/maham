@@ -1026,7 +1026,12 @@ pub enum SettingsAction {
         color: String,
         icon: String,
         id_prefix: Option<String>,
+        default_view: Option<String>,
+        view_order: Vec<String>,
+        required_views: Vec<String>,
     },
+    /// Opens the status manager for one Space.
+    ManageSpaceStatuses(String),
     /// Hides a Space and its tasks without deleting files.
     ArchiveSpace(String),
     /// Returns an archived Space to the live workspace.
@@ -1459,6 +1464,9 @@ struct SpaceMetaDraft {
     color: String,
     icon: String,
     id_prefix: String,
+    default_view: Option<String>,
+    view_order: Vec<String>,
+    required_views: Vec<String>,
     export_format: ExportFormat,
 }
 
@@ -2006,6 +2014,15 @@ fn space_meta(
                     .as_ref()
                     .and_then(|m| m.id_prefix.clone())
                     .unwrap_or_default();
+                draft.default_view = meta.as_ref().and_then(|m| m.default_view.clone());
+                draft.view_order = meta
+                    .as_ref()
+                    .map(|m| m.view_order.clone())
+                    .unwrap_or_default();
+                draft.required_views = meta
+                    .as_ref()
+                    .map(|m| m.required_views.clone())
+                    .unwrap_or_default();
             }
             ui.horizontal_wrapped(|ui| {
                 for space in &spaces {
@@ -2081,6 +2098,108 @@ fn space_meta(
                 );
             });
             ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Default view")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let views = engine.config().views.clone();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .selectable_label(draft.default_view.is_none(), "Default")
+                    .clicked()
+                {
+                    draft.default_view = None;
+                }
+                for view in &views {
+                    if ui
+                        .selectable_label(
+                            draft.default_view.as_deref() == Some(view.id.as_str()),
+                            format!("{} view", view.name),
+                        )
+                        .clicked()
+                    {
+                        draft.default_view = Some(view.id.clone());
+                    }
+                }
+            });
+            draft
+                .view_order
+                .retain(|id| views.iter().any(|view| &view.id == id));
+            draft
+                .required_views
+                .retain(|id| views.iter().any(|view| &view.id == id));
+            for view in &views {
+                if !draft.view_order.contains(&view.id) {
+                    draft.view_order.push(view.id.clone());
+                }
+            }
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("View order and required views")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let ordered: Vec<_> = draft
+                .view_order
+                .iter()
+                .filter_map(|id| views.iter().find(|view| &view.id == id))
+                .collect();
+            for (index, view) in ordered.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let mut required = draft.required_views.contains(&view.id);
+                    if ui
+                        .checkbox(&mut required, format!("Require {}", view.name))
+                        .changed()
+                    {
+                        if required {
+                            draft.required_views.push(view.id.clone());
+                        } else {
+                            draft.required_views.retain(|id| id != &view.id);
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if index + 1 < ordered.len()
+                            && widgets::icon_button(
+                                ui,
+                                tokens,
+                                Icon::ChevronDown,
+                                &format!("Move {} view down", view.name),
+                                false,
+                            )
+                            .clicked()
+                        {
+                            draft.view_order.swap(index, index + 1);
+                        }
+                        if index > 0
+                            && widgets::icon_button(
+                                ui,
+                                tokens,
+                                Icon::ChevronUp,
+                                &format!("Move {} view up", view.name),
+                                false,
+                            )
+                            .clicked()
+                        {
+                            draft.view_order.swap(index, index - 1);
+                        }
+                    });
+                });
+            }
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Statuses")
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                );
+                if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
+                    .clicked()
+                {
+                    *action = Some(SettingsAction::ManageSpaceStatuses(selected.clone()));
+                }
+            });
+            ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
                 if widgets::button(ui, tokens, "Save Space", ButtonStyle::Secondary, false)
                     .clicked()
@@ -2092,6 +2211,9 @@ fn space_meta(
                         icon: draft.icon.clone(),
                         id_prefix: (!draft.id_prefix.trim().is_empty())
                             .then(|| draft.id_prefix.clone()),
+                        default_view: draft.default_view.clone(),
+                        view_order: draft.view_order.clone(),
+                        required_views: draft.required_views.clone(),
                     });
                 }
                 ui.add_space(SPACE_2);

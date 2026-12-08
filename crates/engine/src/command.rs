@@ -466,6 +466,9 @@ pub enum Command {
         color: String,
         icon: String,
         id_prefix: Option<String>,
+        default_view: Option<String>,
+        view_order: Vec<String>,
+        required_views: Vec<String>,
     },
     RenameSpace {
         from: String,

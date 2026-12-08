@@ -8,7 +8,7 @@ resize 1440x1000
 right_click "Website"
 click "Folder settings"
 scroll "Save Folder" 220
-click "Calendar view"
+click_nth "Calendar view" 1
 click "Save Folder"
 click "Done"
 click "Website"

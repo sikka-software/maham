@@ -1199,6 +1199,13 @@ still TODO.
   and so on. **Export Space** writes every task in the Space as CSV or JSON
   through the native folder picker. Reference:
   `target/ui-lab/space-duplicate/space-duplicated.png`.
+- Space settings chooses a **Default view** applied once when the Space opens,
+  reorders view tabs, and marks views **Required**, blocking deletion until the
+  requirement is removed; deleting a view clears its Space ordering,
+  requirement, and default. It also opens the Space status catalogue through
+  **Manage statuses**. Reference:
+  `target/ui-lab/space-view-order/space-view-settings.png` and
+  `space-default-view.png`.
 - Settings → **Lists** edits local List Info: description, `#RRGGBB` colour,
   built-in icon, start date, due date, and owner, persisted in `list_meta` in
   the workspace config. The colour and icon paint that List’s sidebar row, and

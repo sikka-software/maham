@@ -1482,7 +1482,19 @@ impl Engine {
                 color,
                 icon,
                 id_prefix,
-            } => self.set_space_meta(&space, description, color, icon, id_prefix),
+                default_view,
+                view_order,
+                required_views,
+            } => self.set_space_meta(
+                &space,
+                description,
+                color,
+                icon,
+                id_prefix,
+                default_view,
+                view_order,
+                required_views,
+            ),
             Command::RenameSpace { from, to } => self.rename_space(from, to),
             Command::DeleteSpace { name } => self.delete_space(name),
             Command::ArchiveSpace { name } => self.archive_space(name),
@@ -7645,6 +7657,7 @@ impl Engine {
         Ok(Outcome::notice(format!("{list} is marked {label}")))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn set_space_meta(
         &mut self,
         space: &str,
@@ -7652,6 +7665,9 @@ impl Engine {
         color: String,
         icon: String,
         id_prefix: Option<String>,
+        default_view: Option<String>,
+        view_order: Vec<String>,
+        required_views: Vec<String>,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let space = self
@@ -7686,6 +7702,27 @@ impl Engine {
                 ));
             }
         }
+        let known_views: Vec<String> = self
+            .config
+            .views
+            .iter()
+            .map(|view| view.id.clone())
+            .collect();
+        let default_view = default_view
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty() && known_views.contains(value));
+        let mut seen = std::collections::BTreeSet::new();
+        let view_order: Vec<String> = view_order
+            .into_iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| known_views.contains(value) && seen.insert(value.clone()))
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let required_views: Vec<String> = required_views
+            .into_iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| known_views.contains(value) && seen.insert(value.clone()))
+            .collect();
         let meta = SpaceMeta {
             description: description.trim().to_owned(),
             color,
@@ -7696,11 +7733,17 @@ impl Engine {
                 .get(&space)
                 .is_some_and(|meta| meta.private),
             id_prefix,
+            default_view,
+            view_order,
+            required_views,
         };
         if meta.description.is_empty()
             && meta.color.is_empty()
             && meta.icon.is_empty()
             && meta.id_prefix.is_none()
+            && meta.default_view.is_none()
+            && meta.view_order.is_empty()
+            && meta.required_views.is_empty()
             && !meta.private
         {
             self.config.space_meta.remove(&space);
@@ -7726,7 +7769,14 @@ impl Engine {
             .cloned()
             .unwrap_or_default();
         meta.private = private;
-        if meta.description.is_empty() && meta.color.is_empty() && meta.icon.is_empty() && !private
+        if meta.description.is_empty()
+            && meta.color.is_empty()
+            && meta.icon.is_empty()
+            && meta.id_prefix.is_none()
+            && meta.default_view.is_none()
+            && meta.view_order.is_empty()
+            && meta.required_views.is_empty()
+            && !private
         {
             self.config.space_meta.remove(&space);
         } else {
@@ -7964,29 +8014,19 @@ impl Engine {
         store.delete_space(&name)?;
         self.spaces.retain(|space| space != &name);
         self.reload_from_store(true)?;
-        if self
-            .config
-            .space_statuses
-            .keys()
-            .any(|space| space.eq_ignore_ascii_case(&name))
-            || self
-                .config
-                .folder_statuses
-                .keys()
-                .any(|folder| folder.starts_with(&format!("{name}/")))
-            || self
-                .config
-                .list_statuses
-                .keys()
-                .any(|list| list.starts_with(&format!("{name}/")))
-        {
-            let mut next = self.config.clone();
-            next.clear_space_statuses(&name);
-            let prefix = format!("{name}/");
-            next.folder_statuses
-                .retain(|key, _| !key.starts_with(&prefix));
-            next.list_statuses
-                .retain(|key, _| !key.starts_with(&prefix));
+        let prefix = format!("{name}/");
+        let mut next = self.config.clone();
+        let mut changed = next.space_meta.remove(&name).is_some();
+        changed |= next.clear_space_statuses(&name);
+        let folders_before = next.folder_statuses.len();
+        next.folder_statuses
+            .retain(|key, _| !key.starts_with(&prefix));
+        changed |= next.folder_statuses.len() != folders_before;
+        let lists_before = next.list_statuses.len();
+        next.list_statuses
+            .retain(|key, _| !key.starts_with(&prefix));
+        changed |= next.list_statuses.len() != lists_before;
+        if changed {
             self.replace_config(next)?;
         }
         Ok(Outcome::notice(format!("Space '{name}' deleted")))
@@ -8757,6 +8797,16 @@ impl Engine {
                 "That view is required by folder '{folder}'"
             )));
         }
+        if let Some((space, _)) = self
+            .config
+            .space_meta
+            .iter()
+            .find(|(_, meta)| meta.required_views.iter().any(|view| view == id))
+        {
+            return Err(EngineError::InvalidView(format!(
+                "That view is required by space '{space}'"
+            )));
+        }
         let mut next = self.config.clone();
         let before = next.views.len();
         next.views.retain(|view| view.id != id);
@@ -8773,6 +8823,13 @@ impl Engine {
             }
         }
         for meta in next.folder_meta.values_mut() {
+            meta.view_order.retain(|view| view != id);
+            meta.required_views.retain(|view| view != id);
+            if meta.default_view.as_deref() == Some(id) {
+                meta.default_view = None;
+            }
+        }
+        for meta in next.space_meta.values_mut() {
             meta.view_order.retain(|view| view != id);
             meta.required_views.retain(|view| view != id);
             if meta.default_view.as_deref() == Some(id) {
@@ -16625,12 +16682,21 @@ mod tests {
                 color: "#4A9EFF".to_owned(),
                 icon: "sparkles".to_owned(),
                 id_prefix: None,
+                default_view: Some("view-calendar".to_owned()),
+                view_order: vec!["view-calendar".to_owned(), "view-list".to_owned()],
+                required_views: vec!["view-calendar".to_owned()],
             })
             .unwrap();
         let meta = engine.config().space_meta.get("Design").unwrap().clone();
         assert_eq!(meta.description, "Product design");
         assert_eq!(meta.color, "#4A9EFF");
         assert_eq!(meta.icon, "sparkles");
+        assert_eq!(meta.default_view.as_deref(), Some("view-calendar"));
+        assert!(engine
+            .execute(Command::DeleteView {
+                id: "view-calendar".to_owned(),
+            })
+            .is_err());
         engine
             .execute(Command::SetSpacePrivate {
                 space: "Design".to_owned(),
@@ -16645,6 +16711,9 @@ mod tests {
                 color: "blue".to_owned(),
                 icon: String::new(),
                 id_prefix: None,
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
             })
             .is_err());
 
@@ -16667,6 +16736,9 @@ mod tests {
                 color: String::new(),
                 icon: String::new(),
                 id_prefix: None,
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
             })
             .unwrap();
         assert!(reopened.config().space_meta.get("Design").unwrap().private);
@@ -17641,6 +17713,9 @@ mod tests {
                 color: String::new(),
                 icon: String::new(),
                 id_prefix: Some("ops".to_owned()),
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
             })
             .unwrap();
         assert_eq!(
@@ -18047,6 +18122,9 @@ mod tests {
                 color: String::new(),
                 icon: String::new(),
                 id_prefix: Some("WRK".to_owned()),
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
             })
             .unwrap();
         engine
