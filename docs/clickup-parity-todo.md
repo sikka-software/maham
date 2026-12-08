@@ -481,7 +481,9 @@ building more screens.
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from Space ordering and defaults.
 - [ ] Space custom fields and field visibility.
-- [ ] Space task types.
+- [x] **Partial:** Space task types: Space settings chooses a default task type
+      inherited by Folders and Lists without their own default. Space-specific
+      task type definitions remain.
 - [ ] Space automations and forms.
 - [ ] Space templates.
 - [x] Space archive/restore, duplicate, export, and delete: archive moves the
@@ -503,7 +505,9 @@ building more screens.
       inside the Folder inherit it unless they override it; without a Folder
       catalogue they inherit the Space. Reset remaps affected tasks, and Folder,
       Space, and List renames move the stored catalogues.
-- [ ] Folder custom fields and task types.
+- [x] **Partial:** Folder task types: Folder settings chooses a default task type
+      inherited by its Lists unless they override it. Folder custom fields and
+      Folder-specific task type definitions remain.
 - [x] Folder default and required views: Folder settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from folder ordering and defaults.

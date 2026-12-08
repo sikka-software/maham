@@ -382,6 +382,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/space-view-order.txt --out target/ui-lab/space-view-order
 ```
 
+[`space-task-type.txt`](ui-lab/space-task-type.txt) sets a Space default task
+type and checks the New task dialog:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/space-task-type-workspace \
+    --script docs/ui-lab/space-task-type.txt --out target/ui-lab/space-task-type
+```
+
 [`list-settings.txt`](ui-lab/list-settings.txt) edits a List's description,
 colour, icon, dates, and owner, archives and restores it, duplicates it, then
 checks the sidebar branding:

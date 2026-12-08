@@ -483,6 +483,7 @@ pub enum Command {
         default_view: Option<String>,
         view_order: Vec<String>,
         required_views: Vec<String>,
+        default_task_type: Option<String>,
     },
     RenameSpace {
         from: String,
@@ -535,6 +536,7 @@ pub enum Command {
         default_view: Option<String>,
         view_order: Vec<String>,
         required_views: Vec<String>,
+        default_task_type: Option<String>,
     },
     /// Sets the local-only private label on a Folder.
     SetFolderPrivate {

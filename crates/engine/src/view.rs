@@ -612,6 +612,9 @@ pub struct SpaceMeta {
     /// Saved view ids that cannot be deleted while part of this Space.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_views: Vec<String>,
+    /// Task type applied to new tasks in Lists without their own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_task_type: Option<String>,
 }
 
 /// Local List Info metadata edited from List settings.
@@ -679,6 +682,9 @@ pub struct FolderMeta {
     /// Saved view ids that cannot be deleted while part of this folder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_views: Vec<String>,
+    /// Task type applied to new tasks in Lists without their own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_task_type: Option<String>,
 }
 
 /// Everything that describes how a workspace is presented and extended.
@@ -1064,6 +1070,15 @@ impl WorkspaceConfig {
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty() && seen.insert(value.clone()))
                 .collect();
+            meta.default_task_type = meta
+                .default_task_type
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| {
+                    self.task_types
+                        .iter()
+                        .any(|task_type| &task_type.id == value)
+                });
             if meta.description.is_empty()
                 && meta.color.is_empty()
                 && meta.icon.is_empty()
@@ -1071,6 +1086,7 @@ impl WorkspaceConfig {
                 && meta.default_view.is_none()
                 && meta.view_order.is_empty()
                 && meta.required_views.is_empty()
+                && meta.default_task_type.is_none()
                 && !meta.private
             {
                 continue;
@@ -1176,12 +1192,22 @@ impl WorkspaceConfig {
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty() && seen.insert(value.clone()))
                 .collect();
+            meta.default_task_type = meta
+                .default_task_type
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| {
+                    self.task_types
+                        .iter()
+                        .any(|task_type| &task_type.id == value)
+                });
             if meta.description.is_empty()
                 && meta.color.is_empty()
                 && meta.icon.is_empty()
                 && meta.default_view.is_none()
                 && meta.view_order.is_empty()
                 && meta.required_views.is_empty()
+                && meta.default_task_type.is_none()
                 && !meta.private
             {
                 continue;
@@ -1744,6 +1770,42 @@ impl WorkspaceConfig {
             .find(|status| status.default)
             .or_else(|| statuses.first())
             .unwrap_or_else(|| self.default_status())
+    }
+
+    /// Task type inherited by new tasks in a list: List first, then its
+    /// Folder, then its Space. `None` falls back to the built-in `task` type.
+    pub fn default_task_type_for_list(&self, list: Option<&str>) -> Option<&str> {
+        let list = list?;
+        if let Some(task_type) = self
+            .list_meta
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(list))
+            .and_then(|(_, meta)| meta.default_task_type.as_deref())
+        {
+            return Some(task_type);
+        }
+        if let (Some(space), Some(folder)) = (list_space(list), list_folder(list)) {
+            let key = format!("{space}/{folder}");
+            if let Some(task_type) = self
+                .folder_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&key))
+                .and_then(|(_, meta)| meta.default_task_type.as_deref())
+            {
+                return Some(task_type);
+            }
+        }
+        if let Some(space) = list_space(list) {
+            if let Some(task_type) = self
+                .space_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(space))
+                .and_then(|(_, meta)| meta.default_task_type.as_deref())
+            {
+                return Some(task_type);
+            }
+        }
+        None
     }
 
     /// Every unique status definition across the workspace and its spaces.

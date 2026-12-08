@@ -1440,17 +1440,12 @@ impl MahamApp {
             another,
         } = draft;
 
-        let list_default_type = list
-            .as_deref()
-            .and_then(|list| {
-                self.engine
-                    .config()
-                    .list_meta
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case(list))
-                    .and_then(|(_, meta)| meta.default_task_type.clone())
-            })
-            .unwrap_or_else(|| "task".to_owned());
+        let list_default_type = self
+            .engine
+            .config()
+            .default_task_type_for_list(list.as_deref())
+            .unwrap_or("task")
+            .to_owned();
         let default_status = self
             .engine
             .config()
@@ -1518,13 +1513,25 @@ impl MahamApp {
         let tag = self.engine.tag_filter().map(str::to_owned);
         let task_type = self.engine.task_type_filter().map(str::to_owned);
         let due_today = self.engine.due_filter() == Some(DueFilter::Today);
-        let default_task_type = list.as_deref().and_then(|list| {
-            config
-                .list_meta
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(list))
-                .and_then(|(_, meta)| meta.default_task_type.clone())
-        });
+        let default_task_type = config
+            .default_task_type_for_list(list.as_deref())
+            .map(str::to_owned)
+            .or_else(|| match self.engine.list_filter() {
+                ListFilter::Space(space) => config
+                    .space_meta
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(space))
+                    .and_then(|(_, meta)| meta.default_task_type.clone()),
+                ListFilter::Folder { space, folder } => {
+                    let key = format!("{space}/{folder}");
+                    config
+                        .folder_meta
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case(&key))
+                        .and_then(|(_, meta)| meta.default_task_type.clone())
+                }
+                _ => None,
+            });
 
         self.new_task.open(list);
         self.new_task
@@ -26278,6 +26285,7 @@ impl MahamApp {
                 default_view,
                 view_order,
                 required_views,
+                default_task_type,
             } => {
                 match self.engine.execute(Command::SetSpaceMeta {
                     space,
@@ -26288,6 +26296,7 @@ impl MahamApp {
                     default_view,
                     view_order,
                     required_views,
+                    default_task_type,
                 }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {
@@ -26418,6 +26427,7 @@ impl MahamApp {
                 default_view,
                 view_order,
                 required_views,
+                default_task_type,
             } => {
                 match self.engine.execute(Command::SetFolderMeta {
                     folder,
@@ -26427,6 +26437,7 @@ impl MahamApp {
                     default_view,
                     view_order,
                     required_views,
+                    default_task_type,
                 }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {

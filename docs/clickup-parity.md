@@ -1244,9 +1244,11 @@ still TODO.
   reorders view tabs, and marks views **Required**, blocking deletion until the
   requirement is removed; deleting a view clears its Space ordering,
   requirement, and default. It also opens the Space status catalogue through
-  **Manage statuses**. Reference:
-  `target/ui-lab/space-view-order/space-view-settings.png` and
-  `space-default-view.png`.
+  **Manage statuses** and chooses a **Default task type** inherited by its
+  Folders and Lists. Reference:
+  `target/ui-lab/space-view-order/space-view-settings.png`,
+  `space-default-view.png`, and
+  `target/ui-lab/space-task-type/space-default-task-type.png`.
 - Settings → **Lists** edits local List Info: description, `#RRGGBB` colour,
   built-in icon, start date, due date, and owner, persisted in `list_meta` in
   the workspace config. The colour and icon paint that List’s sidebar row, and
@@ -1324,9 +1326,11 @@ still TODO.
   It also reorders view tabs and marks views **Required**, which blocks deleting
   them until the requirement is removed; deleting a view clears its Folder
   ordering, requirement, and default. **Export Folder** writes every task in the
-  folder as CSV or JSON through the native folder picker. References:
-  `target/ui-lab/folder-default-view/folder-default-view.png` and
-  `target/ui-lab/folder-view-order/folder-view-order.png`.
+  folder as CSV or JSON through the native folder picker, and **Default task
+  type** is inherited by the Folder's Lists unless they override it. References:
+  `target/ui-lab/folder-default-view/folder-default-view.png`,
+  `target/ui-lab/folder-view-order/folder-view-order.png`, and
+  `target/ui-lab/space-task-type/space-default-task-type.png`.
 - The sidebar Folder menu → **Folder statuses** and Settings → Folders →
   **Manage statuses** open the status catalogue for one Folder. Lists inside the
   Folder inherit it unless they override it; Folders without a catalogue inherit

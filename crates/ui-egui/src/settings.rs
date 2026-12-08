@@ -1029,6 +1029,7 @@ pub enum SettingsAction {
         default_view: Option<String>,
         view_order: Vec<String>,
         required_views: Vec<String>,
+        default_task_type: Option<String>,
     },
     /// Opens the status manager for one Space.
     ManageSpaceStatuses(String),
@@ -1076,6 +1077,7 @@ pub enum SettingsAction {
         default_view: Option<String>,
         view_order: Vec<String>,
         required_views: Vec<String>,
+        default_task_type: Option<String>,
     },
     /// Sets the local-only private label on a Folder.
     SetFolderPrivate {
@@ -1467,6 +1469,7 @@ struct SpaceMetaDraft {
     default_view: Option<String>,
     view_order: Vec<String>,
     required_views: Vec<String>,
+    default_task_type: Option<String>,
     export_format: ExportFormat,
 }
 
@@ -1480,6 +1483,7 @@ struct FolderMetaDraft {
     default_view: Option<String>,
     view_order: Vec<String>,
     required_views: Vec<String>,
+    default_task_type: Option<String>,
     export_format: ExportFormat,
 }
 
@@ -2023,6 +2027,7 @@ fn space_meta(
                     .as_ref()
                     .map(|m| m.required_views.clone())
                     .unwrap_or_default();
+                draft.default_task_type = meta.as_ref().and_then(|m| m.default_task_type.clone());
             }
             ui.horizontal_wrapped(|ui| {
                 for space in &spaces {
@@ -2187,6 +2192,38 @@ fn space_meta(
                 });
             }
             ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Default task type")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let task_types = engine.config().task_types.clone();
+            let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
+            options.extend(task_types.iter().map(|task_type| {
+                (
+                    task_type.name.as_str(),
+                    Some(crate::theme::parse_color(&task_type.color).unwrap_or(tokens.text_muted)),
+                )
+            }));
+            let selected_index = draft
+                .default_task_type
+                .as_deref()
+                .and_then(|id| task_types.iter().position(|task_type| task_type.id == id))
+                .map_or(0, |index| index + 1);
+            if let Some(index) = widgets::segmented(
+                ui,
+                tokens,
+                "space-default-task-type",
+                &options,
+                Some(selected_index),
+            ) {
+                draft.default_task_type = if index == 0 {
+                    None
+                } else {
+                    Some(task_types[index - 1].id.clone())
+                };
+            }
+            ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("Statuses")
@@ -2214,6 +2251,7 @@ fn space_meta(
                         default_view: draft.default_view.clone(),
                         view_order: draft.view_order.clone(),
                         required_views: draft.required_views.clone(),
+                        default_task_type: draft.default_task_type.clone(),
                     });
                 }
                 ui.add_space(SPACE_2);
@@ -2364,6 +2402,7 @@ fn folder_meta(
                 draft.default_view = meta.default_view;
                 draft.view_order = meta.view_order;
                 draft.required_views = meta.required_views;
+                draft.default_task_type = meta.default_task_type;
             }
             ui.horizontal_wrapped(|ui| {
                 for folder in &folders {
@@ -2573,6 +2612,7 @@ fn folder_meta(
                         default_view: draft.default_view.clone(),
                         view_order: draft.view_order.clone(),
                         required_views: draft.required_views.clone(),
+                        default_task_type: draft.default_task_type.clone(),
                     });
                 }
                 ui.add_space(SPACE_2);
@@ -3211,6 +3251,38 @@ fn list_settings(
                     *action = Some(SettingsAction::ManageListStatuses(selected.clone()));
                 }
             });
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Default task type")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let task_types = engine.config().task_types.clone();
+            let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
+            options.extend(task_types.iter().map(|task_type| {
+                (
+                    task_type.name.as_str(),
+                    Some(crate::theme::parse_color(&task_type.color).unwrap_or(tokens.text_muted)),
+                )
+            }));
+            let selected_index = draft
+                .default_task_type
+                .as_deref()
+                .and_then(|id| task_types.iter().position(|task_type| task_type.id == id))
+                .map_or(0, |index| index + 1);
+            if let Some(index) = widgets::segmented(
+                ui,
+                tokens,
+                "folder-default-task-type",
+                &options,
+                Some(selected_index),
+            ) {
+                draft.default_task_type = if index == 0 {
+                    None
+                } else {
+                    Some(task_types[index - 1].id.clone())
+                };
+            }
             ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
                 ui.label(
