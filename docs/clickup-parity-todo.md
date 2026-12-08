@@ -405,9 +405,10 @@ building more screens.
 
 ### 2.4 Command bar
 
-- [x] **Partial:** command bar searches tasks/Docs/Lists/Spaces/Goals and now
-      includes create/navigation/action commands plus a Commands section.
-      People, views, Dashboards, Whiteboards, Forms, and Chat results remain.
+- [x] **Partial:** command bar searches tasks, Docs, Lists, Spaces, Goals, and
+      Whiteboards and now includes create/navigation/action commands plus a
+      Commands section. People, views, Dashboards, Forms, and Chat results
+      remain.
 - [x] **Partial:** Commands section, keyboard hints, curated empty state, and
       arrow/Enter traversal between commands and tasks. Recent commands,
       previews, and error states remain.
@@ -430,7 +431,9 @@ building more screens.
       explicit permission).
 - [ ] Add command bar access from anywhere, including a global desktop shortcut,
       and make it work without a workspace open.
-- [ ] Add "Recent searches" and "Saved searches".
+- [x] Recent searches and saved searches: the empty search overlay lists up to
+      six recents and six saved queries, with delete and Clear actions; saved
+      searches persist in preferences and cap at twenty entries.
 - [ ] Add full keyboard operation (arrows, Enter, Tab, Esc, Backspace, shortcuts).
 
 ## 3. Spaces, Folders, and Lists
