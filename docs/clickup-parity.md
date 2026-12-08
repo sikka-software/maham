@@ -1230,6 +1230,11 @@ still TODO.
   the target catalogue does not contain, matching by group and then default.
   List duplication copies tasks, attachments, and List Info; custom fields are
   workspace-global, so field ids need no remapping.
+- The Create List dialog chooses a Space and Folder, then optionally starts from
+  a saved List template. Selecting a template prefills the List name and offers
+  **Shift dates to today**; the created List becomes the active view. Reference:
+  `target/ui-lab/list-templates-create/list-template-picker.png` and
+  `list-template-created.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format
   (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
   (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task

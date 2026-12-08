@@ -530,7 +530,9 @@ building more screens.
       default. Duplicate List copies tasks and catalogues. Custom fields are
       workspace-global, so no field remap is needed.
 - [ ] List-level Overview page.
-- [ ] List creation dialog parity, including "Use Templates" and date remapping.
+- [x] List creation dialog parity: choose a Space/Folder, start from a blank
+      list or a saved List template, prefill the template name, and shift template
+      dates to today.
 
 ### 3.5 Archive, Trash, and retention
 

@@ -1585,6 +1585,30 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not create list: {err}")),
                 }
             }
+            ListEditAction::CreateFromTemplate {
+                space,
+                folder,
+                name,
+                template,
+                shift_dates,
+            } => {
+                match self.engine.execute(Command::CreateListFromTemplate {
+                    template,
+                    space,
+                    folder,
+                    name,
+                    shift_dates,
+                }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not create list from template: {err}")),
+                }
+            }
             ListEditAction::Rename { from, to } => {
                 self.editor.flush(&mut self.engine, &mut self.toast);
                 match self.engine.execute(Command::RenameList { from, to }) {
@@ -25192,7 +25216,10 @@ impl MahamApp {
         self.show_team_more(ctx);
         self.show_map_unlocated(ctx);
         if self.list_editor.is_open() {
-            if let Some(action) = self.list_editor.show(ctx, &self.tokens) {
+            if let Some(action) =
+                self.list_editor
+                    .show(ctx, &self.tokens, &self.engine.config().list_templates)
+            {
                 self.run_list_action(action);
             }
             return;

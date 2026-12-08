@@ -8,7 +8,8 @@ use egui::{
     Layout, Margin, Modal, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
 };
 use maham_engine::{
-    list_folder, list_name, list_space, Engine, Filter, ListFilter, Priority, WorkspaceConfig,
+    list_folder, list_name, list_space, Engine, Filter, ListFilter, ListTemplate, Priority,
+    WorkspaceConfig,
 };
 
 use crate::fonts;
@@ -1648,6 +1649,13 @@ pub enum ListEditAction {
         folder: Option<String>,
         name: String,
     },
+    CreateFromTemplate {
+        space: String,
+        folder: Option<String>,
+        name: Option<String>,
+        template: String,
+        shift_dates: bool,
+    },
     Rename {
         from: String,
         to: String,
@@ -1663,6 +1671,8 @@ pub struct ListEditorState {
     space: String,
     folders: Vec<String>,
     folder: Option<String>,
+    template: Option<String>,
+    shift_dates: bool,
     focus: bool,
 }
 
@@ -1685,6 +1695,8 @@ impl ListEditorState {
         self.spaces = spaces;
         self.folders = folders;
         self.folder = folder.map(|folder| list_name(&folder).to_owned());
+        self.template = None;
+        self.shift_dates = false;
         self.focus = true;
     }
 
@@ -1709,10 +1721,17 @@ impl ListEditorState {
         self.space.clear();
         self.folders.clear();
         self.folder = None;
+        self.template = None;
+        self.shift_dates = false;
         self.focus = false;
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, tokens: &Tokens) -> Option<ListEditAction> {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        tokens: &Tokens,
+        templates: &[ListTemplate],
+    ) -> Option<ListEditAction> {
         if !self.open {
             return None;
         }
@@ -1956,8 +1975,76 @@ impl ListEditorState {
                             }
                         });
                         ui.add_space(14.0);
+                        ui.label(
+                            RichText::new("Start from a template")
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text_muted),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            let selected_name = self
+                                .template
+                                .as_deref()
+                                .and_then(|id| {
+                                    templates
+                                        .iter()
+                                        .find(|template| template.id == id)
+                                        .map(|template| template.name.as_str())
+                                })
+                                .unwrap_or("Blank list");
+                            let picker = widgets::button(
+                                ui,
+                                tokens,
+                                selected_name,
+                                ButtonStyle::Secondary,
+                                false,
+                            );
+                            egui::Popup::menu(&picker).show(|ui| {
+                                ui.set_min_width(220.0);
+                                widgets::menu_ui(ui, tokens);
+                                if widgets::menu_item_selected(
+                                    ui,
+                                    tokens,
+                                    Icon::List,
+                                    "Blank list",
+                                    tokens.text_muted,
+                                    self.template.is_none(),
+                                )
+                                .clicked()
+                                {
+                                    self.template = None;
+                                    ui.close();
+                                }
+                                for template in templates {
+                                    if widgets::menu_item_selected(
+                                        ui,
+                                        tokens,
+                                        Icon::Layers,
+                                        &template.name,
+                                        tokens.info,
+                                        self.template.as_deref() == Some(template.id.as_str()),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.template = Some(template.id.clone());
+                                        if self.name.trim().is_empty() {
+                                            self.name = template.name.clone();
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            if self.template.is_some() {
+                                widgets::checkbox(
+                                    ui,
+                                    tokens,
+                                    "Shift dates to today",
+                                    &mut self.shift_dates,
+                                );
+                            }
+                        });
+                        ui.add_space(14.0);
                     }
-
                     ui.label(
                         RichText::new("List name")
                             .font(fonts::medium(12.0))
@@ -2001,7 +2088,8 @@ impl ListEditorState {
                                     self.focus = false;
                                 }
                                 if enter
-                                    && !self.name.trim().is_empty()
+                                    && (!self.name.trim().is_empty()
+                                        || (!renaming && self.template.is_some()))
                                     && (renaming || !self.space.is_empty())
                                 {
                                     submitted = true;
@@ -2032,7 +2120,8 @@ impl ListEditorState {
                         ui.add_space(20.0);
                         let confirm = if renaming { "Rename list" } else { "Create list" };
                         if widgets::button(ui, tokens, confirm, ButtonStyle::Primary, false).clicked()
-                            && !self.name.trim().is_empty()
+                            && (!self.name.trim().is_empty()
+                                || (!renaming && self.template.is_some()))
                             && (renaming || !self.space.is_empty())
                         {
                             submitted = true;
@@ -2050,11 +2139,23 @@ impl ListEditorState {
         let action = submitted.then(|| {
             let name = self.name.trim().to_owned();
             match &self.mode {
-                ListEditMode::Create => ListEditAction::Create {
-                    space: self.space.clone(),
-                    folder: self.folder.clone(),
-                    name,
-                },
+                ListEditMode::Create => {
+                    if let Some(template) = self.template.clone() {
+                        ListEditAction::CreateFromTemplate {
+                            space: self.space.clone(),
+                            folder: self.folder.clone(),
+                            name: (!name.is_empty()).then_some(name),
+                            template,
+                            shift_dates: self.shift_dates,
+                        }
+                    } else {
+                        ListEditAction::Create {
+                            space: self.space.clone(),
+                            folder: self.folder.clone(),
+                            name,
+                        }
+                    }
+                }
                 ListEditMode::Rename { from } => ListEditAction::Rename {
                     from: from.clone(),
                     to: name,

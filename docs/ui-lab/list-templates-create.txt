@@ -1,0 +1,11 @@
+# List templates: create a List from a saved template, including date shifting.
+# The workspace needs a list template; the runbook seeds a minimal one into a
+# copy of the parity workspace.
+resize 1440x1000
+right_click "Work"
+click "New list"
+click "Blank list"
+click "Sprint template"
+shot list-template-picker
+click "Create list"
+shot list-template-created

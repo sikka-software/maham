@@ -403,6 +403,16 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/list-default-view.txt --out target/ui-lab/list-default-view
 ```
 
+[`list-templates-create.txt`](ui-lab/list-templates-create.txt) creates a List
+from a saved template with date shifting. It expects a `Sprint template` list
+template in the workspace:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/list-templates-create-workspace \
+    --script docs/ui-lab/list-templates-create.txt --out target/ui-lab/list-templates-create
+```
+
 [`related-tasks.txt`](ui-lab/related-tasks.txt) opens a task, adds a related-task
 link, and captures the panel section:
 
