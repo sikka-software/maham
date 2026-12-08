@@ -615,6 +615,9 @@ pub struct SpaceMeta {
     /// Task type applied to new tasks in Lists without their own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_task_type: Option<String>,
+    /// Custom fields that must be filled before completing tasks in this Space.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_fields: Vec<String>,
 }
 
 /// Local List Info metadata edited from List settings.
@@ -685,6 +688,9 @@ pub struct FolderMeta {
     /// Task type applied to new tasks in Lists without their own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_task_type: Option<String>,
+    /// Custom fields that must be filled before completing tasks in this Folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_fields: Vec<String>,
 }
 
 /// Everything that describes how a workspace is presented and extended.
@@ -1079,6 +1085,15 @@ impl WorkspaceConfig {
                         .iter()
                         .any(|task_type| &task_type.id == value)
                 });
+            let known_fields: std::collections::BTreeSet<String> =
+                self.fields.iter().map(|field| field.id.clone()).collect();
+            let mut seen_fields = std::collections::BTreeSet::new();
+            meta.required_fields = meta
+                .required_fields
+                .into_iter()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| known_fields.contains(value) && seen_fields.insert(value.clone()))
+                .collect();
             if meta.description.is_empty()
                 && meta.color.is_empty()
                 && meta.icon.is_empty()
@@ -1087,6 +1102,7 @@ impl WorkspaceConfig {
                 && meta.view_order.is_empty()
                 && meta.required_views.is_empty()
                 && meta.default_task_type.is_none()
+                && meta.required_fields.is_empty()
                 && !meta.private
             {
                 continue;
@@ -1201,6 +1217,15 @@ impl WorkspaceConfig {
                         .iter()
                         .any(|task_type| &task_type.id == value)
                 });
+            let known_fields: std::collections::BTreeSet<String> =
+                self.fields.iter().map(|field| field.id.clone()).collect();
+            let mut seen_fields = std::collections::BTreeSet::new();
+            meta.required_fields = meta
+                .required_fields
+                .into_iter()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| known_fields.contains(value) && seen_fields.insert(value.clone()))
+                .collect();
             if meta.description.is_empty()
                 && meta.color.is_empty()
                 && meta.icon.is_empty()
@@ -1208,6 +1233,7 @@ impl WorkspaceConfig {
                 && meta.view_order.is_empty()
                 && meta.required_views.is_empty()
                 && meta.default_task_type.is_none()
+                && meta.required_fields.is_empty()
                 && !meta.private
             {
                 continue;
@@ -1806,6 +1832,57 @@ impl WorkspaceConfig {
             }
         }
         None
+    }
+
+    /// Custom fields required by a task's List, its Folder, and its Space.
+    /// The union is returned in nearest-first order without duplicates.
+    pub fn required_fields_for_list(&self, list: Option<&str>) -> Vec<&str> {
+        let mut required: Vec<&str> = Vec::new();
+        let Some(list) = list else {
+            return required;
+        };
+        if let Some(meta) = self
+            .list_meta
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(list))
+            .map(|(_, meta)| meta)
+        {
+            for id in &meta.required_fields {
+                if !required.contains(&id.as_str()) {
+                    required.push(id);
+                }
+            }
+        }
+        if let (Some(space), Some(folder)) = (list_space(list), list_folder(list)) {
+            let key = format!("{space}/{folder}");
+            if let Some(meta) = self
+                .folder_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&key))
+                .map(|(_, meta)| meta)
+            {
+                for id in &meta.required_fields {
+                    if !required.contains(&id.as_str()) {
+                        required.push(id);
+                    }
+                }
+            }
+        }
+        if let Some(space) = list_space(list) {
+            if let Some(meta) = self
+                .space_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(space))
+                .map(|(_, meta)| meta)
+            {
+                for id in &meta.required_fields {
+                    if !required.contains(&id.as_str()) {
+                        required.push(id);
+                    }
+                }
+            }
+        }
+        required
     }
 
     /// Every unique status definition across the workspace and its spaces.

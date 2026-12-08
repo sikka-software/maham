@@ -391,6 +391,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/space-task-type.txt --out target/ui-lab/space-task-type
 ```
 
+[`space-required-fields.txt`](ui-lab/space-required-fields.txt) marks a field
+required and captures the completion warning:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/space-required-fields-workspace \
+    --script docs/ui-lab/space-required-fields.txt --out target/ui-lab/space-required-fields
+```
+
 [`list-settings.txt`](ui-lab/list-settings.txt) edits a List's description,
 colour, icon, dates, and owner, archives and restores it, duplicates it, then
 checks the sidebar branding:

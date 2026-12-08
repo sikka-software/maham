@@ -1497,6 +1497,7 @@ impl Engine {
                 view_order,
                 required_views,
                 default_task_type,
+                required_fields,
             } => self.set_space_meta(
                 &space,
                 description,
@@ -1507,6 +1508,7 @@ impl Engine {
                 view_order,
                 required_views,
                 default_task_type,
+                required_fields,
             ),
             Command::RenameSpace { from, to } => self.rename_space(from, to),
             Command::DeleteSpace { name } => self.delete_space(name),
@@ -1532,6 +1534,7 @@ impl Engine {
                 view_order,
                 required_views,
                 default_task_type,
+                required_fields,
             } => self.set_folder_meta(
                 &folder,
                 description,
@@ -1541,6 +1544,7 @@ impl Engine {
                 view_order,
                 required_views,
                 default_task_type,
+                required_fields,
             ),
             Command::SetFolderPrivate { folder, private } => {
                 self.set_folder_private(&folder, private)
@@ -6232,29 +6236,18 @@ impl Engine {
                     .is_some_and(|dependency| !dependency.is_done())
             })
             .count();
-        let missing_fields = task
-            .list
-            .as_deref()
-            .and_then(|list| {
-                self.config
-                    .list_meta
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case(list))
-                    .map(|(_, meta)| meta)
+        let missing_fields = self
+            .config
+            .required_fields_for_list(task.list.as_deref())
+            .iter()
+            .filter(|field| {
+                task.fields.get(**field).is_none_or(|value| match value {
+                    FieldValue::Text(text) => text.trim().is_empty(),
+                    FieldValue::List(values) => values.is_empty(),
+                    FieldValue::Number(_) | FieldValue::Bool(_) => false,
+                })
             })
-            .map(|meta| {
-                meta.required_fields
-                    .iter()
-                    .filter(|field| {
-                        task.fields.get(*field).is_none_or(|value| match value {
-                            FieldValue::Text(text) => text.trim().is_empty(),
-                            FieldValue::List(values) => values.is_empty(),
-                            FieldValue::Number(_) | FieldValue::Bool(_) => false,
-                        })
-                    })
-                    .count()
-            })
-            .unwrap_or(0);
+            .count();
         CompletionWarnings {
             open_subtasks,
             open_checklist_items,
@@ -7860,6 +7853,7 @@ impl Engine {
         view_order: Vec<String>,
         required_views: Vec<String>,
         default_task_type: Option<String>,
+        required_fields: Vec<String>,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let space = self
@@ -7925,6 +7919,18 @@ impl Engine {
                         .iter()
                         .any(|task_type| task_type.id == *value)
             });
+        let known_fields: std::collections::BTreeSet<String> = self
+            .config
+            .fields
+            .iter()
+            .map(|field| field.id.clone())
+            .collect();
+        let mut seen_fields = std::collections::BTreeSet::new();
+        let required_fields: Vec<String> = required_fields
+            .into_iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| known_fields.contains(value) && seen_fields.insert(value.clone()))
+            .collect();
         let meta = SpaceMeta {
             description: description.trim().to_owned(),
             color,
@@ -7939,6 +7945,7 @@ impl Engine {
             view_order,
             required_views,
             default_task_type,
+            required_fields,
         };
         if meta.description.is_empty()
             && meta.color.is_empty()
@@ -7948,6 +7955,7 @@ impl Engine {
             && meta.view_order.is_empty()
             && meta.required_views.is_empty()
             && meta.default_task_type.is_none()
+            && meta.required_fields.is_empty()
             && !meta.private
         {
             self.config.space_meta.remove(&space);
@@ -7981,6 +7989,7 @@ impl Engine {
             && meta.view_order.is_empty()
             && meta.required_views.is_empty()
             && meta.default_task_type.is_none()
+            && meta.required_fields.is_empty()
             && !private
         {
             self.config.space_meta.remove(&space);
@@ -8003,6 +8012,7 @@ impl Engine {
         view_order: Vec<String>,
         required_views: Vec<String>,
         default_task_type: Option<String>,
+        required_fields: Vec<String>,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let folder = self
@@ -8058,6 +8068,18 @@ impl Engine {
                         .iter()
                         .any(|task_type| task_type.id == *value)
             });
+        let known_fields: std::collections::BTreeSet<String> = self
+            .config
+            .fields
+            .iter()
+            .map(|field| field.id.clone())
+            .collect();
+        let mut seen_fields = std::collections::BTreeSet::new();
+        let required_fields: Vec<String> = required_fields
+            .into_iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| known_fields.contains(value) && seen_fields.insert(value.clone()))
+            .collect();
         let meta = FolderMeta {
             description: description.trim().to_owned(),
             color,
@@ -8071,6 +8093,7 @@ impl Engine {
             view_order,
             required_views,
             default_task_type,
+            required_fields,
         };
         if meta.description.is_empty()
             && meta.color.is_empty()
@@ -8079,6 +8102,7 @@ impl Engine {
             && meta.view_order.is_empty()
             && meta.required_views.is_empty()
             && meta.default_task_type.is_none()
+            && meta.required_fields.is_empty()
             && !meta.private
         {
             self.config.folder_meta.remove(&folder);
@@ -8111,6 +8135,7 @@ impl Engine {
             && meta.view_order.is_empty()
             && meta.required_views.is_empty()
             && meta.default_task_type.is_none()
+            && meta.required_fields.is_empty()
             && !private
         {
             self.config.folder_meta.remove(&folder);
@@ -17131,6 +17156,7 @@ mod tests {
                 view_order: vec!["view-calendar".to_owned(), "view-list".to_owned()],
                 required_views: vec!["view-calendar".to_owned()],
                 default_task_type: None,
+                required_fields: Vec::new(),
             })
             .unwrap();
         let meta = engine.config().space_meta.get("Design").unwrap().clone();
@@ -17161,6 +17187,7 @@ mod tests {
                 view_order: Vec::new(),
                 required_views: Vec::new(),
                 default_task_type: None,
+                required_fields: Vec::new(),
             })
             .is_err());
 
@@ -17187,6 +17214,7 @@ mod tests {
                 view_order: Vec::new(),
                 required_views: Vec::new(),
                 default_task_type: None,
+                required_fields: Vec::new(),
             })
             .unwrap();
         assert!(reopened.config().space_meta.get("Design").unwrap().private);
@@ -17747,6 +17775,101 @@ mod tests {
     }
 
     #[test]
+    fn space_and_folder_required_fields_warn_together() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "S".to_owned(),
+                name: "F".to_owned(),
+            })
+            .unwrap();
+        for (folder, name) in [(Some("F"), "One"), (None, "General")] {
+            engine
+                .execute(Command::CreateList {
+                    space: "S".to_owned(),
+                    folder: folder.map(str::to_owned),
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        for name in ["Client", "Budget"] {
+            engine
+                .execute(Command::AddField {
+                    field: FieldSpec {
+                        name: name.to_owned(),
+                        kind: FieldKind::Text,
+                        options: Vec::new(),
+                        option_colors: Default::default(),
+                        description: String::new(),
+                        required: false,
+                        default_value: None,
+                    },
+                })
+                .unwrap();
+        }
+        let client = engine.fields()[0].id.clone();
+        let budget = engine.fields()[1].id.clone();
+        engine
+            .execute(Command::SetSpaceMeta {
+                space: "S".to_owned(),
+                description: String::new(),
+                color: String::new(),
+                icon: String::new(),
+                id_prefix: None,
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
+                default_task_type: None,
+                required_fields: vec![client.clone()],
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetFolderMeta {
+                folder: "S/F".to_owned(),
+                description: String::new(),
+                color: String::new(),
+                icon: String::new(),
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
+                default_task_type: None,
+                required_fields: vec![budget.clone()],
+            })
+            .unwrap();
+        let folder_task = engine
+            .execute(Command::CreateTask {
+                title: "Folder task".to_owned(),
+                list: Some("S/F/One".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.completion_warnings(&folder_task).missing_fields, 2);
+        engine
+            .execute(Command::SetTaskField {
+                key: folder_task.clone(),
+                field: client,
+                value: Some(FieldValue::Text("Acme".to_owned())),
+            })
+            .unwrap();
+        assert_eq!(engine.completion_warnings(&folder_task).missing_fields, 1);
+        let space_task = engine
+            .execute(Command::CreateTask {
+                title: "Space task".to_owned(),
+                list: Some("S/General".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.completion_warnings(&space_task).missing_fields, 1);
+    }
+
+    #[test]
     fn required_list_fields_warn_until_filled() {
         let (mut engine, _dir) = engine_with_temp_workspace();
         engine
@@ -17901,6 +18024,7 @@ mod tests {
                 view_order: Vec::new(),
                 required_views: Vec::new(),
                 default_task_type: Some("bug".to_owned()),
+                required_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -17913,6 +18037,7 @@ mod tests {
                 view_order: Vec::new(),
                 required_views: Vec::new(),
                 default_task_type: Some("feature".to_owned()),
+                required_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -17950,6 +18075,7 @@ mod tests {
                 view_order: Vec::new(),
                 required_views: Vec::new(),
                 default_task_type: Some("missing".to_owned()),
+                required_fields: Vec::new(),
             })
             .unwrap();
         assert!(engine
@@ -18257,6 +18383,7 @@ mod tests {
                 view_order: Vec::new(),
                 required_views: Vec::new(),
                 default_task_type: None,
+                required_fields: Vec::new(),
             })
             .unwrap();
         assert_eq!(
@@ -18329,6 +18456,7 @@ mod tests {
                 view_order: vec!["view-calendar".to_owned(), "view-list".to_owned()],
                 required_views: vec!["view-calendar".to_owned()],
                 default_task_type: None,
+                required_fields: Vec::new(),
             })
             .unwrap();
         assert_eq!(
@@ -18365,6 +18493,7 @@ mod tests {
                 view_order: Vec::new(),
                 required_views: Vec::new(),
                 default_task_type: None,
+                required_fields: Vec::new(),
             })
             .is_err());
         engine
@@ -18377,6 +18506,7 @@ mod tests {
                 view_order: vec!["view-list".to_owned()],
                 required_views: Vec::new(),
                 default_task_type: None,
+                required_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -18497,6 +18627,7 @@ mod tests {
                 view_order: Vec::new(),
                 required_views: Vec::new(),
                 default_task_type: None,
+                required_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -18671,6 +18802,7 @@ mod tests {
                 view_order: Vec::new(),
                 required_views: Vec::new(),
                 default_task_type: None,
+                required_fields: Vec::new(),
             })
             .unwrap();
         engine
@@ -18691,6 +18823,7 @@ mod tests {
                 view_order: Vec::new(),
                 required_views: Vec::new(),
                 default_task_type: None,
+                required_fields: Vec::new(),
             })
             .unwrap();
         engine

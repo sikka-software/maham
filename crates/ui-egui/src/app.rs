@@ -26312,6 +26312,7 @@ impl MahamApp {
                 view_order,
                 required_views,
                 default_task_type,
+                required_fields,
             } => {
                 match self.engine.execute(Command::SetSpaceMeta {
                     space,
@@ -26323,6 +26324,7 @@ impl MahamApp {
                     view_order,
                     required_views,
                     default_task_type,
+                    required_fields,
                 }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {
@@ -26454,6 +26456,7 @@ impl MahamApp {
                 view_order,
                 required_views,
                 default_task_type,
+                required_fields,
             } => {
                 match self.engine.execute(Command::SetFolderMeta {
                     folder,
@@ -26464,6 +26467,7 @@ impl MahamApp {
                     view_order,
                     required_views,
                     default_task_type,
+                    required_fields,
                 }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {

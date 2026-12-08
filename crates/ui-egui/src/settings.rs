@@ -1030,6 +1030,7 @@ pub enum SettingsAction {
         view_order: Vec<String>,
         required_views: Vec<String>,
         default_task_type: Option<String>,
+        required_fields: Vec<String>,
     },
     /// Opens the status manager for one Space.
     ManageSpaceStatuses(String),
@@ -1078,6 +1079,7 @@ pub enum SettingsAction {
         view_order: Vec<String>,
         required_views: Vec<String>,
         default_task_type: Option<String>,
+        required_fields: Vec<String>,
     },
     /// Sets the local-only private label on a Folder.
     SetFolderPrivate {
@@ -1470,6 +1472,7 @@ struct SpaceMetaDraft {
     view_order: Vec<String>,
     required_views: Vec<String>,
     default_task_type: Option<String>,
+    required_fields: Vec<String>,
     export_format: ExportFormat,
 }
 
@@ -1484,6 +1487,7 @@ struct FolderMetaDraft {
     view_order: Vec<String>,
     required_views: Vec<String>,
     default_task_type: Option<String>,
+    required_fields: Vec<String>,
     export_format: ExportFormat,
 }
 
@@ -1969,6 +1973,42 @@ fn workspace_badge(ui: &mut Ui, tokens: &Tokens, name: &str, color: Option<Color
         });
 }
 
+fn required_fields_picker(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    required: &mut Vec<String>,
+    hint: &str,
+) {
+    let custom_fields = engine.fields().to_vec();
+    if custom_fields.is_empty() {
+        return;
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Required fields")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    ui.horizontal_wrapped(|ui| {
+        for field in &custom_fields {
+            let mut checked = required.contains(&field.id);
+            if ui.checkbox(&mut checked, &field.name).changed() {
+                if checked {
+                    required.push(field.id.clone());
+                } else {
+                    required.retain(|id| id != &field.id);
+                }
+            }
+        }
+    });
+    ui.label(
+        RichText::new(hint)
+            .font(fonts::regular(10.5))
+            .color(tokens.text_faint),
+    );
+}
+
 fn space_meta(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -2028,6 +2068,10 @@ fn space_meta(
                     .map(|m| m.required_views.clone())
                     .unwrap_or_default();
                 draft.default_task_type = meta.as_ref().and_then(|m| m.default_task_type.clone());
+                draft.required_fields = meta
+                    .as_ref()
+                    .map(|m| m.required_fields.clone())
+                    .unwrap_or_default();
             }
             ui.horizontal_wrapped(|ui| {
                 for space in &spaces {
@@ -2223,6 +2267,13 @@ fn space_meta(
                     Some(task_types[index - 1].id.clone())
                 };
             }
+            required_fields_picker(
+                ui,
+                tokens,
+                engine,
+                &mut draft.required_fields,
+                "Completing a task in this Space warns when these fields are empty.",
+            );
             ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
                 ui.label(
@@ -2252,6 +2303,7 @@ fn space_meta(
                         view_order: draft.view_order.clone(),
                         required_views: draft.required_views.clone(),
                         default_task_type: draft.default_task_type.clone(),
+                        required_fields: draft.required_fields.clone(),
                     });
                 }
                 ui.add_space(SPACE_2);
@@ -2403,6 +2455,7 @@ fn folder_meta(
                 draft.view_order = meta.view_order;
                 draft.required_views = meta.required_views;
                 draft.default_task_type = meta.default_task_type;
+                draft.required_fields = meta.required_fields;
             }
             ui.horizontal_wrapped(|ui| {
                 for folder in &folders {
@@ -2613,6 +2666,7 @@ fn folder_meta(
                         view_order: draft.view_order.clone(),
                         required_views: draft.required_views.clone(),
                         default_task_type: draft.default_task_type.clone(),
+                        required_fields: draft.required_fields.clone(),
                     });
                 }
                 ui.add_space(SPACE_2);
@@ -3283,6 +3337,13 @@ fn list_settings(
                     Some(task_types[index - 1].id.clone())
                 };
             }
+            required_fields_picker(
+                ui,
+                tokens,
+                engine,
+                &mut draft.required_fields,
+                "Completing a task in this Folder warns when these fields are empty.",
+            );
             ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
                 ui.label(
