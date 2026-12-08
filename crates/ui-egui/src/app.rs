@@ -4718,9 +4718,12 @@ impl MahamApp {
             return;
         }
         let mut task_filters = self.global_task_filters.clone();
+        let (search_query, operator_filters) = self.engine.parse_search_query(&self.global_query);
+        let mut effective_filters = task_filters.clone();
+        effective_filters.overlay(&operator_filters);
         let results = self
             .engine
-            .search_filtered(&self.global_query, &task_filters, 120);
+            .search_filtered(&search_query, &effective_filters, 120);
         let filtered: Vec<SearchHit> = results
             .hits
             .iter()
@@ -4803,7 +4806,7 @@ impl MahamApp {
                     height: 38.0,
                     text_size: 15.0,
                     icon_size: 18.0,
-                    placeholder: "Search tasks, Docs, Whiteboards, Lists, Spaces, and Goals",
+                    placeholder: "Search tasks, Docs, Whiteboards, Lists, Spaces, and Goals. Try assignee:me or list:\"Work/Design\"",
                     hint: Some("Esc"),
                     hint_tooltip: Some("Close search"),
                     id_salt: "global-search-input",
@@ -5019,6 +5022,14 @@ impl MahamApp {
                     }
                 }
             });
+            if !operator_filters.is_empty() {
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("Query operators override the chips above.")
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                );
+            }
             ui.add_space(8.0);
             ui.separator();
             ui.add_space(4.0);

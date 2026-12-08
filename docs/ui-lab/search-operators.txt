@@ -1,0 +1,13 @@
+# Search operators: open workspace search and filter with status/list/assignee
+# operators. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/search-operators-workspace `
+#       --script docs/ui-lab/search-operators.txt --out target/ui-lab/search-operators
+resize 1440x1000
+hotkey ctrl+f
+type "status:\"Done\" list:\"Work/Website/Design\""
+shot search-operators
+hotkey ctrl+a
+type "assignee:\"Sikka Agents\""
+shot search-operators-assignee

@@ -997,13 +997,18 @@ still TODO.
   it with the query as its name; the empty overlay then lists up to six saved
   searches above the recent ones, each with a star icon, a click-to-apply row,
   and a delete control. Saved searches persist in preferences, are trimmed and
-  de-duplicated case-insensitively, and cap at twenty entries. Reference:
+  de-duplicated case-insensitively, and cap at twenty entries. Query operators
+  `assignee:me`, `status:"Done"`, `tag:bug`, and `list:"Work/Website/Design"`
+  apply on top of the chips; person names resolve to ids, and a filter-only
+  query lists matching tasks without extra text. Reference:
   `target/ui-lab/search2/search-results.png`,
   `target/ui-lab/search4/search-sections.png`,
   `target/ui-lab/search7/search-assignee-filter.png`,
   `target/ui-lab/search8/search-whiteboard.png`,
   `target/ui-lab/recent-searches/recent-searches.png`, and
-  `target/ui-lab/saved-searches/saved-searches.png`.
+  `target/ui-lab/saved-searches/saved-searches.png`. Operator evidence:
+  `target/ui-lab/search-operators/search-operators.png` and
+  `search-operators-assignee.png`.
 - Task names rename in place from the row pencil. The static and editable text
   share the same 500-weight 14 px face and baseline, and the editor is rendered
   in a child UI that cannot advance the row cursor, so row height and text

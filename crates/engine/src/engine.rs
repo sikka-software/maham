@@ -967,6 +967,36 @@ impl Engine {
         )
     }
 
+    /// Splits search operators out of a query and resolves `me`, person names,
+    /// and list identities against the live workspace.
+    pub fn parse_search_query(&self, raw: &str) -> (String, crate::search::SearchFilters) {
+        let (query, mut filters) = crate::search::parse_filters(raw);
+        if filters
+            .assignee
+            .as_deref()
+            .is_some_and(|value| value.eq_ignore_ascii_case("me"))
+        {
+            filters.assignee = self.current_person().map(|person| person.id.clone());
+        }
+        if let Some(value) = filters.assignee.clone() {
+            if let Some(person) = self.config.people.iter().find(|person| {
+                person.id.eq_ignore_ascii_case(&value) || person.name.eq_ignore_ascii_case(&value)
+            }) {
+                filters.assignee = Some(person.id.clone());
+            }
+        }
+        if let Some(value) = filters.list.clone() {
+            if let Some(list) = self
+                .lists
+                .iter()
+                .find(|list| list.eq_ignore_ascii_case(&value))
+            {
+                filters.list = Some(list.clone());
+            }
+        }
+        (query, filters)
+    }
+
     pub fn counts(&self) -> Counts {
         let tasks: Vec<Task> = self
             .tasks
@@ -15928,6 +15958,27 @@ mod tests {
         let contents = std::fs::read_to_string(export).unwrap();
         assert!(contents.contains("List one task"));
         assert!(!contents.contains("List two task"));
+    }
+
+    #[test]
+    fn parses_search_operators_against_the_workspace() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Design".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        let (query, filters) = engine.parse_search_query("launch assignee:me list:\"design/work\"");
+        assert_eq!(query, "launch");
+        assert_eq!(filters.assignee.as_deref(), Some("you"));
+        assert_eq!(filters.list.as_deref(), Some("Design/Work"));
     }
 
     #[test]

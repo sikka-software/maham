@@ -69,6 +69,22 @@ impl SearchFilters {
             && self.list.is_none()
     }
 
+    /// Copies set fields from `other`, so query operators override chips.
+    pub fn overlay(&mut self, other: &Self) {
+        if other.assignee.is_some() {
+            self.assignee = other.assignee.clone();
+        }
+        if other.status.is_some() {
+            self.status = other.status.clone();
+        }
+        if other.tag.is_some() {
+            self.tag = other.tag.clone();
+        }
+        if other.list.is_some() {
+            self.list = other.list.clone();
+        }
+    }
+
     fn matches_task(&self, task: &Task) -> bool {
         if let Some(assignee) = &self.assignee {
             if !task
@@ -104,6 +120,57 @@ impl SearchFilters {
     }
 }
 
+/// Splits `assignee:`, `status:`, `tag:`, and `list:` operators out of a search
+/// string. Unknown `key:value` tokens stay in the text query.
+pub fn parse_filters(raw: &str) -> (String, SearchFilters) {
+    let mut filters = SearchFilters::default();
+    let mut text = Vec::new();
+    for token in split_query_tokens(raw) {
+        let Some((key, value)) = token.split_once(':') else {
+            text.push(token);
+            continue;
+        };
+        let value = value.trim_matches('"').trim();
+        if value.is_empty() {
+            text.push(token);
+            continue;
+        }
+        match key.to_ascii_lowercase().as_str() {
+            "assignee" => filters.assignee = Some(value.to_owned()),
+            "status" => filters.status = Some(value.to_owned()),
+            "tag" => filters.tag = Some(value.to_owned()),
+            "list" => filters.list = Some(value.to_owned()),
+            _ => text.push(token),
+        }
+    }
+    (text.join(" "), filters)
+}
+
+/// Splits on whitespace while keeping quoted values together.
+fn split_query_tokens(raw: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    for ch in raw.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                current.push(ch);
+            }
+            value if value.is_whitespace() && !quoted => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            value => current.push(value),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn search_workspace(
     query: &str,
@@ -117,7 +184,36 @@ pub fn search_workspace(
     limit: usize,
 ) -> SearchResults {
     let query = query.trim().to_lowercase();
-    if query.is_empty() || limit == 0 {
+    if query.is_empty() {
+        if filters.is_empty() || limit == 0 {
+            return SearchResults::default();
+        }
+        let mut hits: Vec<SearchHit> = tasks
+            .iter()
+            .filter(|task| filters.matches_task(task))
+            .map(|task| SearchHit {
+                kind: SearchKind::Task,
+                id: task.key(),
+                title: task.title.clone(),
+                subtitle: task
+                    .list
+                    .as_deref()
+                    .map(display_list)
+                    .unwrap_or_else(|| "Inbox".to_owned()),
+                snippet: task.body.clone(),
+                score: 20,
+            })
+            .collect();
+        hits.sort_by(|a, b| {
+            a.title
+                .to_lowercase()
+                .cmp(&b.title.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        hits.truncate(limit);
+        return SearchResults { hits };
+    }
+    if limit == 0 {
         return SearchResults::default();
     }
     let terms: Vec<&str> = query.split_whitespace().collect();
@@ -393,6 +489,32 @@ fn truncate(text: &str, limit: usize) -> String {
 mod tests {
     use super::*;
     use chrono::Utc;
+
+    #[test]
+    fn parses_search_operators_and_keeps_plain_text() {
+        let (text, filters) = parse_filters(
+            "bug assignee:me status:\"In progress\" tag:ui list:\"Work/Design\" unknown:value",
+        );
+        assert_eq!(text, "bug unknown:value");
+        assert_eq!(filters.assignee.as_deref(), Some("me"));
+        assert_eq!(filters.status.as_deref(), Some("In progress"));
+        assert_eq!(filters.tag.as_deref(), Some("ui"));
+        assert_eq!(filters.list.as_deref(), Some("Work/Design"));
+    }
+
+    #[test]
+    fn filters_only_search_returns_matching_tasks() {
+        let mut mine = Task::new("2026-12-04-mine", "Mine", Utc::now());
+        mine.assignees = vec!["you".to_owned()];
+        let other = Task::new("2026-12-04-other", "Other", Utc::now());
+        let filters = SearchFilters {
+            assignee: Some("you".to_owned()),
+            ..Default::default()
+        };
+        let results = search_workspace("", &[mine, other], &[], &[], &[], &[], &[], &filters, 10);
+        assert_eq!(results.hits.len(), 1);
+        assert_eq!(results.hits[0].title, "Mine");
+    }
 
     #[test]
     fn ranks_titles_and_searches_metadata() {

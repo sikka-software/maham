@@ -411,9 +411,10 @@ building more screens.
 - [x] **Partial:** Commands section, keyboard hints, curated empty state, and
       arrow/Enter traversal between commands and tasks. Recent commands,
       previews, and error states remain.
-- [ ] **Partial:** search supports Assignee, Status, Tag, and List chips;
-      search operators (`assignee:me`, `due:today`, `status:active`,
-      `list:...`, `tag:...`, `created:...`) remain.
+- [x] **Partial:** search supports Assignee, Status, Tag, and List chips, plus
+      `assignee:`, `status:`, `tag:`, and `list:` query operators with quoted
+      values; `me` and person names resolve to ids. `due:` and `created:`
+      operators remain.
 - [x] **Partial:** create actions for task, Doc, Whiteboard, Dashboard, List,
       Goal, Person, and Automation. Subtask, Folder, Space, Form, reminder, and
       Chat channel remain.
