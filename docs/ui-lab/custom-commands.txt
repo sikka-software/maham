@@ -1,0 +1,24 @@
+# Custom commands: add a copy-text command in Settings, then run it from the
+# command palette. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/custom-commands-workspace `
+#       --script docs/ui-lab/custom-commands.txt --out target/ui-lab/custom-commands
+resize 1440x1000
+hotkey ctrl+k
+type "settings"
+key Enter
+scroll "Custom commands" 400
+click "Custom command name"
+type "Daily standup note"
+click "Open link"
+click "Copy text"
+click "Custom command value"
+type "Standup: shipped custom commands"
+click "Add command"
+shot custom-command-added
+click "Done"
+hotkey ctrl+k
+type "daily"
+key Enter
+shot custom-command-run

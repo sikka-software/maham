@@ -1018,6 +1018,12 @@ still TODO.
   `target/ui-lab/search-views/search-views.png` and `view-opened.png`.
   Dashboard evidence: `target/ui-lab/search-dashboard/search-dashboard.png` and
   `dashboard-opened.png`.
+- Settings → **Custom commands** stores up to twenty named palette entries.
+  Each opens an external `https://`, `http://`, or `mailto:` link, or copies
+  saved text to the clipboard. Matching entries appear under **Custom** in the
+  command palette; running one opens the link or shows a copied toast.
+  Reference: `target/ui-lab/custom-commands/custom-command-added.png` and
+  `custom-command-run.png`.
 - Task names rename in place from the row pencil. The static and editable text
   share the same 500-weight 14 px face and baseline, and the editor is rendered
   in a child UI that cannot advance the row cursor, so row height and text

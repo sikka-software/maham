@@ -339,6 +339,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/search-dashboard.txt --out target/ui-lab/search-dashboard
 ```
 
+[`custom-commands.txt`](ui-lab/custom-commands.txt) adds a copy-text custom
+command in Settings and runs it from the command palette:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/custom-commands-workspace \
+    --script docs/ui-lab/custom-commands.txt --out target/ui-lab/custom-commands
+```
+
 [`related-tasks.txt`](ui-lab/related-tasks.txt) opens a task, adds a related-task
 link, and captures the panel section:
 

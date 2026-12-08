@@ -41,8 +41,8 @@ use crate::palette::{
 use crate::people::{PeoplePage, PeoplePageAction};
 use crate::platform::{Platform, WebPlatform};
 use crate::settings::{
-    display_local_path, Preferences, SettingsAction, SettingsCapabilities, SettingsPage, WeekStart,
-    WhatsNewDialog, RELEASE_NOTES_URL, USER_GUIDE_URL,
+    display_local_path, CustomCommandKind, Preferences, SettingsAction, SettingsCapabilities,
+    SettingsPage, WeekStart, WhatsNewDialog, RELEASE_NOTES_URL, USER_GUIDE_URL,
 };
 use crate::shortcuts::{self, ShortcutAction};
 use crate::statuses::StatusManager;
@@ -1891,6 +1891,13 @@ impl MahamApp {
                 self.status_manager.open_for(space);
             }
             PaletteAction::ManageTaskTypes => self.task_type_manager.open(),
+            PaletteAction::CustomCommand(command) => match command.action {
+                CustomCommandKind::OpenLink => self.open_external_link(&command.value),
+                CustomCommandKind::CopyText => {
+                    ctx.copy_text(command.value.clone());
+                    self.toast.success(format!("Copied {}", command.name));
+                }
+            },
             PaletteAction::Search => {
                 self.open_search(None);
             }
@@ -25122,6 +25129,7 @@ impl MahamApp {
             can_pick_folder,
             self.prefs.app_lock_active(),
             &self.prefs.shortcuts,
+            &self.prefs.custom_commands,
         ) {
             self.handle_palette_action(ctx, action);
         }

@@ -12,6 +12,7 @@ use maham_engine::{
 };
 
 use crate::fonts;
+use crate::settings::{CustomCommand, CustomCommandKind};
 use crate::shortcuts::{self, ShortcutAction};
 use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3, SPACE_4, SPACE_5};
 use crate::widgets::{self, ButtonStyle, Icon, PaletteLeading};
@@ -152,6 +153,8 @@ pub enum PaletteAction {
     SelectTask(String),
     /// An action on the task currently selected in the engine.
     Task(TaskAction),
+    /// A user-defined command from Settings.
+    CustomCommand(CustomCommand),
 }
 
 /// Actions the palette offers for the selected task. They mirror the task
@@ -535,6 +538,7 @@ impl PaletteState {
         self.focus = false;
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -543,6 +547,7 @@ impl PaletteState {
         can_pick_folder: bool,
         app_lock_active: bool,
         shortcuts: &BTreeMap<String, String>,
+        custom_commands: &[CustomCommand],
     ) -> Option<PaletteAction> {
         if !self.open {
             return None;
@@ -607,6 +612,7 @@ impl PaletteState {
                 tokens,
                 shortcuts,
                 ctx.os(),
+                custom_commands,
             );
             let count = items.len();
 
@@ -774,6 +780,21 @@ fn task_action_items(engine: &Engine, query: &str) -> Vec<Item> {
         .collect()
 }
 
+fn custom_command_item(command: &CustomCommand) -> Item {
+    Item {
+        section: "Custom",
+        label: command.name.clone(),
+        hint: command.action.label().to_owned(),
+        action: PaletteAction::CustomCommand(command.clone()),
+        enabled: true,
+        leading: Some(PaletteLeading::Icon(match command.action {
+            CustomCommandKind::OpenLink => Icon::ExternalLink,
+            CustomCommandKind::CopyText => Icon::Doc,
+        })),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_items(
     engine: &Engine,
     query: &str,
@@ -782,6 +803,7 @@ fn build_items(
     tokens: &Tokens,
     shortcuts: &BTreeMap<String, String>,
     os: OperatingSystem,
+    custom_commands: &[CustomCommand],
 ) -> Vec<Item> {
     let mut items = Vec::new();
     let task_items = task_action_items(engine, query);
@@ -798,6 +820,9 @@ fn build_items(
                 os,
             ));
         }
+        for command in custom_commands.iter().take(6) {
+            items.push(custom_command_item(command));
+        }
         return items;
     }
 
@@ -812,6 +837,13 @@ fn build_items(
                 shortcuts,
                 os,
             ));
+        }
+    }
+    for command in custom_commands {
+        if command.name.to_lowercase().contains(query)
+            || command.value.to_lowercase().contains(query)
+        {
+            items.push(custom_command_item(command));
         }
     }
 
@@ -1958,6 +1990,31 @@ mod tests {
     }
 
     #[test]
+    fn custom_commands_appear_and_match_queries() {
+        let engine = Engine::sample();
+        let commands = vec![CustomCommand {
+            id: "cmd-copy-standup".to_owned(),
+            name: "Copy standup notes".to_owned(),
+            action: CustomCommandKind::CopyText,
+            value: "Yesterday: ...".to_owned(),
+        }];
+        let items = build_items(
+            &engine,
+            "standup",
+            false,
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+            &commands,
+        );
+        assert!(items.iter().any(|item| {
+            item.label == "Copy standup notes"
+                && matches!(item.action, PaletteAction::CustomCommand(_))
+        }));
+    }
+
+    #[test]
     fn filter_defaults_fill_neutral_fields() {
         let mut state = opened();
         state.apply_filter_defaults(
@@ -2086,6 +2143,7 @@ mod tests {
             &palette_tokens(),
             &BTreeMap::new(),
             OperatingSystem::from_target_os(),
+            &[],
         );
         let item = locked_items
             .iter()
@@ -2101,6 +2159,7 @@ mod tests {
             &palette_tokens(),
             &BTreeMap::new(),
             OperatingSystem::from_target_os(),
+            &[],
         );
         let item = available_items
             .iter()
@@ -2123,6 +2182,7 @@ mod tests {
             &palette_tokens(),
             &BTreeMap::new(),
             OperatingSystem::from_target_os(),
+            &[],
         );
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
 
@@ -2152,6 +2212,7 @@ mod tests {
                 &palette_tokens(),
                 &BTreeMap::new(),
                 OperatingSystem::from_target_os(),
+                &[],
             );
             assert!(
                 items.iter().all(|item| item.section != "Task"),
@@ -2172,6 +2233,7 @@ mod tests {
             &palette_tokens(),
             &BTreeMap::new(),
             OperatingSystem::from_target_os(),
+            &[],
         );
 
         assert_eq!(items.first().map(|item| item.section), Some("Task"));
@@ -2224,6 +2286,7 @@ mod tests {
             &palette_tokens(),
             &BTreeMap::new(),
             OperatingSystem::from_target_os(),
+            &[],
         );
         assert!(open_items
             .iter()
@@ -2241,6 +2304,7 @@ mod tests {
             &palette_tokens(),
             &BTreeMap::new(),
             OperatingSystem::from_target_os(),
+            &[],
         );
         assert!(done_items
             .iter()
@@ -2259,6 +2323,7 @@ mod tests {
             &palette_tokens(),
             &BTreeMap::new(),
             OperatingSystem::from_target_os(),
+            &[],
         );
         let labels: Vec<&str> = items
             .iter()
@@ -2280,6 +2345,7 @@ mod tests {
             &palette_tokens(),
             &BTreeMap::new(),
             OperatingSystem::from_target_os(),
+            &[],
         );
 
         assert!(items.iter().any(|item| item.label == "New task"));

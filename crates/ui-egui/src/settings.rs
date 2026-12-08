@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike, Utc};
 use egui::{
     os::OperatingSystem, vec2, Align, Align2, CentralPanel, Checkbox, Color32, ComboBox,
-    CornerRadius, Event, Frame, Grid, Key, Label, Layout, Margin, Modifiers, RichText, ScrollArea,
-    Sense, Stroke, TextEdit, Ui,
+    CornerRadius, Event, Frame, Grid, Key, Label, Layout, Margin, Modifiers, Rect, RichText,
+    ScrollArea, Sense, Stroke, TextEdit, Ui,
 };
 use maham_engine::{
-    AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine, ExportFormat, ListMeta, Person,
-    StoreKind, Theme, MAX_AUDIT_ENTRIES,
+    slugify, AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine, ExportFormat, ListMeta,
+    Person, StoreKind, Theme, MAX_AUDIT_ENTRIES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -128,6 +128,38 @@ pub struct SavedSearch {
     pub name: String,
     /// Query applied when the entry is chosen.
     pub query: String,
+}
+
+/// What a custom command palette entry does when chosen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CustomCommandKind {
+    /// Opens `value` in the system browser.
+    #[default]
+    OpenLink,
+    /// Copies `value` to the clipboard.
+    CopyText,
+}
+
+impl CustomCommandKind {
+    pub const ALL: [Self; 2] = [Self::OpenLink, Self::CopyText];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::OpenLink => "Open link",
+            Self::CopyText => "Copy text",
+        }
+    }
+}
+
+/// One user-defined command shown in the command palette.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomCommand {
+    /// Stable key used to delete the entry.
+    pub id: String,
+    pub name: String,
+    pub action: CustomCommandKind,
+    pub value: String,
 }
 
 /// User-configurable presentation settings, stored by the host shell.
@@ -271,6 +303,9 @@ pub struct Preferences {
     /// Named queries pinned in the global search overlay, newest first.
     #[serde(default)]
     pub saved_searches: Vec<SavedSearch>,
+    /// User-defined command palette entries that open links or copy text.
+    #[serde(default)]
+    pub custom_commands: Vec<CustomCommand>,
     /// Overrides the folder name shown in the switcher, title bar, and Settings.
     #[serde(default)]
     pub workspace_display_name: String,
@@ -538,6 +573,7 @@ impl Default for Preferences {
             dashboard_bookmark: DashboardBookmark::default(),
             recent_searches: Vec::new(),
             saved_searches: Vec::new(),
+            custom_commands: Vec::new(),
             workspace_display_name: String::new(),
             workspace_description: String::new(),
             workspace_slug: String::new(),
@@ -1399,8 +1435,17 @@ struct ListMetaDraft {
 }
 
 #[derive(Debug, Default)]
+struct CustomCommandDraft {
+    name: String,
+    kind: CustomCommandKind,
+    value: String,
+    error: Option<String>,
+}
+
+#[derive(Debug, Default)]
 pub struct SettingsPage {
     open: bool,
+    custom_command: CustomCommandDraft,
     space_meta: SpaceMetaDraft,
     list_meta: ListMetaDraft,
     /// Space awaiting an archive confirmation.
@@ -1683,6 +1728,7 @@ impl SettingsPage {
                             }
                             personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
                             appearance(ui, tokens, prefs);
+                            custom_commands(ui, tokens, prefs, &mut self.custom_command);
                             app_lock(
                                 ui,
                                 tokens,
@@ -2848,6 +2894,183 @@ fn density_control(
         }
     });
     clicked.map(|index| options[index].value)
+}
+
+fn custom_commands(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    prefs: &mut Preferences,
+    draft: &mut CustomCommandDraft,
+) {
+    section(
+        ui,
+        tokens,
+        "Custom commands",
+        "Add your own command palette entries that open a link or copy saved text.",
+        |ui| {
+            if prefs.custom_commands.is_empty() {
+                ui.label(
+                    RichText::new("No custom commands yet.")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_faint),
+                );
+            } else {
+                for command in prefs.custom_commands.clone() {
+                    ui.horizontal(|ui| {
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(
+                                ui.cursor().min + vec2(9.0, 8.0),
+                                vec2(13.0, 13.0),
+                            ),
+                            match command.action {
+                                CustomCommandKind::OpenLink => Icon::ExternalLink,
+                                CustomCommandKind::CopyText => Icon::Doc,
+                            },
+                            tokens.text_muted,
+                            Color32::TRANSPARENT,
+                        );
+                        ui.add_space(24.0);
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new(&command.name)
+                                    .font(fonts::medium(11.5))
+                                    .color(tokens.text),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {}",
+                                    command.action.label(),
+                                    command.value.chars().take(64).collect::<String>()
+                                ))
+                                .font(fonts::regular(10.5))
+                                .color(tokens.text_faint),
+                            );
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::icon_button_sized(
+                                ui,
+                                tokens,
+                                Icon::Trash,
+                                &format!("Delete custom command {}", command.name),
+                                false,
+                                24.0,
+                            )
+                            .clicked()
+                            {
+                                prefs
+                                    .custom_commands
+                                    .retain(|existing| existing.id != command.id);
+                            }
+                        });
+                    });
+                    ui.add_space(SPACE_1);
+                }
+            }
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Name")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.add(
+                TextEdit::singleline(&mut draft.name)
+                    .desired_width(260.0)
+                    .hint_text("Open the design system"),
+            )
+            .accessible_name("Custom command name");
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Action")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.horizontal(|ui| {
+                        for kind in CustomCommandKind::ALL {
+                            if ui
+                                .selectable_label(draft.kind == kind, kind.label())
+                                .clicked()
+                            {
+                                draft.kind = kind;
+                            }
+                        }
+                    });
+                });
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(match draft.kind {
+                            CustomCommandKind::OpenLink => "Link",
+                            CustomCommandKind::CopyText => "Text",
+                        })
+                        .font(fonts::medium(11.0))
+                        .color(tokens.text_muted),
+                    );
+                    ui.add(
+                        TextEdit::singleline(&mut draft.value)
+                            .desired_width(320.0)
+                            .hint_text(match draft.kind {
+                                CustomCommandKind::OpenLink => "https://example.com",
+                                CustomCommandKind::CopyText => "Text to copy",
+                            }),
+                    )
+                    .accessible_name("Custom command value");
+                });
+            });
+            if let Some(error) = &draft.error {
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(error)
+                        .font(fonts::regular(10.5))
+                        .color(tokens.danger),
+                );
+            }
+            ui.add_space(SPACE_2);
+            if widgets::button(ui, tokens, "Add command", ButtonStyle::Secondary, false).clicked() {
+                let name = draft.name.trim().to_owned();
+                let value = draft.value.trim().to_owned();
+                if name.is_empty() {
+                    draft.error = Some("Give the command a name".to_owned());
+                } else if value.is_empty() {
+                    draft.error = Some("Add a link or some text".to_owned());
+                } else if prefs
+                    .custom_commands
+                    .iter()
+                    .any(|command| command.name.eq_ignore_ascii_case(&name))
+                {
+                    draft.error = Some("A command with that name already exists".to_owned());
+                } else if prefs.custom_commands.len() >= 20 {
+                    draft.error = Some("Custom commands are capped at 20".to_owned());
+                } else if draft.kind == CustomCommandKind::OpenLink
+                    && !(value.starts_with("https://")
+                        || value.starts_with("http://")
+                        || value.starts_with("mailto:"))
+                {
+                    draft.error =
+                        Some("Links should start with https://, http://, or mailto:".to_owned());
+                } else {
+                    let base = format!("cmd-{}", slugify(&name));
+                    let mut id = base.clone();
+                    let mut suffix = 2;
+                    while prefs.custom_commands.iter().any(|command| command.id == id) {
+                        id = format!("{base}-{suffix}");
+                        suffix += 1;
+                    }
+                    prefs.custom_commands.push(CustomCommand {
+                        id,
+                        name,
+                        action: draft.kind,
+                        value,
+                    });
+                    draft.name.clear();
+                    draft.value.clear();
+                    draft.error = None;
+                }
+            }
+        },
+    );
 }
 
 fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
@@ -6093,6 +6316,12 @@ mod tests {
                 id: "roadmap".to_owned(),
                 name: "Roadmap".to_owned(),
                 query: "roadmap".to_owned(),
+            }],
+            custom_commands: vec![CustomCommand {
+                id: "cmd-design-system".to_owned(),
+                name: "Design system".to_owned(),
+                action: CustomCommandKind::OpenLink,
+                value: "https://example.com/design".to_owned(),
             }],
             workspace_display_name: "Maham Studio".to_owned(),
             workspace_description: "Local-first planning".to_owned(),

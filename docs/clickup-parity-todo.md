@@ -427,8 +427,10 @@ building more screens.
 - [x] **Partial:** navigation actions for Home/My Tasks, Inbox, Docs,
       Whiteboards, Dashboards, Goals, People, Automations, and Settings. Each
       Space/Folder/List, view, Doc, and Dashboard remains.
-- [ ] Add custom commands (open a link, copy saved text, run a local script with
-      explicit permission).
+- [x] **Partial:** custom command palette entries can open an external link or
+      copy saved text. Settings → Custom commands names each entry and validates
+      links; entries are capped at 20 and can be deleted. Running local scripts
+      with explicit permission remains.
 - [ ] Add command bar access from anywhere, including a global desktop shortcut,
       and make it work without a workspace open.
 - [x] Recent searches and saved searches: the empty search overlay lists up to
