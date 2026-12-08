@@ -303,6 +303,9 @@ pub struct Preferences {
     /// Named queries pinned in the global search overlay, newest first.
     #[serde(default)]
     pub saved_searches: Vec<SavedSearch>,
+    /// Recent command palette entries by label, newest first.
+    #[serde(default)]
+    pub recent_commands: Vec<String>,
     /// User-defined command palette entries that open links or copy text.
     #[serde(default)]
     pub custom_commands: Vec<CustomCommand>,
@@ -573,6 +576,7 @@ impl Default for Preferences {
             dashboard_bookmark: DashboardBookmark::default(),
             recent_searches: Vec::new(),
             saved_searches: Vec::new(),
+            recent_commands: Vec::new(),
             custom_commands: Vec::new(),
             workspace_display_name: String::new(),
             workspace_description: String::new(),
@@ -6323,6 +6327,7 @@ mod tests {
                 action: CustomCommandKind::OpenLink,
                 value: "https://example.com/design".to_owned(),
             }],
+            recent_commands: vec!["New task".to_owned(), "Lock now".to_owned()],
             workspace_display_name: "Maham Studio".to_owned(),
             workspace_description: "Local-first planning".to_owned(),
             workspace_slug: "maham-studio".to_owned(),

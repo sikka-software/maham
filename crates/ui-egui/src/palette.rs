@@ -548,6 +548,7 @@ impl PaletteState {
         app_lock_active: bool,
         shortcuts: &BTreeMap<String, String>,
         custom_commands: &[CustomCommand],
+        recent_commands: &mut Vec<String>,
     ) -> Option<PaletteAction> {
         if !self.open {
             return None;
@@ -564,6 +565,7 @@ impl PaletteState {
         let enter = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
 
         let mut action: Option<PaletteAction> = None;
+        let mut chosen_label: Option<String> = None;
         let mut close_after = false;
 
         let modal = Modal::new(Id::unique("command-palette"))
@@ -604,7 +606,7 @@ impl PaletteState {
 
             ui.add_space(SPACE_4);
             let query = self.query.trim().to_lowercase();
-            let items = build_items(
+            let mut items = build_items(
                 engine,
                 &query,
                 can_pick_folder,
@@ -614,6 +616,29 @@ impl PaletteState {
                 ctx.os(),
                 custom_commands,
             );
+            if query.is_empty() {
+                let recent = recent_command_items(
+                    recent_commands,
+                    engine,
+                    can_pick_folder,
+                    app_lock_active,
+                    shortcuts,
+                    ctx.os(),
+                    custom_commands,
+                );
+                if !recent.is_empty() {
+                    let labels: Vec<String> =
+                        recent.iter().map(|item| item.label.clone()).collect();
+                    items.retain(|item| {
+                        !labels
+                            .iter()
+                            .any(|label| label.eq_ignore_ascii_case(&item.label))
+                    });
+                    let mut combined = recent;
+                    combined.extend(items);
+                    items = combined;
+                }
+            }
             let count = items.len();
 
             if count == 0 {
@@ -638,6 +663,9 @@ impl PaletteState {
                     if let Some(item) = items.get(self.selected) {
                         if item.enabled {
                             action = Some(item.action.clone());
+                            if matches!(item.section, "Commands" | "Custom" | "Recent") {
+                                chosen_label = Some(item.label.clone());
+                            }
                             close_after = true;
                         }
                     }
@@ -676,6 +704,9 @@ impl PaletteState {
                             }
                             if row.clicked() && item.enabled {
                                 action = Some(item.action.clone());
+                                if matches!(item.section, "Commands" | "Custom" | "Recent") {
+                                    chosen_label = Some(item.label.clone());
+                                }
                                 close_after = true;
                             }
                         }
@@ -718,6 +749,11 @@ impl PaletteState {
 
         if response.backdrop_response.clicked() {
             close_after = true;
+        }
+        if let Some(label) = chosen_label {
+            recent_commands.retain(|existing| !existing.eq_ignore_ascii_case(&label));
+            recent_commands.insert(0, label);
+            recent_commands.truncate(6);
         }
         if close_after {
             self.close();
@@ -792,6 +828,52 @@ fn custom_command_item(command: &CustomCommand) -> Item {
             CustomCommandKind::CopyText => Icon::Doc,
         })),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn recent_command_items(
+    labels: &[String],
+    engine: &Engine,
+    can_pick_folder: bool,
+    app_lock_active: bool,
+    shortcuts: &BTreeMap<String, String>,
+    os: OperatingSystem,
+    custom_commands: &[CustomCommand],
+) -> Vec<Item> {
+    let mut items = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for label in labels {
+        if items.len() >= 6 {
+            break;
+        }
+        if !seen.insert(label.to_lowercase()) {
+            continue;
+        }
+        if let Some(command) = PaletteCommand::ALL
+            .iter()
+            .copied()
+            .find(|command| command.label() == label)
+        {
+            let mut item = command_item(
+                command,
+                engine,
+                can_pick_folder,
+                app_lock_active,
+                shortcuts,
+                os,
+            );
+            item.section = "Recent";
+            items.push(item);
+        } else if let Some(command) = custom_commands
+            .iter()
+            .find(|command| command.name == *label)
+        {
+            let mut item = custom_command_item(command);
+            item.section = "Recent";
+            items.push(item);
+        }
+    }
+    items
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1987,6 +2069,39 @@ mod tests {
         let mut state = NewTaskState::default();
         state.open(None);
         state
+    }
+
+    #[test]
+    fn recent_commands_rebuild_known_entries_only() {
+        let engine = Engine::sample();
+        let commands = vec![CustomCommand {
+            id: "cmd-daily".to_owned(),
+            name: "Daily note".to_owned(),
+            action: CustomCommandKind::CopyText,
+            value: "Today".to_owned(),
+        }];
+        let items = recent_command_items(
+            &[
+                "Lock now".to_owned(),
+                "Missing command".to_owned(),
+                "LOCK NOW".to_owned(),
+                "Daily note".to_owned(),
+            ],
+            &engine,
+            false,
+            false,
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+            &commands,
+        );
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|item| item.section == "Recent"));
+        assert!(items
+            .iter()
+            .any(|item| matches!(item.action, PaletteAction::LockNow)));
+        assert!(items
+            .iter()
+            .any(|item| matches!(item.action, PaletteAction::CustomCommand(_))));
     }
 
     #[test]

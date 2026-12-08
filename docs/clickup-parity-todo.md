@@ -410,8 +410,9 @@ building more screens.
       create/navigation/action commands plus a Commands section. Forms and Chat
       results are postponed with those features.
 - [x] **Partial:** Commands section, keyboard hints, curated empty state, and
-      arrow/Enter traversal between commands and tasks. Recent commands,
-      previews, and error states remain.
+      arrow/Enter traversal between commands and tasks. The empty palette now
+      lists the six most recent commands and custom entries. Previews and error
+      states remain.
 - [x] **Partial:** search supports Assignee, Status, Tag, and List chips, plus
       `assignee:`, `status:`, `tag:`, `list:`, `due:`, and `created:` query
       operators with quoted values; `me` and person names resolve to ids.

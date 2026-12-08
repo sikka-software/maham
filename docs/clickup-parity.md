@@ -1024,6 +1024,10 @@ still TODO.
   command palette; running one opens the link or shows a copied toast.
   Reference: `target/ui-lab/custom-commands/custom-command-added.png` and
   `custom-command-run.png`.
+- The empty command palette lists up to six **Recent** commands ahead of the
+  curated set, newest first. Running a command records its label, case-insensitive
+  duplicates are removed, and custom command entries participate too. Reference:
+  `target/ui-lab/palette-recent/palette-recent.png`.
 - Task names rename in place from the row pencil. The static and editable text
   share the same 500-weight 14 px face and baseline, and the editor is rendered
   in a child UI that cannot advance the row cursor, so row height and text

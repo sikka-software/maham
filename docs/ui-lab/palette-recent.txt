@@ -1,0 +1,12 @@
+# Recent commands: run a palette command, then reopen the empty palette to see it
+# under Recent. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/palette-recent-workspace `
+#       --script docs/ui-lab/palette-recent.txt --out target/ui-lab/palette-recent
+resize 1440x1000
+hotkey ctrl+k
+type "refresh"
+key Enter
+hotkey ctrl+k
+shot palette-recent

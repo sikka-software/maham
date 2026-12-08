@@ -348,6 +348,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/custom-commands.txt --out target/ui-lab/custom-commands
 ```
 
+[`palette-recent.txt`](ui-lab/palette-recent.txt) runs a command and reopens the
+empty palette to show the Recent section:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/palette-recent-workspace \
+    --script docs/ui-lab/palette-recent.txt --out target/ui-lab/palette-recent
+```
+
 [`related-tasks.txt`](ui-lab/related-tasks.txt) opens a task, adds a related-task
 link, and captures the panel section:
 

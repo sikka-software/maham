@@ -25130,6 +25130,7 @@ impl MahamApp {
             self.prefs.app_lock_active(),
             &self.prefs.shortcuts,
             &self.prefs.custom_commands,
+            &mut self.prefs.recent_commands,
         ) {
             self.handle_palette_action(ctx, action);
         }
