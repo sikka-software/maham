@@ -5665,6 +5665,7 @@ impl MahamApp {
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_settings: Option<String> = None;
         let mut pending_folder_overview: Option<String> = None;
+        let mut pending_folder_duplicate: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
         let mut pending_task_move: Option<(String, String)> = None;
         let mut pending_list_move: Option<(String, String, Option<String>)> = None;
@@ -6291,6 +6292,7 @@ impl MahamApp {
                                         &mut pending_folder_delete,
                                         &mut pending_folder_settings,
                                         &mut pending_folder_overview,
+                                        &mut pending_folder_duplicate,
                                     );
                                 });
                                 egui::Popup::menu(&folder_row.more).show(|ui| {
@@ -6305,6 +6307,7 @@ impl MahamApp {
                                         &mut pending_folder_delete,
                                         &mut pending_folder_settings,
                                         &mut pending_folder_overview,
+                                        &mut pending_folder_duplicate,
                                     );
                                 });
                                 egui::Popup::menu(&folder_row.add).show(|ui| {
@@ -6645,6 +6648,18 @@ impl MahamApp {
         if let Some(folder) = pending_folder_overview {
             self.folder_overview.open(&folder);
         }
+        if let Some(folder) = pending_folder_duplicate {
+            match self.engine.execute(Command::DuplicateFolder { folder }) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.success(notice);
+                    }
+                }
+                Err(err) => self
+                    .toast
+                    .error(format!("Could not duplicate folder: {err}")),
+            }
+        }
         if let Some((key, list)) = pending_task_move {
             match self.engine.execute(Command::MoveTaskToList {
                 key,
@@ -6696,6 +6711,7 @@ impl MahamApp {
         let mut pending_folder_rename: Option<String> = None;
         let mut pending_folder_settings: Option<String> = None;
         let mut pending_folder_overview: Option<String> = None;
+        let mut pending_folder_duplicate: Option<String> = None;
         let mut pending_folder_delete: Option<String> = None;
         let mut pending_task_move: Option<(String, String)> = None;
         let mut pending_list_move: Option<(String, String, Option<String>)> = None;
@@ -6999,6 +7015,7 @@ impl MahamApp {
                                 &mut pending_folder_delete,
                                 &mut pending_folder_settings,
                                 &mut pending_folder_overview,
+                                &mut pending_folder_duplicate,
                             );
                         });
                         egui::Popup::menu(&folder_row.more).show(|ui| {
@@ -7013,6 +7030,7 @@ impl MahamApp {
                                 &mut pending_folder_delete,
                                 &mut pending_folder_settings,
                                 &mut pending_folder_overview,
+                                &mut pending_folder_duplicate,
                             );
                         });
                         egui::Popup::menu(&folder_row.add).show(|ui| {
@@ -7256,6 +7274,18 @@ impl MahamApp {
         }
         if let Some(folder) = pending_folder_overview {
             self.folder_overview.open(&folder);
+        }
+        if let Some(folder) = pending_folder_duplicate {
+            match self.engine.execute(Command::DuplicateFolder { folder }) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.success(notice);
+                    }
+                }
+                Err(err) => self
+                    .toast
+                    .error(format!("Could not duplicate folder: {err}")),
+            }
         }
         if let Some((key, list)) = pending_task_move {
             match self.engine.execute(Command::MoveTaskToList {
@@ -28904,9 +28934,22 @@ fn folder_menu(
     delete: &mut Option<String>,
     settings: &mut Option<String>,
     overview: &mut Option<String>,
+    duplicate: &mut Option<String>,
 ) {
     if widgets::menu_item(ui, tokens, Icon::Eye, "Folder overview", tokens.text_muted).clicked() {
         *overview = Some(folder.to_owned());
+        ui.close();
+    }
+    if widgets::menu_item(
+        ui,
+        tokens,
+        Icon::Layers,
+        "Duplicate folder",
+        tokens.text_muted,
+    )
+    .clicked()
+    {
+        *duplicate = Some(folder.to_owned());
         ui.close();
     }
     if widgets::menu_item(ui, tokens, Icon::List, "New list", MENU_BLUE).clicked() {

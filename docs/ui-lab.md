@@ -465,6 +465,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/folder-overview.txt --out target/ui-lab/folder-overview
 ```
 
+[`folder-duplicate.txt`](ui-lab/folder-duplicate.txt) duplicates a Folder with
+its lists and tasks:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/folder-duplicate-workspace \
+    --script docs/ui-lab/folder-duplicate.txt --out target/ui-lab/folder-duplicate
+```
+
 [`related-tasks.txt`](ui-lab/related-tasks.txt) opens a task, adds a related-task
 link, and captures the panel section:
 

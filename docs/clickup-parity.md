@@ -1257,6 +1257,10 @@ still TODO.
   in Settings → Folders with **Restore**; lists and tasks come back together.
   Reference: `target/ui-lab/folder-settings/folder-archived.png` and
   `folder-restored.png`.
+- **Duplicate folder** copies the folder metadata, all its lists, list metadata
+  and statuses, and tasks with subtasks into a unique sibling folder
+  (`Website copy`, `Website copy 2`). Folder templates cover reusable copies.
+  Reference: `target/ui-lab/folder-duplicate/folder-duplicated.png`.
 - The sidebar Folder menu → **Folder overview** opens a read-only panel with the
   Space breadcrumb, privacy label, list/task/open/done/overdue counts, per-list
   open totals with **Open** links, recent tasks, and a Folder settings shortcut.

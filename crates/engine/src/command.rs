@@ -447,6 +447,10 @@ pub enum Command {
     RestoreFolder {
         folder: String,
     },
+    /// Copies a folder, its lists, metadata, and tasks into a new folder.
+    DuplicateFolder {
+        folder: String,
+    },
     CreateSpace {
         name: String,
     },

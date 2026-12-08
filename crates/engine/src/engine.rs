@@ -1469,6 +1469,7 @@ impl Engine {
             Command::RenameFolder { from, to } => self.rename_folder(from, to),
             Command::DeleteFolder { name } => self.delete_folder(name),
             Command::ArchiveFolder { folder } => self.archive_folder(folder),
+            Command::DuplicateFolder { folder } => self.duplicate_folder(folder),
             Command::RestoreFolder { folder } => self.restore_folder(folder),
             Command::CreateSpace { name } => self.create_space(name),
             Command::SetSpaceMeta {
@@ -2625,6 +2626,12 @@ impl Engine {
             Command::ArchiveFolder { folder } => Some(make(
                 "ArchiveFolder",
                 format!("Archived folder \"{folder}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::DuplicateFolder { folder } => Some(make(
+                "DuplicateFolder",
+                format!("Duplicated folder \"{folder}\""),
                 None,
                 AuditSnapshot::Always,
             )),
@@ -8084,6 +8091,105 @@ impl Engine {
         }
         self.reload_from_store(true)?;
         Ok(Outcome::notice(format!("Archived folder '{folder}'")))
+    }
+
+    fn duplicate_folder(&mut self, folder: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let source = self
+            .folders
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(folder.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Folder '{folder}' was not found")))?;
+        let space = list_space(&source)
+            .ok_or_else(|| EngineError::InvalidList("A folder must belong to a space".to_owned()))?
+            .to_owned();
+        let folder_name = list_name(&source);
+        let base = format!("{folder_name} copy");
+        let mut target_name = base.clone();
+        let mut suffix = 2;
+        let target = loop {
+            let candidate = list_key(&space, &target_name);
+            let taken = self
+                .folders
+                .iter()
+                .chain(self.archived_folders.iter())
+                .any(|existing| existing.eq_ignore_ascii_case(&candidate));
+            if !taken {
+                break candidate;
+            }
+            target_name = format!("{base} {suffix}");
+            suffix += 1;
+        };
+        {
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.create_folder(&target)?;
+        }
+        self.folders.push(target.clone());
+        self.folders.sort_by_key(|name| name.to_lowercase());
+        if let Some(meta) = self.config.folder_meta.get(&source).cloned() {
+            self.config.folder_meta.insert(target.clone(), meta);
+        }
+
+        let source_lists: Vec<String> = self
+            .lists
+            .iter()
+            .filter(|list| {
+                list_space(list) == Some(space.as_str()) && list_folder(list) == Some(folder_name)
+            })
+            .cloned()
+            .collect();
+        let mut list_pairs = Vec::new();
+        for list in &source_lists {
+            let target_list = list_key(&target, list_name(list));
+            {
+                let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+                store.create_list(&target_list)?;
+            }
+            self.lists.push(target_list.clone());
+            if let Some(meta) = self.config.list_meta.get(list).cloned() {
+                self.config.list_meta.insert(target_list.clone(), meta);
+            }
+            if let Some(statuses) = self.config.list_statuses.get(list).cloned() {
+                self.config
+                    .list_statuses
+                    .insert(target_list.clone(), statuses);
+            }
+            list_pairs.push((list.clone(), target_list));
+        }
+        self.lists.sort_by_key(|name| name.to_lowercase());
+        self.save_config()?;
+
+        for (source_list, target_list) in list_pairs {
+            let top_level: Vec<TaskKey> = self
+                .tasks
+                .iter()
+                .filter(|task| {
+                    task.list.as_deref() == Some(source_list.as_str()) && task.parent.is_none()
+                })
+                .map(Task::key)
+                .collect();
+            for key in top_level {
+                self.duplicate_task_with_options(
+                    &key,
+                    DuplicateOptions {
+                        destination_list: Some(target_list.clone()),
+                        include_subtasks: true,
+                        ..Default::default()
+                    },
+                )?;
+            }
+        }
+
+        self.reload_from_store(true)?;
+        self.list_filter = ListFilter::Folder {
+            space,
+            folder: list_name(&target).to_owned(),
+        };
+        Ok(Outcome::notice(format!(
+            "Duplicated folder to '{}'",
+            list_name(&target)
+        )))
     }
 
     fn restore_folder(&mut self, folder: String) -> Result<Outcome, EngineError> {
@@ -17193,6 +17299,112 @@ mod tests {
             .any(|folder| folder == "Work/Website"));
         assert!(engine.archived_folders().is_empty());
         assert_eq!(engine.task(&key).unwrap().title, "Inside folder");
+    }
+
+    #[test]
+    fn duplicate_folder_copies_lists_metadata_and_tasks() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "S".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        for name in ["Design", "Marketing"] {
+            engine
+                .execute(Command::CreateList {
+                    space: "S".to_owned(),
+                    folder: Some("Website".to_owned()),
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::SetFolderMeta {
+                folder: "S/Website".to_owned(),
+                description: "Site work".to_owned(),
+                color: String::new(),
+                icon: String::new(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetListMeta {
+                list: "S/Website/Design".to_owned(),
+                meta: ListMeta {
+                    description: "Design work".to_owned(),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let parent = engine
+            .execute(Command::CreateTask {
+                title: "Homepage".to_owned(),
+                list: Some("S/Website/Design".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::CreateSubtask {
+                parent,
+                title: "Hero".to_owned(),
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::DuplicateFolder {
+                folder: "S/Website".to_owned(),
+            })
+            .unwrap();
+        assert!(engine
+            .folders()
+            .iter()
+            .any(|folder| folder == "S/Website copy"));
+        assert_eq!(
+            engine
+                .config()
+                .folder_meta
+                .get("S/Website copy")
+                .unwrap()
+                .description,
+            "Site work"
+        );
+        assert_eq!(
+            engine
+                .config()
+                .list_meta
+                .get("S/Website copy/Design")
+                .unwrap()
+                .description,
+            "Design work"
+        );
+        let copies: Vec<_> = engine
+            .tasks()
+            .iter()
+            .filter(|task| task.list.as_deref() == Some("S/Website copy/Design"))
+            .collect();
+        assert_eq!(copies.len(), 2);
+        let copied_parent = copies.iter().find(|task| task.title == "Homepage").unwrap();
+        let copied_child = copies.iter().find(|task| task.title == "Hero").unwrap();
+        assert_eq!(
+            copied_child.parent.as_deref(),
+            Some(copied_parent.key().as_str())
+        );
+
+        engine
+            .execute(Command::DuplicateFolder {
+                folder: "S/Website".to_owned(),
+            })
+            .unwrap();
+        assert!(engine
+            .folders()
+            .iter()
+            .any(|folder| folder == "S/Website copy 2"));
     }
 
     #[test]
