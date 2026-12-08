@@ -419,7 +419,7 @@ building more screens.
       Relative windows cover today, tomorrow, overdue, week, month, and year as
       appropriate. Custom date expressions remain.
 - [x] **Partial:** create actions for task, Doc, Whiteboard, Dashboard, List,
-      Goal, Person, and Automation. Subtask, Folder, Space, Form, reminder, and
+      Folder, Space, Goal, Person, and Automation. Subtask, Form, reminder, and
       Chat channel remain.
 - [x] **Partial:** task actions for complete/reopen, assign to me, due today/
       tomorrow, watch/unwatch, duplicate, archive, copy key, and delete with

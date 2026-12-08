@@ -1874,6 +1874,22 @@ impl MahamApp {
                     self.open_new_task();
                 }
             }
+            PaletteAction::NewSpace => {
+                if self.engine.has_workspace() {
+                    self.open_new_space();
+                }
+            }
+            PaletteAction::NewFolder => {
+                if self.engine.has_workspace() {
+                    let space = self
+                        .status_scope_space()
+                        .or_else(|| self.engine.spaces().first().cloned());
+                    match space {
+                        Some(space) => self.open_new_folder(&space),
+                        None => self.toast.info("Create a Space first"),
+                    }
+                }
+            }
             PaletteAction::NewList => {
                 if self.engine.has_workspace() {
                     self.open_new_list(None);

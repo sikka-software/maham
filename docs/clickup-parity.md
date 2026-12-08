@@ -979,9 +979,9 @@ still TODO.
   `target/ui-lab/saved-filter/saved-filter-list.png`, and
   `target/clickup/clickup-filter-menu.png`.
 - The command palette (`Ctrl/Cmd + K`) lists create, navigation, and action
-  commands above task results. Commands cover new task/list/doc/whiteboard/
-  dashboard/goal/person/automation; Home, Inbox, Docs, Whiteboards, Dashboards,
-  Goals, People, Automations, Settings; toggle theme, sync Git, search, open
+  commands above task results. Commands cover new task/space/folder/list/doc/
+  whiteboard/dashboard/goal/person/automation; Home, Inbox, Docs, Whiteboards,
+  Dashboards, Goals, People, Automations, Settings; toggle theme, sync Git, search, open
   workspace, refresh, and manage statuses. Empty query shows a curated launchpad;
   only real shortcuts are shown; arrow keys traverse commands and tasks and
   Enter runs the selection. When a task is selected, a Task section adds
@@ -990,7 +990,9 @@ still TODO.
   confirmation. Reference:
   `target/ui-lab/palette/palette-commands.png`,
   `palette-commands-search.png`, and `palette-command-selected.png`,
-  `target/ui-lab/task-actions/palette-task-actions.png`.
+  `target/ui-lab/task-actions/palette-task-actions.png`, and
+  `target/ui-lab/palette-create/palette-new-space.png`,
+  `new-space.png`, and `new-folder.png`.
 - The rail **Search** item, `Ctrl/Cmd + J`, `Ctrl/Cmd + F`, `/`, the command
   palette, or Enter in the top search field opens a global search overlay.
   It ranks tasks, Docs, Whiteboards, Lists, Spaces, Goals, People, saved

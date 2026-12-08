@@ -1,0 +1,23 @@
+# Command palette creation: create a Space and a Folder without leaving the
+# palette. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/palette-create-workspace `
+#       --script docs/ui-lab/palette-create.txt --out target/ui-lab/palette-create
+resize 1440x1000
+hotkey ctrl+k
+type "new space"
+shot palette-new-space
+key Enter
+hotkey ctrl+a
+type "Research"
+key Enter
+shot new-space
+click "Work"
+hotkey ctrl+k
+type "new folder"
+key Enter
+hotkey ctrl+a
+type "Campaigns"
+click "Create Folder"
+shot new-folder

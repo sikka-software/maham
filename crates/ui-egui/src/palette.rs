@@ -125,6 +125,8 @@ fn status_field(
 #[derive(Debug, Clone)]
 pub enum PaletteAction {
     NewTask,
+    NewSpace,
+    NewFolder,
     NewList,
     NewDoc,
     NewWhiteboard,
@@ -268,6 +270,8 @@ impl TaskAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PaletteCommand {
     NewTask,
+    NewSpace,
+    NewFolder,
     NewList,
     NewDoc,
     NewWhiteboard,
@@ -295,8 +299,10 @@ enum PaletteCommand {
 }
 
 impl PaletteCommand {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 27] = [
         Self::NewTask,
+        Self::NewSpace,
+        Self::NewFolder,
         Self::NewList,
         Self::NewDoc,
         Self::NewWhiteboard,
@@ -330,6 +336,8 @@ impl PaletteCommand {
     fn label(self) -> &'static str {
         match self {
             Self::NewTask => "New task",
+            Self::NewSpace => "New space",
+            Self::NewFolder => "New folder",
             Self::NewList => "New list",
             Self::NewDoc => "New doc",
             Self::NewWhiteboard => "New whiteboard",
@@ -385,6 +393,8 @@ impl PaletteCommand {
     fn category(self) -> &'static str {
         match self {
             Self::NewTask => "Task",
+            Self::NewSpace => "Space",
+            Self::NewFolder => "Folder",
             Self::NewList => "Folder",
             Self::NewDoc => "Doc",
             Self::NewWhiteboard => "Canvas",
@@ -415,6 +425,8 @@ impl PaletteCommand {
     fn icon(self) -> Icon {
         match self {
             Self::NewTask => Icon::Plus,
+            Self::NewSpace => Icon::Layers,
+            Self::NewFolder => Icon::Folder,
             Self::NewList => Icon::List,
             Self::NewDoc | Self::Docs => Icon::Doc,
             Self::NewWhiteboard | Self::Whiteboards => Icon::Sticky,
@@ -439,6 +451,8 @@ impl PaletteCommand {
     fn action(self) -> PaletteAction {
         match self {
             Self::NewTask => PaletteAction::NewTask,
+            Self::NewSpace => PaletteAction::NewSpace,
+            Self::NewFolder => PaletteAction::NewFolder,
             Self::NewList => PaletteAction::NewList,
             Self::NewDoc => PaletteAction::NewDoc,
             Self::NewWhiteboard => PaletteAction::NewWhiteboard,
@@ -500,6 +514,8 @@ impl PaletteCommand {
             Self::LockNow => "lock screen passcode privacy security",
             Self::Search => "search find everything",
             Self::NewTask => "create add task",
+            Self::NewSpace => "create add space workspace",
+            Self::NewFolder => "create add folder",
             Self::NewList => "create add list",
             Self::NewDoc => "create add document",
             Self::NewWhiteboard => "create add canvas",
@@ -2210,6 +2226,37 @@ mod tests {
         assert!(items
             .iter()
             .any(|item| matches!(item.action, PaletteAction::CustomCommand(_))));
+    }
+
+    #[test]
+    fn space_and_folder_commands_match_creation_queries() {
+        let engine = Engine::sample();
+        let items = build_items(
+            &engine,
+            "space",
+            false,
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+            &[],
+        );
+        assert!(items
+            .iter()
+            .any(|item| matches!(item.action, PaletteAction::NewSpace)));
+        let items = build_items(
+            &engine,
+            "folder",
+            false,
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+            &[],
+        );
+        assert!(items
+            .iter()
+            .any(|item| matches!(item.action, PaletteAction::NewFolder)));
     }
 
     #[test]
