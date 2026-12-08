@@ -39,12 +39,12 @@ pub use model::{
     list_key, list_key_in, list_name, list_space, normalize_assignees, normalize_tags,
     parse_duration, shift_date, slugify, split_list_key, split_task_key, task_id_for, task_key,
     title_from_id, ActivityEntry, Attachment, Automation, AutomationAction, AutomationRun,
-    AutomationTrigger, Checklist, ChecklistItem, Comment, CompletionWarnings, Doc, DocPatch,
-    DocTemplate, DocVersion, DocVersionContent, DuplicateOptions, FieldValue, Goal, GoalPatch,
-    GoalTarget, GoalTargetKind, GoalUpdate, MergeOptions, Person, Priority, Reaction, Recurrence,
-    RecurrenceFrequency, Reminder, Status, StatusDef, StatusTemplate, Task, TaskId, TaskKey,
-    TaskPatch, TaskTemplate, TaskTypeDef, TimeEntry, TrashEntry, Whiteboard, WhiteboardEdge,
-    WhiteboardNode, WhiteboardNodeKind, TASK_TYPE_ICONS,
+    AutomationTrigger, Checklist, ChecklistItem, Comment, CompletionWarnings, Doc, DocExportFormat,
+    DocPatch, DocTemplate, DocVersion, DocVersionContent, DuplicateOptions, FieldValue, Goal,
+    GoalPatch, GoalTarget, GoalTargetKind, GoalUpdate, MergeOptions, Person, Priority, Reaction,
+    Recurrence, RecurrenceFrequency, Reminder, Status, StatusDef, StatusTemplate, Task, TaskId,
+    TaskKey, TaskPatch, TaskTemplate, TaskTypeDef, TimeEntry, TrashEntry, Whiteboard,
+    WhiteboardEdge, WhiteboardNode, WhiteboardNodeKind, TASK_TYPE_ICONS,
 };
 pub use rollup::{
     direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, BreadcrumbEntry,

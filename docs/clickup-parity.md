@@ -693,10 +693,12 @@ still TODO.
   `target/ui-lab/docs-management/docs-favorites-sorted.png`,
   `docs-archived.png`, and `docs-duplicate.png`.
 - The Docs tree search matches page titles and body text. The open page's
-  **Export** action saves the current editor text, then writes a standalone
-  Markdown file with its frontmatter into the folder chosen in the native
-  picker, adding ` (2)`, ` (3)` to avoid overwriting. Reference:
-  `target/ui-lab/doc-export/doc-export.png` and `doc-search-body.png`.
+  **Export** menu writes Markdown with frontmatter or a standalone styled HTML
+  document (headings, emphasis, lists, task lists, code fences, tables, links,
+  images) into the folder chosen in the native picker, adding ` (2)`, ` (3)` to
+  avoid overwriting. Reference: `target/ui-lab/doc-export/doc-export.png`,
+  `doc-search-body.png`, and
+  `target/ui-lab/doc-html-export/doc-export-menu.png`.
 - A page's **Backlinks (N)** header menu lists every non-archived page whose
   body links to it with `[[Title]]` or `[[Title|alias]]`, resolving titles
   case-insensitively and opening the source page on click. Reference:

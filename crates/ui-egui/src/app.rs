@@ -9484,7 +9484,7 @@ impl MahamApp {
     }
 
     /// Saves the open Doc, then writes it as Markdown into a chosen folder.
-    fn export_doc_page(&mut self, id: &str) {
+    fn export_doc_page(&mut self, id: &str, format: maham_engine::DocExportFormat) {
         self.save_doc();
         if !self.platform.supports_file_export() {
             self.toast
@@ -9497,6 +9497,7 @@ impl MahamApp {
         match self.engine.execute(Command::ExportDoc {
             doc_id: id.to_owned(),
             destination,
+            format,
         }) {
             Ok(outcome) => {
                 if let Some(notice) = outcome.notice {
@@ -11721,19 +11722,54 @@ impl MahamApp {
                                                         self.delete_doc_page(&id);
                                                     }
                                                 }
-                                                if widgets::button(
+                                                let export = widgets::button(
                                                     ui,
                                                     tokens,
                                                     "Export",
                                                     ButtonStyle::Ghost,
                                                     false,
-                                                )
-                                                .clicked()
-                                                {
-                                                    if let Some(id) = self.selected_doc.clone() {
-                                                        self.export_doc_page(&id);
+                                                );
+                                                egui::Popup::menu(&export).show(|ui| {
+                                                    widgets::menu_ui(ui, tokens);
+                                                    if widgets::menu_item(
+                                                        ui,
+                                                        tokens,
+                                                        Icon::Doc,
+                                                        "Export as Markdown",
+                                                        tokens.text,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        if let Some(id) =
+                                                            self.selected_doc.clone()
+                                                        {
+                                                            self.export_doc_page(
+                                                                &id,
+                                                                maham_engine::DocExportFormat::Markdown,
+                                                            );
+                                                        }
+                                                        ui.close();
                                                     }
-                                                }
+                                                    if widgets::menu_item(
+                                                        ui,
+                                                        tokens,
+                                                        Icon::ExternalLink,
+                                                        "Export as HTML",
+                                                        tokens.text,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        if let Some(id) =
+                                                            self.selected_doc.clone()
+                                                        {
+                                                            self.export_doc_page(
+                                                                &id,
+                                                                maham_engine::DocExportFormat::Html,
+                                                            );
+                                                        }
+                                                        ui.close();
+                                                    }
+                                                });
                                                 if !backlinks.is_empty() {
                                                     let button = widgets::button(
                                                         ui,

@@ -1,0 +1,11 @@
+# Doc export menu: choose Markdown or HTML for the open page. Run from the
+# repository root with a Docs workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/doc-html-export-workspace `
+#       --script docs/ui-lab/doc-html-export.txt --out target/ui-lab/doc-html-export
+resize 1440x1000
+click "Docs"
+click "Roadmap"
+click "Export"
+shot doc-export-menu

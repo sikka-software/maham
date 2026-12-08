@@ -8,7 +8,9 @@ use std::path::PathBuf;
 use crate::backup::ExportFormat;
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
-use crate::model::{DocPatch, DocVersion, FieldValue, GoalPatch, StatusDef, TaskKey, TaskPatch};
+use crate::model::{
+    DocExportFormat, DocPatch, DocVersion, FieldValue, GoalPatch, StatusDef, TaskKey, TaskPatch,
+};
 use crate::view::{ColumnConfig, ListMeta, ViewKind};
 
 #[derive(Debug, Clone)]
@@ -126,6 +128,7 @@ pub enum Command {
     ExportDoc {
         doc_id: String,
         destination: PathBuf,
+        format: DocExportFormat,
     },
     /// Saves a Doc's title, body, and icon as a reusable page template.
     SaveDocAsTemplate {

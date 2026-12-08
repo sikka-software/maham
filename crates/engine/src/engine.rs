@@ -27,10 +27,10 @@ use crate::model::{
     doc_copy_title, doc_id_for, is_valid_list_name, list_folder, list_key, list_key_in, list_name,
     list_space, slugify, split_list_key, split_task_key, task_id_for, task_key, ActivityEntry,
     Attachment, Automation, AutomationAction, AutomationRun, AutomationTrigger, Checklist,
-    ChecklistItem, Comment, CompletionWarnings, Doc, DocPatch, DocTemplate, DocVersion,
-    DocVersionContent, DuplicateOptions, FieldValue, Goal, GoalPatch, GoalTarget, GoalTargetKind,
-    GoalUpdate, MergeOptions, Person, Status, StatusDef, Task, TaskKey, TaskPatch, TaskTemplate,
-    TaskTypeDef, TrashEntry, Whiteboard,
+    ChecklistItem, Comment, CompletionWarnings, Doc, DocExportFormat, DocPatch, DocTemplate,
+    DocVersion, DocVersionContent, DuplicateOptions, FieldValue, Goal, GoalPatch, GoalTarget,
+    GoalTargetKind, GoalUpdate, MergeOptions, Person, Status, StatusDef, Task, TaskKey, TaskPatch,
+    TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
 };
 use crate::rollup::{
     direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, ParentBreadcrumb,
@@ -1317,7 +1317,8 @@ impl Engine {
             Command::ExportDoc {
                 doc_id,
                 destination,
-            } => self.export_doc(&doc_id, destination),
+                format,
+            } => self.export_doc(&doc_id, destination, format),
             Command::SaveDocAsTemplate { doc_id, name } => self.save_doc_as_template(&doc_id, name),
             Command::DeleteDocTemplate { id } => self.delete_doc_template(&id),
             Command::CreateDocFromTemplate {
@@ -4730,10 +4731,15 @@ impl Engine {
         }
     }
 
-    fn export_doc(&self, doc_id: &str, destination: PathBuf) -> Result<Outcome, EngineError> {
+    fn export_doc(
+        &self,
+        doc_id: &str,
+        destination: PathBuf,
+        format: DocExportFormat,
+    ) -> Result<Outcome, EngineError> {
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = (doc_id, destination);
+            let _ = (doc_id, destination, format);
             return Err(EngineError::UnsupportedOnWeb);
         }
 
@@ -4746,19 +4752,26 @@ impl Engine {
                 .find(|doc| doc.id == doc_id)
                 .ok_or_else(|| EngineError::TaskNotFound(doc_id.to_owned()))?;
             let stem = doc_export_stem(&doc.title);
-            let mut path = destination.join(format!("{stem}.md"));
+            let mut path = destination.join(format!("{stem}.{}", format.extension()));
             let mut suffix = 2;
             while path.exists() {
-                path = destination.join(format!("{stem} ({suffix}).md"));
+                path = destination.join(format!("{stem} ({suffix}).{}", format.extension()));
                 suffix += 1;
             }
-            crate::doc_history::write_atomic(&path, &serialize_doc(doc))
+            let contents = match format {
+                DocExportFormat::Markdown => serialize_doc(doc),
+                DocExportFormat::Html => crate::markdown::doc_to_html(doc),
+            };
+            crate::doc_history::write_atomic(&path, &contents)
                 .map_err(|err| EngineError::InvalidTask(format!("Could not export Doc: {err}")))?;
             let file = path
                 .file_name()
                 .map(|file| file.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.display().to_string());
-            Ok(Outcome::notice(format!("Exported Doc to {file}")))
+            Ok(Outcome::notice(format!(
+                "Exported Doc to {file} ({})",
+                format.label()
+            )))
         }
     }
 
@@ -19641,6 +19654,7 @@ mod tests {
             .execute(Command::ExportDoc {
                 doc_id: id.clone(),
                 destination: out.path().to_path_buf(),
+                format: DocExportFormat::Markdown,
             })
             .unwrap();
         assert!(outcome.notice.unwrap().contains("Launch Plan.md"));
@@ -19650,8 +19664,20 @@ mod tests {
         assert!(raw.contains("Ship it."));
         engine
             .execute(Command::ExportDoc {
+                doc_id: id.clone(),
+                destination: out.path().to_path_buf(),
+                format: DocExportFormat::Html,
+            })
+            .unwrap();
+        let html = std::fs::read_to_string(out.path().join("Launch Plan.html")).unwrap();
+        assert!(html.starts_with("<!doctype html>"));
+        assert!(html.contains("<h1>Steps</h1>"));
+        assert!(html.contains("<p>Ship it.</p>"));
+        engine
+            .execute(Command::ExportDoc {
                 doc_id: id,
                 destination: out.path().to_path_buf(),
+                format: DocExportFormat::Markdown,
             })
             .unwrap();
         assert!(out.path().join("Launch Plan (2).md").exists());

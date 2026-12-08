@@ -1315,9 +1315,10 @@ Implement every non-AI ClickUp field type:
 - [x] **Partial:** Doc tags: pages store normalized tags in frontmatter, the page
       header adds/removes tag pills, the Docs tree searches tags, and global
       search matches them. Wiki mode remains.
-- [x] **Partial:** Docs **Export** writes the open page as a standalone Markdown
-      file (frontmatter included) into a chosen folder, with unique filenames.
-      PDF, HTML, and print remain.
+- [x] **Partial:** Docs **Export** writes the open page as Markdown or a
+      standalone HTML document with built-in styles and rendered headings,
+      emphasis, lists, task lists, code, tables, links, and images. PDF and print
+      remain.
 - [x] **Partial:** the Docs hub search matches both page titles and body text,
       and the page header's **Backlinks** menu lists non-archived pages that
       link to it with `[[Title]]` or `[[Title|alias]]`. Unlinked references

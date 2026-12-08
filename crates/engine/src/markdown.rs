@@ -260,6 +260,371 @@ pub fn serialize_doc(doc: &Doc) -> String {
     out
 }
 
+/// Renders a Doc as a standalone HTML document.
+pub fn doc_to_html(doc: &Doc) -> String {
+    let title = escape_html(&doc.title);
+    let mut out = String::new();
+    out.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    let _ = writeln!(out, "<title>{title}</title>");
+    if !doc.tags.is_empty() {
+        let tags = doc
+            .tags
+            .iter()
+            .map(|tag| escape_html(tag))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let _ = writeln!(out, "<meta name=\"tags\" content=\"{tags}\">");
+    }
+    out.push_str(
+        "<style>\
+         :root{color-scheme:light dark}\
+         body{margin:0;background:#fff;color:#1f2933;font:16px/1.65 system-ui,-apple-system,\"Segoe UI\",sans-serif}\
+         main{max-width:760px;margin:0 auto;padding:48px 24px}\
+         h1,h2,h3,h4,h5,h6{line-height:1.25;margin:1.6em 0 .6em}\
+         h1{font-size:2rem}h2{font-size:1.5rem}h3{font-size:1.25rem}\
+         p{margin:.8em 0}a{color:#3b6fd4}\
+         pre{background:#f4f6f8;padding:12px 14px;border-radius:6px;overflow:auto}\
+         code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.92em}\
+         :not(pre)>code{background:#f4f6f8;padding:2px 5px;border-radius:4px}\
+         blockquote{border-left:3px solid #d9e2ec;margin:1em 0;padding:.1em 0 .1em 16px;color:#52606d}\
+         table{border-collapse:collapse;width:100%;margin:1em 0}\
+         th,td{border:1px solid #d9e2ec;padding:6px 10px;text-align:left;vertical-align:top}\
+         img{max-width:100%;border-radius:6px}\
+         hr{border:0;border-top:1px solid #d9e2ec;margin:1.6em 0}\
+         li{margin:.2em 0}\
+         input[type=checkbox]{margin-right:6px}\
+         @media (prefers-color-scheme:dark){body{background:#121417;color:#e4e7eb}\
+         pre,:not(pre)>code{background:#1f2429}blockquote{border-color:#3e4c59;color:#9aa5b1}\
+         th,td{border-color:#3e4c59}hr{border-color:#3e4c59}a{color:#7aa7ff}}\
+         </style>\n</head>\n<body>\n<main>\n",
+    );
+    if !doc.body.trim_start().starts_with("# ") {
+        let _ = writeln!(out, "<h1>{title}</h1>");
+    }
+    out.push_str(&markdown_to_html(&doc.body));
+    out.push_str("</main>\n</body>\n</html>\n");
+    out
+}
+
+/// Renders the Markdown subset used by Docs as HTML.
+pub fn markdown_to_html(source: &str) -> String {
+    let normalized = source.replace("\r\n", "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut out = String::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            index += 1;
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            let language = trimmed.trim_start_matches('`').trim();
+            index += 1;
+            let mut code = Vec::new();
+            while index < lines.len() && !lines[index].trim().starts_with("```") {
+                code.push(lines[index]);
+                index += 1;
+            }
+            index += usize::from(index < lines.len());
+            let class = if language.is_empty() {
+                String::new()
+            } else {
+                format!(" class=\"language-{}\"", escape_html(language))
+            };
+            let _ = writeln!(
+                out,
+                "<pre><code{class}>{}</code></pre>",
+                escape_html(&code.join("\n"))
+            );
+            continue;
+        }
+        if let Some((level, text)) = heading(trimmed) {
+            let _ = writeln!(out, "<h{level}>{}</h{level}>", inline_html(text));
+            index += 1;
+            continue;
+        }
+        if is_rule(trimmed) {
+            out.push_str("<hr>\n");
+            index += 1;
+            continue;
+        }
+        if trimmed.starts_with('>') {
+            let mut quote = Vec::new();
+            while index < lines.len() && lines[index].trim_start().starts_with('>') {
+                quote.push(
+                    lines[index]
+                        .trim_start()
+                        .trim_start_matches('>')
+                        .trim_start(),
+                );
+                index += 1;
+            }
+            out.push_str("<blockquote>\n");
+            for line in quote {
+                if line.is_empty() {
+                    out.push_str("<br>");
+                } else {
+                    let _ = writeln!(out, "<p>{}</p>", inline_html(line));
+                }
+            }
+            out.push_str("</blockquote>\n");
+            continue;
+        }
+        if let Some((ordered, _)) = list_marker(line) {
+            let tag = if ordered { "ol" } else { "ul" };
+            let _ = writeln!(out, "<{tag}>");
+            while index < lines.len() {
+                let Some((item_ordered, item)) = list_marker(lines[index]) else {
+                    break;
+                };
+                if item_ordered != ordered {
+                    break;
+                }
+                let (checkbox, text) = task_item(&item);
+                match checkbox {
+                    Some(checked) => {
+                        let _ = writeln!(
+                            out,
+                            "<li><input type=\"checkbox\" disabled{}> {}</li>",
+                            if checked { " checked" } else { "" },
+                            inline_html(&text)
+                        );
+                    }
+                    None => {
+                        let _ = writeln!(out, "<li>{}</li>", inline_html(&text));
+                    }
+                }
+                index += 1;
+            }
+            let _ = writeln!(out, "</{tag}>");
+            continue;
+        }
+        if is_table_start(&lines, index) {
+            let headers = table_cells(lines[index]);
+            index += 2;
+            let _ = writeln!(out, "<table>\n<thead><tr>");
+            for header in &headers {
+                let _ = writeln!(out, "<th>{}</th>", inline_html(header));
+            }
+            out.push_str("</tr></thead>\n<tbody>\n");
+            while index < lines.len()
+                && lines[index].contains('|')
+                && !lines[index].trim().is_empty()
+            {
+                let cells = table_cells(lines[index]);
+                out.push_str("<tr>");
+                for cell in &cells {
+                    let _ = writeln!(out, "<td>{}</td>", inline_html(cell));
+                }
+                out.push_str("</tr>\n");
+                index += 1;
+            }
+            out.push_str("</tbody>\n</table>\n");
+            continue;
+        }
+        let mut paragraph = Vec::new();
+        while index < lines.len() {
+            let line = lines[index];
+            let trimmed = line.trim();
+            if trimmed.is_empty()
+                || trimmed.starts_with("```")
+                || trimmed.starts_with('>')
+                || heading(trimmed).is_some()
+                || is_rule(trimmed)
+                || list_marker(line).is_some()
+                || is_table_start(&lines, index)
+            {
+                break;
+            }
+            paragraph.push(trimmed);
+            index += 1;
+        }
+        let _ = writeln!(out, "<p>{}</p>", inline_html(&paragraph.join(" ")));
+    }
+    out
+}
+
+fn heading(line: &str) -> Option<(usize, &str)> {
+    let hashes = line.chars().take_while(|ch| *ch == '#').count();
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    let rest = line[hashes..].strip_prefix(' ')?;
+    Some((hashes, rest.trim()))
+}
+
+fn is_rule(line: &str) -> bool {
+    matches!(line, "---" | "***" | "___")
+        || (line.len() >= 3 && line.chars().all(|ch| ch == '-'))
+        || (line.len() >= 3 && line.chars().all(|ch| ch == '*'))
+}
+
+fn list_marker(line: &str) -> Option<(bool, String)> {
+    let trimmed = line.trim_start();
+    for marker in ["- ", "* ", "+ "] {
+        if let Some(rest) = trimmed.strip_prefix(marker) {
+            return Some((false, rest.to_owned()));
+        }
+    }
+    let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0 && trimmed[digits..].starts_with(". ") {
+        return Some((true, trimmed[digits + 2..].to_owned()));
+    }
+    None
+}
+
+fn task_item(item: &str) -> (Option<bool>, String) {
+    let trimmed = item.trim_start();
+    if let Some(rest) = trimmed.strip_prefix("[ ] ") {
+        return (Some(false), rest.to_owned());
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix("[x] ")
+        .or_else(|| trimmed.strip_prefix("[X] "))
+    {
+        return (Some(true), rest.to_owned());
+    }
+    (None, item.to_owned())
+}
+
+fn is_table_start(lines: &[&str], index: usize) -> bool {
+    index + 1 < lines.len()
+        && lines[index].contains('|')
+        && lines[index + 1].contains('-')
+        && lines[index + 1]
+            .trim()
+            .chars()
+            .all(|ch| matches!(ch, '|' | '-' | ':' | ' '))
+}
+
+fn table_cells(line: &str) -> Vec<String> {
+    line.trim()
+        .trim_matches('|')
+        .split('|')
+        .map(|cell| cell.trim().to_owned())
+        .collect()
+}
+
+fn inline_html(text: &str) -> String {
+    let escaped = escape_html(text);
+    let mut out = replace_pair(&escaped, "**", "<strong>", "</strong>");
+    out = replace_pair(&out, "~~", "<del>", "</del>");
+    out = replace_pair(&out, "`", "<code>", "</code>");
+    out = replace_pair(&out, "*", "<em>", "</em>");
+    out = render_images(&out);
+    out = render_links(&out);
+    out.replace("&lt;u&gt;", "<u>")
+        .replace("&lt;/u&gt;", "</u>")
+}
+
+fn replace_pair(text: &str, marker: &str, open: &str, close: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(marker) {
+        let after = &rest[start + marker.len()..];
+        let Some(end) = after.find(marker) else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        out.push_str(open);
+        out.push_str(&after[..end]);
+        out.push_str(close);
+        rest = &after[end + marker.len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn render_images(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("![") {
+        let Some(mid) = rest[start + 2..].find("](") else {
+            break;
+        };
+        let mid = start + 2 + mid;
+        let Some(end) = rest[mid + 2..].find(')') else {
+            break;
+        };
+        let end = mid + 2 + end;
+        let alt = &rest[start + 2..mid];
+        let src = &rest[mid + 2..end];
+        out.push_str(&rest[..start]);
+        if safe_media_url(src) {
+            let _ = write!(out, "<img src=\"{src}\" alt=\"{alt}\" loading=\"lazy\">");
+        } else {
+            out.push_str(alt);
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn render_links(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('[') {
+        let Some(mid) = rest[start + 1..].find("](") else {
+            break;
+        };
+        let mid = start + 1 + mid;
+        let Some(end) = rest[mid + 2..].find(')') else {
+            break;
+        };
+        let end = mid + 2 + end;
+        let label = &rest[start + 1..mid];
+        let url = &rest[mid + 2..end];
+        out.push_str(&rest[..start]);
+        if safe_link_url(url) {
+            let _ = write!(
+                out,
+                "<a href=\"{url}\" rel=\"noopener noreferrer\">{label}</a>"
+            );
+        } else {
+            out.push_str(label);
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn safe_link_url(url: &str) -> bool {
+    url.starts_with("http://")
+        || url.starts_with("https://")
+        || url.starts_with("mailto:")
+        || url.starts_with('/')
+        || url.starts_with("./")
+        || url.starts_with("../")
+}
+
+fn safe_media_url(url: &str) -> bool {
+    url.starts_with("http://")
+        || url.starts_with("https://")
+        || url.starts_with('/')
+        || url.starts_with("./")
+        || url.starts_with("../")
+}
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// Writes the shared task/Doc comment block into YAML frontmatter.
 fn write_comments(out: &mut String, comments: &[Comment]) {
     if comments.is_empty() {
@@ -916,6 +1281,24 @@ mod tests {
         let parsed = parse_doc(&text, "fallback-id").unwrap();
         assert_eq!(parsed.tags, doc.tags);
         assert_eq!(parsed, doc);
+    }
+
+    #[test]
+    fn renders_doc_markdown_as_html() {
+        let mut doc = Doc::new("page", "Tagged page");
+        doc.tags = vec!["work".to_owned()];
+        doc.body = "# Heading\n\n**Bold** and [link](https://example.com).\n\n- [x] Done\n- [ ] Todo\n\n```rust\nfn main() {}\n```\n\n| Name | Value |\n| --- | --- |\n| A | <B> |\n".to_owned();
+        let html = doc_to_html(&doc);
+        assert!(html.starts_with("<!doctype html>"));
+        assert!(html.contains("<title>Tagged page</title>"));
+        assert!(html.contains("name=\"tags\" content=\"work\""));
+        assert!(html.contains("<h1>Heading</h1>"));
+        assert!(html.contains("<strong>Bold</strong>"));
+        assert!(html.contains("<a href=\"https://example.com\""));
+        assert!(html.contains("type=\"checkbox\" disabled checked"));
+        assert!(html.contains("language-rust"));
+        assert!(html.contains("<table>"));
+        assert!(html.contains("&lt;B&gt;"));
     }
 
     #[test]

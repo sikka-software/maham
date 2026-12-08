@@ -168,6 +168,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/doc-backlinks.txt --out target/ui-lab/doc-backlinks
 ```
 
+[`doc-html-export.txt`](ui-lab/doc-html-export.txt) opens the Markdown/HTML
+export menu:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/doc-html-export-workspace \
+    --script docs/ui-lab/doc-html-export.txt --out target/ui-lab/doc-html-export
+```
+
 [`doc-template.txt`](ui-lab/doc-template.txt) saves a page as a template and
 creates a new page from it:
 

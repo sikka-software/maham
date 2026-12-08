@@ -1834,6 +1834,29 @@ impl Doc {
     }
 }
 
+/// Format for exporting a Docs page to a standalone file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocExportFormat {
+    Markdown,
+    Html,
+}
+
+impl DocExportFormat {
+    pub fn label(self) -> &'static str {
+        match self {
+            DocExportFormat::Markdown => "Markdown",
+            DocExportFormat::Html => "HTML",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            DocExportFormat::Markdown => "md",
+            DocExportFormat::Html => "html",
+        }
+    }
+}
+
 /// A reusable Docs page blueprint stored in the workspace config.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocTemplate {
