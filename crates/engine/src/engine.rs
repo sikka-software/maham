@@ -1493,7 +1493,8 @@ impl Engine {
                 description,
                 color,
                 icon,
-            } => self.set_folder_meta(&folder, description, color, icon),
+                default_view,
+            } => self.set_folder_meta(&folder, description, color, icon, default_view),
             Command::SetFolderPrivate { folder, private } => {
                 self.set_folder_private(&folder, private)
             }
@@ -1670,6 +1671,11 @@ impl Engine {
                 destination,
                 format,
             } => self.export_list(list, destination, format),
+            Command::ExportFolder {
+                folder,
+                destination,
+                format,
+            } => self.export_folder(folder, destination, format),
             Command::ClearAuditLog => self.clear_audit_log(),
             Command::Refresh => self.refresh(),
             Command::GitSync => self.git_sync(),
@@ -3156,6 +3162,12 @@ impl Engine {
             Command::ExportList { list, format, .. } => Some(make(
                 "ExportList",
                 format!("Exported list \"{list}\" as {}", format.label()),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::ExportFolder { folder, format, .. } => Some(make(
+                "ExportFolder",
+                format!("Exported folder \"{folder}\" as {}", format.label()),
                 None,
                 AuditSnapshot::Always,
             )),
@@ -7604,6 +7616,7 @@ impl Engine {
         description: String,
         color: String,
         icon: String,
+        default_view: Option<String>,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let folder = self
@@ -7628,6 +7641,11 @@ impl Engine {
                 "Unknown Folder icon '{icon}'"
             )));
         }
+        let default_view = default_view
+            .map(|value| value.trim().to_owned())
+            .filter(|value| {
+                !value.is_empty() && self.config.views.iter().any(|view| view.id == *value)
+            });
         let meta = FolderMeta {
             description: description.trim().to_owned(),
             color,
@@ -7637,10 +7655,12 @@ impl Engine {
                 .folder_meta
                 .get(&folder)
                 .is_some_and(|meta| meta.private),
+            default_view,
         };
         if meta.description.is_empty()
             && meta.color.is_empty()
             && meta.icon.is_empty()
+            && meta.default_view.is_none()
             && !meta.private
         {
             self.config.folder_meta.remove(&folder);
@@ -9934,6 +9954,47 @@ impl Engine {
             tasks.len(),
             if tasks.len() == 1 { "task" } else { "tasks" },
             list_name(&list)
+        )))
+    }
+
+    fn export_folder(
+        &mut self,
+        name: String,
+        destination: PathBuf,
+        format: ExportFormat,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        self.local_workspace_root()?;
+        let name = name.trim().to_owned();
+        let folder = self
+            .folders
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(&name))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Folder '{name}' was not found")))?;
+        let space = list_space(&folder).unwrap_or_default();
+        let folder_name = list_name(&folder);
+        let tasks: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| {
+                task.list.as_deref().is_some_and(|list| {
+                    list_space(list) == Some(space) && list_folder(list) == Some(folder_name)
+                })
+            })
+            .cloned()
+            .collect();
+        let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let path = backup::export_tasks(&tasks, &self.config.fields, &destination, format, &stamp)?;
+        let file = path
+            .file_name()
+            .map(|file| file.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        Ok(Outcome::notice(format!(
+            "Exported {} {} from {} to {file}",
+            tasks.len(),
+            if tasks.len() == 1 { "task" } else { "tasks" },
+            list_name(&folder)
         )))
     }
 
@@ -17206,8 +17267,19 @@ mod tests {
                 description: "Public site".to_owned(),
                 color: "#4A9EFF".to_owned(),
                 icon: "sparkles".to_owned(),
+                default_view: Some("view-calendar".to_owned()),
             })
             .unwrap();
+        assert_eq!(
+            engine
+                .config()
+                .folder_meta
+                .get("S/Website")
+                .unwrap()
+                .default_view
+                .as_deref(),
+            Some("view-calendar")
+        );
         engine
             .execute(Command::SetFolderPrivate {
                 folder: "S/Website".to_owned(),
@@ -17223,6 +17295,7 @@ mod tests {
                 description: String::new(),
                 color: "blue".to_owned(),
                 icon: String::new(),
+                default_view: None,
             })
             .is_err());
 
@@ -17330,6 +17403,7 @@ mod tests {
                 description: "Site work".to_owned(),
                 color: String::new(),
                 icon: String::new(),
+                default_view: None,
             })
             .unwrap();
         engine
@@ -17405,6 +17479,64 @@ mod tests {
             .folders()
             .iter()
             .any(|folder| folder == "S/Website copy 2"));
+    }
+
+    #[test]
+    fn export_folder_includes_only_its_tasks() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "S".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: Some("Website".to_owned()),
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "General".to_owned(),
+            })
+            .unwrap();
+        for (title, list) in [
+            ("Folder task", "S/Website/Design"),
+            ("Other task", "S/General"),
+        ] {
+            engine
+                .execute(Command::CreateTask {
+                    title: title.to_owned(),
+                    list: Some(list.to_owned()),
+                })
+                .unwrap();
+        }
+        let destination = crate::test_support::tempdir();
+        engine
+            .execute(Command::ExportFolder {
+                folder: "S/Website".to_owned(),
+                destination: destination.path().to_path_buf(),
+                format: ExportFormat::Csv,
+            })
+            .unwrap();
+        let export = std::fs::read_dir(destination.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("csv"))
+            .unwrap();
+        let contents = std::fs::read_to_string(export).unwrap();
+        assert!(contents.contains("Folder task"));
+        assert!(!contents.contains("Other task"));
     }
 
     #[test]

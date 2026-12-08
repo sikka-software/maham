@@ -506,6 +506,7 @@ pub enum Command {
         description: String,
         color: String,
         icon: String,
+        default_view: Option<String>,
     },
     /// Sets the local-only private label on a Folder.
     SetFolderPrivate {
@@ -853,6 +854,12 @@ pub enum Command {
     /// Writes one list's tasks to a CSV or JSON file.
     ExportList {
         list: String,
+        destination: PathBuf,
+        format: ExportFormat,
+    },
+    /// Writes one folder's tasks to a CSV or JSON file.
+    ExportFolder {
+        folder: String,
         destination: PathBuf,
         format: ExportFormat,
     },

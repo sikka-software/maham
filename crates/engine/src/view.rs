@@ -661,6 +661,9 @@ pub struct FolderMeta {
     pub icon: String,
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
+    /// Saved view id applied when this folder is opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_view: Option<String>,
 }
 
 /// Everything that describes how a workspace is presented and extended.
@@ -1043,9 +1046,15 @@ impl WorkspaceConfig {
             meta.description = meta.description.trim().to_owned();
             meta.color = meta.color.trim().to_owned();
             meta.icon = meta.icon.trim().to_owned();
+            meta.default_view = meta
+                .default_view
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
             if meta.description.is_empty()
                 && meta.color.is_empty()
                 && meta.icon.is_empty()
+                && meta.default_view.is_none()
                 && !meta.private
             {
                 continue;

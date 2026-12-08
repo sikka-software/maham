@@ -495,10 +495,10 @@ building more screens.
       scope.
 - [ ] Folder statuses and inheritance from the Space.
 - [ ] Folder custom fields and task types.
-- [ ] Folder default views and required views.
-- [x] **Partial:** Folder archive/restore, duplicate, template, and delete are
-      implemented; duplicate copies folder metadata, lists, list metadata, and
-      tasks. Folder export remains.
+- [x] **Partial:** Folder settings chooses a **Default view** applied when the
+      Folder opens. Required views and view order remain.
+- [x] **Partial:** Folder archive/restore, duplicate, template, delete, and
+      **Export Folder** (CSV/JSON of every task in the folder) are implemented.
 - [ ] Folder drag between Spaces; subfolder drag within a Folder.
 - [x] Folder-level Overview page: the sidebar Folder menu opens a read-only
       panel with task/list counts, per-list open totals, recent tasks, and a

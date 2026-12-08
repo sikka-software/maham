@@ -1,0 +1,15 @@
+# Folder default view: set a Folder's default view and reopen it to apply.
+# Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/folder-default-view-workspace `
+#       --script docs/ui-lab/folder-default-view.txt --out target/ui-lab/folder-default-view
+resize 1440x1000
+right_click "Website"
+click "Folder settings"
+scroll "Save Folder" 220
+click "Calendar view"
+click "Save Folder"
+click "Done"
+click "Website"
+shot folder-default-view

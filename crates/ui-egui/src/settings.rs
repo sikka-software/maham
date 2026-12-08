@@ -1061,11 +1061,17 @@ pub enum SettingsAction {
         description: String,
         color: String,
         icon: String,
+        default_view: Option<String>,
     },
     /// Sets the local-only private label on a Folder.
     SetFolderPrivate {
         folder: String,
         private: bool,
+    },
+    /// Picks a folder and exports one Folder's tasks.
+    ExportFolder {
+        folder: String,
+        format: ExportFormat,
     },
     /// Hides a Folder and its lists without deleting files.
     ArchiveFolder(String),
@@ -1451,6 +1457,8 @@ struct FolderMetaDraft {
     description: String,
     color: String,
     icon: String,
+    default_view: Option<String>,
+    export_format: ExportFormat,
 }
 
 #[derive(Debug, Default)]
@@ -1771,6 +1779,7 @@ impl SettingsPage {
                                 ui,
                                 tokens,
                                 engine,
+                                can_export,
                                 &mut self.folder_meta,
                                 &mut self.folder_archive_confirm,
                                 &mut action,
@@ -2135,6 +2144,7 @@ fn folder_meta(
     ui: &mut Ui,
     tokens: &Tokens,
     engine: &Engine,
+    can_export: bool,
     draft: &mut FolderMetaDraft,
     archive_confirm: &mut Option<String>,
     action: &mut Option<SettingsAction>,
@@ -2177,6 +2187,7 @@ fn folder_meta(
                 draft.description = meta.description;
                 draft.color = meta.color;
                 draft.icon = meta.icon;
+                draft.default_view = meta.default_view;
             }
             ui.horizontal_wrapped(|ui| {
                 for folder in &folders {
@@ -2255,6 +2266,62 @@ fn folder_meta(
                 .color(tokens.text_faint),
             );
             ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Default view")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let views = engine.config().views.clone();
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .selectable_label(draft.default_view.is_none(), "Default")
+                    .clicked()
+                {
+                    draft.default_view = None;
+                }
+                for view in &views {
+                    if ui
+                        .selectable_label(
+                            draft.default_view.as_deref() == Some(view.id.as_str()),
+                            format!("{} view", view.name),
+                        )
+                        .clicked()
+                    {
+                        draft.default_view = Some(view.id.clone());
+                    }
+                }
+            });
+            if can_export {
+                ui.add_space(SPACE_2);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Export")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ComboBox::from_id_salt("folder-export-format")
+                        .selected_text(draft.export_format.label())
+                        .width(90.0)
+                        .show_ui(ui, |ui| {
+                            for format in ExportFormat::ALL {
+                                ui.selectable_value(
+                                    &mut draft.export_format,
+                                    format,
+                                    format.label(),
+                                );
+                            }
+                        });
+                    if widgets::button(ui, tokens, "Export Folder", ButtonStyle::Ghost, false)
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ExportFolder {
+                            folder: selected.clone(),
+                            format: draft.export_format,
+                        });
+                    }
+                });
+            }
+            ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
                 if widgets::button(ui, tokens, "Save Folder", ButtonStyle::Secondary, false)
                     .clicked()
@@ -2264,6 +2331,7 @@ fn folder_meta(
                         description: draft.description.clone(),
                         color: draft.color.clone(),
                         icon: draft.icon.clone(),
+                        default_view: draft.default_view.clone(),
                     });
                 }
                 ui.add_space(SPACE_2);

@@ -1261,6 +1261,10 @@ still TODO.
   and statuses, and tasks with subtasks into a unique sibling folder
   (`Website copy`, `Website copy 2`). Folder templates cover reusable copies.
   Reference: `target/ui-lab/folder-duplicate/folder-duplicated.png`.
+- Folder settings chooses a **Default view**; opening the Folder applies it once.
+  **Export Folder** writes every task in the folder as CSV or JSON through the
+  native folder picker. Reference:
+  `target/ui-lab/folder-default-view/folder-default-view.png`.
 - The sidebar Folder menu → **Folder overview** opens a read-only panel with the
   Space breadcrumb, privacy label, list/task/open/done/overdue counts, per-list
   open totals with **Open** links, recent tasks, and a Folder settings shortcut.

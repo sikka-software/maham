@@ -507,6 +507,8 @@ pub struct MahamApp {
     last_view_workspace: String,
     /// List whose default view has already been applied.
     last_list_default: Option<String>,
+    /// Folder whose default view has already been applied.
+    last_folder_default: Option<String>,
     rename_view: Option<RenameViewState>,
     rename_view_focus: bool,
     tree_edit: Option<TreeEditState>,
@@ -1217,6 +1219,7 @@ impl MahamApp {
             last_view_id: None,
             last_view_workspace: String::new(),
             last_list_default: None,
+            last_folder_default: None,
             rename_view: None,
             rename_view_focus: false,
             tree_edit: None,
@@ -20783,6 +20786,39 @@ impl MahamApp {
         }
     }
 
+    /// Applies a Folder's configured default view when that Folder becomes active.
+    fn sync_folder_default_view(&mut self) {
+        let current = match self.engine.list_filter() {
+            ListFilter::Folder { space, folder } => Some(format!("{space}/{folder}")),
+            _ => None,
+        };
+        if current == self.last_folder_default {
+            return;
+        }
+        self.last_folder_default = current.clone();
+        let Some(folder) = current else {
+            return;
+        };
+        let Some(view) = self
+            .engine
+            .config()
+            .folder_meta
+            .get(&folder)
+            .and_then(|meta| meta.default_view.clone())
+        else {
+            return;
+        };
+        if self
+            .engine
+            .config()
+            .views
+            .iter()
+            .any(|saved| saved.id == view)
+        {
+            self.open_saved_view(&view);
+        }
+    }
+
     fn sync_view_state(&mut self) {
         let workspace = self.workspace_identity();
         if workspace != self.last_view_workspace {
@@ -25770,12 +25806,14 @@ impl MahamApp {
                 description,
                 color,
                 icon,
+                default_view,
             } => {
                 match self.engine.execute(Command::SetFolderMeta {
                     folder,
                     description,
                     color,
                     icon,
+                    default_view,
                 }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {
@@ -25925,6 +25963,28 @@ impl MahamApp {
                         }
                     }
                     Err(err) => self.toast.error(format!("Could not export list: {err}")),
+                }
+            }
+            SettingsAction::ExportFolder { folder, format } => {
+                if !self.platform.supports_file_export() {
+                    self.toast
+                        .info("Exporting to a file is only available in the desktop app");
+                    return;
+                }
+                let Some(destination) = self.platform.pick_export_folder() else {
+                    return;
+                };
+                match self.engine.execute(Command::ExportFolder {
+                    folder,
+                    destination,
+                    format,
+                }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not export folder: {err}")),
                 }
             }
             SettingsAction::ExportAudit => match self.engine.audit_export_text() {
@@ -26418,6 +26478,7 @@ impl eframe::App for MahamApp {
         self.editor
             .maybe_autosave(&mut self.engine, &mut self.toast);
         self.sync_list_default_view();
+        self.sync_folder_default_view();
         self.sync_view_state();
         paint_status_bar(&ctx, &self.tokens);
         self.toast.show(&ctx, &self.tokens);
