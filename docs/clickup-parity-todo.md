@@ -513,7 +513,9 @@ building more screens.
       reorder them, and hide them per List. Completing a task warns with the
       number of missing required fields and can proceed anyway. List-specific
       field definitions remain.
-- [ ] List task types and default task type.
+- [x] **Partial:** List settings chooses a **Default task type** from the
+      workspace catalogue. New tasks created in that List start with it, and the
+      New task dialog preselects it. List-specific task definitions remain.
 - [ ] List default view, required views, and view order.
 - [ ] List task ID prefix.
 - [x] **Partial:** List archive and restore move the List directory to

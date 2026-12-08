@@ -1057,6 +1057,13 @@ impl NewTaskState {
         self.focus = true;
     }
 
+    /// Applies the list's default task type unless a filter already chose one.
+    pub fn apply_default_task_type(&mut self, task_type: String) {
+        if self.task_type == DEFAULT_TASK_TYPE {
+            self.task_type = task_type;
+        }
+    }
+
     /// Applies the workspace default status unless a filter already chose one.
     pub fn apply_default_status(&mut self, status: String) {
         if self.status == NEUTRAL_STATUS {

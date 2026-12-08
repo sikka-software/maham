@@ -1439,6 +1439,7 @@ struct ListMetaDraft {
     required_fields: Vec<String>,
     field_order: Vec<String>,
     hidden_fields: Vec<String>,
+    default_task_type: Option<String>,
     export_format: ExportFormat,
     error: Option<String>,
 }
@@ -2108,6 +2109,7 @@ fn list_settings(
                 draft.required_fields = meta.required_fields;
                 draft.field_order = meta.field_order;
                 draft.hidden_fields = meta.hidden_fields;
+                draft.default_task_type = meta.default_task_type;
                 draft.error = None;
             }
             ui.horizontal_wrapped(|ui| {
@@ -2242,6 +2244,38 @@ fn list_settings(
                         });
                 });
             });
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Default task type")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let task_types = engine.config().task_types.clone();
+            let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
+            options.extend(task_types.iter().map(|task_type| {
+                (
+                    task_type.name.as_str(),
+                    Some(crate::theme::parse_color(&task_type.color).unwrap_or(tokens.text_muted)),
+                )
+            }));
+            let selected_index = draft
+                .default_task_type
+                .as_deref()
+                .and_then(|id| task_types.iter().position(|task_type| task_type.id == id))
+                .map_or(0, |index| index + 1);
+            if let Some(index) = widgets::segmented(
+                ui,
+                tokens,
+                "list-default-task-type",
+                &options,
+                Some(selected_index),
+            ) {
+                draft.default_task_type = if index == 0 {
+                    None
+                } else {
+                    Some(task_types[index - 1].id.clone())
+                };
+            }
             let custom_fields = engine.fields().to_vec();
             if !custom_fields.is_empty() {
                 ui.add_space(SPACE_2);
@@ -2400,6 +2434,7 @@ fn list_settings(
                                     required_fields: draft.required_fields.clone(),
                                     field_order: draft.field_order.clone(),
                                     hidden_fields: draft.hidden_fields.clone(),
+                                    default_task_type: draft.default_task_type.clone(),
                                     ..Default::default()
                                 },
                             });
@@ -2418,6 +2453,7 @@ fn list_settings(
                                 required_fields: draft.required_fields.clone(),
                                 field_order: draft.field_order.clone(),
                                 hidden_fields: draft.hidden_fields.clone(),
+                                default_task_type: draft.default_task_type.clone(),
                                 ..Default::default()
                             },
                         });

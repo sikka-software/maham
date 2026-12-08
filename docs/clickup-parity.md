@@ -1218,6 +1218,10 @@ still TODO.
   include required fields in bulk completion. Reference:
   `target/ui-lab/required-fields/required-fields-warning.png` and
   `target/ui-lab/list-field-order/list-field-order.png`.
+- List settings chooses a **Default task type** with a segmented control. New
+  tasks created in that List receive the type in the engine, and the New task
+  dialog preselects it unless a task-type filter already chose one. Reference:
+  `target/ui-lab/list-task-type/list-default-task-type.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format
   (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
   (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task

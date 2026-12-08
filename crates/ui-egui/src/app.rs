@@ -1412,6 +1412,17 @@ impl MahamApp {
             another,
         } = draft;
 
+        let list_default_type = list
+            .as_deref()
+            .and_then(|list| {
+                self.engine
+                    .config()
+                    .list_meta
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(list))
+                    .and_then(|(_, meta)| meta.default_task_type.clone())
+            })
+            .unwrap_or_else(|| "task".to_owned());
         let default_status = self
             .engine
             .config()
@@ -1427,7 +1438,7 @@ impl MahamApp {
                 };
                 let patch = TaskPatch {
                     status: (status != default_status).then_some(status),
-                    task_type: (task_type != "task").then_some(task_type),
+                    task_type: (task_type != list_default_type).then_some(task_type),
                     assignees: (!assignees.is_empty()).then_some(assignees),
                     priority: (priority != Priority::None).then_some(priority),
                     due_date: due_date.map(Some),
@@ -1479,11 +1490,21 @@ impl MahamApp {
         let tag = self.engine.tag_filter().map(str::to_owned);
         let task_type = self.engine.task_type_filter().map(str::to_owned);
         let due_today = self.engine.due_filter() == Some(DueFilter::Today);
+        let default_task_type = list.as_deref().and_then(|list| {
+            config
+                .list_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(list))
+                .and_then(|(_, meta)| meta.default_task_type.clone())
+        });
 
         self.new_task.open(list);
         self.new_task
             .apply_filter_defaults(status, priority, assignee, tag, task_type, due_today);
         self.new_task.apply_default_status(default_status);
+        if let Some(task_type) = default_task_type {
+            self.new_task.apply_default_task_type(task_type);
+        }
     }
 
     fn open_new_list(&mut self, space: Option<String>) {

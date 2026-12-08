@@ -3373,6 +3373,15 @@ impl Engine {
         task.status_kind = default_status.kind;
         task.status_name = default_status.name;
         task.status_color = default_status.color;
+        if let Some(default_type) = list.as_deref().and_then(|list| {
+            self.config
+                .list_meta
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(list))
+                .and_then(|(_, meta)| meta.default_task_type.clone())
+        }) {
+            task.task_type = default_type;
+        }
         apply_field_defaults(&self.config.fields, &mut task);
         task.tags = Vec::new();
         task.list = list.clone();
@@ -7250,6 +7259,18 @@ impl Engine {
         let mut seen = std::collections::BTreeSet::new();
         meta.hidden_fields
             .retain(|id| known.contains(id) && seen.insert(id.clone()));
+        meta.default_task_type = meta
+            .default_task_type
+            .take()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| {
+                !value.is_empty()
+                    && self
+                        .config
+                        .task_types
+                        .iter()
+                        .any(|task_type| task_type.id == *value)
+            });
         meta.private = self
             .config
             .list_meta
@@ -16411,6 +16432,56 @@ mod tests {
         let meta = engine.config().list_meta.get("S/Clients").unwrap();
         assert_eq!(meta.field_order, vec![region, client.clone()]);
         assert_eq!(meta.hidden_fields, vec![client]);
+    }
+
+    #[test]
+    fn list_default_task_type_applies_to_new_tasks() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "Bugs".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetListMeta {
+                list: "S/Bugs".to_owned(),
+                meta: ListMeta {
+                    default_task_type: Some("bug".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Crash on launch".to_owned(),
+                list: Some("S/Bugs".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().task_type, "bug");
+
+        engine
+            .execute(Command::SetListMeta {
+                list: "S/Bugs".to_owned(),
+                meta: ListMeta {
+                    default_task_type: Some("missing".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(engine
+            .config()
+            .list_meta
+            .get("S/Bugs")
+            .is_none_or(|meta| meta.default_task_type.is_none()));
     }
 
     #[test]

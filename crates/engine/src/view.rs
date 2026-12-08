@@ -627,6 +627,9 @@ pub struct ListMeta {
     /// Custom field ids hidden for this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_fields: Vec<String>,
+    /// Task type id used for new tasks in this list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_task_type: Option<String>,
     /// Local privacy label; Maham has no accounts or access control.
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
@@ -958,6 +961,11 @@ impl WorkspaceConfig {
                 .map(|field| field.trim().to_owned())
                 .filter(|field| !field.is_empty() && seen.insert(field.clone()))
                 .collect();
+            meta.default_task_type = meta
+                .default_task_type
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
             if meta == ListMeta::default() {
                 continue;
             }
