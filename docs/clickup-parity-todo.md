@@ -525,7 +525,10 @@ building more screens.
       a new list. **Export List** writes only that list's tasks as CSV or JSON.
       Template and print remain.
 - [ ] List in Multiple Locations.
-- [ ] List move/copy with tasks, status remapping, and field remapping.
+- [x] **Partial:** moving a List between Spaces keeps its tasks and remaps
+      statuses that no longer exist in the target Space to a matching group or
+      default. Duplicate List copies tasks and catalogues. Custom fields are
+      workspace-global, so no field remap is needed.
 - [ ] List-level Overview page.
 - [ ] List creation dialog parity, including "Use Templates" and date remapping.
 

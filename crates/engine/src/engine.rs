@@ -7185,7 +7185,44 @@ impl Engine {
             self.list_filter = ListFilter::List(target.clone());
         }
         self.reload_from_store(true)?;
+        self.remap_list_statuses(&target)?;
         Ok(Outcome::notice(format!("List moved to '{target}'")))
+    }
+
+    /// Keeps tasks valid when a list starts inheriting a different catalogue.
+    fn remap_list_statuses(&mut self, list: &str) -> Result<(), EngineError> {
+        let statuses = self.config.statuses_for_list(Some(list)).to_vec();
+        if statuses.is_empty() {
+            return Ok(());
+        }
+        let mut updates = Vec::new();
+        for task in &mut self.tasks {
+            if task.list.as_deref() != Some(list)
+                || statuses.iter().any(|status| status.id == task.status)
+            {
+                continue;
+            }
+            let fallback = statuses
+                .iter()
+                .find(|status| status.kind == task.status_kind)
+                .or_else(|| statuses.iter().find(|status| status.default))
+                .or_else(|| statuses.first());
+            if let Some(fallback) = fallback {
+                task.status = fallback.id.clone();
+                task.activity
+                    .push(ActivityEntry::new("status", "changed the status"));
+                updates.push(task.clone());
+            }
+        }
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+        for task in &updates {
+            store.write_task(task)?;
+        }
+        self.apply_status_catalog();
+        Ok(())
     }
 
     fn delete_list(&mut self, name: String) -> Result<Outcome, EngineError> {
@@ -16539,6 +16576,72 @@ mod tests {
             .list_meta
             .get("S/Planning")
             .is_none_or(|meta| meta.default_view.is_none()));
+    }
+
+    #[test]
+    fn moving_a_list_remaps_task_statuses() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        for name in ["From", "To"] {
+            engine
+                .execute(Command::CreateSpace {
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::CreateList {
+                space: "From".to_owned(),
+                folder: None,
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddStatus {
+                space: Some("From".to_owned()),
+                name: "Review".to_owned(),
+                color: "#4A9EFF".to_owned(),
+                kind: Status::InProgress,
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Review task".to_owned(),
+                list: Some("From/Work".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    status: Some("review".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(engine.task(&key).unwrap().status, "review");
+
+        engine
+            .execute(Command::MoveList {
+                from: "From/Work".to_owned(),
+                space: "To".to_owned(),
+                folder: None,
+            })
+            .unwrap();
+        let moved = engine
+            .tasks()
+            .iter()
+            .find(|task| task.title == "Review task")
+            .cloned()
+            .expect("moved task");
+        assert_eq!(moved.list.as_deref(), Some("To/Work"));
+        assert_ne!(moved.status, "review");
+        assert!(engine
+            .config()
+            .statuses_for_list(Some("To/Work"))
+            .iter()
+            .any(|status| status.id == moved.status));
     }
 
     #[test]
