@@ -312,6 +312,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/search-operators.txt --out target/ui-lab/search-operators
 ```
 
+[`search-people.txt`](ui-lab/search-people.txt) searches for a person and opens
+their profile from the result:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/search-people-workspace \
+    --script docs/ui-lab/search-people.txt --out target/ui-lab/search-people
+```
+
 [`related-tasks.txt`](ui-lab/related-tasks.txt) opens a task, adds a related-task
 link, and captures the panel section:
 

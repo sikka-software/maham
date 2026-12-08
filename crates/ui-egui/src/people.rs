@@ -111,6 +111,14 @@ impl PeoplePage {
         self.error = None;
     }
 
+    /// Selects one person, used when a search result opens their profile.
+    pub fn open_person(&mut self, id: &str) {
+        self.selected = Some(id.to_owned());
+        self.profile = None;
+        self.profile_error = None;
+        self.error = None;
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,

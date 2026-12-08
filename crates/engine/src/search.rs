@@ -4,7 +4,7 @@
 //! workspace, ranks title matches above metadata and body matches, and returns
 //! plain hit records that any front end can render.
 
-use crate::model::{Doc, Goal, Task, Whiteboard};
+use crate::model::{Doc, Goal, Person, Task, Whiteboard};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SearchKind {
@@ -14,6 +14,7 @@ pub enum SearchKind {
     Space,
     Goal,
     Whiteboard,
+    Person,
 }
 
 impl SearchKind {
@@ -25,6 +26,7 @@ impl SearchKind {
             SearchKind::Space => "Space",
             SearchKind::Goal => "Goal",
             SearchKind::Whiteboard => "Whiteboard",
+            SearchKind::Person => "Person",
         }
     }
 }
@@ -258,6 +260,56 @@ fn split_query_tokens(raw: &str) -> Vec<String> {
         tokens.push(current);
     }
     tokens
+}
+
+/// Matches people by name, email, or title. Archived people are skipped.
+pub fn search_people(query: &str, people: &[Person], limit: usize) -> Vec<SearchHit> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let terms: Vec<&str> = query.split_whitespace().collect();
+    let mut hits = Vec::new();
+    for person in people.iter().filter(|person| !person.archived) {
+        let name = person.name.to_lowercase();
+        let haystack = format!("{} {} {}", name, person.email, person.title).to_lowercase();
+        if !terms.iter().all(|term| haystack.contains(term)) {
+            continue;
+        }
+        let score = if name == query {
+            115
+        } else if name.starts_with(&query) {
+            95
+        } else if name.contains(&query) {
+            80
+        } else {
+            45
+        };
+        let snippet = [person.title.trim(), person.email.trim()]
+            .into_iter()
+            .filter(|value| !value.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        hits.push(SearchHit {
+            kind: SearchKind::Person,
+            id: person.id.clone(),
+            title: person.name.clone(),
+            subtitle: if person.kind == "agent" {
+                "AI agent".to_owned()
+            } else {
+                "Person".to_owned()
+            },
+            snippet,
+            score,
+        });
+    }
+    hits.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
+    hits.truncate(limit);
+    hits
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -1,0 +1,12 @@
+# People search: search for a person, view the People result, and open the
+# profile. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/search-people-workspace `
+#       --script docs/ui-lab/search-people.txt --out target/ui-lab/search-people
+resize 1440x1000
+hotkey ctrl+f
+type "You"
+shot search-people
+key Enter
+shot search-person-profile

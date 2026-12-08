@@ -405,9 +405,9 @@ building more screens.
 
 ### 2.4 Command bar
 
-- [x] **Partial:** command bar searches tasks, Docs, Lists, Spaces, Goals, and
-      Whiteboards and now includes create/navigation/action commands plus a
-      Commands section. People, views, Dashboards, Forms, and Chat results
+- [x] **Partial:** command bar searches tasks, Docs, Lists, Spaces, Goals,
+      Whiteboards, and People and includes create/navigation/action commands
+      plus a Commands section. Views, Dashboards, Forms, and Chat results
       remain.
 - [x] **Partial:** Commands section, keyboard hints, curated empty state, and
       arrow/Enter traversal between commands and tasks. Recent commands,

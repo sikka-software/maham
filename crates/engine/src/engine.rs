@@ -932,19 +932,10 @@ impl Engine {
         parent_breadcrumb(&self.tasks, key)
     }
 
-    /// Searches tasks, Docs, Lists, Spaces, and Goals in the loaded workspace.
+    /// Searches tasks, Docs, Lists, Spaces, Goals, Whiteboards, and People in
+    /// the loaded workspace.
     pub fn search(&self, query: &str, limit: usize) -> crate::search::SearchResults {
-        crate::search::search_workspace(
-            query,
-            &self.tasks,
-            &self.docs,
-            &self.lists,
-            &self.spaces,
-            &self.goals,
-            &self.config.whiteboards,
-            &crate::search::SearchFilters::default(),
-            limit,
-        )
+        self.search_filtered(query, &crate::search::SearchFilters::default(), limit)
     }
 
     /// Workspace search restricted to tasks that match the given filters.
@@ -954,7 +945,7 @@ impl Engine {
         filters: &crate::search::SearchFilters,
         limit: usize,
     ) -> crate::search::SearchResults {
-        crate::search::search_workspace(
+        let mut results = crate::search::search_workspace(
             query,
             &self.tasks,
             &self.docs,
@@ -964,7 +955,21 @@ impl Engine {
             &self.config.whiteboards,
             filters,
             limit,
-        )
+        );
+        if filters.is_empty() {
+            let mut people = crate::search::search_people(query, &self.config.people, limit);
+            if !people.is_empty() {
+                results.hits.append(&mut people);
+                results.hits.sort_by(|left, right| {
+                    right
+                        .score
+                        .cmp(&left.score)
+                        .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
+                });
+                results.hits.truncate(limit);
+            }
+        }
+        results
     }
 
     /// Splits search operators out of a query and resolves `me`, person names,
@@ -15979,6 +15984,35 @@ mod tests {
         assert_eq!(query, "launch");
         assert_eq!(filters.assignee.as_deref(), Some("you"));
         assert_eq!(filters.list.as_deref(), Some("Design/Work"));
+    }
+
+    #[test]
+    fn search_includes_people_and_skips_them_for_task_filters() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::AddPerson {
+                name: "Ada Lovelace".to_owned(),
+                email: "ada@example.com".to_owned(),
+                title: "Engineer".to_owned(),
+                color: "#7B68EE".to_owned(),
+            })
+            .unwrap();
+        let results = engine.search("ada", 20);
+        assert!(results.hits.iter().any(
+            |hit| hit.kind == crate::search::SearchKind::Person && hit.title == "Ada Lovelace"
+        ));
+        let filtered = engine.search_filtered(
+            "ada",
+            &crate::search::SearchFilters {
+                assignee: Some("you".to_owned()),
+                ..Default::default()
+            },
+            20,
+        );
+        assert!(!filtered
+            .hits
+            .iter()
+            .any(|hit| hit.kind == crate::search::SearchKind::Person));
     }
 
     #[test]

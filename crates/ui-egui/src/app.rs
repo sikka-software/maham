@@ -4680,6 +4680,10 @@ impl MahamApp {
                 self.open_whiteboards();
                 self.whiteboards_page.open_board(&self.engine, &hit.id);
             }
+            SearchKind::Person => {
+                self.open_people();
+                self.people_page.open_person(&hit.id);
+            }
         }
     }
 
@@ -4806,7 +4810,7 @@ impl MahamApp {
                     height: 38.0,
                     text_size: 15.0,
                     icon_size: 18.0,
-                    placeholder: "Search tasks, Docs, Whiteboards, Lists, Spaces, and Goals. Try assignee:me or list:\"Work/Design\"",
+                    placeholder: "Search tasks, Docs, Whiteboards, Lists, Spaces, Goals, and People. Try assignee:me or list:\"Work/Design\"",
                     hint: Some("Esc"),
                     hint_tooltip: Some("Close search"),
                     id_salt: "global-search-input",
@@ -4845,6 +4849,7 @@ impl MahamApp {
                     SearchKind::Space,
                     SearchKind::Goal,
                     SearchKind::Whiteboard,
+                    SearchKind::Person,
                 ] {
                     let count = results.count(kind);
                     if count == 0 && self.global_filter != Some(kind) {
@@ -27293,6 +27298,8 @@ fn search_kind_label(kind: SearchKind, count: usize) -> &'static str {
         (SearchKind::Goal, _) => "Goals",
         (SearchKind::Whiteboard, 1) => "Whiteboard",
         (SearchKind::Whiteboard, _) => "Whiteboards",
+        (SearchKind::Person, 1) => "Person",
+        (SearchKind::Person, _) => "People",
     }
 }
 
@@ -27304,6 +27311,7 @@ fn search_kind_color(kind: SearchKind, tokens: &Tokens) -> Color32 {
         SearchKind::Space => Color32::from_rgb(249, 115, 22),
         SearchKind::Goal => tokens.success,
         SearchKind::Whiteboard => Color32::from_rgb(20, 184, 166),
+        SearchKind::Person => Color32::from_rgb(236, 72, 153),
     }
 }
 
@@ -27315,6 +27323,7 @@ fn search_kind_icon(kind: SearchKind) -> Icon {
         SearchKind::Space => Icon::Folder,
         SearchKind::Goal => Icon::Trophy,
         SearchKind::Whiteboard => Icon::Board,
+        SearchKind::Person => Icon::Users,
     }
 }
 
