@@ -50,6 +50,17 @@ impl SearchResults {
     }
 }
 
+/// Relative date windows used by `due:` and `created:` search operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DateWindow {
+    Today,
+    Tomorrow,
+    Overdue,
+    Week,
+    Month,
+    Year,
+}
+
 /// Task-level filters for workspace search. Empty fields mean "any".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchFilters {
@@ -59,6 +70,8 @@ pub struct SearchFilters {
     pub tag: Option<String>,
     /// Exact list key, such as `Work/Design`.
     pub list: Option<String>,
+    pub due: Option<DateWindow>,
+    pub created: Option<DateWindow>,
 }
 
 impl SearchFilters {
@@ -67,6 +80,8 @@ impl SearchFilters {
             && self.status.is_none()
             && self.tag.is_none()
             && self.list.is_none()
+            && self.due.is_none()
+            && self.created.is_none()
     }
 
     /// Copies set fields from `other`, so query operators override chips.
@@ -82,6 +97,12 @@ impl SearchFilters {
         }
         if other.list.is_some() {
             self.list = other.list.clone();
+        }
+        if other.due.is_some() {
+            self.due = other.due;
+        }
+        if other.created.is_some() {
+            self.created = other.created;
         }
     }
 
@@ -116,12 +137,64 @@ impl SearchFilters {
                 return false;
             }
         }
+        let today = chrono::Local::now().date_naive();
+        if let Some(window) = self.due {
+            let Some(due) = task.due_date else {
+                return false;
+            };
+            if !matches_due(
+                window,
+                due,
+                today,
+                task.status_kind != crate::model::Status::Done,
+            ) {
+                return false;
+            }
+        }
+        if let Some(window) = self.created {
+            if !matches_created(window, task.created_at.date_naive(), today) {
+                return false;
+            }
+        }
         true
     }
 }
 
-/// Splits `assignee:`, `status:`, `tag:`, and `list:` operators out of a search
-/// string. Unknown `key:value` tokens stay in the text query.
+fn matches_due(
+    window: DateWindow,
+    due: chrono::NaiveDate,
+    today: chrono::NaiveDate,
+    open: bool,
+) -> bool {
+    use chrono::Duration;
+    match window {
+        DateWindow::Today => due == today,
+        DateWindow::Tomorrow => due == today + Duration::days(1),
+        DateWindow::Overdue => open && due < today,
+        DateWindow::Week => due >= today && due <= today + Duration::days(6),
+        DateWindow::Month => due >= today && due <= today + Duration::days(29),
+        DateWindow::Year => due >= today,
+    }
+}
+
+fn matches_created(
+    window: DateWindow,
+    created: chrono::NaiveDate,
+    today: chrono::NaiveDate,
+) -> bool {
+    use chrono::Duration;
+    match window {
+        DateWindow::Today => created == today,
+        DateWindow::Week => created >= today - Duration::days(6) && created <= today,
+        DateWindow::Month => created >= today - Duration::days(29) && created <= today,
+        DateWindow::Year => created >= today - Duration::days(364) && created <= today,
+        DateWindow::Tomorrow | DateWindow::Overdue => false,
+    }
+}
+
+/// Splits `assignee:`, `status:`, `tag:`, `list:`, `due:`, and `created:`
+/// operators out of a search string. Unknown `key:value` tokens stay in the
+/// text query.
 pub fn parse_filters(raw: &str) -> (String, SearchFilters) {
     let mut filters = SearchFilters::default();
     let mut text = Vec::new();
@@ -140,6 +213,22 @@ pub fn parse_filters(raw: &str) -> (String, SearchFilters) {
             "status" => filters.status = Some(value.to_owned()),
             "tag" => filters.tag = Some(value.to_owned()),
             "list" => filters.list = Some(value.to_owned()),
+            "due" => match value.to_ascii_lowercase().as_str() {
+                "today" => filters.due = Some(DateWindow::Today),
+                "tomorrow" => filters.due = Some(DateWindow::Tomorrow),
+                "overdue" => filters.due = Some(DateWindow::Overdue),
+                "week" => filters.due = Some(DateWindow::Week),
+                "month" => filters.due = Some(DateWindow::Month),
+                "year" => filters.due = Some(DateWindow::Year),
+                _ => text.push(token),
+            },
+            "created" => match value.to_ascii_lowercase().as_str() {
+                "today" => filters.created = Some(DateWindow::Today),
+                "week" => filters.created = Some(DateWindow::Week),
+                "month" => filters.created = Some(DateWindow::Month),
+                "year" => filters.created = Some(DateWindow::Year),
+                _ => text.push(token),
+            },
             _ => text.push(token),
         }
     }
@@ -493,13 +582,48 @@ mod tests {
     #[test]
     fn parses_search_operators_and_keeps_plain_text() {
         let (text, filters) = parse_filters(
-            "bug assignee:me status:\"In progress\" tag:ui list:\"Work/Design\" unknown:value",
+            "bug assignee:me status:\"In progress\" tag:ui list:\"Work/Design\" due:today created:week unknown:value",
         );
         assert_eq!(text, "bug unknown:value");
         assert_eq!(filters.assignee.as_deref(), Some("me"));
         assert_eq!(filters.status.as_deref(), Some("In progress"));
         assert_eq!(filters.tag.as_deref(), Some("ui"));
         assert_eq!(filters.list.as_deref(), Some("Work/Design"));
+        assert_eq!(filters.due, Some(DateWindow::Today));
+        assert_eq!(filters.created, Some(DateWindow::Week));
+    }
+
+    #[test]
+    fn date_windows_match_expected_days() {
+        let today = chrono::Local::now().date_naive();
+        let yesterday = today - chrono::Duration::days(1);
+        assert!(matches_due(DateWindow::Today, today, today, true));
+        assert!(!matches_due(DateWindow::Today, yesterday, today, true));
+        assert!(matches_due(DateWindow::Overdue, yesterday, today, true));
+        assert!(!matches_due(DateWindow::Overdue, yesterday, today, false));
+        assert!(matches_due(
+            DateWindow::Week,
+            today + chrono::Duration::days(6),
+            today,
+            true
+        ));
+        assert!(!matches_due(
+            DateWindow::Week,
+            today + chrono::Duration::days(7),
+            today,
+            true
+        ));
+        assert!(matches_created(
+            DateWindow::Week,
+            today - chrono::Duration::days(6),
+            today
+        ));
+        assert!(!matches_created(
+            DateWindow::Week,
+            today - chrono::Duration::days(7),
+            today
+        ));
+        assert!(!matches_created(DateWindow::Tomorrow, today, today));
     }
 
     #[test]

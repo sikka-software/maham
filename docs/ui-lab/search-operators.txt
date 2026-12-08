@@ -11,3 +11,6 @@ shot search-operators
 hotkey ctrl+a
 type "assignee:\"Sikka Agents\""
 shot search-operators-assignee
+hotkey ctrl+a
+type "due:today"
+shot search-operators-due

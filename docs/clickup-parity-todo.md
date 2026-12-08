@@ -412,9 +412,10 @@ building more screens.
       arrow/Enter traversal between commands and tasks. Recent commands,
       previews, and error states remain.
 - [x] **Partial:** search supports Assignee, Status, Tag, and List chips, plus
-      `assignee:`, `status:`, `tag:`, and `list:` query operators with quoted
-      values; `me` and person names resolve to ids. `due:` and `created:`
-      operators remain.
+      `assignee:`, `status:`, `tag:`, `list:`, `due:`, and `created:` query
+      operators with quoted values; `me` and person names resolve to ids.
+      Relative windows cover today, tomorrow, overdue, week, month, and year as
+      appropriate. Custom date expressions remain.
 - [x] **Partial:** create actions for task, Doc, Whiteboard, Dashboard, List,
       Goal, Person, and Automation. Subtask, Folder, Space, Form, reminder, and
       Chat channel remain.
