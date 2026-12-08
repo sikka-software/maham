@@ -1031,6 +1031,13 @@ pub enum SettingsAction {
     ArchiveSpace(String),
     /// Returns an archived Space to the live workspace.
     RestoreSpace(String),
+    /// Copies a Space with its folders, lists, metadata, and tasks.
+    DuplicateSpace(String),
+    /// Picks a folder and exports one Space's tasks.
+    ExportSpace {
+        space: String,
+        format: ExportFormat,
+    },
     /// Sets the local-only private label on a Space.
     SetSpacePrivate {
         space: String,
@@ -1452,6 +1459,7 @@ struct SpaceMetaDraft {
     color: String,
     icon: String,
     id_prefix: String,
+    export_format: ExportFormat,
 }
 
 #[derive(Debug, Default)]
@@ -1772,6 +1780,7 @@ impl SettingsPage {
                                 ui,
                                 tokens,
                                 engine,
+                                can_export,
                                 &mut self.space_meta,
                                 &mut self.space_archive_confirm,
                                 &mut action,
@@ -1952,6 +1961,7 @@ fn space_meta(
     ui: &mut Ui,
     tokens: &Tokens,
     engine: &Engine,
+    can_export: bool,
     draft: &mut SpaceMetaDraft,
     archive_confirm: &mut Option<String>,
     action: &mut Option<SettingsAction>,
@@ -2085,6 +2095,12 @@ fn space_meta(
                     });
                 }
                 ui.add_space(SPACE_2);
+                if widgets::button(ui, tokens, "Duplicate Space", ButtonStyle::Ghost, false)
+                    .clicked()
+                {
+                    *action = Some(SettingsAction::DuplicateSpace(selected.clone()));
+                }
+                ui.add_space(SPACE_2);
                 if can_archive {
                     if archive_confirm.as_deref() == Some(selected.as_str()) {
                         if widgets::button(
@@ -2140,6 +2156,36 @@ fn space_meta(
                 .font(fonts::regular(10.5))
                 .color(tokens.text_faint),
             );
+            if can_export {
+                ui.add_space(SPACE_2);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Export")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ComboBox::from_id_salt("space-export-format")
+                        .selected_text(draft.export_format.label())
+                        .width(90.0)
+                        .show_ui(ui, |ui| {
+                            for format in ExportFormat::ALL {
+                                ui.selectable_value(
+                                    &mut draft.export_format,
+                                    format,
+                                    format.label(),
+                                );
+                            }
+                        });
+                    if widgets::button(ui, tokens, "Export Space", ButtonStyle::Ghost, false)
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ExportSpace {
+                            space: selected.clone(),
+                            format: draft.export_format,
+                        });
+                    }
+                });
+            }
             ui.add_space(SPACE_4);
             archived_spaces(ui, tokens, engine, action);
         },

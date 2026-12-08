@@ -293,6 +293,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/space-settings-menu.txt --out target/ui-lab/space-settings-menu
 ```
 
+[`space-duplicate.txt`](ui-lab/space-duplicate.txt) duplicates a Space with its
+folders, lists, and tasks:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/space-duplicate-workspace \
+    --script docs/ui-lab/space-duplicate.txt --out target/ui-lab/space-duplicate
+```
+
 [`list-settings.txt`](ui-lab/list-settings.txt) edits a List's description,
 colour, icon, dates, and owner, archives and restores it, duplicates it, then
 checks the sidebar branding:

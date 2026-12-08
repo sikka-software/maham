@@ -25763,6 +25763,40 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not restore Space: {err}")),
                 }
             }
+            SettingsAction::DuplicateSpace(space) => {
+                match self.engine.execute(Command::DuplicateSpace { space }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not duplicate Space: {err}")),
+                }
+            }
+            SettingsAction::ExportSpace { space, format } => {
+                if !self.platform.supports_file_export() {
+                    self.toast
+                        .info("Exporting to a file is only available in the desktop app");
+                    return;
+                }
+                let Some(destination) = self.platform.pick_export_folder() else {
+                    return;
+                };
+                match self.engine.execute(Command::ExportSpace {
+                    space,
+                    destination,
+                    format,
+                }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not export Space: {err}")),
+                }
+            }
             SettingsAction::SetSpacePrivate { space, private } => {
                 match self
                     .engine

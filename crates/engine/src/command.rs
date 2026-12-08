@@ -483,6 +483,10 @@ pub enum Command {
     RestoreSpace {
         name: String,
     },
+    /// Copies a space, its folders, lists, metadata, and tasks into a new space.
+    DuplicateSpace {
+        space: String,
+    },
     /// Hides one list and its tasks without deleting files.
     ArchiveList {
         name: String,
@@ -897,6 +901,12 @@ pub enum Command {
     /// Writes one folder's tasks to a CSV or JSON file.
     ExportFolder {
         folder: String,
+        destination: PathBuf,
+        format: ExportFormat,
+    },
+    /// Writes one space's tasks to a CSV or JSON file.
+    ExportSpace {
+        space: String,
         destination: PathBuf,
         format: ExportFormat,
     },

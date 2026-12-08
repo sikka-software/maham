@@ -1188,6 +1188,12 @@ still TODO.
   `space-sidebar-color.png`, `space-archive-confirm.png`, `space-archived.png`,
   `space-restored.png`, and `space-settings-menu.png`. Space prefix evidence:
   `target/ui-lab/space-id-prefix/space-id-prefix.png`.
+- **Duplicate Space** copies Space metadata and statuses, every Folder with its
+  metadata and statuses, every List with List Info and statuses, and all tasks
+  with subtasks and attachments. Copies are named `Space copy`, `Space copy 2`,
+  and so on. **Export Space** writes every task in the Space as CSV or JSON
+  through the native folder picker. Reference:
+  `target/ui-lab/space-duplicate/space-duplicated.png`.
 - Settings → **Lists** edits local List Info: description, `#RRGGBB` colour,
   built-in icon, start date, due date, and owner, persisted in `list_meta` in
   the workspace config. The colour and icon paint that List’s sidebar row, and

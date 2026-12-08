@@ -482,7 +482,10 @@ building more screens.
 - [ ] Space task types.
 - [ ] Space automations and forms.
 - [ ] Space templates.
-- [ ] Space archive, restore, duplicate, export, and delete.
+- [x] Space archive/restore, duplicate, export, and delete: archive moves the
+      Space tree under `tasks/.maham-space-archive/`; restore recreates it;
+      duplicate copies metadata, statuses, folders, lists, and tasks; **Export
+      Space** writes its tasks as CSV or JSON; delete requires an empty Space.
 - [ ] Space owner and members.
 - [ ] Space colour/icon in the sidebar and all pickers.
 

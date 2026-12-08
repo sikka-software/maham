@@ -1484,6 +1484,12 @@ impl Engine {
             Command::ArchiveSpace { name } => self.archive_space(name),
             Command::SetSpacePrivate { space, private } => self.set_space_private(&space, private),
             Command::RestoreSpace { name } => self.restore_space(name),
+            Command::DuplicateSpace { space } => self.duplicate_space(space),
+            Command::ExportSpace {
+                space,
+                destination,
+                format,
+            } => self.export_space(space, destination, format),
             Command::ArchiveList { name } => self.archive_list(name),
             Command::DuplicateList { name } => self.duplicate_list(name),
             Command::RestoreList { name } => self.restore_list(name),
@@ -2726,6 +2732,18 @@ impl Engine {
             Command::RestoreSpace { name } => Some(make(
                 "RestoreSpace",
                 format!("Restored space \"{name}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::DuplicateSpace { space } => Some(make(
+                "DuplicateSpace",
+                format!("Duplicated space \"{space}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::ExportSpace { space, format, .. } => Some(make(
+                "ExportSpace",
+                format!("Exported space \"{space}\" as {}", format.label()),
                 None,
                 AuditSnapshot::Always,
             )),
@@ -7970,6 +7988,122 @@ impl Engine {
         Ok(Outcome::notice(format!("Restored space '{name}'")))
     }
 
+    fn duplicate_space(&mut self, space: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let source = self
+            .spaces
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(space.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Space '{space}' was not found")))?;
+        let base = format!("{source} copy");
+        let mut target_name = base.clone();
+        let mut suffix = 2;
+        let target = loop {
+            let taken = self
+                .spaces
+                .iter()
+                .chain(self.archived_spaces.iter())
+                .any(|existing| existing.eq_ignore_ascii_case(&target_name));
+            if !taken {
+                break target_name.clone();
+            }
+            target_name = format!("{base} {suffix}");
+            suffix += 1;
+        };
+        {
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.create_space(&target)?;
+        }
+        self.spaces.push(target.clone());
+        self.spaces.sort_by_key(|name| name.to_lowercase());
+        if let Some(meta) = self.config.space_meta.get(&source).cloned() {
+            self.config.space_meta.insert(target.clone(), meta);
+        }
+        if let Some(statuses) = self.config.space_statuses.get(&source).cloned() {
+            self.config.space_statuses.insert(target.clone(), statuses);
+        }
+
+        let source_folders: Vec<String> = self
+            .folders
+            .iter()
+            .filter(|folder| list_space(folder) == Some(source.as_str()))
+            .cloned()
+            .collect();
+        for folder in &source_folders {
+            let target_folder = list_key(&target, list_name(folder));
+            {
+                let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+                store.create_folder(&target_folder)?;
+            }
+            self.folders.push(target_folder.clone());
+            if let Some(meta) = self.config.folder_meta.get(folder).cloned() {
+                self.config.folder_meta.insert(target_folder.clone(), meta);
+            }
+            if let Some(statuses) = self.config.folder_statuses.get(folder).cloned() {
+                self.config
+                    .folder_statuses
+                    .insert(target_folder.clone(), statuses);
+            }
+        }
+        self.folders.sort_by_key(|name| name.to_lowercase());
+
+        let source_lists: Vec<String> = self
+            .lists
+            .iter()
+            .filter(|list| list_space(list) == Some(source.as_str()))
+            .cloned()
+            .collect();
+        let mut list_pairs = Vec::new();
+        for list in &source_lists {
+            let target_list = match list_folder(list) {
+                Some(folder) => list_key(&list_key(&target, folder), list_name(list)),
+                None => list_key(&target, list_name(list)),
+            };
+            {
+                let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+                store.create_list(&target_list)?;
+            }
+            self.lists.push(target_list.clone());
+            if let Some(meta) = self.config.list_meta.get(list).cloned() {
+                self.config.list_meta.insert(target_list.clone(), meta);
+            }
+            if let Some(statuses) = self.config.list_statuses.get(list).cloned() {
+                self.config
+                    .list_statuses
+                    .insert(target_list.clone(), statuses);
+            }
+            list_pairs.push((list.clone(), target_list));
+        }
+        self.lists.sort_by_key(|name| name.to_lowercase());
+        self.save_config()?;
+
+        for (source_list, target_list) in list_pairs {
+            let top_level: Vec<TaskKey> = self
+                .tasks
+                .iter()
+                .filter(|task| {
+                    task.list.as_deref() == Some(source_list.as_str()) && task.parent.is_none()
+                })
+                .map(Task::key)
+                .collect();
+            for key in top_level {
+                self.duplicate_task_with_options(
+                    &key,
+                    DuplicateOptions {
+                        destination_list: Some(target_list.clone()),
+                        include_subtasks: true,
+                        ..Default::default()
+                    },
+                )?;
+            }
+        }
+
+        self.reload_from_store(true)?;
+        self.list_filter = ListFilter::Space(target.clone());
+        Ok(Outcome::notice(format!("Duplicated space to '{target}'")))
+    }
+
     fn archive_list(&mut self, name: String) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let name = name.trim().to_owned();
@@ -10162,6 +10296,46 @@ impl Engine {
             tasks.len(),
             if tasks.len() == 1 { "task" } else { "tasks" },
             list_name(&folder)
+        )))
+    }
+
+    fn export_space(
+        &mut self,
+        name: String,
+        destination: PathBuf,
+        format: ExportFormat,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        self.local_workspace_root()?;
+        let name = name.trim().to_owned();
+        let space = self
+            .spaces
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(&name))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Space '{name}' was not found")))?;
+        let tasks: Vec<Task> = self
+            .tasks
+            .iter()
+            .filter(|task| {
+                task.list
+                    .as_deref()
+                    .and_then(list_space)
+                    .is_some_and(|owner| owner.eq_ignore_ascii_case(&space))
+            })
+            .cloned()
+            .collect();
+        let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let path = backup::export_tasks(&tasks, &self.config.fields, &destination, format, &stamp)?;
+        let file = path
+            .file_name()
+            .map(|file| file.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        Ok(Outcome::notice(format!(
+            "Exported {} {} from {} to {file}",
+            tasks.len(),
+            if tasks.len() == 1 { "task" } else { "tasks" },
+            space
         )))
     }
 
@@ -17750,6 +17924,233 @@ mod tests {
         let contents = std::fs::read_to_string(export).unwrap();
         assert!(contents.contains("Folder task"));
         assert!(!contents.contains("Other task"));
+    }
+
+    #[test]
+    fn duplicate_space_copies_folders_lists_and_tasks() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Work".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: Some("Website".to_owned()),
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: None,
+                name: "General".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetSpaceMeta {
+                space: "Work".to_owned(),
+                description: "Company work".to_owned(),
+                color: String::new(),
+                icon: String::new(),
+                id_prefix: Some("WRK".to_owned()),
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddStatus {
+                space: Some("Work".to_owned()),
+                name: "Shipped".to_owned(),
+                color: "#2ECC71".to_owned(),
+                kind: Status::Done,
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetFolderMeta {
+                folder: "Work/Website".to_owned(),
+                description: "Public site".to_owned(),
+                color: String::new(),
+                icon: String::new(),
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetListMeta {
+                list: "Work/Website/Design".to_owned(),
+                meta: ListMeta {
+                    description: "Design work".to_owned(),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddFolderStatus {
+                folder: "Work/Website".to_owned(),
+                name: "Review".to_owned(),
+                color: "#B36BFF".to_owned(),
+                kind: Status::InProgress,
+            })
+            .unwrap();
+        engine
+            .execute(Command::AddListStatus {
+                list: "Work/General".to_owned(),
+                name: "Blocked".to_owned(),
+                color: "#E5484D".to_owned(),
+                kind: Status::Todo,
+            })
+            .unwrap();
+        let parent = engine
+            .execute(Command::CreateTask {
+                title: "Homepage".to_owned(),
+                list: Some("Work/Website/Design".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::CreateSubtask {
+                parent,
+                title: "Hero".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateTask {
+                title: "Admin".to_owned(),
+                list: Some("Work/General".to_owned()),
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::DuplicateSpace {
+                space: "Work".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.spaces().iter().any(|space| space == "Work copy"));
+        assert_eq!(
+            engine
+                .config()
+                .space_meta
+                .get("Work copy")
+                .unwrap()
+                .description,
+            "Company work"
+        );
+        assert!(engine.config().space_statuses.contains_key("Work copy"));
+        assert_eq!(
+            engine
+                .config()
+                .folder_meta
+                .get("Work copy/Website")
+                .unwrap()
+                .description,
+            "Public site"
+        );
+        assert!(engine
+            .config()
+            .folder_statuses
+            .contains_key("Work copy/Website"));
+        assert_eq!(
+            engine
+                .config()
+                .list_meta
+                .get("Work copy/Website/Design")
+                .unwrap()
+                .description,
+            "Design work"
+        );
+        assert!(engine
+            .config()
+            .list_statuses
+            .contains_key("Work copy/General"));
+        let copies: Vec<_> = engine
+            .tasks()
+            .iter()
+            .filter(|task| {
+                task.list
+                    .as_deref()
+                    .and_then(list_space)
+                    .is_some_and(|space| space == "Work copy")
+            })
+            .collect();
+        assert_eq!(copies.len(), 3);
+        let copied_parent = copies.iter().find(|task| task.title == "Homepage").unwrap();
+        let copied_child = copies.iter().find(|task| task.title == "Hero").unwrap();
+        assert_eq!(
+            copied_child.parent.as_deref(),
+            Some(copied_parent.key().as_str())
+        );
+
+        engine
+            .execute(Command::DuplicateSpace {
+                space: "Work".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.spaces().iter().any(|space| space == "Work copy 2"));
+    }
+
+    #[test]
+    fn export_space_includes_only_its_tasks() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Personal".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: None,
+                name: "Design".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Personal".to_owned(),
+                folder: None,
+                name: "Errands".to_owned(),
+            })
+            .unwrap();
+        for (title, list) in [
+            ("Work task", "Work/Design"),
+            ("Personal task", "Personal/Errands"),
+        ] {
+            engine
+                .execute(Command::CreateTask {
+                    title: title.to_owned(),
+                    list: Some(list.to_owned()),
+                })
+                .unwrap();
+        }
+        let destination = crate::test_support::tempdir();
+        engine
+            .execute(Command::ExportSpace {
+                space: "Work".to_owned(),
+                destination: destination.path().to_path_buf(),
+                format: ExportFormat::Csv,
+            })
+            .unwrap();
+        let export = std::fs::read_dir(destination.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.extension().and_then(|ext| ext.to_str()) == Some("csv"))
+            .unwrap();
+        let contents = std::fs::read_to_string(export).unwrap();
+        assert!(contents.contains("Work task"));
+        assert!(!contents.contains("Personal task"));
     }
 
     #[test]

@@ -1,0 +1,12 @@
+# Space duplicate: copy a Space with its folders, lists, and tasks from Space
+# settings. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/space-duplicate-workspace `
+#       --script docs/ui-lab/space-duplicate.txt --out target/ui-lab/space-duplicate
+resize 1440x1000
+right_click "Work"
+click "Space settings"
+scroll "Duplicate Space" 160
+click "Duplicate Space"
+shot space-duplicated
