@@ -969,6 +969,7 @@ pub fn row(
     selected: bool,
     bulk_selected: bool,
     tree: RowTree,
+    progress: maham_engine::SubtaskRollup,
     number: usize,
     row_height: f32,
 ) -> RowResponse {
@@ -1272,7 +1273,7 @@ pub fn row(
                     let status_center =
                         pos2(cell.left() + indent + STATUS_INSET + 8.0, cell.center().y);
                     let status_rect = Rect::from_center_size(status_center, vec2(16.0, 16.0));
-                    let status_response = ui.interact(
+                    let mut status_response = ui.interact(
                         status_rect,
                         ui.scope_id().with(("row-status", task.key())),
                         Sense::click(),
@@ -1293,6 +1294,20 @@ pub fn row(
                         task.status_kind,
                         tokens.task_status_color(task),
                     );
+                    if progress.total > 0 {
+                        paint_progress_ring(
+                            &clip,
+                            status_center,
+                            9.5,
+                            progress.percent(),
+                            tokens.accent,
+                            tokens.border,
+                        );
+                        status_response = status_response.on_hover_text(format!(
+                            "{}/{} subtasks complete",
+                            progress.completed, progress.total
+                        ));
+                    }
                     if status_response.clicked() {
                         result.status_menu = Some(status_response.clone());
                     }
@@ -2361,6 +2376,28 @@ pub(crate) fn field_option_color(field: &FieldDef, name: &str) -> Color32 {
         .find(|(option, _)| option.eq_ignore_ascii_case(name))
         .and_then(|(_, hex)| crate::theme::parse_color(hex))
         .unwrap_or_else(|| option_color(name))
+}
+
+fn paint_progress_ring(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    percent: u8,
+    color: egui::Color32,
+    backdrop: egui::Color32,
+) {
+    painter.circle_stroke(center, radius, egui::Stroke::new(2.0, backdrop));
+    if percent == 0 {
+        return;
+    }
+    let steps = (percent as usize * 24 / 100).clamp(2, 24);
+    let sweep = std::f32::consts::TAU * (percent.min(100) as f32 / 100.0);
+    let mut points = Vec::with_capacity(steps + 1);
+    for index in 0..=steps {
+        let angle = -std::f32::consts::FRAC_PI_2 + sweep * (index as f32 / steps as f32);
+        points.push(center + egui::vec2(angle.cos(), angle.sin()) * radius);
+    }
+    painter.add(egui::Shape::line(points, egui::Stroke::new(2.0, color)));
 }
 
 /// ClickUp status glyphs: dashed ring for to do, half-filled ring for in

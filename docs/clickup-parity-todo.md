@@ -891,7 +891,9 @@ Implement every non-AI ClickUp field type:
 - [ ] Status groups drive reports, dependencies, "done" behaviour, and
       automation.
 - [x] Board WIP limits per status column with near/at/over indicators.
-- [ ] Status progress pie on tasks.
+- [x] Status progress pie on tasks: a parent task's status glyph carries a
+      completion ring for its non-archived subtasks, with a `done/total` hover
+      tooltip. Tasks without subtasks keep the plain status glyph.
 - [x] Quick status cycling: the task row context menu offers **Advance status**,
       which moves to the next status in the effective Space/Folder/List
       catalogue and wraps to the first; the command palette offers the same

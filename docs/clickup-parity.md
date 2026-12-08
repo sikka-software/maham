@@ -969,6 +969,9 @@ still TODO.
   closed status still spawns the next recurring occurrence. Reference:
   `target/ui-lab/advance-status/advance-status-menu.png` and
   `advanced-status.png`.
+- Tasks with subtasks draw a progress ring around their status glyph showing the
+  nested completed/total ratio; hovering reports `done/total subtasks complete`.
+  Reference: `target/ui-lab/subtask-progress/subtask-progress.png`.
 - Home now opens a ClickUp-style **My Tasks** dashboard instead of the raw
   All Tasks list: `My Tasks` header with Manage cards/settings, a time-based
   greeting, and a configurable two-column card grid. Recents, Agenda, My Work,

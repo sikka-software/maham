@@ -17223,6 +17223,7 @@ impl MahamApp {
                                                 collapsed: node.collapsed,
                                                 rollup: self.engine.subtask_rollup(&key),
                                             },
+                                            self.engine.nested_subtask_rollup(&key),
                                             position + 1,
                                             self.row_height(),
                                         );
@@ -17275,6 +17276,7 @@ impl MahamApp {
                                         collapsed: node.collapsed,
                                         rollup: self.engine.subtask_rollup(&key),
                                     },
+                                    self.engine.nested_subtask_rollup(&key),
                                     position + 1,
                                     self.row_height(),
                                 );

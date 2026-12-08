@@ -518,6 +518,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/advance-status.txt --out target/ui-lab/advance-status
 ```
 
+[`subtask-progress.txt`](ui-lab/subtask-progress.txt) shows a parent task's
+subtask progress ring:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/subtask-progress-workspace \
+    --script docs/ui-lab/subtask-progress.txt --out target/ui-lab/subtask-progress
+```
+
 [`status-template.txt`](ui-lab/status-template.txt) saves and reapplies a status
 catalogue:
 
