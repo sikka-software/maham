@@ -87,6 +87,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/palette-create.txt --out target/ui-lab/palette-create
 ```
 
+[`palette-status.txt`](ui-lab/palette-status.txt) sets a selected task's status
+and priority from the palette:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/palette-status-workspace \
+    --script docs/ui-lab/palette-status.txt --out target/ui-lab/palette-status
+```
+
 [`palette-task-actions.txt`](ui-lab/palette-task-actions.txt) selects a demo task
 first, then captures the palette's Task group, a filtered task action, and the
 delete confirmation (the palette never deletes on its own):

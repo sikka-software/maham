@@ -1,0 +1,18 @@
+# Command palette task status: pick a status and priority for the selected
+# task without leaving the palette. Run from the repository root with a
+# populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/palette-status-workspace `
+#       --script docs/ui-lab/palette-status.txt --out target/ui-lab/palette-status
+resize 1440x1000
+click "All Tasks"
+click "Audit the design tokens"
+hotkey ctrl+k
+type "status"
+shot palette-status-choices
+click "Set status: Done"
+shot palette-status-set
+hotkey ctrl+k
+type "priority"
+shot palette-priority-choices

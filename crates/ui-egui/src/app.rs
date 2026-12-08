@@ -2010,6 +2010,36 @@ impl MahamApp {
             PaletteAction::SelectTask(key) => {
                 let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
             }
+            PaletteAction::TaskStatus(status) => {
+                if let Some(key) = self.engine.selected_key().map(str::to_owned) {
+                    match self.engine.execute(Command::UpdateTask {
+                        key,
+                        patch: TaskPatch {
+                            status: Some(status),
+                            ..Default::default()
+                        },
+                    }) {
+                        Ok(_) => self.toast.success("Status updated"),
+                        Err(err) => self.toast.error(format!("Could not update status: {err}")),
+                    }
+                }
+            }
+            PaletteAction::TaskPriority(priority) => {
+                if let Some(key) = self.engine.selected_key().map(str::to_owned) {
+                    match self.engine.execute(Command::UpdateTask {
+                        key,
+                        patch: TaskPatch {
+                            priority: Some(priority),
+                            ..Default::default()
+                        },
+                    }) {
+                        Ok(_) => self.toast.success("Priority updated"),
+                        Err(err) => self
+                            .toast
+                            .error(format!("Could not update priority: {err}")),
+                    }
+                }
+            }
             PaletteAction::Task(action) => self.handle_task_action(ctx, action),
         }
     }

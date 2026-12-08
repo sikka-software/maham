@@ -421,10 +421,10 @@ building more screens.
 - [x] **Partial:** create actions for task, Doc, Whiteboard, Dashboard, List,
       Folder, Space, Goal, Person, and Automation. Subtask, Form, reminder, and
       Chat channel remain.
-- [x] **Partial:** task actions for complete/reopen, assign to me, due today/
-      tomorrow, watch/unwatch, duplicate, archive, copy key, and delete with
-      confirmation. Set status/priority, move, add to list, and a link format
-      remain.
+- [x] **Partial:** task actions for complete/reopen, advance status, set status,
+      set priority, assign to me, due today/tomorrow, watch/unwatch, duplicate,
+      archive, copy key, and delete with confirmation. Move, add to list, and a
+      link format remain.
 - [x] **Partial:** navigation actions for Home/My Tasks, Inbox, Docs,
       Whiteboards, Dashboards, Goals, People, Automations, and Settings. Each
       Space/Folder/List, view, Doc, and Dashboard remains.

@@ -156,6 +156,10 @@ pub enum PaletteAction {
     SelectTask(String),
     /// An action on the task currently selected in the engine.
     Task(TaskAction),
+    /// Sets the selected task's status to one catalogue id.
+    TaskStatus(String),
+    /// Sets the selected task's priority.
+    TaskPriority(Priority),
     /// A user-defined command from Settings.
     CustomCommand(CustomCommand),
 }
@@ -839,6 +843,51 @@ fn task_action_items(engine: &Engine, query: &str) -> Vec<Item> {
         .collect()
 }
 
+/// Status and priority choices for the selected task. They only appear once the
+/// user types something that matches, keeping the empty palette compact.
+fn task_choice_items(engine: &Engine, query: &str) -> Vec<Item> {
+    let Some(task) = engine.selected_task() else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    let status_generic = "status".contains(query) || query.contains("status");
+    for status in engine.config().statuses_for_list(task.list.as_deref()) {
+        let label = format!("Set status: {}", status.name);
+        if !status_generic && !label.to_lowercase().contains(query) {
+            continue;
+        }
+        let icon = match status.kind {
+            maham_engine::Status::Done => Icon::CheckCircle,
+            maham_engine::Status::InProgress => Icon::Circle,
+            maham_engine::Status::Todo => Icon::Circle,
+        };
+        items.push(Item {
+            section: "Status",
+            label,
+            hint: "Status".to_owned(),
+            action: PaletteAction::TaskStatus(status.id.clone()),
+            enabled: true,
+            leading: Some(PaletteLeading::Icon(icon)),
+        });
+    }
+    let priority_generic = "priority".contains(query) || query.contains("priority");
+    for priority in Priority::ALL {
+        let label = format!("Set priority: {}", priority.label());
+        if !priority_generic && !label.to_lowercase().contains(query) {
+            continue;
+        }
+        items.push(Item {
+            section: "Priority",
+            label,
+            hint: "Priority".to_owned(),
+            action: PaletteAction::TaskPriority(priority),
+            enabled: true,
+            leading: Some(PaletteLeading::Icon(Icon::Flag)),
+        });
+    }
+    items
+}
+
 fn custom_command_item(command: &CustomCommand) -> Item {
     Item {
         section: "Custom",
@@ -932,6 +981,7 @@ fn build_items(
     }
 
     items.extend(task_items);
+    items.extend(task_choice_items(engine, query));
     for command in PaletteCommand::ALL {
         if command.matches(query) {
             items.push(command_item(
@@ -2263,6 +2313,37 @@ mod tests {
         assert!(items
             .iter()
             .any(|item| matches!(item.action, PaletteAction::NewFolder)));
+    }
+
+    #[test]
+    fn task_status_and_priority_choices_match_queries() {
+        let engine = Engine::sample();
+        let items = build_items(
+            &engine,
+            "status",
+            false,
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+            &[],
+        );
+        assert!(items
+            .iter()
+            .any(|item| matches!(item.action, PaletteAction::TaskStatus(_))));
+        let items = build_items(
+            &engine,
+            "high",
+            false,
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+            &[],
+        );
+        assert!(items
+            .iter()
+            .any(|item| { matches!(item.action, PaletteAction::TaskPriority(Priority::High)) }));
     }
 
     #[test]
