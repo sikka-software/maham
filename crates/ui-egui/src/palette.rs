@@ -172,6 +172,7 @@ pub enum PaletteAction {
 pub enum TaskAction {
     ToggleStatus,
     AdvanceStatus,
+    NewSubtask,
     AssignToMe,
     DueToday,
     DueTomorrow,
@@ -184,9 +185,10 @@ pub enum TaskAction {
 }
 
 impl TaskAction {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::ToggleStatus,
         Self::AdvanceStatus,
+        Self::NewSubtask,
         Self::AssignToMe,
         Self::DueToday,
         Self::DueTomorrow,
@@ -203,6 +205,7 @@ impl TaskAction {
             Self::ToggleStatus if done => "Reopen task",
             Self::ToggleStatus => "Complete task",
             Self::AdvanceStatus => "Advance status",
+            Self::NewSubtask => "New subtask",
             Self::AssignToMe => "Assign to me",
             Self::DueToday => "Set due today",
             Self::DueTomorrow => "Set due tomorrow",
@@ -222,6 +225,7 @@ impl TaskAction {
         match self {
             Self::ToggleStatus => "Status",
             Self::AdvanceStatus => "Cycle",
+            Self::NewSubtask => "Child",
             Self::AssignToMe => "Assignee",
             Self::DueToday | Self::DueTomorrow => "Due",
             Self::ToggleWatch => "Watcher",
@@ -238,6 +242,7 @@ impl TaskAction {
             Self::ToggleStatus if done => Icon::Repeat,
             Self::ToggleStatus => Icon::CheckCircle,
             Self::AdvanceStatus => Icon::Repeat,
+            Self::NewSubtask => Icon::Layers,
             Self::AssignToMe => Icon::UserCheck,
             Self::DueToday => Icon::Calendar,
             Self::DueTomorrow => Icon::CalendarDays,
@@ -254,6 +259,7 @@ impl TaskAction {
         match self {
             Self::ToggleStatus => "complete reopen done close status task",
             Self::AdvanceStatus => "advance next cycle status task",
+            Self::NewSubtask => "create add subtask child task",
             Self::AssignToMe => "assign me owner person task",
             Self::DueToday => "due today date deadline task",
             Self::DueTomorrow => "due tomorrow date deadline task",
@@ -2376,6 +2382,41 @@ mod tests {
         assert!(items
             .iter()
             .any(|item| matches!(item.action, PaletteAction::TaskMoveToList(_))));
+    }
+
+    #[test]
+    fn new_subtask_is_a_task_action_only_with_a_selection() {
+        let mut engine = Engine::sample();
+        let items = build_items(
+            &engine,
+            "subtask",
+            false,
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+            &[],
+        );
+        assert!(items.first().is_some_and(|item| matches!(
+            &item.action,
+            PaletteAction::Task(TaskAction::NewSubtask)
+        )));
+        engine
+            .execute(maham_engine::Command::SelectTask { key: None })
+            .unwrap();
+        let items = build_items(
+            &engine,
+            "subtask",
+            false,
+            false,
+            &palette_tokens(),
+            &BTreeMap::new(),
+            OperatingSystem::from_target_os(),
+            &[],
+        );
+        assert!(!items
+            .iter()
+            .any(|item| { matches!(item.action, PaletteAction::Task(TaskAction::NewSubtask)) }));
     }
 
     #[test]

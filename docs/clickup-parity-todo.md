@@ -418,9 +418,9 @@ building more screens.
       operators with quoted values; `me` and person names resolve to ids.
       Relative windows cover today, tomorrow, overdue, week, month, and year as
       appropriate. Custom date expressions remain.
-- [x] **Partial:** create actions for task, Doc, Whiteboard, Dashboard, List,
-      Folder, Space, Goal, Person, and Automation. Subtask, Form, reminder, and
-      Chat channel remain.
+- [x] **Partial:** create actions for task, Subtask (under the selected task),
+      Doc, Whiteboard, Dashboard, List, Folder, Space, Goal, Person, and
+      Automation. Form, reminder, and Chat channel remain.
 - [x] **Partial:** task actions for complete/reopen, advance status, set status,
       set priority, assign to me, due today/tomorrow, watch/unwatch, duplicate,
       archive, copy key, move to another List, and delete with confirmation.

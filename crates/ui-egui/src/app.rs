@@ -326,6 +326,7 @@ pub struct MahamApp {
     platform: Box<dyn Platform>,
     editor: EditorState,
     palette: PaletteState,
+    palette_subtask: Option<PaletteSubtaskDialog>,
     new_task: NewTaskState,
     list_editor: ListEditorState,
     settings: SettingsPage,
@@ -973,6 +974,13 @@ impl ListTemplateDialog {
     }
 }
 
+#[derive(Debug)]
+struct PaletteSubtaskDialog {
+    parent: String,
+    title: String,
+    focus: bool,
+}
+
 /// Docs preview media bridge. The renderer asks for existence, size, and a
 /// texture; this type reads through the engine and caches decoded images.
 struct DocsMediaHost<'a> {
@@ -1059,6 +1067,7 @@ impl MahamApp {
             platform,
             editor: EditorState::default(),
             palette: PaletteState::default(),
+            palette_subtask: None,
             new_task: NewTaskState::default(),
             list_editor: ListEditorState::default(),
             settings: SettingsPage::default(),
@@ -2086,6 +2095,13 @@ impl MahamApp {
                 self.request_toggle(&key, Some(message));
             }
             TaskAction::AdvanceStatus => self.advance_task_status(&key),
+            TaskAction::NewSubtask => {
+                self.palette_subtask = Some(PaletteSubtaskDialog {
+                    parent: key.clone(),
+                    title: String::new(),
+                    focus: true,
+                });
+            }
             TaskAction::AssignToMe => {
                 let Some(person) = self.engine.active_current_person().map(|p| p.name.clone())
                 else {
@@ -3356,6 +3372,112 @@ impl MahamApp {
             }
         } else if !close {
             self.list_template_dialog = Some(dialog);
+        }
+    }
+
+    fn show_palette_subtask(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.palette_subtask.take() else {
+            return;
+        };
+        let tokens = self.tokens;
+        let parent_title = self
+            .engine
+            .task(&dialog.parent)
+            .map(|task| task.title.clone())
+            .unwrap_or_default();
+        let mut close = false;
+        let mut create = false;
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            close = true;
+        }
+        let frame = Frame::NONE
+            .fill(tokens.card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(RADIUS_XL))
+            .inner_margin(Margin::same(20))
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 16],
+                blur: 48,
+                spread: 0,
+                color: tokens.shadow,
+            });
+        egui::Modal::new(egui::Id::unique("palette-subtask"))
+            .backdrop_color(tokens.overlay)
+            .frame(frame)
+            .area(
+                egui::Modal::default_area(egui::Id::unique("palette-subtask"))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.label(
+                    RichText::new("New subtask")
+                        .font(fonts::semibold(17.0))
+                        .color(tokens.text),
+                );
+                ui.add_space(SPACE_1);
+                ui.label(
+                    RichText::new(format!("Add a subtask under \"{parent_title}\"."))
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+                ui.add_space(SPACE_3);
+                let response = ui
+                    .add(
+                        TextEdit::singleline(&mut dialog.title)
+                            .hint_text("Subtask title")
+                            .desired_width(380.0)
+                            .id_salt("palette-subtask-title"),
+                    )
+                    .accessible_name("Subtask title");
+                if dialog.focus {
+                    response.request_focus();
+                    dialog.focus = false;
+                }
+                let enter = ui.input(|input| input.key_pressed(Key::Enter));
+                if enter && !dialog.title.trim().is_empty() {
+                    create = true;
+                }
+                ui.add_space(SPACE_2);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, &tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
+                        close = true;
+                    }
+                    if widgets::button(ui, &tokens, "Create subtask", ButtonStyle::Primary, false)
+                        .clicked()
+                    {
+                        create = true;
+                    }
+                });
+            });
+
+        if close {
+            return;
+        }
+        if !create {
+            self.palette_subtask = Some(dialog);
+            return;
+        }
+        let parent = dialog.parent.clone();
+        let title = dialog.title.trim().to_owned();
+        if title.is_empty() {
+            self.palette_subtask = Some(dialog);
+            return;
+        }
+        match self
+            .engine
+            .execute(Command::CreateSubtask { parent, title })
+        {
+            Ok(outcome) => {
+                if let Some(key) = outcome.created {
+                    let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+                }
+                self.toast.success("Subtask created");
+            }
+            Err(err) => {
+                self.toast.error(format!("Could not create subtask: {err}"));
+                self.palette_subtask = Some(dialog);
+            }
         }
     }
 
@@ -25791,6 +25913,7 @@ impl MahamApp {
         self.show_completion_warning(ctx);
         self.show_reschedule_prompt(ctx);
         self.show_duplicate_dialog(ctx);
+        self.show_palette_subtask(ctx);
         self.show_merge_dialog(ctx);
         self.show_list_template_dialog(ctx);
         self.show_template_picker(ctx);

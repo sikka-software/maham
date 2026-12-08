@@ -1,0 +1,17 @@
+# Command palette subtask: create a subtask under the selected task without
+# leaving the palette. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/palette-subtask-workspace `
+#       --script docs/ui-lab/palette-subtask.txt --out target/ui-lab/palette-subtask
+resize 1440x1000
+click "All Tasks"
+click "Audit the design tokens"
+hotkey ctrl+k
+type "subtask"
+shot palette-new-subtask
+key Enter
+type "Check contrast"
+shot palette-subtask-dialog
+click "Create subtask"
+shot palette-subtask-created

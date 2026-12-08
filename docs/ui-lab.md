@@ -105,6 +105,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/palette-move.txt --out target/ui-lab/palette-move
 ```
 
+[`palette-subtask.txt`](ui-lab/palette-subtask.txt) creates a subtask under the
+selected task:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/palette-subtask-workspace \
+    --script docs/ui-lab/palette-subtask.txt --out target/ui-lab/palette-subtask
+```
+
 [`palette-task-actions.txt`](ui-lab/palette-task-actions.txt) selects a demo task
 first, then captures the palette's Task group, a filtered task action, and the
 delete confirmation (the palette never deletes on its own):
