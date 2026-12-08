@@ -1203,6 +1203,13 @@ still TODO.
   `target/ui-lab/list-settings/list-settings.png`,
   `list-archive-confirm.png`, `list-archived.png`, `list-restored.png`,
   `list-sidebar-color.png`, and `list-duplicated.png`.
+- Settings → Lists → **Manage statuses** opens the status manager scoped to
+  that List. Lists without an override inherit their Space or workspace
+  catalogue; editing seeds a copy, and **Reset to inherited** removes the
+  override and remaps tasks that used list-only statuses. Statuses keep names,
+  colours, groups, order, and a default. Reference:
+  `target/ui-lab/list-statuses/list-statuses.png` and
+  `list-status-added.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format
   (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
   (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task

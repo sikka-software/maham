@@ -1,0 +1,16 @@
+# List statuses: open a List's settings, manage its own status catalogue, and
+# add a status. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/list-statuses-workspace `
+#       --script docs/ui-lab/list-statuses.txt --out target/ui-lab/list-statuses
+resize 1440x1000
+right_click "Design"
+click "List settings"
+click "Manage statuses"
+shot list-statuses
+click "Add status"
+click "Status name"
+type "Review"
+click "Save"
+shot list-status-added

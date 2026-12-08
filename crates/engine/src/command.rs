@@ -603,6 +603,41 @@ pub enum Command {
     ResetStatuses {
         space: String,
     },
+    /// Adds a status to one List catalogue.
+    AddListStatus {
+        list: String,
+        name: String,
+        color: String,
+        kind: crate::model::Status,
+    },
+    /// Renames or recolours an existing list status.
+    UpdateListStatus {
+        list: String,
+        id: String,
+        name: String,
+        color: String,
+        kind: crate::model::Status,
+    },
+    /// Removes a list status and reassigns its tasks to the list default.
+    DeleteListStatus {
+        list: String,
+        id: String,
+    },
+    /// Moves a list status earlier or later.
+    ReorderListStatus {
+        list: String,
+        id: String,
+        offset: isize,
+    },
+    /// Marks one list status as the default for new tasks.
+    SetDefaultListStatus {
+        list: String,
+        id: String,
+    },
+    /// Drops a List catalogue so the list inherits its Space or workspace.
+    ResetListStatuses {
+        list: String,
+    },
     /// Adds a workspace task type with a generated stable id.
     AddTaskType {
         name: String,

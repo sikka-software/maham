@@ -1054,6 +1054,8 @@ pub enum SettingsAction {
         list: String,
         private: bool,
     },
+    /// Opens the status manager for one List.
+    ManageListStatuses(String),
 }
 
 /// Unsaved workspace profile text, committed to preferences by Save.
@@ -2343,6 +2345,11 @@ fn list_settings(
                     {
                         *archive_confirm = Some(selected.clone());
                     }
+                }
+                if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
+                    .clicked()
+                {
+                    *action = Some(SettingsAction::ManageListStatuses(selected.clone()));
                 }
             });
             if can_export {

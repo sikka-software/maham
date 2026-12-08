@@ -56,13 +56,21 @@ enum StatusScope {
     #[default]
     Workspace,
     Space(String),
+    List(String),
 }
 
 impl StatusScope {
     fn space(&self) -> Option<&str> {
         match self {
-            StatusScope::Workspace => None,
             StatusScope::Space(space) => Some(space),
+            _ => None,
+        }
+    }
+
+    fn list(&self) -> Option<&str> {
+        match self {
+            StatusScope::List(list) => Some(list),
+            _ => None,
         }
     }
 
@@ -70,6 +78,7 @@ impl StatusScope {
         match self {
             StatusScope::Workspace => "Workspace",
             StatusScope::Space(space) => space,
+            StatusScope::List(list) => list,
         }
     }
 }
@@ -118,6 +127,15 @@ impl StatusManager {
         self.error = None;
     }
 
+    pub fn open_for_list(&mut self, list: String) {
+        self.open = true;
+        self.scope = StatusScope::List(list);
+        self.editor = None;
+        self.confirm_delete = None;
+        self.confirm_reset = false;
+        self.error = None;
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, tokens: &Tokens, engine: &mut Engine) {
         if !self.open {
             return;
@@ -137,18 +155,27 @@ impl StatusManager {
         }
 
         let space = self.scope.space().map(str::to_owned);
+        let list = self.scope.list().map(str::to_owned);
         let statuses = match &self.scope {
             StatusScope::Workspace => engine.config().statuses.clone(),
             StatusScope::Space(space) => engine.config().statuses_for_space(space).to_vec(),
+            StatusScope::List(list) => engine.config().statuses_for_list(Some(list)).to_vec(),
         };
-        let inherited = space.as_ref().is_some_and(|space| {
-            !engine
+        let inherited = match &self.scope {
+            StatusScope::Workspace => false,
+            StatusScope::Space(space) => !engine
                 .config()
                 .space_statuses
                 .keys()
-                .any(|name| name.eq_ignore_ascii_case(space))
-        });
+                .any(|name| name.eq_ignore_ascii_case(space)),
+            StatusScope::List(list) => !engine
+                .config()
+                .list_statuses
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(list)),
+        };
         let spaces = engine.spaces().to_vec();
+        let lists = engine.lists().to_vec();
         let scope_label = self.scope.label().to_owned();
         let delete_target = self
             .confirm_delete
@@ -171,13 +198,14 @@ impl StatusManager {
                         if task.status != target.id {
                             return false;
                         }
-                        match &space {
-                            Some(space) => task
+                        match (&space, &list) {
+                            (_, Some(list)) => task.list.as_deref() == Some(list.as_str()),
+                            (Some(space), None) => task
                                 .list
                                 .as_deref()
                                 .and_then(maham_engine::list_space)
                                 .is_some_and(|name| name.eq_ignore_ascii_case(space)),
-                            None => task
+                            (None, None) => task
                                 .list
                                 .as_deref()
                                 .and_then(maham_engine::list_space)
@@ -231,7 +259,7 @@ impl StatusManager {
             });
             ui.add_space(SPACE_1);
             ui.label(
-                RichText::new("Statuses apply to every list in the space they belong to.")
+                RichText::new("Statuses apply to the whole workspace, one Space, or one List.")
                     .font(fonts::regular(12.0))
                     .color(tokens.text_muted),
             );
@@ -279,8 +307,29 @@ impl StatusManager {
                             ui.close();
                         }
                     }
+                    if !lists.is_empty() {
+                        ui.menu_button("Lists", |ui| {
+                            widgets::menu_ui(ui, tokens);
+                            for name in &lists {
+                                if widgets::menu_item_selected(
+                                    ui,
+                                    tokens,
+                                    Icon::List,
+                                    name,
+                                    tokens.text_muted,
+                                    self.scope == StatusScope::List(name.clone()),
+                                )
+                                .clicked()
+                                {
+                                    action =
+                                        Some(Action::SetScope(StatusScope::List(name.clone())));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
                 });
-                if let Some(space) = &space {
+                if let Some(name) = space.as_ref().or(list.as_ref()) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if inherited {
                             ui.label(
@@ -291,12 +340,12 @@ impl StatusManager {
                         } else if widgets::button(
                             ui,
                             tokens,
-                            "Reset to workspace",
+                            "Reset to inherited",
                             ButtonStyle::Ghost,
                             false,
                         )
                         .on_hover_text(format!(
-                            "Remove the custom statuses for {space} and inherit the workspace list"
+                            "Remove the custom statuses for {name} and inherit the parent catalogue"
                         ))
                         .clicked()
                         {
@@ -308,9 +357,13 @@ impl StatusManager {
             if inherited {
                 ui.add_space(SPACE_1);
                 ui.label(
-                    RichText::new("Editing a status creates a copy for this space.")
-                        .font(fonts::regular(11.0))
-                        .color(tokens.text_faint),
+                    RichText::new(if list.is_some() {
+                        "Editing a status creates a copy for this list."
+                    } else {
+                        "Editing a status creates a copy for this space."
+                    })
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_faint),
                 );
             }
             ui.add_space(SPACE_4);
@@ -405,7 +458,7 @@ impl StatusManager {
             }
 
             if self.confirm_reset {
-                if let Some(name) = &space {
+                if let Some(name) = space.as_ref().or(list.as_ref()) {
                     ui.add_space(SPACE_3);
                     Frame::NONE
                         .fill(tokens.danger_soft)
@@ -414,15 +467,13 @@ impl StatusManager {
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.label(
-                                RichText::new(format!(
-                                    "Reset {name} to the workspace statuses?"
-                                ))
-                                .font(fonts::semibold(12.0))
-                                .color(tokens.text),
+                                RichText::new(format!("Reset {name} to the inherited statuses?"))
+                                    .font(fonts::semibold(12.0))
+                                    .color(tokens.text),
                             );
                             ui.label(
                                 RichText::new(
-                                    "Tasks using a Space-only status move to a matching workspace status.",
+                                    "Tasks using a custom status move to a matching inherited status.",
                                 )
                                 .font(fonts::regular(11.0))
                                 .color(tokens.text_muted),
@@ -487,15 +538,28 @@ impl StatusManager {
             }
             Some(Action::Save) => {
                 if let Some(editor) = self.editor.clone() {
-                    let result = match &editor.id {
-                        Some(id) => engine.execute(Command::UpdateStatus {
+                    let result = match (&editor.id, &list) {
+                        (Some(id), Some(list)) => engine.execute(Command::UpdateListStatus {
+                            list: list.clone(),
+                            id: id.clone(),
+                            name: editor.name.clone(),
+                            color: editor.color.clone(),
+                            kind: editor.kind,
+                        }),
+                        (None, Some(list)) => engine.execute(Command::AddListStatus {
+                            list: list.clone(),
+                            name: editor.name.clone(),
+                            color: editor.color.clone(),
+                            kind: editor.kind,
+                        }),
+                        (Some(id), None) => engine.execute(Command::UpdateStatus {
                             space: space.clone(),
                             id: id.clone(),
                             name: editor.name.clone(),
                             color: editor.color.clone(),
                             kind: editor.kind,
                         }),
-                        None => engine.execute(Command::AddStatus {
+                        (None, None) => engine.execute(Command::AddStatus {
                             space: space.clone(),
                             name: editor.name.clone(),
                             color: editor.color.clone(),
@@ -521,10 +585,17 @@ impl StatusManager {
             }
             Some(Action::ConfirmDelete) => {
                 if let Some(id) = self.confirm_delete.take() {
-                    match engine.execute(Command::DeleteStatus {
-                        space: space.clone(),
-                        id,
-                    }) {
+                    let result = match &list {
+                        Some(list) => engine.execute(Command::DeleteListStatus {
+                            list: list.clone(),
+                            id,
+                        }),
+                        None => engine.execute(Command::DeleteStatus {
+                            space: space.clone(),
+                            id,
+                        }),
+                    };
+                    match result {
                         Ok(_) => {
                             self.editor = None;
                             self.error = None;
@@ -534,19 +605,34 @@ impl StatusManager {
                 }
             }
             Some(Action::Move(id, offset)) => {
-                if let Err(err) = engine.execute(Command::ReorderStatus {
-                    space: space.clone(),
-                    id,
-                    offset,
-                }) {
+                let result = match &list {
+                    Some(list) => engine.execute(Command::ReorderListStatus {
+                        list: list.clone(),
+                        id,
+                        offset,
+                    }),
+                    None => engine.execute(Command::ReorderStatus {
+                        space: space.clone(),
+                        id,
+                        offset,
+                    }),
+                };
+                if let Err(err) = result {
                     self.error = Some(err.to_string());
                 }
             }
             Some(Action::MakeDefault(id)) => {
-                if let Err(err) = engine.execute(Command::SetDefaultStatus {
-                    space: space.clone(),
-                    id,
-                }) {
+                let result = match &list {
+                    Some(list) => engine.execute(Command::SetDefaultListStatus {
+                        list: list.clone(),
+                        id,
+                    }),
+                    None => engine.execute(Command::SetDefaultStatus {
+                        space: space.clone(),
+                        id,
+                    }),
+                };
+                if let Err(err) = result {
                     self.error = Some(err.to_string());
                 }
             }
@@ -566,8 +652,15 @@ impl StatusManager {
                 self.confirm_reset = false;
             }
             Some(Action::ConfirmReset) => {
-                if let Some(name) = space.clone() {
-                    match engine.execute(Command::ResetStatuses { space: name }) {
+                let result = if let Some(list) = list.clone() {
+                    Some(engine.execute(Command::ResetListStatuses { list }))
+                } else {
+                    space
+                        .clone()
+                        .map(|space| engine.execute(Command::ResetStatuses { space }))
+                };
+                if let Some(result) = result {
+                    match result {
                         Ok(_) => {
                             self.editor = None;
                             self.confirm_delete = None;
@@ -742,15 +835,17 @@ fn editor_form(
             .color(tokens.text_muted),
     );
     ui.add_space(SPACE_1);
-    let response = ui.add(
-        TextEdit::singleline(&mut editor.name)
-            .font(fonts::regular(13.0))
-            .text_color(tokens.text)
-            .hint_text("Status name")
-            .margin(Margin::symmetric(10, 8))
-            .desired_width(f32::INFINITY)
-            .id_salt("status-manager-name"),
-    );
+    let response = ui
+        .add(
+            TextEdit::singleline(&mut editor.name)
+                .font(fonts::regular(13.0))
+                .text_color(tokens.text)
+                .hint_text("Status name")
+                .margin(Margin::symmetric(10, 8))
+                .desired_width(f32::INFINITY)
+                .id_salt("status-manager-name"),
+        )
+        .accessible_name("Status name");
     if editor.focus {
         response.request_focus();
         editor.focus = false;

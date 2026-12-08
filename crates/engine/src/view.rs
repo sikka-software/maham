@@ -636,6 +636,10 @@ pub struct WorkspaceConfig {
     /// workspace catalogue; a Space rename moves its entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub space_statuses: BTreeMap<String, Vec<StatusDef>>,
+    /// List-specific status catalogues. A list without an entry inherits its
+    /// Space, then the workspace catalogue.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub list_statuses: BTreeMap<String, Vec<StatusDef>>,
     #[serde(default = "default_people")]
     pub people: Vec<Person>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -683,6 +687,7 @@ impl Default for WorkspaceConfig {
             statuses: default_statuses(),
             task_types: default_task_types(),
             space_statuses: BTreeMap::new(),
+            list_statuses: BTreeMap::new(),
             people: default_people(),
             whiteboards: Vec::new(),
             automations: Vec::new(),
@@ -758,6 +763,22 @@ impl WorkspaceConfig {
                 continue;
             }
             self.space_statuses.insert(name, statuses);
+        }
+
+        let mut seen_lists = std::collections::BTreeSet::new();
+        let entries: Vec<_> = std::mem::take(&mut self.list_statuses)
+            .into_iter()
+            .collect();
+        for (name, mut statuses) in entries {
+            let name = name.trim().to_owned();
+            if name.is_empty() || statuses.is_empty() || !seen_lists.insert(name.to_lowercase()) {
+                continue;
+            }
+            normalize_status_list(&mut statuses);
+            if statuses.is_empty() {
+                continue;
+            }
+            self.list_statuses.insert(name, statuses);
         }
 
         if let Some(width) = self.title_width {
@@ -1412,6 +1433,16 @@ impl WorkspaceConfig {
 
     /// Effective catalogue for a list key such as `Work/Projects`.
     pub fn statuses_for_list(&self, list: Option<&str>) -> &[StatusDef] {
+        if let Some(list) = list {
+            if let Some(statuses) = self
+                .list_statuses
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(list))
+                .map(|(_, statuses)| statuses.as_slice())
+            {
+                return statuses;
+            }
+        }
         match list.and_then(list_space) {
             Some(space) => self.statuses_for_space(space),
             None => &self.statuses,
@@ -1438,6 +1469,13 @@ impl WorkspaceConfig {
     pub fn all_statuses(&self) -> Vec<StatusDef> {
         let mut result = self.statuses.clone();
         for statuses in self.space_statuses.values() {
+            for status in statuses {
+                if !result.iter().any(|existing| existing.id == status.id) {
+                    result.push(status.clone());
+                }
+            }
+        }
+        for statuses in self.list_statuses.values() {
             for status in statuses {
                 if !result.iter().any(|existing| existing.id == status.id) {
                     result.push(status.clone());
@@ -1478,6 +1516,67 @@ impl WorkspaceConfig {
         key.is_some_and(|key| self.space_statuses.remove(&key).is_some())
     }
 
+    /// Returns a List catalogue for editing, seeding it from the list's current
+    /// effective catalogue the first time the list is customized.
+    pub fn ensure_list_statuses(&mut self, list: &str) -> &mut Vec<StatusDef> {
+        let existing = self
+            .list_statuses
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(list))
+            .cloned();
+        if let Some(key) = existing {
+            return self
+                .list_statuses
+                .get_mut(&key)
+                .expect("list catalogue exists");
+        }
+        let seed = self.statuses_for_list(Some(list)).to_vec();
+        self.list_statuses.insert(list.to_owned(), seed);
+        self.list_statuses
+            .get_mut(list)
+            .expect("list catalogue was inserted")
+    }
+
+    /// Drops a List override so it inherits its Space or workspace catalogue.
+    pub fn clear_list_statuses(&mut self, list: &str) -> bool {
+        let key = self
+            .list_statuses
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(list))
+            .cloned();
+        key.is_some_and(|key| self.list_statuses.remove(&key).is_some())
+    }
+
+    pub fn rename_list_statuses(&mut self, from: &str, to: &str) {
+        let key = self
+            .list_statuses
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(from))
+            .cloned();
+        if let Some(key) = key {
+            if let Some(statuses) = self.list_statuses.remove(&key) {
+                self.list_statuses.insert(to.to_owned(), statuses);
+            }
+        }
+    }
+
+    /// Moves List status overrides when a Space or Folder is renamed.
+    pub fn rename_list_statuses_prefix(&mut self, from: &str, to: &str) {
+        let prefix = format!("{from}/");
+        let entries: Vec<(String, Vec<StatusDef>)> = self
+            .list_statuses
+            .iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .map(|(key, statuses)| (key.clone(), statuses.clone()))
+            .collect();
+        for (key, statuses) in entries {
+            self.list_statuses.remove(&key);
+            if let Some(rest) = key.strip_prefix(&prefix) {
+                self.list_statuses.insert(format!("{to}/{rest}"), statuses);
+            }
+        }
+    }
+
     pub fn rename_space_statuses(&mut self, from: &str, to: &str) {
         let key = self
             .space_statuses
@@ -1514,6 +1613,7 @@ impl WorkspaceConfig {
             }
         }
         self.rename_list_meta_prefix(from, to);
+        self.rename_list_statuses_prefix(from, to);
     }
 
     /// Moves List Info metadata when a List is renamed or moved.

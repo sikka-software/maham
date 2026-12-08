@@ -25531,6 +25531,10 @@ impl MahamApp {
                     Err(err) => self.toast.error(format!("Could not update privacy: {err}")),
                 }
             }
+            SettingsAction::ManageListStatuses(list) => {
+                self.settings.close();
+                self.status_manager.open_for_list(list);
+            }
             SettingsAction::OpenSaveSpaceTemplate => self.open_save_space_template(),
             SettingsAction::OpenUseSpaceTemplate(id) => self.open_use_space_template(&id),
             SettingsAction::DeleteSpaceTemplate(id) => {

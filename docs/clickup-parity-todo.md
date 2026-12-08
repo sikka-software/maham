@@ -505,7 +505,10 @@ building more screens.
 - [x] **Partial:** a **Private List** checkbox stores a local-only privacy
       label with a no-access-control warning. Members, permissions, and public
       links are out of scope.
-- [ ] List statuses and status groups.
+- [x] List statuses and status groups: each List can own a catalogue with
+      names, colours, Not started/Active/Closed groups, order, and a default;
+      without one it inherits its Space or workspace catalogue. Reset returns
+      to the inherited catalogue and remaps affected tasks.
 - [ ] List custom fields, required fields, and field order.
 - [ ] List task types and default task type.
 - [ ] List default view, required views, and view order.
