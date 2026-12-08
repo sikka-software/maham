@@ -1,0 +1,11 @@
+# View order: show per-List view ordering and required-view controls. Run from
+# the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/list-view-order-workspace `
+#       --script docs/ui-lab/list-view-order.txt --out target/ui-lab/list-view-order
+resize 1440x1000
+right_click "Design"
+click "List settings"
+scroll "Save List" 160
+shot list-view-order

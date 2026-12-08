@@ -7315,6 +7315,18 @@ impl Engine {
             .filter(|value| {
                 !value.is_empty() && self.config.views.iter().any(|view| view.id == *value)
             });
+        let known_views: std::collections::BTreeSet<String> = self
+            .config
+            .views
+            .iter()
+            .map(|view| view.id.clone())
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        meta.view_order
+            .retain(|id| known_views.contains(id) && seen.insert(id.clone()));
+        let mut seen = std::collections::BTreeSet::new();
+        meta.required_views
+            .retain(|id| known_views.contains(id) && seen.insert(id.clone()));
         meta.private = self
             .config
             .list_meta
@@ -8086,6 +8098,16 @@ impl Engine {
                 "A workspace needs at least one view".to_owned(),
             ));
         }
+        if let Some((list, _)) = self
+            .config
+            .list_meta
+            .iter()
+            .find(|(_, meta)| meta.required_views.iter().any(|view| view == id))
+        {
+            return Err(EngineError::InvalidView(format!(
+                "That view is required by list '{list}'"
+            )));
+        }
         let mut next = self.config.clone();
         let before = next.views.len();
         next.views.retain(|view| view.id != id);
@@ -8093,6 +8115,13 @@ impl Engine {
             return Err(EngineError::InvalidView(
                 "That view no longer exists".to_owned(),
             ));
+        }
+        for meta in next.list_meta.values_mut() {
+            meta.view_order.retain(|view| view != id);
+            meta.required_views.retain(|view| view != id);
+            if meta.default_view.as_deref() == Some(id) {
+                meta.default_view = None;
+            }
         }
         self.replace_config(next)?;
         Ok(Outcome::none())
@@ -16642,6 +16671,55 @@ mod tests {
             .statuses_for_list(Some("To/Work"))
             .iter()
             .any(|status| status.id == moved.status));
+    }
+
+    #[test]
+    fn required_views_block_deletion_and_clean_up() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "Plan".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetListMeta {
+                list: "S/Plan".to_owned(),
+                meta: ListMeta {
+                    view_order: vec!["view-calendar".to_owned(), "view-list".to_owned()],
+                    required_views: vec!["view-calendar".to_owned()],
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(engine
+            .execute(Command::DeleteView {
+                id: "view-calendar".to_owned(),
+            })
+            .is_err());
+        engine
+            .execute(Command::SetListMeta {
+                list: "S/Plan".to_owned(),
+                meta: ListMeta {
+                    view_order: vec!["view-calendar".to_owned(), "view-list".to_owned()],
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::DeleteView {
+                id: "view-calendar".to_owned(),
+            })
+            .unwrap();
+        let meta = engine.config().list_meta.get("S/Plan").unwrap();
+        assert!(!meta.view_order.iter().any(|view| view == "view-calendar"));
+        assert!(meta.required_views.is_empty());
     }
 
     #[test]

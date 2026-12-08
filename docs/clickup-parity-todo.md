@@ -516,8 +516,9 @@ building more screens.
 - [x] **Partial:** List settings chooses a **Default task type** from the
       workspace catalogue. New tasks created in that List start with it, and the
       New task dialog preselects it. List-specific task definitions remain.
-- [x] **Partial:** List settings chooses a **Default view** from saved views;
-      opening the List applies it. Required views and view order remain.
+- [x] List default and required views: List settings chooses a default view,
+      reorders view tabs, and marks views required so the engine refuses to
+      delete them. Deleting a view clears it from list ordering and defaults.
 - [ ] List task ID prefix.
 - [x] **Partial:** List archive and restore move the List directory to
       `tasks/.maham-list-archive/` without deleting files (desktop).

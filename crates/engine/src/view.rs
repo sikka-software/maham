@@ -633,6 +633,12 @@ pub struct ListMeta {
     /// Saved view id applied when this list is opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_view: Option<String>,
+    /// Saved view ids in the order shown for this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub view_order: Vec<String>,
+    /// Saved view ids that cannot be deleted while part of this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_views: Vec<String>,
     /// Local privacy label; Maham has no accounts or access control.
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
@@ -974,6 +980,20 @@ impl WorkspaceConfig {
                 .take()
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty());
+            let mut seen = std::collections::BTreeSet::new();
+            meta.view_order = meta
+                .view_order
+                .into_iter()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty() && seen.insert(value.clone()))
+                .collect();
+            let mut seen = std::collections::BTreeSet::new();
+            meta.required_views = meta
+                .required_views
+                .into_iter()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty() && seen.insert(value.clone()))
+                .collect();
             if meta == ListMeta::default() {
                 continue;
             }

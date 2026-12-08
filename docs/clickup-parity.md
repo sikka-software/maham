@@ -1226,6 +1226,10 @@ still TODO.
   becomes active, the app applies the view and its layout once; manually
   switching views for the same List is not overridden until the List is reopened.
   Reference: `target/ui-lab/list-default-view/list-default-view.png`.
+- List settings reorders view tabs and marks views **Required** with per-view
+  checkboxes. Required views cannot be deleted while any List needs them, and
+  deleting a view clears it from list order/defaults. Reference:
+  `target/ui-lab/list-view-order/list-view-order.png`.
 - Moving a List to another Space keeps its tasks and remaps any task status that
   the target catalogue does not contain, matching by group and then default.
   List duplication copies tasks, attachments, and List Info; custom fields are

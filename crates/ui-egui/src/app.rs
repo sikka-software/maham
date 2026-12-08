@@ -21681,7 +21681,27 @@ impl MahamApp {
             egui::vec2(width, 33.0),
             Layout::left_to_right(Align::Center),
             |ui| {
-                let views = self.engine.config().views.clone();
+                let mut views = self.engine.config().views.clone();
+                if let ListFilter::List(active) = self.engine.list_filter() {
+                    if let Some(meta) = self.engine.config().list_meta.get(active) {
+                        if !meta.view_order.is_empty() {
+                            let mut ordered = Vec::new();
+                            for id in &meta.view_order {
+                                if let Some(view) =
+                                    views.iter().find(|view| &view.id == id).cloned()
+                                {
+                                    ordered.push(view);
+                                }
+                            }
+                            for view in &views {
+                                if !ordered.iter().any(|existing| existing.id == view.id) {
+                                    ordered.push(view.clone());
+                                }
+                            }
+                            views = ordered;
+                        }
+                    }
+                }
                 let active_id = self.active_view_id();
                 let mut rename_request: Option<(String, String)> = None;
                 let mut delete_request: Option<String> = None;
