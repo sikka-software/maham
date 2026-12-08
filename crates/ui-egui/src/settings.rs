@@ -1038,7 +1038,7 @@ pub enum SettingsAction {
     /// Saves local List Info metadata.
     SetListMeta {
         list: String,
-        meta: ListMeta,
+        meta: Box<ListMeta>,
     },
     /// Hides a List and its tasks without deleting files.
     ArchiveList(String),
@@ -1443,6 +1443,7 @@ struct ListMetaDraft {
     default_view: Option<String>,
     view_order: Vec<String>,
     required_views: Vec<String>,
+    id_prefix: String,
     export_format: ExportFormat,
     error: Option<String>,
 }
@@ -2116,6 +2117,7 @@ fn list_settings(
                 draft.default_view = meta.default_view;
                 draft.view_order = meta.view_order;
                 draft.required_views = meta.required_views;
+                draft.id_prefix = meta.id_prefix.unwrap_or_default();
                 draft.error = None;
             }
             ui.horizontal_wrapped(|ui| {
@@ -2371,6 +2373,25 @@ fn list_settings(
                     });
                 });
             }
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("Task ID prefix")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut draft.id_prefix)
+                        .desired_width(100.0)
+                        .hint_text("DEV"),
+                )
+                .accessible_name("Task ID prefix");
+                ui.label(
+                    RichText::new("New task IDs look like DEV-2026-12-08-title.")
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                );
+            });
             let custom_fields = engine.fields().to_vec();
             if !custom_fields.is_empty() {
                 ui.add_space(SPACE_2);
@@ -2519,7 +2540,7 @@ fn list_settings(
                             draft.error = None;
                             *action = Some(SettingsAction::SetListMeta {
                                 list: selected.clone(),
-                                meta: ListMeta {
+                                meta: Box::new(ListMeta {
                                     description: draft.description.clone(),
                                     color: draft.color.clone(),
                                     icon: draft.icon.clone(),
@@ -2533,15 +2554,17 @@ fn list_settings(
                                     default_view: draft.default_view.clone(),
                                     view_order: draft.view_order.clone(),
                                     required_views: draft.required_views.clone(),
+                                    id_prefix: (!draft.id_prefix.trim().is_empty())
+                                        .then(|| draft.id_prefix.clone()),
                                     ..Default::default()
-                                },
+                                }),
                             });
                         }
                     } else {
                         draft.error = None;
                         *action = Some(SettingsAction::SetListMeta {
                             list: selected.clone(),
-                            meta: ListMeta {
+                            meta: Box::new(ListMeta {
                                 description: draft.description.clone(),
                                 color: draft.color.clone(),
                                 icon: draft.icon.clone(),
@@ -2555,8 +2578,10 @@ fn list_settings(
                                 default_view: draft.default_view.clone(),
                                 view_order: draft.view_order.clone(),
                                 required_views: draft.required_views.clone(),
+                                id_prefix: (!draft.id_prefix.trim().is_empty())
+                                    .then(|| draft.id_prefix.clone()),
                                 ..Default::default()
-                            },
+                            }),
                         });
                     }
                 }

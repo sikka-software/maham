@@ -1239,6 +1239,11 @@ still TODO.
   **Shift dates to today**; the created List becomes the active view. Reference:
   `target/ui-lab/list-templates-create/list-template-picker.png` and
   `list-template-created.png`.
+- List settings accepts a **Task ID prefix** of 1–10 letters/digits. It is
+  uppercased and prepended to new task ids, which remain the Markdown file
+  stems; existing files keep their names. Subtasks, template tasks, recurring
+  occurrences, checklist-created tasks, and duplicates inherit the target
+  List's prefix. Reference: `target/ui-lab/list-id-prefix/list-id-prefix.png`.
 - Settings → **Date & time** persists date format (mdy/dmy/iso), time format
   (12h/24h), timezone (Local plus curated fixed-offset zones), and currency
   (USD/EUR/GBP/JPY/CAD/AUD). One shared `formats` module drives table and task

@@ -25636,7 +25636,10 @@ impl MahamApp {
                 }
             }
             SettingsAction::SetListMeta { list, meta } => {
-                match self.engine.execute(Command::SetListMeta { list, meta }) {
+                match self
+                    .engine
+                    .execute(Command::SetListMeta { list, meta: *meta })
+                {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {
                             self.toast.success(notice);

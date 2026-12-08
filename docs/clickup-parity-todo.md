@@ -519,7 +519,10 @@ building more screens.
 - [x] List default and required views: List settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from list ordering and defaults.
-- [ ] List task ID prefix.
+- [x] List task ID prefix: a 1–10 character alphanumeric prefix is uppercased
+      and prepended to new task ids in that List, including subtasks, template
+      tasks, checklist-created tasks, recurring occurrences, and duplicates.
+      Existing file stems are never renamed.
 - [x] **Partial:** List archive and restore move the List directory to
       `tasks/.maham-list-archive/` without deleting files (desktop).
       **Duplicate list** copies tasks, subtasks, attachments, and List Info into

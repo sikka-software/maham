@@ -639,6 +639,9 @@ pub struct ListMeta {
     /// Saved view ids that cannot be deleted while part of this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_views: Vec<String>,
+    /// Uppercase prefix added to new task ids in this list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_prefix: Option<String>,
     /// Local privacy label; Maham has no accounts or access control.
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
@@ -994,6 +997,11 @@ impl WorkspaceConfig {
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty() && seen.insert(value.clone()))
                 .collect();
+            meta.id_prefix = meta
+                .id_prefix
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
             if meta == ListMeta::default() {
                 continue;
             }

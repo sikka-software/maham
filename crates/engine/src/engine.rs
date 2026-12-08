@@ -846,6 +846,24 @@ impl Engine {
         Local::now().date_naive()
     }
 
+    /// Builds a new task id with the list's optional prefix.
+    fn task_id_with_prefix(&self, title: &str, list: Option<&str>, today: NaiveDate) -> String {
+        let base = task_id_for(title, today);
+        let prefix = list
+            .and_then(|list| {
+                self.config
+                    .list_meta
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(list))
+                    .map(|(_, meta)| meta)
+            })
+            .and_then(|meta| meta.id_prefix.clone());
+        match prefix {
+            Some(prefix) => format!("{prefix}-{base}"),
+            None => base,
+        }
+    }
+
     /// All tasks matching the current filter, tag, and search, in UI order.
     pub fn visible_tasks(&self) -> Vec<&Task> {
         self.collect_visible(false)
@@ -3355,7 +3373,7 @@ impl Engine {
         validate_title(title)?;
 
         let today = self.today();
-        let base = task_id_for(title, today);
+        let base = self.task_id_with_prefix(title, list.as_deref(), today);
         let mut id = base.clone();
         let mut suffix = 2;
         while self
@@ -3562,7 +3580,7 @@ impl Engine {
         validate_title(&title)?;
 
         let today = self.today();
-        let base = task_id_for(&title, today);
+        let base = self.task_id_with_prefix(&title, list.as_deref(), today);
         let mut id = base.clone();
         let mut suffix = 2;
         while self
@@ -4089,7 +4107,7 @@ impl Engine {
             ));
         }
         let list_opt = Some(list.to_owned());
-        let base = task_id_for(title, today);
+        let base = self.task_id_with_prefix(title, Some(list), today);
         let mut id = base.clone();
         let mut suffix = 2;
         while self
@@ -4816,7 +4834,7 @@ impl Engine {
         validate_title(title)?;
 
         let today = self.today();
-        let base = task_id_for(title, today);
+        let base = self.task_id_with_prefix(title, parent_task.list.as_deref(), today);
         let mut id = base.clone();
         let mut suffix = 2;
         while self
@@ -5107,7 +5125,7 @@ impl Engine {
         let mut id_map = BTreeMap::new();
         let mut new_ids = Vec::with_capacity(originals.len());
         for original in &originals {
-            let base = task_id_for(&original.title, today);
+            let base = self.task_id_with_prefix(&original.title, destination.as_deref(), today);
             let mut id = base.clone();
             let mut suffix = 2;
             while used.contains(&(destination.clone(), id.clone())) {
@@ -5242,7 +5260,7 @@ impl Engine {
         };
         let next_due = rule.next_due(due);
         self.require_store()?;
-        let base = task_id_for(&source.title, next_due);
+        let base = self.task_id_with_prefix(&source.title, source.list.as_deref(), next_due);
         let mut id = base.clone();
         let mut suffix = 2;
         while self
@@ -6344,7 +6362,7 @@ impl Engine {
         validate_title(&title)?;
 
         let today = self.today();
-        let base = task_id_for(&title, today);
+        let base = self.task_id_with_prefix(&title, parent.list.as_deref(), today);
         let mut id = base.clone();
         let mut suffix = 2;
         while self
@@ -7327,6 +7345,18 @@ impl Engine {
         let mut seen = std::collections::BTreeSet::new();
         meta.required_views
             .retain(|id| known_views.contains(id) && seen.insert(id.clone()));
+        meta.id_prefix = meta
+            .id_prefix
+            .take()
+            .map(|value| value.trim().to_ascii_uppercase())
+            .filter(|value| !value.is_empty());
+        if let Some(prefix) = &meta.id_prefix {
+            if prefix.len() > 10 || !prefix.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+                return Err(EngineError::InvalidField(
+                    "Task ID prefix must be 1-10 letters or digits".to_owned(),
+                ));
+            }
+        }
         meta.private = self
             .config
             .list_meta
@@ -16720,6 +16750,70 @@ mod tests {
         let meta = engine.config().list_meta.get("S/Plan").unwrap();
         assert!(!meta.view_order.iter().any(|view| view == "view-calendar"));
         assert!(meta.required_views.is_empty());
+    }
+
+    #[test]
+    fn list_id_prefix_applies_to_new_tasks() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "S".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "S".to_owned(),
+                folder: None,
+                name: "Dev".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetListMeta {
+                list: "S/Dev".to_owned(),
+                meta: ListMeta {
+                    id_prefix: Some("dev".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            engine
+                .config()
+                .list_meta
+                .get("S/Dev")
+                .unwrap()
+                .id_prefix
+                .as_deref(),
+            Some("DEV")
+        );
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Fix build".to_owned(),
+                list: Some("S/Dev".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert!(task.id.starts_with("DEV-"));
+        let child = engine
+            .execute(Command::CreateSubtask {
+                parent: key,
+                title: "Check logs".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(engine.task(&child).unwrap().id.starts_with("DEV-"));
+        assert!(engine
+            .execute(Command::SetListMeta {
+                list: "S/Dev".to_owned(),
+                meta: ListMeta {
+                    id_prefix: Some("DEV/1".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .is_err());
     }
 
     #[test]
