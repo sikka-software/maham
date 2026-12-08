@@ -507,6 +507,8 @@ pub enum Command {
         color: String,
         icon: String,
         default_view: Option<String>,
+        view_order: Vec<String>,
+        required_views: Vec<String>,
     },
     /// Sets the local-only private label on a Folder.
     SetFolderPrivate {

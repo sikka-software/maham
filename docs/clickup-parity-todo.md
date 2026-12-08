@@ -495,8 +495,9 @@ building more screens.
       scope.
 - [ ] Folder statuses and inheritance from the Space.
 - [ ] Folder custom fields and task types.
-- [x] **Partial:** Folder settings chooses a **Default view** applied when the
-      Folder opens. Required views and view order remain.
+- [x] Folder default and required views: Folder settings chooses a default view,
+      reorders view tabs, and marks views required so the engine refuses to
+      delete them. Deleting a view clears it from folder ordering and defaults.
 - [x] **Partial:** Folder archive/restore, duplicate, template, delete, and
       **Export Folder** (CSV/JSON of every task in the folder) are implemented.
 - [ ] Folder drag between Spaces; subfolder drag within a Folder.

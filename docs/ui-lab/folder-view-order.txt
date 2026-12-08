@@ -1,0 +1,19 @@
+# Folder view order: reorder a Folder's view tabs and require one view, then
+# check the tab order and blocked deletion. Run from the repository root with a
+# populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/folder-view-order-workspace `
+#       --script docs/ui-lab/folder-view-order.txt --out target/ui-lab/folder-view-order
+resize 1440x1000
+right_click "Website"
+click "Folder settings"
+scroll "Require Calendar" 260
+click "Require Calendar"
+click "Move Calendar view down"
+scroll "Save Folder" 240
+shot folder-view-order-settings
+click "Save Folder"
+click "Done"
+click "Website"
+shot folder-view-order

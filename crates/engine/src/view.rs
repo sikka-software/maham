@@ -664,6 +664,12 @@ pub struct FolderMeta {
     /// Saved view id applied when this folder is opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_view: Option<String>,
+    /// Saved view ids in the order shown for this folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub view_order: Vec<String>,
+    /// Saved view ids that cannot be deleted while part of this folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_views: Vec<String>,
 }
 
 /// Everything that describes how a workspace is presented and extended.
@@ -1051,10 +1057,26 @@ impl WorkspaceConfig {
                 .take()
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty());
+            let mut seen = std::collections::BTreeSet::new();
+            meta.view_order = meta
+                .view_order
+                .into_iter()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty() && seen.insert(value.clone()))
+                .collect();
+            let mut seen = std::collections::BTreeSet::new();
+            meta.required_views = meta
+                .required_views
+                .into_iter()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty() && seen.insert(value.clone()))
+                .collect();
             if meta.description.is_empty()
                 && meta.color.is_empty()
                 && meta.icon.is_empty()
                 && meta.default_view.is_none()
+                && meta.view_order.is_empty()
+                && meta.required_views.is_empty()
                 && !meta.private
             {
                 continue;

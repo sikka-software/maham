@@ -1062,6 +1062,8 @@ pub enum SettingsAction {
         color: String,
         icon: String,
         default_view: Option<String>,
+        view_order: Vec<String>,
+        required_views: Vec<String>,
     },
     /// Sets the local-only private label on a Folder.
     SetFolderPrivate {
@@ -1458,6 +1460,8 @@ struct FolderMetaDraft {
     color: String,
     icon: String,
     default_view: Option<String>,
+    view_order: Vec<String>,
+    required_views: Vec<String>,
     export_format: ExportFormat,
 }
 
@@ -2188,6 +2192,8 @@ fn folder_meta(
                 draft.color = meta.color;
                 draft.icon = meta.icon;
                 draft.default_view = meta.default_view;
+                draft.view_order = meta.view_order;
+                draft.required_views = meta.required_views;
             }
             ui.horizontal_wrapped(|ui| {
                 for folder in &folders {
@@ -2291,6 +2297,69 @@ fn folder_meta(
                     }
                 }
             });
+            draft
+                .view_order
+                .retain(|id| views.iter().any(|view| &view.id == id));
+            draft
+                .required_views
+                .retain(|id| views.iter().any(|view| &view.id == id));
+            for view in &views {
+                if !draft.view_order.contains(&view.id) {
+                    draft.view_order.push(view.id.clone());
+                }
+            }
+            ui.add_space(SPACE_2);
+            ui.label(
+                RichText::new("View order and required views")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let ordered: Vec<_> = draft
+                .view_order
+                .iter()
+                .filter_map(|id| views.iter().find(|view| &view.id == id))
+                .collect();
+            for (index, view) in ordered.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    let mut required = draft.required_views.contains(&view.id);
+                    if ui
+                        .checkbox(&mut required, format!("Require {}", view.name))
+                        .changed()
+                    {
+                        if required {
+                            draft.required_views.push(view.id.clone());
+                        } else {
+                            draft.required_views.retain(|id| id != &view.id);
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if index + 1 < ordered.len()
+                            && widgets::icon_button(
+                                ui,
+                                tokens,
+                                Icon::ChevronDown,
+                                &format!("Move {} view down", view.name),
+                                false,
+                            )
+                            .clicked()
+                        {
+                            draft.view_order.swap(index, index + 1);
+                        }
+                        if index > 0
+                            && widgets::icon_button(
+                                ui,
+                                tokens,
+                                Icon::ChevronUp,
+                                &format!("Move {} view up", view.name),
+                                false,
+                            )
+                            .clicked()
+                        {
+                            draft.view_order.swap(index, index - 1);
+                        }
+                    });
+                });
+            }
             if can_export {
                 ui.add_space(SPACE_2);
                 ui.horizontal(|ui| {
@@ -2332,6 +2401,8 @@ fn folder_meta(
                         color: draft.color.clone(),
                         icon: draft.icon.clone(),
                         default_view: draft.default_view.clone(),
+                        view_order: draft.view_order.clone(),
+                        required_views: draft.required_views.clone(),
                     });
                 }
                 ui.add_space(SPACE_2);

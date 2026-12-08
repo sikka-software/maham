@@ -21800,25 +21800,34 @@ impl MahamApp {
             Layout::left_to_right(Align::Center),
             |ui| {
                 let mut views = self.engine.config().views.clone();
-                if let ListFilter::List(active) = self.engine.list_filter() {
-                    if let Some(meta) = self.engine.config().list_meta.get(active) {
-                        if !meta.view_order.is_empty() {
-                            let mut ordered = Vec::new();
-                            for id in &meta.view_order {
-                                if let Some(view) =
-                                    views.iter().find(|view| &view.id == id).cloned()
-                                {
-                                    ordered.push(view);
-                                }
-                            }
-                            for view in &views {
-                                if !ordered.iter().any(|existing| existing.id == view.id) {
-                                    ordered.push(view.clone());
-                                }
-                            }
-                            views = ordered;
+                let order = match self.engine.list_filter() {
+                    ListFilter::List(active) => self
+                        .engine
+                        .config()
+                        .list_meta
+                        .get(active)
+                        .map(|meta| meta.view_order.clone()),
+                    ListFilter::Folder { space, folder } => self
+                        .engine
+                        .config()
+                        .folder_meta
+                        .get(&format!("{space}/{folder}"))
+                        .map(|meta| meta.view_order.clone()),
+                    _ => None,
+                };
+                if let Some(order) = order.filter(|order| !order.is_empty()) {
+                    let mut ordered = Vec::new();
+                    for id in &order {
+                        if let Some(view) = views.iter().find(|view| &view.id == id).cloned() {
+                            ordered.push(view);
                         }
                     }
+                    for view in &views {
+                        if !ordered.iter().any(|existing| existing.id == view.id) {
+                            ordered.push(view.clone());
+                        }
+                    }
+                    views = ordered;
                 }
                 let active_id = self.active_view_id();
                 let mut rename_request: Option<(String, String)> = None;
@@ -25807,6 +25816,8 @@ impl MahamApp {
                 color,
                 icon,
                 default_view,
+                view_order,
+                required_views,
             } => {
                 match self.engine.execute(Command::SetFolderMeta {
                     folder,
@@ -25814,6 +25825,8 @@ impl MahamApp {
                     color,
                     icon,
                     default_view,
+                    view_order,
+                    required_views,
                 }) {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {

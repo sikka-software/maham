@@ -1262,9 +1262,12 @@ still TODO.
   (`Website copy`, `Website copy 2`). Folder templates cover reusable copies.
   Reference: `target/ui-lab/folder-duplicate/folder-duplicated.png`.
 - Folder settings chooses a **Default view**; opening the Folder applies it once.
-  **Export Folder** writes every task in the folder as CSV or JSON through the
-  native folder picker. Reference:
-  `target/ui-lab/folder-default-view/folder-default-view.png`.
+  It also reorders view tabs and marks views **Required**, which blocks deleting
+  them until the requirement is removed; deleting a view clears its Folder
+  ordering, requirement, and default. **Export Folder** writes every task in the
+  folder as CSV or JSON through the native folder picker. References:
+  `target/ui-lab/folder-default-view/folder-default-view.png` and
+  `target/ui-lab/folder-view-order/folder-view-order.png`.
 - The sidebar Folder menu → **Folder overview** opens a read-only panel with the
   Space breadcrumb, privacy label, list/task/open/done/overdue counts, per-list
   open totals with **Open** links, recent tasks, and a Folder settings shortcut.

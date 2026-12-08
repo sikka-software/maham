@@ -1494,7 +1494,17 @@ impl Engine {
                 color,
                 icon,
                 default_view,
-            } => self.set_folder_meta(&folder, description, color, icon, default_view),
+                view_order,
+                required_views,
+            } => self.set_folder_meta(
+                &folder,
+                description,
+                color,
+                icon,
+                default_view,
+                view_order,
+                required_views,
+            ),
             Command::SetFolderPrivate { folder, private } => {
                 self.set_folder_private(&folder, private)
             }
@@ -7610,6 +7620,7 @@ impl Engine {
         Ok(Outcome::notice(format!("{space} is marked {label}")))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn set_folder_meta(
         &mut self,
         folder: &str,
@@ -7617,6 +7628,8 @@ impl Engine {
         color: String,
         icon: String,
         default_view: Option<String>,
+        view_order: Vec<String>,
+        required_views: Vec<String>,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let folder = self
@@ -7641,11 +7654,27 @@ impl Engine {
                 "Unknown Folder icon '{icon}'"
             )));
         }
+        let known_views: Vec<String> = self
+            .config
+            .views
+            .iter()
+            .map(|view| view.id.clone())
+            .collect();
         let default_view = default_view
             .map(|value| value.trim().to_owned())
-            .filter(|value| {
-                !value.is_empty() && self.config.views.iter().any(|view| view.id == *value)
-            });
+            .filter(|value| !value.is_empty() && known_views.contains(value));
+        let mut seen = std::collections::BTreeSet::new();
+        let view_order: Vec<String> = view_order
+            .into_iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| known_views.contains(value) && seen.insert(value.clone()))
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let required_views: Vec<String> = required_views
+            .into_iter()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| known_views.contains(value) && seen.insert(value.clone()))
+            .collect();
         let meta = FolderMeta {
             description: description.trim().to_owned(),
             color,
@@ -7656,11 +7685,15 @@ impl Engine {
                 .get(&folder)
                 .is_some_and(|meta| meta.private),
             default_view,
+            view_order,
+            required_views,
         };
         if meta.description.is_empty()
             && meta.color.is_empty()
             && meta.icon.is_empty()
             && meta.default_view.is_none()
+            && meta.view_order.is_empty()
+            && meta.required_views.is_empty()
             && !meta.private
         {
             self.config.folder_meta.remove(&folder);
@@ -7686,7 +7719,13 @@ impl Engine {
             .cloned()
             .unwrap_or_default();
         meta.private = private;
-        if meta.description.is_empty() && meta.color.is_empty() && meta.icon.is_empty() && !private
+        if meta.description.is_empty()
+            && meta.color.is_empty()
+            && meta.icon.is_empty()
+            && meta.default_view.is_none()
+            && meta.view_order.is_empty()
+            && meta.required_views.is_empty()
+            && !private
         {
             self.config.folder_meta.remove(&folder);
         } else {
@@ -8458,6 +8497,16 @@ impl Engine {
                 "That view is required by list '{list}'"
             )));
         }
+        if let Some((folder, _)) = self
+            .config
+            .folder_meta
+            .iter()
+            .find(|(_, meta)| meta.required_views.iter().any(|view| view == id))
+        {
+            return Err(EngineError::InvalidView(format!(
+                "That view is required by folder '{folder}'"
+            )));
+        }
         let mut next = self.config.clone();
         let before = next.views.len();
         next.views.retain(|view| view.id != id);
@@ -8467,6 +8516,13 @@ impl Engine {
             ));
         }
         for meta in next.list_meta.values_mut() {
+            meta.view_order.retain(|view| view != id);
+            meta.required_views.retain(|view| view != id);
+            if meta.default_view.as_deref() == Some(id) {
+                meta.default_view = None;
+            }
+        }
+        for meta in next.folder_meta.values_mut() {
             meta.view_order.retain(|view| view != id);
             meta.required_views.retain(|view| view != id);
             if meta.default_view.as_deref() == Some(id) {
@@ -17268,6 +17324,8 @@ mod tests {
                 color: "#4A9EFF".to_owned(),
                 icon: "sparkles".to_owned(),
                 default_view: Some("view-calendar".to_owned()),
+                view_order: vec!["view-calendar".to_owned(), "view-list".to_owned()],
+                required_views: vec!["view-calendar".to_owned()],
             })
             .unwrap();
         assert_eq!(
@@ -17280,6 +17338,11 @@ mod tests {
                 .as_deref(),
             Some("view-calendar")
         );
+        assert!(engine
+            .execute(Command::DeleteView {
+                id: "view-calendar".to_owned(),
+            })
+            .is_err());
         engine
             .execute(Command::SetFolderPrivate {
                 folder: "S/Website".to_owned(),
@@ -17296,8 +17359,30 @@ mod tests {
                 color: "blue".to_owned(),
                 icon: String::new(),
                 default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
             })
             .is_err());
+        engine
+            .execute(Command::SetFolderMeta {
+                folder: "S/Website".to_owned(),
+                description: "Public site".to_owned(),
+                color: "#4A9EFF".to_owned(),
+                icon: "sparkles".to_owned(),
+                default_view: None,
+                view_order: vec!["view-list".to_owned()],
+                required_views: Vec::new(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::DeleteView {
+                id: "view-calendar".to_owned(),
+            })
+            .unwrap();
+        let meta = engine.config().folder_meta.get("S/Website").unwrap();
+        assert!(meta.default_view.is_none());
+        assert!(!meta.view_order.iter().any(|view| view == "view-calendar"));
+        assert!(meta.private);
 
         engine
             .execute(Command::RenameFolder {
@@ -17404,6 +17489,8 @@ mod tests {
                 color: String::new(),
                 icon: String::new(),
                 default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
             })
             .unwrap();
         engine
