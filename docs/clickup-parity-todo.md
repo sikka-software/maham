@@ -333,8 +333,10 @@ building more screens.
 - [ ] Match the full workspace bar: workspace pill, workspace switcher,
       search, create button, notifications, help, settings, profile menu, time
       tracking, calendar glance, inbox, and new-task button in ClickUp's order.
-- [ ] Add the "Recents" strip behaviour: real history, pinning, removing,
-      overflow menu, keyboard navigation, and per-workspace persistence.
+- [x] **Partial:** real List recents (newest first, deduplicated, capped at
+      eight), click-through, right-click **Pin**/**Unpin**, and **Remove**.
+      Pinned Lists stay ahead of the rest. Overflow menu, keyboard navigation,
+      and per-workspace persistence remain.
 - [ ] Build the full rail: Home, Spaces, Everything, My Tasks, Docs, Dashboards,
       Whiteboards, Goals, Forms, Chat, Calendar, Inbox, More, plus Labs/Install/
       Invite equivalents. Add badges, active glow, tooltips, collapse, and

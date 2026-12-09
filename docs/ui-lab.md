@@ -114,6 +114,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/palette-subtask.txt --out target/ui-lab/palette-subtask
 ```
 
+[`recents.txt`](ui-lab/recents.txt) opens three Lists, pins one recent chip,
+then removes another:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/recents-workspace \
+    --script docs/ui-lab/recents.txt --out target/ui-lab/recents
+```
+
 [`palette-task-actions.txt`](ui-lab/palette-task-actions.txt) selects a demo task
 first, then captures the palette's Task group, a filtered task action, and the
 delete confirmation (the palette never deletes on its own):

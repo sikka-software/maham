@@ -3922,6 +3922,8 @@ impl MahamApp {
     fn show_recent_strip(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
         let mut chosen: Option<ListFilter> = None;
+        let mut pin_request: Option<(String, bool)> = None;
+        let mut remove_request: Option<String> = None;
         Panel::top("recent-strip")
             .exact_size(RECENT_STRIP_HEIGHT)
             .show_separator_line(false)
@@ -3951,29 +3953,56 @@ impl MahamApp {
                     ListFilter::Folder { folder, .. } => folder.clone(),
                     ListFilter::List(name) => list_name(name).to_owned(),
                 };
-                let second = self
-                    .engine
-                    .list_summaries()
-                    .into_iter()
-                    .map(|(name, _)| name)
-                    .find(|name| !matches!(&active, ListFilter::List(current) if current == name));
-                let mut chips: Vec<(String, Icon, Color32, ListFilter)> = vec![(
-                    first_label,
-                    Icon::Doc,
-                    Color32::from_rgb(74, 158, 255),
-                    active.clone(),
-                )];
-                if let Some(name) = second {
+                let mut chips: Vec<(Option<String>, String, Icon, Color32, ListFilter, bool)> =
+                    Vec::new();
+                if !matches!(&active, ListFilter::List(_)) {
                     chips.push((
-                        list_name(&name).to_owned(),
-                        Icon::List,
-                        tokens.text_muted,
-                        ListFilter::List(name),
+                        None,
+                        first_label,
+                        Icon::Doc,
+                        Color32::from_rgb(74, 158, 255),
+                        active.clone(),
+                        false,
                     ));
                 }
+                let mut seen = std::collections::HashSet::new();
+                let pinned = self.prefs.pinned_recents.clone();
+                let recent = self.prefs.recent_lists.clone();
+                let mut push_list = |key: &str, pinned: bool| {
+                    if !seen.insert(key.to_lowercase()) {
+                        return;
+                    }
+                    chips.push((
+                        Some(key.to_owned()),
+                        list_name(key).to_owned(),
+                        Icon::List,
+                        if pinned {
+                            tokens.accent
+                        } else {
+                            tokens.text_muted
+                        },
+                        ListFilter::List(key.to_owned()),
+                        pinned,
+                    ));
+                };
+                if let ListFilter::List(name) = &active {
+                    push_list(
+                        name,
+                        pinned.iter().any(|key| key.eq_ignore_ascii_case(name)),
+                    );
+                }
+                for key in &pinned {
+                    push_list(key, true);
+                }
+                for key in &recent {
+                    push_list(key, false);
+                }
+                chips.truncate(6);
 
                 let mut x = 6.0;
-                for (index, (label, icon, icon_color, target)) in chips.iter().enumerate() {
+                for (index, (key, label, icon, icon_color, target, pinned_chip)) in
+                    chips.iter().enumerate()
+                {
                     let text = painter.layout_no_wrap(
                         label.clone(),
                         fonts::regular(13.0),
@@ -3989,11 +4018,41 @@ impl MahamApp {
                         ui.scope_id().with(("recent-chip", index)),
                         Sense::click(),
                     );
+                    let accessible = format!("Recent {label}");
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, accessible.as_str())
+                    });
+                    if let Some(key) = key {
+                        response.context_menu(|ui| {
+                            widgets::menu_ui(ui, &tokens);
+                            if widgets::menu_item_selected(
+                                ui,
+                                &tokens,
+                                Icon::Star,
+                                if *pinned_chip { "Unpin" } else { "Pin" },
+                                tokens.text,
+                                *pinned_chip,
+                            )
+                            .clicked()
+                            {
+                                pin_request = Some((key.clone(), !*pinned_chip));
+                                ui.close();
+                            }
+                            if widgets::menu_item(ui, &tokens, Icon::Close, "Remove", tokens.text)
+                                .clicked()
+                            {
+                                remove_request = Some(key.clone());
+                                ui.close();
+                            }
+                        });
+                    }
                     painter.rect(
                         rect,
                         CornerRadius::same(8),
                         if response.hovered() {
                             tokens.panel_hover
+                        } else if *pinned_chip {
+                            tokens.accent_soft
                         } else {
                             tokens.panel
                         },
@@ -4022,6 +4081,16 @@ impl MahamApp {
                 }
             });
 
+        if let Some((key, pin)) = pin_request {
+            if pin {
+                self.prefs.pin_recent_list(&key);
+            } else {
+                self.prefs.unpin_recent_list(&key);
+            }
+        }
+        if let Some(key) = remove_request {
+            self.prefs.remove_recent_list(&key);
+        }
         if let Some(list) = chosen {
             self.enter_list(list);
         }
@@ -6694,6 +6763,9 @@ impl MahamApp {
                                         let _ = self
                                             .engine
                                             .execute(Command::SetListFilter { list: next });
+                                        if !selected {
+                                            self.prefs.push_recent_list(key);
+                                        }
                                         self.prefs.board_view = false;
                                     }
                                     list_row.response.context_menu(|ui| {
@@ -6754,6 +6826,9 @@ impl MahamApp {
                                     });
                                     let _ =
                                         self.engine.execute(Command::SetListFilter { list: next });
+                                    if !selected {
+                                        self.prefs.push_recent_list(key);
+                                    }
                                     self.prefs.board_view = false;
                                 }
                                 list_row.response.context_menu(|ui| {
@@ -6821,6 +6896,9 @@ impl MahamApp {
                                     });
                                     let _ =
                                         self.engine.execute(Command::SetListFilter { list: next });
+                                    if !selected {
+                                        self.prefs.push_recent_list(&key);
+                                    }
                                     self.prefs.board_view = false;
                                 }
                                 row.response.context_menu(|ui| {
@@ -7960,6 +8038,9 @@ impl MahamApp {
         let _ = self.engine.execute(Command::SetFilter {
             filter: Filter::All,
         });
+        if let ListFilter::List(name) = &list {
+            self.prefs.push_recent_list(name);
+        }
         let _ = self.engine.execute(Command::SetListFilter { list });
     }
 

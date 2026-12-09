@@ -225,9 +225,10 @@ still TODO.
   with the inline `Ctrl J` hint, ClickUp's top-right actions in their order
   (time tracking, calendar, inbox, new task) on a 29 px grid, and the avatar
   with its chevron.
-- 28 px recent-item strip between the workspace bar and the content, with two
-  chips that overlap the bar by 3 px. The rail, sidebar, central pane, and task
-  panel all start at y = 119.
+- 28 px recent-item strip between the workspace bar and the content, showing the
+  active List plus up to six pinned and recently opened Lists. Chips overlap the
+  bar by 3 px. The rail, sidebar, central pane, and task panel all start at
+  y = 119.
 - 64 px rail slot with a floating 52 px rail panel (6 px gutter), 62 px items,
   18 px icons, active glow, and open-task badge: Home, Spaces, Docs, Dashboard,
   Goals, More, then Labs, Install, Invite.
@@ -274,8 +275,12 @@ still TODO.
   switches back to the Home sidebar; the active mode persists.
 - The recent strip is 28 px tall and the top chrome ends in a 1 px `#2A2A2A`
   rule across the full window width, with the sidebar and content starting below
-  it, exactly as in ClickUp. There is no rule above the strip. The sidebar has
-  square corners and 1 px left/right rules.
+  it, exactly as in ClickUp. There is no rule above the strip. Chips come from
+  real List history (newest first, deduplicated, capped at eight); right-click
+  offers **Pin**/**Unpin** and **Remove**, and pinned Lists render before the
+  rest. The sidebar has square corners and 1 px left/right rules. Reference:
+  `target/ui-lab/recents/recents-strip.png`, `recents-pinned.png`, and
+  `recents-removed.png`.
 - Workspace storage: `tasks/<Space>/<List>/<task>.md`,
   `tasks/<Space>/<Folder>/<List>/<task>.md`, or
   `tasks/<Space>/<Folder>/<Subfolder>/<List>/<task>.md`. Spaces are top-level

@@ -49,6 +49,9 @@ const MAX_WORKSPACE_SLUG_LEN: usize = 48;
 /// How many queries the search overlay remembers.
 const MAX_RECENT_SEARCHES: usize = 8;
 
+/// How many Lists the recent strip remembers.
+const MAX_RECENT_LISTS: usize = 8;
+
 /// How many named searches the user can keep.
 const MAX_SAVED_SEARCHES: usize = 20;
 
@@ -304,6 +307,12 @@ pub struct Preferences {
     /// Queries opened from the global search overlay, newest first.
     #[serde(default)]
     pub recent_searches: Vec<String>,
+    /// List identities opened recently, newest first.
+    #[serde(default)]
+    pub recent_lists: Vec<String>,
+    /// List identities pinned in the recent strip, newest first.
+    #[serde(default)]
+    pub pinned_recents: Vec<String>,
     /// Named queries pinned in the global search overlay, newest first.
     #[serde(default)]
     pub saved_searches: Vec<SavedSearch>,
@@ -584,6 +593,8 @@ impl Default for Preferences {
             dashboard_note: String::new(),
             dashboard_bookmark: DashboardBookmark::default(),
             recent_searches: Vec::new(),
+            recent_lists: Vec::new(),
+            pinned_recents: Vec::new(),
             saved_searches: Vec::new(),
             recent_commands: Vec::new(),
             custom_commands: Vec::new(),
@@ -770,6 +781,8 @@ impl Preferences {
             .filter(|card| !card.is_empty() && seen.insert(card.clone()))
             .collect();
         self.recent_searches = normalize_recent_searches(self.recent_searches);
+        self.recent_lists = normalize_recent_lists(self.recent_lists, MAX_RECENT_LISTS);
+        self.pinned_recents = normalize_recent_lists(self.pinned_recents, MAX_RECENT_LISTS);
         self.saved_searches = normalize_saved_searches(self.saved_searches);
 
         // A lock needs both a valid salt and hash. Corrupt or missing
@@ -808,6 +821,41 @@ impl Preferences {
             .retain(|existing| !existing.eq_ignore_ascii_case(query));
         self.recent_searches.insert(0, query.to_owned());
         self.recent_searches.truncate(MAX_RECENT_SEARCHES);
+    }
+
+    /// Records a List opened from the sidebar or a recent chip.
+    pub fn push_recent_list(&mut self, list: impl AsRef<str>) {
+        let list = list.as_ref().trim();
+        if list.is_empty() {
+            return;
+        }
+        self.recent_lists
+            .retain(|existing| !existing.eq_ignore_ascii_case(list));
+        self.recent_lists.insert(0, list.to_owned());
+        self.recent_lists.truncate(MAX_RECENT_LISTS);
+    }
+
+    /// Pins a List in the recent strip.
+    pub fn pin_recent_list(&mut self, list: &str) {
+        if !self
+            .pinned_recents
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(list))
+        {
+            self.pinned_recents.insert(0, list.to_owned());
+            self.pinned_recents.truncate(MAX_RECENT_LISTS);
+        }
+    }
+
+    pub fn unpin_recent_list(&mut self, list: &str) {
+        self.pinned_recents
+            .retain(|existing| !existing.eq_ignore_ascii_case(list));
+    }
+
+    pub fn remove_recent_list(&mut self, list: &str) {
+        self.recent_lists
+            .retain(|existing| !existing.eq_ignore_ascii_case(list));
+        self.unpin_recent_list(list);
     }
 
     /// Pins a query in the global search overlay.
@@ -937,6 +985,26 @@ fn saved_search_id(query: &str, saved: &[SavedSearch]) -> String {
 }
 
 /// Trims, de-duplicates case-insensitively, and caps a stored search history.
+fn normalize_recent_lists(values: Vec<String>, limit: usize) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for value in values {
+        let value = value.trim();
+        if value.is_empty()
+            || normalized
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(value))
+            || !maham_engine::is_valid_list_key(value)
+        {
+            continue;
+        }
+        normalized.push(value.to_owned());
+        if normalized.len() == limit {
+            break;
+        }
+    }
+    normalized
+}
+
 fn normalize_recent_searches(searches: Vec<String>) -> Vec<String> {
     let mut normalized = Vec::new();
     for search in searches {
@@ -7663,6 +7731,8 @@ mod tests {
                 url: "https://example.com/maham".to_owned(),
             },
             recent_searches: vec!["roadmap".to_owned(), "design".to_owned()],
+            recent_lists: vec!["Work/Design".to_owned()],
+            pinned_recents: vec!["Personal/Errands".to_owned()],
             saved_searches: vec![SavedSearch {
                 id: "roadmap".to_owned(),
                 name: "Roadmap".to_owned(),
@@ -8135,6 +8205,41 @@ mod tests {
         prefs.push_recent_search("   ");
 
         assert_eq!(prefs.recent_searches, ["ROADMAP", "Design"]);
+    }
+
+    #[test]
+    fn recent_lists_track_pin_and_remove() {
+        let mut prefs = Preferences::default();
+        prefs.push_recent_list("Work/Design");
+        prefs.push_recent_list("Personal/Errands");
+        prefs.push_recent_list("work/design");
+        assert_eq!(prefs.recent_lists, ["work/design", "Personal/Errands"]);
+
+        prefs.pin_recent_list("Work/Design");
+        prefs.pin_recent_list("work/design");
+        assert_eq!(prefs.pinned_recents, ["Work/Design"]);
+
+        prefs.unpin_recent_list("work/design");
+        assert!(prefs.pinned_recents.is_empty());
+
+        prefs.pin_recent_list("Personal/Errands");
+        prefs.remove_recent_list("personal/errands");
+        assert!(!prefs
+            .recent_lists
+            .iter()
+            .any(|list| list.eq_ignore_ascii_case("Personal/Errands")));
+        assert!(prefs.pinned_recents.is_empty());
+
+        let normalized = normalize_recent_lists(
+            vec![
+                "Work/Design".to_owned(),
+                "work/design".to_owned(),
+                "bad//key".to_owned(),
+                "Personal/Errands".to_owned(),
+            ],
+            MAX_RECENT_LISTS,
+        );
+        assert_eq!(normalized, ["Work/Design", "Personal/Errands"]);
     }
 
     #[test]
