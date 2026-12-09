@@ -371,6 +371,8 @@ pub struct MahamApp {
     collapsed_groups: HashSet<String>,
     selected_tasks: HashSet<String>,
     last_selected_task: Option<String>,
+    /// Last table cell copied locally: `(column id, display text)`.
+    copied_cell: Option<(String, String)>,
     quick_subtask_target: Option<String>,
     quick_subtask_rect: Option<Rect>,
     quick_subtask_draft: String,
@@ -1116,6 +1118,7 @@ impl MahamApp {
             collapsed_groups: HashSet::new(),
             selected_tasks: HashSet::new(),
             last_selected_task: None,
+            copied_cell: None,
             quick_subtask_target: None,
             quick_subtask_rect: None,
             quick_subtask_draft: String::new(),
@@ -18988,6 +18991,9 @@ impl MahamApp {
                 self.toast.error(format!("Could not update field: {err}"));
             }
         }
+        if let Some(action) = response.cell_action.clone() {
+            self.handle_cell_action(action);
+        }
         if response.toggle {
             self.request_toggle(&key, None);
         }
@@ -27416,6 +27422,231 @@ impl MahamApp {
         }
     }
 
+    fn handle_cell_action(&mut self, action: table::CellAction) {
+        match action {
+            table::CellAction::Copy { column, text, .. } => {
+                self.copied_cell = Some((column, text));
+                self.toast.info("Cell copied");
+            }
+            table::CellAction::Paste { key, column } => {
+                let Some((copied_column, text)) = self.copied_cell.clone() else {
+                    self.toast.info("Copy a cell value first");
+                    return;
+                };
+                if copied_column != column {
+                    self.toast
+                        .error("Copy a value from the same column to paste it");
+                    return;
+                }
+                self.paste_cell_value(&key, &column, &text);
+                self.toast.success("Cell pasted");
+            }
+        }
+    }
+
+    fn paste_cell_value(&mut self, key: &str, column: &str, text: &str) {
+        use maham_engine::{
+            COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY,
+            COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
+            COL_WATCHERS,
+        };
+        let Some(task) = self.engine.task(key).cloned() else {
+            self.toast.error("The task no longer exists");
+            return;
+        };
+        let text = text.trim();
+        match column {
+            COL_TITLE => {
+                if text.is_empty() {
+                    self.toast.error("A task name cannot be empty");
+                    return;
+                }
+                self.apply_task_patch(
+                    key,
+                    TaskPatch {
+                        title: Some(text.to_owned()),
+                        ..Default::default()
+                    },
+                );
+            }
+            COL_STATUS => {
+                let status = self
+                    .engine
+                    .config()
+                    .statuses_for_list(task.list.as_deref())
+                    .iter()
+                    .find(|status| {
+                        status.id.eq_ignore_ascii_case(text)
+                            || status.name.eq_ignore_ascii_case(text)
+                    })
+                    .map(|status| status.id.clone());
+                match status {
+                    Some(status) => self.request_status_change(key.to_owned(), status, None),
+                    None => self.toast.error("No status matches that value"),
+                }
+            }
+            COL_TASK_TYPE => {
+                let task_type = self
+                    .engine
+                    .task_types_for_task(&task)
+                    .into_iter()
+                    .find(|task_type| {
+                        task_type.id.eq_ignore_ascii_case(text)
+                            || task_type.name.eq_ignore_ascii_case(text)
+                    })
+                    .map(|task_type| task_type.id);
+                match task_type {
+                    Some(task_type) => self.apply_task_patch(
+                        key,
+                        TaskPatch {
+                            task_type: Some(task_type),
+                            ..Default::default()
+                        },
+                    ),
+                    None => self.toast.error("No task type matches that value"),
+                }
+            }
+            COL_PRIORITY => match Priority::ALL
+                .into_iter()
+                .find(|priority| priority.label().eq_ignore_ascii_case(text))
+            {
+                Some(priority) => self.apply_task_patch(
+                    key,
+                    TaskPatch {
+                        priority: Some(priority),
+                        ..Default::default()
+                    },
+                ),
+                None => self.toast.error("No priority matches that value"),
+            },
+            COL_DUE_DATE => {
+                if text.is_empty() {
+                    self.apply_task_patch(
+                        key,
+                        TaskPatch {
+                            due_date: Some(None),
+                            ..Default::default()
+                        },
+                    );
+                    return;
+                }
+                match chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+                    Ok(date) => self.apply_task_patch(
+                        key,
+                        TaskPatch {
+                            due_date: Some(Some(date)),
+                            ..Default::default()
+                        },
+                    ),
+                    Err(_) => self.toast.error("Use YYYY-MM-DD for a due date"),
+                }
+            }
+            COL_TAGS => self.apply_task_patch(
+                key,
+                TaskPatch {
+                    tags: Some(split_list(text)),
+                    ..Default::default()
+                },
+            ),
+            COL_ASSIGNEE => self.apply_task_patch(
+                key,
+                TaskPatch {
+                    assignees: Some(split_list(text)),
+                    ..Default::default()
+                },
+            ),
+            COL_WATCHERS => self.apply_task_patch(
+                key,
+                TaskPatch {
+                    watchers: Some(split_list(text)),
+                    ..Default::default()
+                },
+            ),
+            COL_LIST => {
+                let target = self
+                    .engine
+                    .list_summaries()
+                    .into_iter()
+                    .find(|(list, _)| {
+                        list.eq_ignore_ascii_case(text)
+                            || list_name(list).eq_ignore_ascii_case(text)
+                    })
+                    .map(|(list, _)| list);
+                match target {
+                    Some(list) => match self.engine.execute(Command::MoveTaskToList {
+                        key: key.to_owned(),
+                        list: Some(list),
+                    }) {
+                        Ok(outcome) => {
+                            if let Some(notice) = outcome.notice {
+                                self.toast.info(notice);
+                            }
+                        }
+                        Err(err) => self.toast.error(format!("Could not move task: {err}")),
+                    },
+                    None => self.toast.error("No list matches that value"),
+                }
+            }
+            COL_TIME_ESTIMATE => {
+                let value = if text.is_empty() {
+                    Some(None)
+                } else {
+                    maham_engine::parse_duration(text).map(Some)
+                };
+                match value {
+                    Some(value) => self.apply_task_patch(
+                        key,
+                        TaskPatch {
+                            time_estimate: Some(value),
+                            ..Default::default()
+                        },
+                    ),
+                    None => self.toast.error("Use a duration like 1h 30m"),
+                }
+            }
+            COL_COMMENTS | COL_CREATED_AT | COL_TRACKED_TIME => {
+                self.toast.info("This column is read-only");
+            }
+            other => {
+                let Some(field) = maham_engine::field_id_from_column(other)
+                    .and_then(|id| self.engine.config().field(id))
+                    .cloned()
+                else {
+                    self.toast.info("This column is read-only");
+                    return;
+                };
+                let value = if text.is_empty() {
+                    None
+                } else {
+                    match crate::columns::parse_field_default(field.kind, text) {
+                        Some(value) => Some(value),
+                        None => {
+                            self.toast
+                                .error(format!("'{}' is not a valid value", field.name));
+                            return;
+                        }
+                    }
+                };
+                if let Err(err) = self.engine.execute(Command::SetTaskField {
+                    key: key.to_owned(),
+                    field: field.id,
+                    value,
+                }) {
+                    self.toast.error(format!("Could not update field: {err}"));
+                }
+            }
+        }
+    }
+
+    fn apply_task_patch(&mut self, key: &str, patch: TaskPatch) {
+        if let Err(err) = self.engine.execute(Command::UpdateTask {
+            key: key.to_owned(),
+            patch,
+        }) {
+            self.toast.error(format!("Could not update task: {err}"));
+        }
+    }
+
     fn refresh(&mut self) {
         match self.engine.execute(Command::Refresh) {
             Ok(outcome) => {
@@ -27490,6 +27721,14 @@ impl MahamApp {
 /// Where a dragged card would land among the other cards in its column.
 ///
 /// The dragged card is skipped so the pointer never targets itself.
+fn split_list(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// True when a Doc's stored location falls inside a Space, Folder, or List
 /// scope key.
 fn doc_matches_location(location: Option<&str>, scope: &str) -> bool {

@@ -1033,9 +1033,10 @@ Implement every non-AI ClickUp field type:
 - [x] **Partial:** column calculations for count, filled, empty, sum, average,
       min, and max, with duration formatting for time fields. Percent and
       rating/date-specific calculations remain.
-- [x] **Partial:** Copy-down field values: the bulk Custom Fields menu can copy
-      the first selected task's value for a field to every selected task.
-      Copy/paste between arbitrary table cells remains.
+- [x] Copy-down field values and same-column cell copy/paste: the bulk Custom
+      Fields menu copies the first selected task's value to the selection, and
+      any table cell's context menu copies/pastes a value in the same column
+      with built-in parsing. Pasting across different column types remains.
 - [x] Row numbers in Table view.
 - [x] Frozen columns in Table view (row-number gutter, selection, and Name).
 - [ ] **Partial:** inline edit for title, status, priority, assignee, due date,

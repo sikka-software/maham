@@ -923,6 +923,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/frozen-columns.txt --out target/ui-lab/frozen-columns
 ```
 
+[`cell-paste.txt`](ui-lab/cell-paste.txt) copies one task's Priority cell and
+pastes it into another task's Priority cell:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/cell-paste-workspace \
+    --script docs/ui-lab/cell-paste.txt --out target/ui-lab/cell-paste
+```
+
 [`gallery.txt`](ui-lab/gallery.txt) creates a Gallery view and captures its
 Medium and Large card sizes:
 

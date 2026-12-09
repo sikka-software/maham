@@ -169,6 +169,8 @@ pub struct TableLayout {
     /// Resolved task type catalogue, so row painting can show names and
     /// colours without threading the whole workspace config through `row`.
     task_types: Vec<TaskTypeDef>,
+    /// Custom field definitions visible in this table, used by cell copy menus.
+    fields: Vec<FieldDef>,
 }
 
 impl TableLayout {
@@ -224,6 +226,7 @@ impl TableLayout {
             slots,
             row_numbers,
             task_types: config.task_types.clone(),
+            fields: config.fields.clone(),
         }
     }
 
@@ -235,6 +238,10 @@ impl TableLayout {
         self.task_types
             .iter()
             .find(|task_type| task_type.id.eq_ignore_ascii_case(id))
+    }
+
+    pub fn field(&self, id: &str) -> Option<&FieldDef> {
+        self.fields.iter().find(|field| field.id == id)
     }
 
     /// Width reserved to the left of the checkbox/Name column.
@@ -899,6 +906,21 @@ pub struct CellEditRequest {
     pub rect: Rect,
 }
 
+/// Copy or paste chosen from a table cell's context menu. Clipboard state lives
+/// in the app so pasting stays local and deterministic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CellAction {
+    Copy {
+        key: String,
+        column: String,
+        text: String,
+    },
+    Paste {
+        key: String,
+        column: String,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowContextAction {
     Open,
@@ -923,6 +945,8 @@ pub struct RowResponse {
     pub quick_subtask: Option<Response>,
     /// Right-click action chosen from the row context menu.
     pub context_action: Option<RowContextAction>,
+    /// Copy or paste chosen from a cell menu.
+    pub cell_action: Option<CellAction>,
     /// Clicked status circle; the app opens the status picker.
     pub status_menu: Option<Response>,
     /// Clicked Task type cell; the app opens the picker on its Task Type tab.
@@ -954,6 +978,38 @@ struct InlineRename {
 impl InlineRename {
     fn id(key: &str) -> egui::Id {
         egui::Id::unique(("maham-inline-rename", key))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cell_copy_text(task: &Task, column: &str, layout: &TableLayout) -> String {
+    match column {
+        COL_TITLE => task.title.clone(),
+        COL_STATUS => task.status_name.clone(),
+        COL_ASSIGNEE => task.assignees.join(", "),
+        COL_WATCHERS => task.watchers.join(", "),
+        COL_TASK_TYPE => layout
+            .task_type(&task.task_type)
+            .map(|task_type| task_type.name.clone())
+            .unwrap_or_default(),
+        COL_PRIORITY => task.priority.label().to_owned(),
+        COL_DUE_DATE => task
+            .due_date
+            .map(|date| date.format("%Y-%m-%d").to_string())
+            .unwrap_or_default(),
+        COL_TAGS => task.tags.join(", "),
+        COL_LIST => task.list.clone().unwrap_or_default(),
+        COL_TIME_ESTIMATE => task.time_estimate.map(format_duration).unwrap_or_default(),
+        COL_TRACKED_TIME => format_duration(task.tracked_seconds()),
+        COL_CREATED_AT => task
+            .created_at
+            .with_timezone(&Local)
+            .format("%Y-%m-%d")
+            .to_string(),
+        other => maham_engine::field_id_from_column(other)
+            .and_then(|id| layout.field(id))
+            .map(|field| crate::columns::field_value_text(task, field))
+            .unwrap_or_default(),
     }
 }
 
@@ -1114,6 +1170,34 @@ pub fn row(
                 });
                 cell_response.context_menu(|ui| {
                     widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item(ui, tokens, Icon::Doc, "Copy value", tokens.text_muted)
+                        .clicked()
+                    {
+                        let text = cell_copy_text(task, COL_TITLE, layout);
+                        result.cell_action = Some(CellAction::Copy {
+                            key: task.key(),
+                            column: COL_TITLE.to_owned(),
+                            text: text.clone(),
+                        });
+                        ui.ctx().copy_text(text);
+                        ui.close();
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::ArrowRight,
+                        "Paste value",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        result.cell_action = Some(CellAction::Paste {
+                            key: task.key(),
+                            column: COL_TITLE.to_owned(),
+                        });
+                        ui.close();
+                    }
+                    ui.separator();
                     if widgets::menu_item(
                         ui,
                         tokens,
@@ -1214,6 +1298,31 @@ pub fn row(
                 let column = column_label(slot);
                 cell_response.widget_info(|| {
                     WidgetInfo::labeled(Role::Button, true, format!("{column} · {}", task.title))
+                });
+            }
+            if slot.id != COL_TITLE {
+                cell_response.context_menu(|ui| {
+                    widgets::menu_ui(ui, tokens);
+                    if widgets::menu_item(ui, tokens, Icon::Doc, "Copy value", tokens.text)
+                        .clicked()
+                    {
+                        result.cell_action = Some(CellAction::Copy {
+                            key: task.key(),
+                            column: slot.id.clone(),
+                            text: cell_copy_text(task, &slot.id, layout),
+                        });
+                        ui.ctx().copy_text(cell_copy_text(task, &slot.id, layout));
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, tokens, Icon::ArrowRight, "Paste value", tokens.text)
+                        .clicked()
+                    {
+                        result.cell_action = Some(CellAction::Paste {
+                            key: task.key(),
+                            column: slot.id.clone(),
+                        });
+                        ui.close();
+                    }
                 });
             }
             let inner = cell;
@@ -2534,6 +2643,29 @@ fn label_width(painter: &egui::Painter, text: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_copy_text_formats_built_in_and_custom_columns() {
+        let mut config = WorkspaceConfig::default();
+        config
+            .fields
+            .push(FieldDef::new("estimate", "Estimate", FieldKind::Number));
+        let layout = TableLayout::new(1200.0, &config, false);
+        let mut task = Task::new("sample", "Sample task", chrono::Utc::now());
+        task.priority = Priority::High;
+        task.status_name = "In progress".to_owned();
+        task.tags = vec!["alpha".to_owned(), "beta".to_owned()];
+        task.due_date = chrono::NaiveDate::from_ymd_opt(2026, 12, 9);
+        task.fields
+            .insert("estimate".to_owned(), FieldValue::Number(3.0));
+
+        assert_eq!(cell_copy_text(&task, COL_TITLE, &layout), "Sample task");
+        assert_eq!(cell_copy_text(&task, COL_STATUS, &layout), "In progress");
+        assert_eq!(cell_copy_text(&task, COL_PRIORITY, &layout), "High");
+        assert_eq!(cell_copy_text(&task, COL_TAGS, &layout), "alpha, beta");
+        assert_eq!(cell_copy_text(&task, COL_DUE_DATE, &layout), "2026-12-09");
+        assert_eq!(cell_copy_text(&task, "field:estimate", &layout), "3");
+    }
 
     #[test]
     fn row_number_gutter_only_affects_the_table_view() {

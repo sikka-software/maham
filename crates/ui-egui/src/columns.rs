@@ -896,7 +896,7 @@ fn default_hint(kind: FieldKind) -> &'static str {
     }
 }
 
-fn parse_field_default(kind: FieldKind, raw: &str) -> Option<FieldValue> {
+pub(crate) fn parse_field_default(kind: FieldKind, raw: &str) -> Option<FieldValue> {
     let raw = raw.trim();
     if raw.is_empty() {
         return None;
@@ -1791,7 +1791,7 @@ pub enum CellEditorAction {
     },
 }
 
-fn field_value_text(task: &maham_engine::Task, field: &FieldDef) -> String {
+pub(crate) fn field_value_text(task: &maham_engine::Task, field: &FieldDef) -> String {
     task.field(&field.id)
         .map(FieldValue::display_text)
         .unwrap_or_default()

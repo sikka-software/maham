@@ -924,7 +924,11 @@ still TODO.
   status changes use the chosen id where a task's catalogue has it and otherwise
   map by status kind, then that catalogue's default and first status. The
   **Custom Fields** menu can also copy the first selected task's value for a
-  field down to the rest of the selection.
+  field down to the rest of the selection. Right-clicking any table cell offers
+  **Copy value** and **Paste value**; copy also writes the OS clipboard, and
+  paste parses the text for that column (title, status, priority, due date,
+  tags, people, list, estimate, and custom fields). Reference:
+  `target/ui-lab/cell-paste/cell-before-paste.png` and `cell-after-paste.png`.
 - Duplicate now has a chooser. The task panel's More menu opens **Duplicate…**
   with a destination picker grouped by Space and folder and checkboxes for
   subtasks (recursive), comments, attachments, checklists, custom fields, and
