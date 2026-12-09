@@ -393,19 +393,23 @@ building more screens.
       states. Manage cards adds Docs, Goals, and Time tracked cards with
       reorder/remove/add controls. View-history recents, calendar connections,
       reminders, and custom cards remain.
-- [ ] Build the My Tasks landing page with draggable/reorderable cards:
-      My Work, Assigned Comments, Personal List, Priorities, Recents, Reminders,
-      Agenda, and custom cards.
-- [ ] My Work card: Today, Overdue, Next, Unscheduled, with inline complete and
+- [x] **Partial:** My Tasks landing page cards are reorderable and include My
+      Work, Assigned Comments, Personal List, Recents, Reminders, Agenda, Docs,
+      Goals, and Time tracked. Priorities and custom cards remain.
+- [x] My Work card: Today, Overdue, Next, Unscheduled, with inline complete and
       open-task actions.
-- [ ] Assigned Comments card: list assigned comment threads and resolve them
+- [x] Assigned Comments card: list assigned comment threads and resolve them
       from the card.
-- [ ] Personal List card: add/open tasks without leaving Home.
+- [x] Personal List card: create the Personal List, quick-add tasks, and open
+      them without leaving Home.
 - [ ] Priorities card: reorder personal priorities and show them on the profile.
-- [ ] Recents card: recently opened tasks, Docs, views, and Dashboards.
-- [ ] Reminders card: create, complete, snooze, and open reminders.
+- [ ] **Partial:** Recents card shows recently created tasks. Recently opened
+      tasks, Docs, views, and Dashboards remain.
+- [x] Reminders card: list, snooze, complete, and open task reminders. Create
+      reminders from the task Dates > Remind menu.
 - [ ] Agenda card: today's meetings and scheduled tasks, with join actions.
-- [ ] Add card add/remove/reorder/resize, persisted per person.
+- [x] **Partial:** card add/remove/reorder is persisted in local preferences.
+      Resize remains.
 - [ ] Add the one-person "personal workspace" layout that hides collaboration
       features and assigns everything to the local user.
 
@@ -737,9 +741,9 @@ building more screens.
       group select-all, row highlight, and selection count work. Still missing:
       keyboard selection and multi-select on Board/Calendar/other views.
 - [ ] Copy/paste tasks between Lists and views; paste as subtasks.
-- [x] **Partial:** drag tasks between List group headers (status, task type,
-      priority, assignee, tags, due date, custom fields), Lists, Board columns,
-      and Calendar dates. Gantt bars, Timeline rows, and Workload days remain.
+- [x] Drag tasks between List group headers (status, task type, priority,
+      assignee, tags, due date, custom fields), Lists, Board columns, Board
+      swimlanes, Calendar dates, Gantt/Timeline bars, and Workload day cells.
 - [x] **Partial:** Undo/redo restores prior snapshots of task edits (last 50)
       from the task panel More menu and `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`
       (plus `Ctrl+Y`) when no text field has focus. **Undo last delete**
@@ -964,18 +968,20 @@ Implement every non-AI ClickUp field type:
       location, owner, visibility, filters, filter groups, grouping, sorting,
       columns, display settings, permissions, pinned, required, default,
       created/updated, and template origin.
-- [ ] View CRUD: create from the full view menu, duplicate, rename, delete,
-      reorder, group, pin, favourite, set default, set required, protect, make
-      private, share, export, and save as template.
-- [ ] **Partial:** View bar parity. Tabs, right-click Rename/Delete, active
-      underline, add-view button, and view icons are shipped. Overflow, scroll,
-      drag reorder, and tab context actions beyond Rename/Delete remain.
+- [x] **Partial:** View CRUD: create, duplicate, rename, delete, move left/right,
+      pin, set default, require, protect, and private. Sharing, export, and save
+      as template remain.
+- [x] **Partial:** View bar parity. Tabs, right-click Duplicate/Move/Pin/Protect/
+      Require/Default/Rename/Delete, active underline, pinned star, add-view
+      button, and view icons are shipped. Overflow, tab scrolling, and drag
+      reorder remain.
 - [x] **Partial:** `+ View` is a full picker sheet with capsule search,
       Private/Pin controls, task and file tiles, disabled unsupported kinds,
       filtering, and pinned insertion. The Personalized, Dashboards, and
       Templates sections from ClickUp's picker remain.
-- [ ] Save semantics: changes saved for everyone vs only me; revert to saved;
-      unsaved indicator; protected views.
+- [x] **Partial:** single-user views auto-save their settings; protected views
+      block rename and delete. Shared-save modes, revert to saved, and an
+      unsaved indicator remain.
 - [ ] Linked views that appear in multiple locations without duplicating data.
 - [ ] View permissions separate from location permissions.
 - [ ] View caching for fast reopening; invalidate on data changes.
@@ -1027,10 +1033,10 @@ Implement every non-AI ClickUp field type:
 - [x] Show empty groups.
 - [x] Group summaries and counts.
 - [x] Group colours and status ordering.
-- [x] **Partial:** Board swimlanes/subgroups by a second field: cards can be
-      sub-grouped inside each status column by Assignee, Priority, Tag, or Task
-      type, with counts and saved per-view state. Dragging between lanes and
-      richer lane headers remain.
+- [x] Board swimlanes/subgroups by a second field: cards are sub-grouped inside
+      each status column by Assignee, Priority, Tag, or Task type, with counts
+      and saved per-view state. Dropping a card on another lane header rewrites
+      that lane field. Richer lane headers remain.
 - [ ] Reorder groups.
 - [x] Drag a task onto a List group header to move it between status, task
       type, priority, assignee, tag, due-date, and custom-field groups. Board

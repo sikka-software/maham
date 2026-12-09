@@ -263,6 +263,12 @@ still TODO.
   both show an accent drop outline. Dragging a folder onto another Space moves
   the folder tree, lists, tasks, and saved metadata together and reports the new
   identity. Reference: `target/ui-lab/folder-move/folder-moved.png`.
+- Home cards: My Work groups assigned tasks into Overdue, Today, Next, and
+  Unscheduled with an inline completion circle. Assigned Comments lists assigned
+  threads with Resolve/Open. Personal List creates a list named Personal when
+  missing and offers a quick-add field. Reminders lists task reminders with
+  Open/Snooze/Done. Manage cards adds, removes, and reorders all cards. Reference:
+  `target/ui-lab/home-cards-tall/home-cards-tall.png`.
 - Creation dialogs match ClickUp's structure: `Create a Space`, `Create a
   Folder`, and `Create List` are wide modal sheets with an icon tile, name
   field, space/folder selector, and a right-aligned primary action in a divided
@@ -310,8 +316,11 @@ still TODO.
   `target/ui-lab/subfolder-drag/subfolder-drag-after.png`.
 - List header: breadcrumb with list icon and star, `...` actions, add task.
 - View tabs: saved views from `views` in `tasks/.maham.yaml`. The default set is
-  Board, Calendar, and List. Right click a tab for Rename and Delete (the last
-  view cannot be deleted), with the settings for grouping, filters, sort,
+  Board, Calendar, and List. Right click a tab for Duplicate, Move left/right,
+  Pin to front, Protect, Require, Set as default, Rename, and Delete (the last
+  view cannot be deleted and protected views disable Rename/Delete). Pinned
+  views sort first with a star; private views show a lock. Reference:
+  `target/ui-lab/view-menu/view-menu.png`. The settings for grouping, filters, sort,
   columns, row height, subtasks, and closed-task visibility stored on each view.
   The strip uses a white active underline at y = 192 and a full-width rule
   across the central pane below the tabs. Tab icons are 18 px and the first
@@ -367,7 +376,10 @@ still TODO.
 - The **Workload** view is available from `+ View` and the View menu. It shows
   each person plus Unassigned across the current week, counts tasks due per day
   with tinted cells, shows weekly task totals and estimate rollups, and supports
-  Today/previous/next week. Reference: `target/ui-lab/workload2/workload-status.png`.
+  Today/previous/next week. Dragging a non-empty day cell onto another day moves
+  every task in that cell to the target date, with an accent drop outline and a
+  moved-count toast. Reference: `target/ui-lab/workload2/workload-status.png`
+  and `target/ui-lab/workload-drag2/workload-after.png`.
 - The **Board** view shows status columns with draggable cards and a sticky
   add-card row that opens an inline title field in place. Enter creates the card
   at the bottom of the column with that column's status and keeps the field open
@@ -387,10 +399,12 @@ still TODO.
   change padding, title size, and avatar scale while keeping the type glyph,
   priority, due chip, and assignees visible. The **Swimlanes** menu groups cards
   inside each status column by Assignee, Priority, Tag, or Task type, with a
-  lane label and count; the choice persists in preferences. Within-column
-  reordering pauses while lanes are active so the visible group order cannot
-  write a misleading `order`. Reference:
-  `target/ui-lab/board-swimlanes/board-swimlanes-priority.png`.
+  lane label and count; the choice persists in preferences. Dropping a card on
+  another lane header rewrites that lane field (assignee, priority, tag, or task
+  type). Within-column reordering pauses while lanes are active so the visible
+  group order cannot write a misleading `order`. Reference:
+  `target/ui-lab/board-swimlanes/board-swimlanes-priority.png` and
+  `target/ui-lab/board-lane-drag4/board-lane-after.png`.
   An empty status column shows a
   compact filled panel with a muted status glyph, "No tasks", a short hint, and
   an inline Add task link that opens the same draft row; the panel gives way to

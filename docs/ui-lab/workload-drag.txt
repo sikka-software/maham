@@ -1,0 +1,12 @@
+# Workload drag: drag a non-empty day cell to the next day to reschedule its
+# tasks. Run from the repository root with a workspace that has a task due in
+# the current work week:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/workload-drag-workspace `
+#       --script docs/ui-lab/workload-drag.txt --out target/ui-lab/workload-drag
+resize 1440x1000
+click "All Tasks"
+click "Workload"
+drag_at 1005 338 110 0
+shot workload-after

@@ -78,11 +78,26 @@ const MENU_ORANGE: Color32 = Color32::from_rgb(249, 115, 22);
 
 /// Card catalogue for Home. Order here is the order in the manage-cards menu,
 /// not the display order; display order lives in preferences.
-const HOME_CARD_DEFS: [(&str, &str, &str); 7] = [
+const HOME_CARD_DEFS: [(&str, &str, &str); 10] = [
     ("recents", "Recents", "Recently created tasks"),
     ("agenda", "Agenda", "Upcoming calendar events"),
     ("my_work", "My Work", "Open work assigned to you"),
     ("assigned", "Assigned to me", "Tasks assigned to you"),
+    (
+        "assigned_comments",
+        "Assigned Comments",
+        "Comment threads assigned to you",
+    ),
+    (
+        "personal",
+        "Personal List",
+        "Quick-add and open tasks in your Personal List",
+    ),
+    (
+        "reminders",
+        "Reminders",
+        "Task reminders you can snooze or complete",
+    ),
     ("docs", "Docs", "Recently updated Docs"),
     ("goals", "Goals", "Progress on your goals"),
     ("time", "Time tracked", "Recent time entries"),
@@ -445,6 +460,7 @@ pub struct MahamApp {
     home_view: bool,
     home_task_open: bool,
     home_cards_open: bool,
+    home_quick_add: String,
     dashboard_cards_open: bool,
     view_picker_open: bool,
     /// Transient text filter for the current task view.
@@ -587,6 +603,13 @@ struct FilterRenameState {
     id: String,
     name: String,
     focus: bool,
+}
+
+/// Payload for dragging one Workload day cell to another day.
+#[derive(Clone, Debug)]
+struct WorkloadDrag {
+    row: String,
+    day: usize,
 }
 
 type ReminderFiring = (
@@ -1183,6 +1206,7 @@ impl MahamApp {
             home_view: true,
             home_task_open: false,
             home_cards_open: false,
+            home_quick_add: String::new(),
             dashboard_cards_open: false,
             view_picker_open: false,
             view_search: String::new(),
@@ -1624,6 +1648,41 @@ impl MahamApp {
             CreateAction::FromTemplate => {
                 self.template_picker = Some(TemplatePickerKind::List);
             }
+        }
+    }
+
+    /// Creates the built-in Personal List, preferring a Space named
+    /// "Personal" and falling back to the first Space or a new one.
+    fn create_personal_list(&mut self) {
+        let space = self
+            .engine
+            .spaces()
+            .iter()
+            .find(|space| space.eq_ignore_ascii_case("Personal"))
+            .cloned()
+            .or_else(|| self.engine.spaces().first().cloned());
+        let space = match space {
+            Some(space) => space,
+            None => {
+                if let Err(err) = self.engine.execute(Command::CreateSpace {
+                    name: "Personal".to_owned(),
+                }) {
+                    self.toast
+                        .error(format!("Could not create the Personal Space: {err}"));
+                    return;
+                }
+                "Personal".to_owned()
+            }
+        };
+        match self.engine.execute(Command::CreateList {
+            space,
+            folder: None,
+            name: "Personal".to_owned(),
+        }) {
+            Ok(_) => self.toast.success("Personal List created"),
+            Err(err) => self
+                .toast
+                .error(format!("Could not create the Personal List: {err}")),
         }
     }
 
@@ -15628,7 +15687,7 @@ impl MahamApp {
             .current_person()
             .map(|person| person.name.clone())
             .unwrap_or_else(|| "You".to_owned());
-        let assigned: Vec<(String, String, Color32)> = self
+        let assigned: Vec<(String, String, Color32, Option<NaiveDate>)> = self
             .engine
             .tasks()
             .iter()
@@ -15644,9 +15703,85 @@ impl MahamApp {
                     task.key(),
                     task.title.clone(),
                     tokens.task_status_color(task),
+                    task.due_date,
                 )
             })
             .collect();
+        let assigned_comments: Vec<(String, String, String, String, String)> = self
+            .engine
+            .tasks()
+            .iter()
+            .flat_map(|task| task.comments.iter().map(move |comment| (task, comment)))
+            .filter(|(_, comment)| {
+                !comment.resolved
+                    && comment
+                        .assigned_to
+                        .as_deref()
+                        .is_some_and(|assignee| assignee.eq_ignore_ascii_case(&me))
+            })
+            .map(|(task, comment)| {
+                (
+                    task.key(),
+                    comment.id.clone(),
+                    task.title.clone(),
+                    comment.author.clone(),
+                    comment.body.clone(),
+                )
+            })
+            .collect();
+        let personal = self
+            .engine
+            .list_summaries()
+            .into_iter()
+            .find(|(key, _)| list_name(key).eq_ignore_ascii_case("Personal"))
+            .map(|(key, _)| key);
+        let personal_tasks: Vec<(String, String, Color32, String)> = personal
+            .as_ref()
+            .map(|list| {
+                self.engine
+                    .tasks()
+                    .iter()
+                    .filter(|task| {
+                        !task.is_done() && task.list.as_deref().is_some_and(|key| key == list)
+                    })
+                    .map(|task| {
+                        (
+                            task.key(),
+                            task.title.clone(),
+                            tokens.task_status_color(task),
+                            task.due_date
+                                .map(|due| due.format("%b %-d").to_string())
+                                .unwrap_or_default(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut reminders: Vec<(String, String, Option<NaiveDate>, String, String)> = self
+            .engine
+            .tasks()
+            .iter()
+            .flat_map(|task| task.reminders.iter().map(move |reminder| (task, reminder)))
+            .filter(|(task, reminder)| !task.archived && !reminder.fired)
+            .map(|(task, reminder)| {
+                let fire = reminder
+                    .fire_at(task.due_date)
+                    .map(|fire| fire.with_timezone(&chrono::Local));
+                let label = match fire {
+                    Some(fire) if fire <= chrono::Local::now() => "Due now".to_owned(),
+                    Some(fire) => fire.format("%b %-d, %H:%M").to_string(),
+                    None => "No due date".to_owned(),
+                };
+                (
+                    task.key(),
+                    task.title.clone(),
+                    task.due_date,
+                    reminder.id.clone(),
+                    label,
+                )
+            })
+            .collect();
+        reminders.sort_by_key(|(_, _, _, _, label)| label.clone());
         let docs: Vec<(String, String, String, Option<String>)> = self
             .engine
             .docs()
@@ -15687,6 +15822,11 @@ impl MahamApp {
         let mut chosen_doc: Option<String> = None;
         let mut open_goals = false;
         let mut add_task = false;
+        let mut resolve_comment: Option<(String, String)> = None;
+        let mut personal_add: Option<String> = None;
+        let mut create_personal_list = false;
+        let mut snooze_reminder: Option<(String, String)> = None;
+        let mut complete_reminder: Option<String> = None;
         let cards: Vec<String> = self
             .prefs
             .home_cards
@@ -15716,7 +15856,12 @@ impl MahamApp {
                                 ui.add_space(gap);
                             }
                             let height = match card.as_str() {
-                                "my_work" | "assigned" | "docs" => bottom_height,
+                                "my_work"
+                                | "assigned"
+                                | "assigned_comments"
+                                | "personal"
+                                | "reminders"
+                                | "docs" => bottom_height,
                                 _ => card_height,
                             };
                             let title = HOME_CARD_DEFS
@@ -15797,12 +15942,59 @@ impl MahamApp {
                                                 }
                                             });
                                         } else {
-                                            for (index, (key, title, status)) in
-                                                assigned.iter().enumerate()
+                                            let today = self.engine.today();
+                                            for (bucket, label) in [
+                                                "Overdue",
+                                                "Today",
+                                                "Next",
+                                                "Unscheduled",
+                                            ]
+                                            .iter()
+                                            .enumerate()
                                             {
-                                                if home_task_row(ui, tokens, index, title, status, "")
-                                                {
-                                                    chosen_task = Some(key.clone());
+                                                let rows: Vec<&(
+                                                    String,
+                                                    String,
+                                                    Color32,
+                                                    Option<NaiveDate>,
+                                                )> = assigned
+                                                    .iter()
+                                                    .filter(|(_, _, _, due)| {
+                                                        my_work_bucket(*due, today) == bucket
+                                                    })
+                                                    .collect();
+                                                if rows.is_empty() {
+                                                    continue;
+                                                }
+                                                ui.add_space(4.0);
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new(label.to_uppercase())
+                                                            .font(fonts::semibold(9.5))
+                                                            .color(tokens.text_faint),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(rows.len().to_string())
+                                                            .font(fonts::regular(9.5))
+                                                            .color(tokens.text_faint),
+                                                    );
+                                                });
+                                                for (key, title, _status, due) in rows {
+                                                    match home_work_row(
+                                                        ui, tokens, key, title, *due, today,
+                                                    ) {
+                                                        HomeRowAction::Toggle => {
+                                                            let _ = self.engine.execute(
+                                                                Command::ToggleStatus {
+                                                                    key: key.clone(),
+                                                                },
+                                                            );
+                                                        }
+                                                        HomeRowAction::Open => {
+                                                            chosen_task = Some(key.clone())
+                                                        }
+                                                        HomeRowAction::None => {}
+                                                    }
                                                 }
                                             }
                                         }
@@ -15834,13 +16026,218 @@ impl MahamApp {
                                                 }
                                             });
                                         } else {
-                                            for (index, (key, title, status)) in
+                                            for (index, (key, title, status, _due)) in
                                                 assigned.iter().enumerate()
                                             {
                                                 if home_task_row(ui, tokens, index, title, status, "")
                                                 {
                                                     chosen_task = Some(key.clone());
                                                 }
+                                            }
+                                        }
+                                    }
+                                    "assigned_comments" => {
+                                        if assigned_comments.is_empty() {
+                                            home_empty_state(
+                                                ui,
+                                                tokens,
+                                                Icon::AtSign,
+                                                "Comments assigned to you will appear here.",
+                                            );
+                                        } else {
+                                            for (key, comment_id, task_title, author, body) in
+                                                &assigned_comments
+                                            {
+                                                ui.horizontal(|ui| {
+                                                    ui.vertical(|ui| {
+                                                        ui.label(
+                                                            RichText::new(format!(
+                                                                "{author}: {body}"
+                                                            ))
+                                                            .font(fonts::regular(11.5))
+                                                            .color(tokens.text),
+                                                        );
+                                                        ui.label(
+                                                            RichText::new(task_title)
+                                                                .font(fonts::regular(10.0))
+                                                                .color(tokens.text_faint),
+                                                        );
+                                                    });
+                                                    ui.with_layout(
+                                                        Layout::right_to_left(Align::Center),
+                                                        |ui| {
+                                                            if widgets::button(
+                                                                ui,
+                                                                tokens,
+                                                                "Resolve",
+                                                                ButtonStyle::Ghost,
+                                                                false,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                resolve_comment = Some((
+                                                                    key.clone(),
+                                                                    comment_id.clone(),
+                                                                ));
+                                                            }
+                                                            if widgets::button(
+                                                                ui,
+                                                                tokens,
+                                                                "Open",
+                                                                ButtonStyle::Ghost,
+                                                                false,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                chosen_task = Some(key.clone());
+                                                            }
+                                                        },
+                                                    );
+                                                });
+                                                ui.add_space(4.0);
+                                            }
+                                        }
+                                    }
+                                    "personal" => {
+                                        if let Some(list) = &personal {
+                                            let response = ui.add(
+                                                TextEdit::singleline(&mut self.home_quick_add)
+                                                    .hint_text("Add a task to Personal")
+                                                    .font(fonts::regular(12.0))
+                                                    .desired_width(f32::INFINITY)
+                                                    .id_salt("home-personal-add"),
+                                            );
+                                            let response =
+                                                response.accessible_name("Add a task to Personal");
+                                            let submitted = response.lost_focus()
+                                                && ui.input(|input| input.key_pressed(Key::Enter));
+                                            if !self.home_quick_add.trim().is_empty()
+                                                && (widgets::button(
+                                                    ui,
+                                                    tokens,
+                                                    "Add",
+                                                    ButtonStyle::Primary,
+                                                    false,
+                                                )
+                                                .clicked()
+                                                    || submitted)
+                                            {
+                                                personal_add = Some(list.clone());
+                                            }
+                                            ui.add_space(4.0);
+                                            if personal_tasks.is_empty() {
+                                                home_empty_state(
+                                                    ui,
+                                                    tokens,
+                                                    Icon::List,
+                                                    "No open tasks in Personal List.",
+                                                );
+                                            } else {
+                                                for (index, (key, title, status, due)) in
+                                                    personal_tasks.iter().enumerate()
+                                                {
+                                                    if home_task_row(
+                                                        ui, tokens, index, title, status, due,
+                                                    ) {
+                                                        chosen_task = Some(key.clone());
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            home_empty_state(
+                                                ui,
+                                                tokens,
+                                                Icon::List,
+                                                "Create a list named Personal to use this card.",
+                                            );
+                                            if widgets::button(
+                                                ui,
+                                                tokens,
+                                                "Create a List",
+                                                ButtonStyle::Secondary,
+                                                false,
+                                            )
+                                            .clicked()
+                                            {
+                                                create_personal_list = true;
+                                            }
+                                        }
+                                    }
+                                    "reminders" => {
+                                        if reminders.is_empty() {
+                                            home_empty_state(
+                                                ui,
+                                                tokens,
+                                                Icon::Bell,
+                                                "Task reminders will appear here.",
+                                            );
+                                        } else {
+                                            for (key, title, due, reminder_id, label) in &reminders
+                                            {
+                                                ui.horizontal(|ui| {
+                                                    ui.vertical(|ui| {
+                                                        ui.label(
+                                                            RichText::new(title)
+                                                                .font(fonts::regular(11.5))
+                                                                .color(tokens.text),
+                                                        );
+                                                        ui.label(
+                                                            RichText::new(format!(
+                                                                "{label}{}",
+                                                                due.map(|due| format!(
+                                                                    " · due {}",
+                                                                    due.format("%b %-d")
+                                                                ))
+                                                                .unwrap_or_default()
+                                                            ))
+                                                            .font(fonts::regular(10.0))
+                                                            .color(tokens.text_faint),
+                                                        );
+                                                    });
+                                                    ui.with_layout(
+                                                        Layout::right_to_left(Align::Center),
+                                                        |ui| {
+                                                            if widgets::button(
+                                                                ui,
+                                                                tokens,
+                                                                "Open",
+                                                                ButtonStyle::Ghost,
+                                                                false,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                chosen_task = Some(key.clone());
+                                                            }
+                                                            if widgets::button(
+                                                                ui,
+                                                                tokens,
+                                                                "Snooze",
+                                                                ButtonStyle::Ghost,
+                                                                false,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                snooze_reminder = Some((
+                                                                    key.clone(),
+                                                                    reminder_id.clone(),
+                                                                ));
+                                                            }
+                                                            if widgets::button(
+                                                                ui,
+                                                                tokens,
+                                                                "Done",
+                                                                ButtonStyle::Ghost,
+                                                                false,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                complete_reminder =
+                                                                    Some(key.clone());
+                                                            }
+                                                        },
+                                                    );
+                                                });
+                                                ui.add_space(3.0);
                                             }
                                         }
                                     }
@@ -15926,6 +16323,72 @@ impl MahamApp {
         }
         if open_goals {
             self.open_goals();
+        }
+        if let Some((key, comment)) = resolve_comment {
+            if let Err(err) = self.engine.execute(Command::ResolveComment {
+                key,
+                comment,
+                resolved: true,
+            }) {
+                self.toast
+                    .error(format!("Could not resolve comment: {err}"));
+            }
+        }
+        if let Some(list) = personal_add {
+            let title = self.home_quick_add.trim().to_owned();
+            if !title.is_empty() {
+                match self.engine.execute(Command::CreateTask {
+                    title,
+                    list: Some(list),
+                }) {
+                    Ok(_) => {
+                        self.home_quick_add.clear();
+                        // CreateTask focuses the new task and its list; keep the
+                        // user on Home so quick-add stays a quick add.
+                        self.home_view = true;
+                        self.task_expanded = false;
+                        let _ = self.engine.execute(Command::SetFilter {
+                            filter: Filter::All,
+                        });
+                        let _ = self.engine.execute(Command::SetListFilter {
+                            list: ListFilter::Any,
+                        });
+                        let _ = self.engine.execute(Command::SelectTask { key: None });
+                    }
+                    Err(err) => self.toast.error(format!("Could not add the task: {err}")),
+                }
+            }
+        }
+        if create_personal_list {
+            self.create_personal_list();
+        }
+        if let Some((key, reminder_id)) = snooze_reminder {
+            if let Some(task) = self.engine.task(&key).cloned() {
+                let mut reminders = task.reminders.clone();
+                if let Some(reminder) = reminders
+                    .iter_mut()
+                    .find(|reminder| reminder.id == reminder_id)
+                {
+                    reminder.at = Some(Utc::now() + chrono::Duration::minutes(10));
+                    reminder.fired = false;
+                }
+                if let Err(err) = self.engine.execute(Command::UpdateTask {
+                    key,
+                    patch: TaskPatch {
+                        reminders: Some(reminders),
+                        ..Default::default()
+                    },
+                }) {
+                    self.toast
+                        .error(format!("Could not snooze the reminder: {err}"));
+                }
+            }
+        }
+        if let Some(key) = complete_reminder {
+            if let Err(err) = self.engine.execute(Command::ToggleStatus { key }) {
+                self.toast
+                    .error(format!("Could not complete the task: {err}"));
+            }
         }
         if let Some(key) = chosen_task {
             self.home_task_open = true;
@@ -20029,6 +20492,66 @@ impl MahamApp {
         }
     }
 
+    /// Moves a board card between swimlanes by writing the lane field.
+    fn apply_board_lane_drop(&mut self, key: &str, lane: &str, swimlane: &str) {
+        let Some(task) = self.engine.task(key).cloned() else {
+            return;
+        };
+        let mut patch = TaskPatch::default();
+        match swimlane {
+            "assignee" => {
+                patch.assignees = Some(if lane == "No assignee" {
+                    Vec::new()
+                } else {
+                    vec![lane.to_owned()]
+                });
+            }
+            "priority" => {
+                if let Some(priority) = Priority::ALL
+                    .iter()
+                    .find(|priority| priority.label().eq_ignore_ascii_case(lane))
+                {
+                    patch.priority = Some(*priority);
+                }
+            }
+            "tag" => {
+                if lane == "No tags" {
+                    patch.tags = Some(Vec::new());
+                } else {
+                    let mut tags = task.tags.clone();
+                    if !tags
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(lane))
+                    {
+                        tags.push(lane.to_owned());
+                    }
+                    patch.tags = Some(tags);
+                }
+            }
+            "task_type" => {
+                if let Some(task_type) = self
+                    .engine
+                    .config()
+                    .task_types
+                    .iter()
+                    .find(|task_type| task_type.name.eq_ignore_ascii_case(lane))
+                {
+                    patch.task_type = Some(task_type.id.clone());
+                }
+            }
+            _ => return,
+        }
+        if patch.is_empty() {
+            return;
+        }
+        if let Err(err) = self.engine.execute(Command::UpdateTask {
+            key: task.key(),
+            patch,
+        }) {
+            self.toast.error(format!("Could not move the card: {err}"));
+        }
+    }
+
     /// Applies a List group header drop, mirroring the Board's column drops.
     fn apply_group_drop(&mut self, key: &str, group: &GroupValue) {
         let Some(task) = self.engine.task(key).cloned() else {
@@ -22340,6 +22863,7 @@ impl MahamApp {
         enum BoardDrop {
             Status { key: String, status: String },
             Reorder { key: String, order: f64 },
+            Lane { key: String, lane: String },
         }
 
         let selected = self.engine.selected_key().map(str::to_owned);
@@ -22707,22 +23231,62 @@ impl MahamApp {
                                                 ) {
                                                     if !lane_label.is_empty() {
                                                         ui.add_space(SPACE_1);
-                                                        ui.horizontal(|ui| {
-                                                            ui.label(
-                                                                RichText::new(
-                                                                    lane_label.to_uppercase(),
-                                                                )
-                                                                .font(fonts::medium(10.0))
-                                                                .color(tokens.text_faint),
+                                                        let lane_header = ui
+                                                            .horizontal(|ui| {
+                                                                ui.label(
+                                                                    RichText::new(
+                                                                        lane_label.to_uppercase(),
+                                                                    )
+                                                                    .font(fonts::medium(10.0))
+                                                                    .color(tokens.text_faint),
+                                                                );
+                                                                ui.label(
+                                                                    RichText::new(
+                                                                        lane_tasks.len().to_string(),
+                                                                    )
+                                                                    .font(fonts::regular(10.0))
+                                                                    .color(tokens.text_faint),
+                                                                );
+                                                            })
+                                                            .response;
+                                                        let lane_rect = Rect::from_min_max(
+                                                            lane_header.rect.min,
+                                                            egui::pos2(
+                                                                ui.max_rect().right(),
+                                                                lane_header.rect.max.y,
+                                                            ),
+                                                        );
+                                                        if dragging_key.is_some()
+                                                            && ui.ctx().rect_contains_pointer(
+                                                                ui.layer_id(),
+                                                                lane_rect,
+                                                            )
+                                                        {
+                                                            ui.painter().rect_stroke(
+                                                                lane_rect,
+                                                                CornerRadius::same(4),
+                                                                Stroke::new(1.5, tokens.accent),
+                                                                egui::StrokeKind::Inside,
                                                             );
-                                                            ui.label(
-                                                                RichText::new(
-                                                                    lane_tasks.len().to_string(),
-                                                                )
-                                                                .font(fonts::regular(10.0))
-                                                                .color(tokens.text_faint),
-                                                            );
-                                                        });
+                                                            if ui.ctx().input(|input| {
+                                                                input.pointer.primary_released()
+                                                            }) {
+                                                                if let Some(drag) =
+                                                                    egui::DragAndDrop::take_payload::<
+                                                                        widgets::BoardDrag,
+                                                                    >(ui.ctx())
+                                                                {
+                                                                    pending_drop =
+                                                                        Some(BoardDrop::Lane {
+                                                                            key: drag
+                                                                                .key
+                                                                                .clone(),
+                                                                            lane: lane_label
+                                                                                .clone(),
+                                                                        });
+                                                                }
+                                                            }
+                                                        }
                                                         ui.add_space(2.0);
                                                     }
                                                     for task in lane_tasks {
@@ -22828,6 +23392,10 @@ impl MahamApp {
                     if let Err(err) = self.engine.execute(Command::UpdateTask { key, patch }) {
                         self.toast.error(format!("Could not reorder task: {err}"));
                     }
+                }
+                BoardDrop::Lane { key, lane } => {
+                    let swimlane = self.prefs.board_swimlane.clone();
+                    self.apply_board_lane_drop(&key, &lane, &swimlane);
                 }
             }
         }
@@ -23115,6 +23683,171 @@ impl MahamApp {
             let _ = self
                 .engine
                 .execute(Command::SaveViewSettings { id, settings });
+        }
+    }
+
+    /// Saves the active view id as the default for the current List, Folder,
+    /// or Space.
+    fn set_default_view_for_current_scope(&mut self, view_id: &str) {
+        let result = match self.engine.list_filter().clone() {
+            ListFilter::List(list) => {
+                let mut meta = self
+                    .engine
+                    .config()
+                    .list_meta
+                    .get(&list)
+                    .cloned()
+                    .unwrap_or_default();
+                meta.default_view = Some(view_id.to_owned());
+                self.engine.execute(Command::SetListMeta { list, meta })
+            }
+            ListFilter::Folder { space, folder } => {
+                let key = format!("{space}/{folder}");
+                let mut meta = self
+                    .engine
+                    .config()
+                    .folder_meta
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_default();
+                meta.default_view = Some(view_id.to_owned());
+                self.engine.execute(Command::SetFolderMeta {
+                    folder: key,
+                    description: meta.description,
+                    color: meta.color,
+                    icon: meta.icon,
+                    default_view: meta.default_view,
+                    view_order: meta.view_order,
+                    required_views: meta.required_views,
+                    default_task_type: meta.default_task_type,
+                    required_fields: meta.required_fields,
+                    field_order: meta.field_order,
+                    hidden_fields: meta.hidden_fields,
+                })
+            }
+            ListFilter::Space(space) => {
+                let mut meta = self
+                    .engine
+                    .config()
+                    .space_meta
+                    .get(&space)
+                    .cloned()
+                    .unwrap_or_default();
+                meta.default_view = Some(view_id.to_owned());
+                self.engine.execute(Command::SetSpaceMeta {
+                    space,
+                    description: meta.description,
+                    color: meta.color,
+                    icon: meta.icon,
+                    id_prefix: meta.id_prefix,
+                    default_view: meta.default_view,
+                    view_order: meta.view_order,
+                    required_views: meta.required_views,
+                    default_task_type: meta.default_task_type,
+                    required_fields: meta.required_fields,
+                    field_order: meta.field_order,
+                    hidden_fields: meta.hidden_fields,
+                })
+            }
+            _ => {
+                self.toast
+                    .info("Open a List, Folder, or Space to set a default view");
+                return;
+            }
+        };
+        match result {
+            Ok(_) => self.toast.success("Default view saved"),
+            Err(err) => self
+                .toast
+                .error(format!("Could not set the default view: {err}")),
+        }
+    }
+
+    /// Toggles a view in the current List, Folder, or Space required list.
+    fn toggle_required_view_for_current_scope(&mut self, view_id: &str) {
+        let result = match self.engine.list_filter().clone() {
+            ListFilter::List(list) => {
+                let mut meta = self
+                    .engine
+                    .config()
+                    .list_meta
+                    .get(&list)
+                    .cloned()
+                    .unwrap_or_default();
+                if meta.required_views.iter().any(|view| view == view_id) {
+                    meta.required_views.retain(|view| view != view_id);
+                } else {
+                    meta.required_views.push(view_id.to_owned());
+                }
+                self.engine.execute(Command::SetListMeta { list, meta })
+            }
+            ListFilter::Folder { space, folder } => {
+                let key = format!("{space}/{folder}");
+                let mut meta = self
+                    .engine
+                    .config()
+                    .folder_meta
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_default();
+                if meta.required_views.iter().any(|view| view == view_id) {
+                    meta.required_views.retain(|view| view != view_id);
+                } else {
+                    meta.required_views.push(view_id.to_owned());
+                }
+                self.engine.execute(Command::SetFolderMeta {
+                    folder: key,
+                    description: meta.description,
+                    color: meta.color,
+                    icon: meta.icon,
+                    default_view: meta.default_view,
+                    view_order: meta.view_order,
+                    required_views: meta.required_views,
+                    default_task_type: meta.default_task_type,
+                    required_fields: meta.required_fields,
+                    field_order: meta.field_order,
+                    hidden_fields: meta.hidden_fields,
+                })
+            }
+            ListFilter::Space(space) => {
+                let mut meta = self
+                    .engine
+                    .config()
+                    .space_meta
+                    .get(&space)
+                    .cloned()
+                    .unwrap_or_default();
+                if meta.required_views.iter().any(|view| view == view_id) {
+                    meta.required_views.retain(|view| view != view_id);
+                } else {
+                    meta.required_views.push(view_id.to_owned());
+                }
+                self.engine.execute(Command::SetSpaceMeta {
+                    space,
+                    description: meta.description,
+                    color: meta.color,
+                    icon: meta.icon,
+                    id_prefix: meta.id_prefix,
+                    default_view: meta.default_view,
+                    view_order: meta.view_order,
+                    required_views: meta.required_views,
+                    default_task_type: meta.default_task_type,
+                    required_fields: meta.required_fields,
+                    field_order: meta.field_order,
+                    hidden_fields: meta.hidden_fields,
+                })
+            }
+            _ => {
+                self.toast
+                    .info("Open a List, Folder, or Space to require a view");
+                return;
+            }
+        };
+        match result {
+            Ok(_) => self.toast.success("Required view updated"),
+            Err(err) => self
+                .toast
+                .error(format!("Could not update the view: {err}")),
         }
     }
 
@@ -24196,10 +24929,41 @@ impl MahamApp {
                     }
                     views = ordered;
                 }
+                views.sort_by_key(|view| !view.pinned);
                 let active_id = self.active_view_id();
                 let mut rename_request: Option<(String, String)> = None;
                 let mut delete_request: Option<String> = None;
-                for view in &views {
+                let mut duplicate_request: Option<String> = None;
+                let mut move_request: Option<(String, isize)> = None;
+                let mut pin_request: Option<(String, bool)> = None;
+                let mut protect_request: Option<(String, bool)> = None;
+                let mut default_request: Option<String> = None;
+                let mut require_request: Option<String> = None;
+                let current_required: Vec<String> = match self.engine.list_filter() {
+                    ListFilter::List(list) => self
+                        .engine
+                        .config()
+                        .list_meta
+                        .get(list)
+                        .map(|meta| meta.required_views.clone())
+                        .unwrap_or_default(),
+                    ListFilter::Folder { space, folder } => self
+                        .engine
+                        .config()
+                        .folder_meta
+                        .get(&format!("{space}/{folder}"))
+                        .map(|meta| meta.required_views.clone())
+                        .unwrap_or_default(),
+                    ListFilter::Space(space) => self
+                        .engine
+                        .config()
+                        .space_meta
+                        .get(space)
+                        .map(|meta| meta.required_views.clone())
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                for (view_index, view) in views.iter().enumerate() {
                     let (icon, color) = match view.kind {
                         ViewKind::Board => (Icon::Board, Some(Color32::from_rgb(74, 158, 255))),
                         ViewKind::Calendar => {
@@ -24220,8 +24984,16 @@ impl MahamApp {
                         ViewKind::List => (Icon::List, None),
                     };
                     let active = active_id.as_deref() == Some(view.id.as_str());
-                    let response =
-                        view_tab(ui, tokens, icon, color, &view.name, active, view.private);
+                    let response = view_tab(
+                        ui,
+                        tokens,
+                        icon,
+                        color,
+                        &view.name,
+                        active,
+                        view.private,
+                        view.pinned,
+                    );
                     if response.clicked() {
                         if self.view_picker_open {
                             self.close_view_picker();
@@ -24444,12 +25216,122 @@ impl MahamApp {
                             }
                         }
                     }
-                    let can_delete = views.len() > 1;
+                    let can_delete = views.len() > 1 && !view.protected;
                     egui::Popup::context_menu(&response).show(|ui| {
                         widgets::menu_ui(ui, tokens);
-                        if widgets::menu_item(ui, tokens, Icon::Pencil, "Rename", tokens.text_muted)
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Layers,
+                            "Duplicate view",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            duplicate_request = Some(view.id.clone());
+                            ui.close();
+                        }
+                        widgets::menu_separator(ui, tokens);
+                        if view_index > 0
+                            && widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::ChevronLeft,
+                                "Move left",
+                                tokens.text_muted,
+                            )
                             .clicked()
                         {
+                            move_request = Some((view.id.clone(), -1));
+                            ui.close();
+                        }
+                        if view_index + 1 < views.len()
+                            && widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::ChevronRight,
+                                "Move right",
+                                tokens.text_muted,
+                            )
+                            .clicked()
+                        {
+                            move_request = Some((view.id.clone(), 1));
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Star,
+                            if view.pinned {
+                                "Unpin from front"
+                            } else {
+                                "Pin to front"
+                            },
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            pin_request = Some((view.id.clone(), !view.pinned));
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Lock,
+                            if view.protected {
+                                "Unprotect view"
+                            } else {
+                                "Protect view"
+                            },
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            protect_request = Some((view.id.clone(), !view.protected));
+                            ui.close();
+                        }
+                        let required = current_required.iter().any(|id| id == &view.id);
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::CheckCircle,
+                            if required {
+                                "Stop requiring view"
+                            } else {
+                                "Require view"
+                            },
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            require_request = Some(view.id.clone());
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Star,
+                            "Set as default",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            default_request = Some(view.id.clone());
+                            ui.close();
+                        }
+                        widgets::menu_separator(ui, tokens);
+                        let mut rename_clicked = false;
+                        ui.add_enabled_ui(!view.protected, |ui| {
+                            rename_clicked = widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::Pencil,
+                                "Rename",
+                                tokens.text_muted,
+                            )
+                            .clicked();
+                        });
+                        if rename_clicked {
                             rename_request = Some((view.id.clone(), view.name.clone()));
                             ui.close();
                         }
@@ -24499,6 +25381,51 @@ impl MahamApp {
                         }
                         Err(err) => self.toast.error(format!("Could not delete view: {err}")),
                     }
+                }
+                if let Some(id) = duplicate_request {
+                    match self.engine.execute(Command::DuplicateView { id }) {
+                        Ok(outcome) => {
+                            if let Some(view) = outcome.view {
+                                let name = self
+                                    .engine
+                                    .config()
+                                    .views
+                                    .iter()
+                                    .find(|candidate| candidate.id == view)
+                                    .map(|candidate| candidate.name.clone())
+                                    .unwrap_or(view);
+                                self.toast.success(format!("View duplicated as '{name}'"));
+                            }
+                        }
+                        Err(err) => self
+                            .toast
+                            .error(format!("Could not duplicate the view: {err}")),
+                    }
+                }
+                if let Some((id, offset)) = move_request {
+                    if let Err(err) = self.engine.execute(Command::MoveView { id, offset }) {
+                        self.toast.error(format!("Could not move the view: {err}"));
+                    }
+                }
+                if let Some((id, pinned)) = pin_request {
+                    if let Err(err) = self.engine.execute(Command::SetViewPinned { id, pinned }) {
+                        self.toast.error(format!("Could not pin the view: {err}"));
+                    }
+                }
+                if let Some((id, protected)) = protect_request {
+                    if let Err(err) = self
+                        .engine
+                        .execute(Command::SetViewProtected { id, protected })
+                    {
+                        self.toast
+                            .error(format!("Could not protect the view: {err}"));
+                    }
+                }
+                if let Some(id) = default_request {
+                    self.set_default_view_for_current_scope(&id);
+                }
+                if let Some(id) = require_request {
+                    self.toggle_required_view_for_current_scope(&id);
                 }
             },
         );
@@ -26273,6 +27200,7 @@ impl MahamApp {
             .map(|name| (name, vec![0usize; 7], 0u64))
             .collect();
         rows.push(("Unassigned".to_owned(), vec![0usize; 7], 0u64));
+        let mut cell_tasks: HashMap<(String, usize), Vec<String>> = HashMap::new();
 
         for task in visible {
             let Some(due) = task.due_date else {
@@ -26286,6 +27214,10 @@ impl MahamApp {
                 if let Some(row) = rows.last_mut() {
                     row.1[offset] += 1;
                     row.2 += estimate;
+                    cell_tasks
+                        .entry(("Unassigned".to_owned(), offset))
+                        .or_default()
+                        .push(task.key());
                 }
                 continue;
             }
@@ -26296,6 +27228,10 @@ impl MahamApp {
                 {
                     row.1[offset] += 1;
                     row.2 += estimate;
+                    cell_tasks
+                        .entry((row.0.clone(), offset))
+                        .or_default()
+                        .push(task.key());
                 }
             }
         }
@@ -26401,6 +27337,12 @@ impl MahamApp {
             for (day_index, count) in counts.iter().enumerate() {
                 let left = grid.left() + name_w + day_w * day_index as f32;
                 let cell = Rect::from_min_size(egui::pos2(left, top), egui::vec2(day_w, row_h));
+                let cell_response = ui.interact(
+                    cell,
+                    ui.scope_id()
+                        .with(("workload-cell", name.as_str(), day_index)),
+                    Sense::click_and_drag(),
+                );
                 if *count > 0 {
                     painter.rect_filled(
                         cell.shrink2(egui::vec2(5.0, 6.0)),
@@ -26422,6 +27364,67 @@ impl MahamApp {
                             tokens.accent
                         },
                     );
+                    if cell_response.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                    }
+                    if cell_response.drag_started() {
+                        egui::DragAndDrop::set_payload(
+                            ui.ctx(),
+                            WorkloadDrag {
+                                row: name.clone(),
+                                day: day_index,
+                            },
+                        );
+                    }
+                }
+                let dragging = egui::DragAndDrop::payload::<WorkloadDrag>(ui.ctx())
+                    .map(|drag| (drag.row.clone(), drag.day));
+                if let Some((source_row, source_day)) = dragging {
+                    if source_row.eq_ignore_ascii_case(name)
+                        && source_day != day_index
+                        && ui.ctx().rect_contains_pointer(ui.layer_id(), cell)
+                    {
+                        painter.rect_stroke(
+                            cell.shrink2(egui::vec2(2.0, 2.0)),
+                            CornerRadius::same(5),
+                            Stroke::new(1.5, tokens.accent),
+                            egui::StrokeKind::Inside,
+                        );
+                        if ui.ctx().input(|input| input.pointer.primary_released()) {
+                            if let Some(drag) =
+                                egui::DragAndDrop::take_payload::<WorkloadDrag>(ui.ctx())
+                            {
+                                let keys = cell_tasks
+                                    .get(&(drag.row.clone(), drag.day))
+                                    .cloned()
+                                    .unwrap_or_default();
+                                let target = days[day_index];
+                                let mut moved = 0usize;
+                                for key in keys {
+                                    if self
+                                        .engine
+                                        .execute(Command::UpdateTask {
+                                            key,
+                                            patch: TaskPatch {
+                                                due_date: Some(Some(target)),
+                                                ..Default::default()
+                                            },
+                                        })
+                                        .is_ok()
+                                    {
+                                        moved += 1;
+                                    }
+                                }
+                                if moved > 0 {
+                                    self.toast.success(format!(
+                                        "Moved {moved} task{} to {}",
+                                        if moved == 1 { "" } else { "s" },
+                                        target.format("%b %-d")
+                                    ));
+                                }
+                            }
+                        }
+                    }
                 }
             }
             let total = counts.iter().sum::<usize>();
@@ -31010,6 +32013,96 @@ fn home_task_row(
     response.clicked()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HomeRowAction {
+    None,
+    Open,
+    Toggle,
+}
+
+fn my_work_bucket(due: Option<NaiveDate>, today: NaiveDate) -> usize {
+    match due {
+        None => 3,
+        Some(due) if due < today => 0,
+        Some(due) if due == today => 1,
+        Some(_) => 2,
+    }
+}
+
+/// A Home task row with an inline complete checkbox and an open action.
+fn home_work_row(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    key: &str,
+    title: &str,
+    due: Option<NaiveDate>,
+    today: NaiveDate,
+) -> HomeRowAction {
+    let width = ui.available_width();
+    let (row, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(row, CornerRadius::same(5), tokens.panel_hover);
+    }
+    let check_rect = Rect::from_center_size(
+        egui::pos2(row.left() + 14.0, row.center().y),
+        egui::vec2(16.0, 16.0),
+    );
+    let check = ui.interact(
+        check_rect,
+        ui.make_persistent_id(("home-work-toggle", key)),
+        Sense::click(),
+    );
+    check.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::CheckBox, true, format!("Mark {title} complete"))
+    });
+    if check.hovered() {
+        ui.painter()
+            .circle_stroke(check_rect.center(), 7.0, Stroke::new(1.0, tokens.accent));
+    }
+    ui.painter().circle_stroke(
+        check_rect.center(),
+        6.5,
+        Stroke::new(1.5, tokens.text_faint),
+    );
+    let title_pos = egui::pos2(row.left() + 30.0, row.center().y);
+    let galley = ui.painter().layout_no_wrap(
+        title.to_owned(),
+        fonts::regular(12.5),
+        if due.is_some_and(|due| due < today) {
+            tokens.danger
+        } else {
+            tokens.text
+        },
+    );
+    ui.painter().galley(
+        egui::pos2(title_pos.x, row.center().y - galley.size().y / 2.0),
+        galley,
+        tokens.text,
+    );
+    if let Some(due) = due {
+        ui.painter().text(
+            egui::pos2(row.right() - 8.0, row.center().y),
+            Align2::RIGHT_CENTER,
+            due.format("%b %-d").to_string(),
+            fonts::regular(10.5),
+            if due < today {
+                tokens.danger
+            } else {
+                tokens.text_faint
+            },
+        );
+    }
+    if check.clicked() {
+        HomeRowAction::Toggle
+    } else if response.clicked() {
+        HomeRowAction::Open
+    } else {
+        HomeRowAction::None
+    }
+}
+
 fn home_provider_row(ui: &mut Ui, tokens: &Tokens, provider: &str) -> bool {
     let (row, response) = ui.allocate_exact_size(egui::vec2(280.0, 32.0), Sense::click());
     ui.painter().rect(
@@ -33345,6 +34438,7 @@ fn filter_token(ui: &mut Ui, tokens: &Tokens, label: &str) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn view_tab(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -33353,11 +34447,13 @@ fn view_tab(
     label: &str,
     active: bool,
     private: bool,
+    pinned: bool,
 ) -> egui::Response {
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), fonts::medium(12.5), tokens.text);
-    let width = galley.size().x + 28.0 + if private { 16.0 } else { 0.0 };
+    let width =
+        galley.size().x + 28.0 + if private { 16.0 } else { 0.0 } + if pinned { 16.0 } else { 0.0 };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     let hovered = ui.rect_contains_pointer(rect);
@@ -33402,6 +34498,18 @@ fn view_tab(
             ),
             CornerRadius::same(1),
             tokens.text,
+        );
+    }
+    if pinned {
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                egui::pos2(rect.right() - if private { 28.0 } else { 12.0 }, content_y),
+                egui::vec2(11.0, 11.0),
+            ),
+            Icon::Star,
+            tokens.text_faint,
+            Color32::TRANSPARENT,
         );
     }
     if private {

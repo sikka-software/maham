@@ -1677,6 +1677,10 @@ impl Engine {
             } => self.add_view(kind, pinned, private),
             Command::RenameView { id, name } => self.rename_view(&id, name),
             Command::DeleteView { id } => self.delete_view(&id),
+            Command::DuplicateView { id } => self.duplicate_view(&id),
+            Command::MoveView { id, offset } => self.move_view(&id, offset),
+            Command::SetViewPinned { id, pinned } => self.set_view_pinned(&id, pinned),
+            Command::SetViewProtected { id, protected } => self.set_view_protected(&id, protected),
             Command::SaveViewSettings { id, settings } => self.save_view_settings(&id, settings),
             Command::AddStatus {
                 space,
@@ -3026,6 +3030,46 @@ impl Engine {
             Command::DeleteView { id } => Some(make(
                 "DeleteView",
                 format!("Deleted view \"{}\"", self.audit_view_name(id)),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::DuplicateView { id } => Some(make(
+                "DuplicateView",
+                format!("Duplicated view \"{}\"", self.audit_view_name(id)),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::MoveView { id, offset } => Some(make(
+                "MoveView",
+                format!(
+                    "Moved view \"{}\" {}",
+                    self.audit_view_name(id),
+                    if *offset < 0 { "left" } else { "right" }
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetViewPinned { id, pinned } => Some(make(
+                "SetViewPinned",
+                format!(
+                    "{} view \"{}\"",
+                    if *pinned { "Pinned" } else { "Unpinned" },
+                    self.audit_view_name(id)
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetViewProtected { id, protected } => Some(make(
+                "SetViewProtected",
+                format!(
+                    "{} view \"{}\"",
+                    if *protected {
+                        "Protected"
+                    } else {
+                        "Unprotected"
+                    },
+                    self.audit_view_name(id)
+                ),
                 None,
                 AuditSnapshot::config(self.config.clone()),
             )),
@@ -9388,6 +9432,7 @@ impl Engine {
         let name = next_view_name(&self.config.views, kind);
         let mut view = ViewConfig::new(&id, name, kind);
         view.private = private;
+        view.pinned = pinned;
         if kind == ViewKind::Team {
             // Team boxes lead with open work and capacity, so completed tasks
             // start hidden until the view's Show completed toggle is on.
@@ -9416,6 +9461,17 @@ impl Engine {
             .config
             .views
             .iter()
+            .find(|view| view.id == id)
+            .is_some_and(|view| view.protected)
+        {
+            return Err(EngineError::InvalidView(
+                "This view is protected; unprotect it first".to_owned(),
+            ));
+        }
+        if self
+            .config
+            .views
+            .iter()
             .any(|view| view.id != id && view.name.eq_ignore_ascii_case(&name))
         {
             return Err(EngineError::InvalidView(format!(
@@ -9438,6 +9494,17 @@ impl Engine {
         if self.config.views.len() <= 1 {
             return Err(EngineError::InvalidView(
                 "A workspace needs at least one view".to_owned(),
+            ));
+        }
+        if self
+            .config
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .is_some_and(|view| view.protected)
+        {
+            return Err(EngineError::InvalidView(
+                "This view is protected; unprotect it first".to_owned(),
             ));
         }
         if let Some((list, _)) = self
@@ -9499,6 +9566,105 @@ impl Engine {
                 meta.default_view = None;
             }
         }
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn duplicate_view(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .config
+            .views
+            .iter()
+            .position(|view| view.id == id)
+            .ok_or_else(|| EngineError::InvalidView("That view no longer exists".to_owned()))?;
+        let mut view = self.config.views[index].clone();
+        let new_id = next_view_id(&self.config.views, view.kind);
+        let base = view.name.clone();
+        let mut name = format!("{base} copy");
+        let mut suffix = 2;
+        while self
+            .config
+            .views
+            .iter()
+            .any(|view| view.name.eq_ignore_ascii_case(&name))
+        {
+            name = format!("{base} copy {suffix}");
+            suffix += 1;
+        }
+        view.id = new_id.clone();
+        view.name = name;
+        view.pinned = false;
+        view.protected = false;
+        let mut next = self.config.clone();
+        next.views.insert(index + 1, view);
+        self.replace_config(next)?;
+        Ok(Outcome {
+            view: Some(new_id),
+            ..Default::default()
+        })
+    }
+
+    fn move_view(&mut self, id: &str, offset: isize) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let index = self
+            .config
+            .views
+            .iter()
+            .position(|view| view.id == id)
+            .ok_or_else(|| EngineError::InvalidView("That view no longer exists".to_owned()))?;
+        let target = (index as isize + offset)
+            .clamp(0, self.config.views.len().saturating_sub(1) as isize)
+            as usize;
+        if target == index {
+            return Ok(Outcome::none());
+        }
+        let mut next = self.config.clone();
+        let view = next.views.remove(index);
+        next.views.insert(target, view);
+        let move_in_order = |order: &mut Vec<String>| {
+            if let Some(position) = order.iter().position(|view| view == id) {
+                let target =
+                    (position as isize + offset).clamp(0, order.len() as isize - 1) as usize;
+                let view = order.remove(position);
+                order.insert(target, view);
+            }
+        };
+        for meta in next.list_meta.values_mut() {
+            move_in_order(&mut meta.view_order);
+        }
+        for meta in next.folder_meta.values_mut() {
+            move_in_order(&mut meta.view_order);
+        }
+        for meta in next.space_meta.values_mut() {
+            move_in_order(&mut meta.view_order);
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn set_view_pinned(&mut self, id: &str, pinned: bool) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let view = next
+            .views
+            .iter_mut()
+            .find(|view| view.id == id)
+            .ok_or_else(|| EngineError::InvalidView("That view no longer exists".to_owned()))?;
+        view.pinned = pinned;
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn set_view_protected(&mut self, id: &str, protected: bool) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let view = next
+            .views
+            .iter_mut()
+            .find(|view| view.id == id)
+            .ok_or_else(|| EngineError::InvalidView("That view no longer exists".to_owned()))?;
+        view.protected = protected;
         self.replace_config(next)?;
         Ok(Outcome::none())
     }
@@ -12765,6 +12931,110 @@ mod tests {
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         assert!(!reopened.config().views.iter().any(|view| view.id == id));
         assert_eq!(reopened.config().views.len(), 3);
+    }
+
+    #[test]
+    fn views_can_be_duplicated_moved_pinned_and_protected() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let id = engine
+            .execute(Command::AddView {
+                kind: ViewKind::Board,
+                pinned: false,
+                private: false,
+            })
+            .unwrap()
+            .view
+            .unwrap();
+        engine
+            .execute(Command::RenameView {
+                id: id.clone(),
+                name: "Sprint".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SaveViewSettings {
+                id: id.clone(),
+                settings: ViewSettings {
+                    subgroup_by: "assignee".to_owned(),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        let copy = engine
+            .execute(Command::DuplicateView { id: id.clone() })
+            .unwrap()
+            .view
+            .unwrap();
+        assert_ne!(copy, id);
+        let copied = engine
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == copy)
+            .expect("duplicate view");
+        assert_eq!(copied.name, "Sprint copy");
+        assert_eq!(copied.settings.subgroup_by, "assignee");
+
+        engine
+            .execute(Command::SetViewProtected {
+                id: copy.clone(),
+                protected: true,
+            })
+            .unwrap();
+        assert!(engine
+            .execute(Command::RenameView {
+                id: copy.clone(),
+                name: "Locked".to_owned(),
+            })
+            .is_err());
+        assert!(engine
+            .execute(Command::DeleteView { id: copy.clone() })
+            .is_err());
+        engine
+            .execute(Command::SetViewProtected {
+                id: copy.clone(),
+                protected: false,
+            })
+            .unwrap();
+
+        let before = engine
+            .config()
+            .views
+            .iter()
+            .position(|view| view.id == id)
+            .unwrap();
+        engine
+            .execute(Command::MoveView {
+                id: id.clone(),
+                offset: 1,
+            })
+            .unwrap();
+        let after = engine
+            .config()
+            .views
+            .iter()
+            .position(|view| view.id == id)
+            .unwrap();
+        assert_eq!(after, before + 1);
+
+        engine
+            .execute(Command::SetViewPinned {
+                id: id.clone(),
+                pinned: true,
+            })
+            .unwrap();
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let view = reopened
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .unwrap();
+        assert!(view.pinned);
+        assert!(!view.protected);
+        assert!(reopened.config().views.iter().any(|view| view.id == copy));
     }
 
     #[test]

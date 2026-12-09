@@ -1,0 +1,13 @@
+# Home cards: add the Assigned Comments, Personal List, and Reminders cards
+# from Manage cards. Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/home-cards-workspace `
+#       --script docs/ui-lab/home-cards.txt --out target/ui-lab/home-cards
+resize 1440x1700
+click "Manage cards"
+click "Add Assigned Comments"
+click "Add Personal List"
+click "Add Reminders"
+key Escape
+shot home-cards

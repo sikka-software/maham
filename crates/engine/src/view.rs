@@ -145,6 +145,12 @@ pub struct ViewConfig {
     /// model ready for shared workspaces.
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
+    /// Pinned views sort ahead of the rest in the tab strip.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
+    /// Protected views cannot be renamed or deleted from the UI.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub protected: bool,
     #[serde(default)]
     pub settings: ViewSettings,
 }
@@ -156,6 +162,8 @@ impl ViewConfig {
             name: name.into(),
             kind,
             private: false,
+            pinned: false,
+            protected: false,
             settings: ViewSettings::default(),
         }
     }

@@ -1,0 +1,14 @@
+# Board swimlane drag: group cards by Priority, then drag a High card onto the
+# Normal lane header to rewrite its priority. Run from the repository root with
+# a workspace that has High and Normal cards in the same status column:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/board-lane-workspace `
+#       --script docs/ui-lab/board-lane-drag.txt --out target/ui-lab/board-lane-drag
+resize 1440x1000
+click "All Tasks"
+click "Board"
+click "Swimlanes: None"
+click "Priority"
+drag_nth "Q4 planning notes" 1 0 88
+shot board-lane-after

@@ -1177,6 +1177,38 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/subgroups.txt --out target/ui-lab/subgroups
 ```
 
+[`home-cards.txt`](ui-lab/home-cards.txt) adds the Assigned Comments, Personal
+List, and Reminders cards from Manage cards:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/home-cards-workspace \
+    --script docs/ui-lab/home-cards.txt --out target/ui-lab/home-cards
+```
+
+[`view-menu.txt`](ui-lab/view-menu.txt) opens the view tab context menu with
+duplicate, move, pin, protect, require, default, rename, and delete actions:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/view-menu-workspace \
+    --script docs/ui-lab/view-menu.txt --out target/ui-lab/view-menu
+```
+
+[`board-lane-drag.txt`](ui-lab/board-lane-drag.txt) drags a card between Board
+swimlanes, and [`workload-drag.txt`](ui-lab/workload-drag.txt) moves a Workload
+day cell to the next day:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/board-lane-workspace \
+    --script docs/ui-lab/board-lane-drag.txt --out target/ui-lab/board-lane-drag
+
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/workload-drag-workspace \
+    --script docs/ui-lab/workload-drag.txt --out target/ui-lab/workload-drag
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

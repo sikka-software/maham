@@ -1,0 +1,11 @@
+# View management menu: open a List, then right-click its view tab to show
+# Duplicate, Move, Pin, Protect, Require, Set default, Rename, and Delete.
+# Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/view-menu-workspace `
+#       --script docs/ui-lab/view-menu.txt --out target/ui-lab/view-menu
+resize 1440x1000
+click "All Tasks"
+right_click "List"
+shot view-menu

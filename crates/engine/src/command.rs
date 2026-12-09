@@ -656,6 +656,25 @@ pub enum Command {
     DeleteView {
         id: String,
     },
+    /// Copies a saved view and its settings into a new tab.
+    DuplicateView {
+        id: String,
+    },
+    /// Moves a saved view earlier or later; `offset` is normally -1 or 1.
+    MoveView {
+        id: String,
+        offset: isize,
+    },
+    /// Pins a view to the front of the tab strip.
+    SetViewPinned {
+        id: String,
+        pinned: bool,
+    },
+    /// Protects a view from rename and delete actions.
+    SetViewProtected {
+        id: String,
+        protected: bool,
+    },
     /// Adds a status to the workspace catalogue or one Space catalogue.
     AddStatus {
         space: Option<String>,
