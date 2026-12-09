@@ -50,10 +50,11 @@ pub enum ViewKind {
     MindMap,
     Team,
     Map,
+    Docs,
 }
 
 impl ViewKind {
-    pub const ALL: [ViewKind; 12] = [
+    pub const ALL: [ViewKind; 13] = [
         ViewKind::List,
         ViewKind::Board,
         ViewKind::Table,
@@ -66,6 +67,7 @@ impl ViewKind {
         ViewKind::MindMap,
         ViewKind::Team,
         ViewKind::Map,
+        ViewKind::Docs,
     ];
 
     pub fn label(self) -> &'static str {
@@ -82,6 +84,7 @@ impl ViewKind {
             ViewKind::MindMap => "Mind Map",
             ViewKind::Team => "Team",
             ViewKind::Map => "Map",
+            ViewKind::Docs => "Docs",
         }
     }
 
@@ -2559,6 +2562,7 @@ pub fn next_view_id(views: &[ViewConfig], kind: ViewKind) -> String {
         ViewKind::MindMap => "view-mind-map",
         ViewKind::Team => "view-team",
         ViewKind::Map => "view-map",
+        ViewKind::Docs => "view-docs",
     };
     if !views.iter().any(|view| view.id == base) {
         return base.to_owned();
@@ -2801,7 +2805,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(ViewKind::ALL.len(), 12);
+        assert_eq!(ViewKind::ALL.len(), 13);
     }
 
     #[test]
@@ -2894,6 +2898,19 @@ views:
 
         let parsed: ViewConfig = serde_yaml_ng::from_str(&yaml).expect("view reloads");
         assert_eq!(parsed.kind, ViewKind::Map);
+    }
+
+    #[test]
+    fn docs_view_kind_serializes_and_reloads() {
+        assert_eq!(ViewKind::Docs.label(), "Docs");
+        assert_eq!(next_view_id(&[], ViewKind::Docs), "view-docs".to_owned());
+
+        let view = ViewConfig::new("view-docs", "Docs", ViewKind::Docs);
+        let yaml = serde_yaml_ng::to_string(&view).expect("view serializes");
+        assert!(yaml.contains("kind: docs"));
+
+        let parsed: ViewConfig = serde_yaml_ng::from_str(&yaml).expect("view reloads");
+        assert_eq!(parsed.kind, ViewKind::Docs);
     }
 
     #[test]

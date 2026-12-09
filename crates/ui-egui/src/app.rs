@@ -326,7 +326,6 @@ enum ChromeAction {
 
 enum ViewPickerAction {
     Add(ViewKind),
-    Docs,
     Whiteboards,
 }
 
@@ -9467,9 +9466,15 @@ impl MahamApp {
     /// Creates a Doc page, optionally nested under `parent`, and opens it with
     /// the title field focused so the placeholder can be replaced immediately.
     fn create_doc_page(&mut self, parent: Option<String>) {
+        self.create_doc_page_at(parent, None);
+    }
+
+    /// Creates a Doc page in a location and opens its editor.
+    fn create_doc_page_at(&mut self, parent: Option<String>, location: Option<String>) {
         match self.engine.execute(Command::CreateDoc {
             title: "Untitled Doc".to_owned(),
             parent: parent.clone(),
+            location,
         }) {
             Ok(outcome) => {
                 let Some(id) = outcome.doc else {
@@ -9482,6 +9487,16 @@ impl MahamApp {
                 self.doc_title_focus = true;
             }
             Err(err) => self.toast.error(format!("Could not create Doc: {err}")),
+        }
+    }
+
+    /// Location key for the active Space, Folder, or List.
+    fn current_doc_location(&self) -> Option<String> {
+        match self.engine.list_filter() {
+            ListFilter::List(list) => Some(format!("list:{list}")),
+            ListFilter::Folder { space, folder } => Some(format!("folder:{space}/{folder}")),
+            ListFilter::Space(space) => Some(format!("space:{space}")),
+            _ => None,
         }
     }
 
@@ -13511,7 +13526,7 @@ impl MahamApp {
                             ),
                         ];
                         let file_items: [(&str, Icon, Color32, bool, Option<ViewKind>); 6] = [
-                            ("Doc", Icon::Doc, MENU_BLUE, true, None),
+                            ("Doc", Icon::Doc, MENU_BLUE, true, Some(ViewKind::Docs)),
                             ("Whiteboard", Icon::Square, MENU_ORANGE, true, None),
                             ("Sheet", Icon::Grid, MENU_BLUE, false, None),
                             ("Form", Icon::Doc, MENU_PURPLE, false, None),
@@ -13553,7 +13568,6 @@ impl MahamApp {
             self.close_view_picker();
             match action {
                 ViewPickerAction::Add(kind) => self.add_view(kind, pinned, private),
-                ViewPickerAction::Docs => self.open_docs(),
                 ViewPickerAction::Whiteboards => self.open_whiteboards(),
             }
         }
@@ -15782,6 +15796,10 @@ impl MahamApp {
                     self.show_customize_view(ui, &tokens, tabs_bottom);
                 }
 
+                if self.active_view_kind() == ViewKind::Docs {
+                    self.show_docs_view(ui, &tokens);
+                    return;
+                }
                 if self.prefs.calendar_view {
                     self.show_calendar(ui, &tokens, &visible);
                     self.show_bulk_bar(ui.ctx(), &tokens);
@@ -19995,6 +20013,165 @@ impl MahamApp {
         }
     }
 
+    fn show_docs_view(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let scope = self.current_doc_location();
+        let mut docs: Vec<maham_engine::Doc> = self
+            .engine
+            .docs()
+            .iter()
+            .filter(|doc| !doc.archived)
+            .filter(|doc| {
+                scope
+                    .as_deref()
+                    .is_none_or(|scope| doc_matches_location(doc.location.as_deref(), scope))
+            })
+            .cloned()
+            .collect();
+        docs.sort_by_key(|doc| std::cmp::Reverse(doc.updated_at));
+        let scope_label = scope
+            .as_deref()
+            .map(doc_location_label)
+            .unwrap_or_else(|| "All docs".to_owned());
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Docs")
+                    .font(fonts::semibold(20.0))
+                    .color(tokens.text),
+            );
+            ui.label(
+                RichText::new(&scope_label)
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, tokens, "+ New doc", ButtonStyle::Primary, false).clicked() {
+                    let location = scope.clone();
+                    self.create_doc_page_at(None, location);
+                }
+            });
+        });
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(format!(
+                "{} page{} in this view",
+                docs.len(),
+                if docs.len() == 1 { "" } else { "s" }
+            ))
+            .font(fonts::regular(11.5))
+            .color(tokens.text_muted),
+        );
+        ui.add_space(SPACE_4);
+        if docs.is_empty() {
+            Frame::NONE
+                .fill(tokens.panel)
+                .stroke(Stroke::new(1.0, tokens.border))
+                .corner_radius(CornerRadius::same(RADIUS_LG))
+                .inner_margin(Margin::same(28))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("No Docs in this view yet")
+                                .font(fonts::medium(14.0))
+                                .color(tokens.text),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("New pages created here stay attached to this location.")
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_faint),
+                        );
+                    });
+                });
+            return;
+        }
+        let mut open_doc: Option<String> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("docs-view-list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for doc in &docs {
+                    let frame = Frame::NONE
+                        .fill(tokens.panel)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(CornerRadius::same(RADIUS_SM))
+                        .inner_margin(Margin::symmetric(14, 10));
+                    frame.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (icon_rect, _) =
+                                ui.allocate_exact_size(egui::vec2(18.0, 18.0), Sense::hover());
+                            widgets::paint_icon(
+                                ui.painter(),
+                                icon_rect,
+                                Icon::Doc,
+                                tokens.info,
+                                Color32::TRANSPARENT,
+                            );
+                            ui.vertical(|ui| {
+                                if widgets::button(
+                                    ui,
+                                    tokens,
+                                    &doc.title,
+                                    ButtonStyle::Ghost,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    open_doc = Some(doc.id.clone());
+                                }
+                                let meta = if doc.tags.is_empty() {
+                                    "Doc".to_owned()
+                                } else {
+                                    doc.tags
+                                        .iter()
+                                        .map(|tag| format!("#{tag}"))
+                                        .collect::<Vec<_>>()
+                                        .join("  ")
+                                };
+                                ui.label(
+                                    RichText::new(meta)
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if widgets::button(
+                                    ui,
+                                    tokens,
+                                    "Open",
+                                    ButtonStyle::Secondary,
+                                    false,
+                                )
+                                .accessible_name(format!("Open {}", doc.title))
+                                .clicked()
+                                {
+                                    open_doc = Some(doc.id.clone());
+                                }
+                                ui.label(
+                                    RichText::new(
+                                        doc.updated_at
+                                            .with_timezone(&chrono::Local)
+                                            .format("%b %-d")
+                                            .to_string(),
+                                    )
+                                    .font(fonts::regular(11.0))
+                                    .color(tokens.text_faint),
+                                );
+                            });
+                        });
+                    });
+                    ui.add_space(SPACE_2);
+                }
+            });
+        if let Some(id) = open_doc {
+            let _ = self.engine.execute(Command::SetListFilter {
+                list: ListFilter::Any,
+            });
+            self.open_docs();
+            self.select_doc(&id);
+        }
+    }
+
     fn show_gallery(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
         if visible.is_empty() {
             self.show_gallery_empty(ui, tokens);
@@ -21470,6 +21647,12 @@ impl MahamApp {
         {
             return ViewKind::Table;
         }
+        if views
+            .iter()
+            .any(|view| view.id == self.prefs.active_view && view.kind == ViewKind::Docs)
+        {
+            return ViewKind::Docs;
+        }
         if self.prefs.timeline_view {
             ViewKind::Timeline
         } else if self.prefs.activity_view {
@@ -22814,6 +22997,7 @@ impl MahamApp {
                         ViewKind::MindMap => (Icon::Layers, Some(Color32::from_rgb(168, 85, 247))),
                         ViewKind::Team => (Icon::Users, Some(Color32::from_rgb(76, 209, 160))),
                         ViewKind::Map => (Icon::Map, Some(Color32::from_rgb(255, 158, 73))),
+                        ViewKind::Docs => (Icon::Doc, Some(Color32::from_rgb(74, 158, 255))),
                         ViewKind::Table => (Icon::Grid, Some(Color32::from_rgb(74, 158, 255))),
                         ViewKind::List => (Icon::List, None),
                     };
@@ -22859,6 +23043,24 @@ impl MahamApp {
                                 self.inbox_view = false;
                                 self.dashboard_view = false;
                                 self.docs_view = false;
+                            }
+                            ViewKind::Docs => {
+                                self.prefs.board_view = false;
+                                self.prefs.calendar_view = false;
+                                self.prefs.workload_view = false;
+                                self.prefs.gantt_view = false;
+                                self.prefs.activity_view = false;
+                                self.prefs.timeline_view = false;
+                                self.prefs.gallery_view = false;
+                                self.prefs.mind_map_view = false;
+                                self.prefs.map_view = false;
+                                self.prefs.team_view = false;
+                                self.prefs.active_view = view.id.clone();
+                                self.home_view = false;
+                                self.inbox_view = false;
+                                self.dashboard_view = false;
+                                self.docs_view = false;
+                                self.column_manager.close();
                             }
                             ViewKind::Calendar => {
                                 self.prefs.board_view = false;
@@ -27288,6 +27490,54 @@ impl MahamApp {
 /// Where a dragged card would land among the other cards in its column.
 ///
 /// The dragged card is skipped so the pointer never targets itself.
+/// True when a Doc's stored location falls inside a Space, Folder, or List
+/// scope key.
+fn doc_matches_location(location: Option<&str>, scope: &str) -> bool {
+    let Some(location) = location else {
+        return false;
+    };
+    if location.eq_ignore_ascii_case(scope) {
+        return true;
+    }
+    if let Some(space) = scope.strip_prefix("space:") {
+        let value = location
+            .strip_prefix("space:")
+            .or_else(|| location.strip_prefix("folder:"))
+            .or_else(|| location.strip_prefix("list:"));
+        return value.is_some_and(|value| {
+            value
+                .split('/')
+                .next()
+                .is_some_and(|first| first.eq_ignore_ascii_case(space))
+        });
+    }
+    if let Some(folder) = scope.strip_prefix("folder:") {
+        if let Some(list) = location.strip_prefix("list:") {
+            return list
+                .to_lowercase()
+                .starts_with(&format!("{}/", folder.to_lowercase()));
+        }
+        return location
+            .strip_prefix("folder:")
+            .is_some_and(|value| value.eq_ignore_ascii_case(folder));
+    }
+    if let Some(list) = scope.strip_prefix("list:") {
+        return location
+            .strip_prefix("list:")
+            .is_some_and(|value| value.eq_ignore_ascii_case(list));
+    }
+    false
+}
+
+fn doc_location_label(scope: &str) -> String {
+    scope
+        .strip_prefix("space:")
+        .or_else(|| scope.strip_prefix("folder:"))
+        .or_else(|| scope.strip_prefix("list:"))
+        .unwrap_or(scope)
+        .replace('/', " / ")
+}
+
 /// Groups a board column's tasks into swimlane buckets. Empty labels mean the
 /// board is not sub-grouped.
 fn board_lane_groups<'a>(
@@ -27638,7 +27888,6 @@ fn view_picker_grid(
                 let response = view_picker_item(ui, tokens, *icon, *color, label, *enabled);
                 if *enabled && response.clicked() {
                     *action = match *label {
-                        "Doc" => Some(ViewPickerAction::Docs),
                         "Whiteboard" => Some(ViewPickerAction::Whiteboards),
                         _ => kind.map(ViewPickerAction::Add),
                     };
@@ -32243,6 +32492,32 @@ mod tests {
         assert_eq!(
             keys,
             ["task_type:feature", "task_type:bug", "task_type:task"]
+        );
+    }
+
+    #[test]
+    fn doc_locations_match_space_folder_and_list_scopes() {
+        assert!(doc_matches_location(
+            Some("list:Work/Website/Design"),
+            "space:Work"
+        ));
+        assert!(doc_matches_location(
+            Some("list:Work/Website/Design"),
+            "folder:Work/Website"
+        ));
+        assert!(doc_matches_location(
+            Some("list:Work/Website/Design"),
+            "list:Work/Website/Design"
+        ));
+        assert!(!doc_matches_location(
+            Some("list:Work/Website/Design"),
+            "list:Work/General"
+        ));
+        assert!(!doc_matches_location(Some("space:Personal"), "space:Work"));
+        assert!(!doc_matches_location(None, "space:Work"));
+        assert_eq!(
+            doc_location_label("list:Work/Website/Design"),
+            "Work / Website / Design"
         );
     }
 

@@ -1,0 +1,21 @@
+# Docs view: add a Docs view to a List, create a page there, rename it in the
+# Docs hub, and return to the scoped list. Run from the repository root with a
+# workspace that has a folder and at least one list:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/docs-view-workspace `
+#       --script docs/ui-lab/docs-view.txt --out target/ui-lab/docs-view
+resize 1440x1000
+click "Design"
+click "+ View"
+click "Doc"
+shot docs-view-empty
+click "+ New doc"
+shot docs-view-created
+click "Open Untitled Doc"
+click "Doc title"
+hotkey ctrl+a
+type "Design notes"
+hotkey ctrl+s
+click "Design"
+shot docs-view-filled

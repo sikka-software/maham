@@ -1192,7 +1192,10 @@ Implement every non-AI ClickUp field type:
 - [ ] Me Mode filtering across all view types.
 - [ ] Overview page for each Space/Folder/List/Sprint Folder with summary
       cards, recent work, docs, and progress.
-- [ ] Doc view, Form view, Whiteboard view, Embed view, and Dashboard view.
+- [x] Doc view inside a Space/Folder/List: the + View picker's **Doc** tile
+      adds a Docs view tab that lists non-archived pages scoped to the current
+      Space, Folder, or List, creates pages with that location, and opens a
+      page in the Docs hub. Form, Whiteboard, Embed, and Dashboard views remain.
 - [ ] Embedded live List/Board/Table views inside Docs.
 
 ## 7. Search and command navigation
@@ -1350,7 +1353,10 @@ Implement every non-AI ClickUp field type:
 - [ ] Link Docs to tasks and show linked Docs in the task panel.
 - [ ] Notepad: private notes and to-dos; convert a note to a task or Doc.
 - [ ] Sheets: spreadsheet pages with formulas and linked workspace data.
-- [ ] Doc view inside a Space/Folder/List.
+- [x] Doc view inside a Space/Folder/List: the + View picker adds a Docs view
+      tab, pages store their `location:` scope in frontmatter, and the view
+      lists and creates pages for the active location. Embedded live views
+      inside pages remain.
 - [ ] Markdown storage representation and round-trip tests.
 
 ### 9.2 Whiteboards and Canvas

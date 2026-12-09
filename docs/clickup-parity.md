@@ -729,6 +729,12 @@ still TODO.
 - Docs pages can be marked **Wiki page**. The flag lives in frontmatter, copies
   through page templates, and the Docs hub **Wiki** filter narrows the tree to
   wiki pages. Reference: `target/ui-lab/doc-wiki/doc-wiki.png`.
+- The view picker's **Doc** tile adds a Docs view tab to the active Space,
+  Folder, or List. The view lists non-archived pages whose `location:`
+  frontmatter matches the location (or a narrower child location), creates new
+  pages with that location, and opens a page in the Docs hub. Reference:
+  `target/ui-lab/docs-view/docs-view-empty.png`, `docs-view-created.png`, and
+  `docs-view-filled.png`.
 - Docs has a floating slash menu at the start of a line or after whitespace.
   Typing filters the sixteen block and inline commands, arrow keys navigate,
   Enter or a click inserts, and Esc closes. The menu never opens inside a code

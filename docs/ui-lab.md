@@ -213,6 +213,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 
 The workspace folder must exist first; the script creates the Doc inside it.
 
+[`docs-view.txt`](ui-lab/docs-view.txt) adds a Docs view to a List, creates a
+page there, renames it in the Docs hub, and captures the scoped list:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/docs-view-workspace \
+    --script docs/ui-lab/docs-view.txt --out target/ui-lab/docs-view
+```
+
 [`docs-icons-covers.txt`](ui-lab/docs-icons-covers.txt) creates a Doc, opens the
 emoji picker, searches for an icon, chooses a gradient cover, and captures a
 second Doc that keeps the default page glyph:

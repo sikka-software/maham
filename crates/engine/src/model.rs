@@ -1873,6 +1873,11 @@ pub struct Doc {
     pub title: String,
     #[serde(default)]
     pub parent: Option<String>,
+    /// Optional Space, folder, or list view this page belongs to. Stored as a
+    /// scope key such as `space:Work`, `folder:Work/Website`, or
+    /// `list:Work/Website/Design`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1903,6 +1908,7 @@ impl Doc {
             id: id.into(),
             title: title.into().trim().to_owned(),
             parent: None,
+            location: None,
             icon: None,
             cover: None,
             favorite: false,
@@ -1990,6 +1996,7 @@ pub struct DocPatch {
     pub title: Option<String>,
     pub body: Option<String>,
     pub parent: Option<Option<String>>,
+    pub location: Option<Option<String>>,
     pub icon: Option<Option<String>>,
     pub cover: Option<Option<String>>,
     pub favorite: Option<bool>,

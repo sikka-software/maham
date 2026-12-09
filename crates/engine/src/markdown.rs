@@ -140,6 +140,8 @@ struct DocFrontmatter {
     #[serde(default)]
     parent: Option<String>,
     #[serde(default)]
+    location: Option<String>,
+    #[serde(default)]
     icon: Option<String>,
     #[serde(default)]
     cover: Option<String>,
@@ -196,6 +198,7 @@ pub fn parse_doc(source: &str, fallback_id: &str) -> Result<Doc, MarkdownError> 
         parent: frontmatter
             .parent
             .filter(|parent| !parent.trim().is_empty()),
+        location: normalize_doc_value(frontmatter.location),
         icon: normalize_doc_value(frontmatter.icon),
         cover: normalize_doc_value(frontmatter.cover),
         favorite: frontmatter.favorite,
@@ -220,6 +223,9 @@ pub fn serialize_doc(doc: &Doc) -> String {
     let _ = writeln!(out, "title: {}", yaml_string(&doc.title));
     if let Some(parent) = &doc.parent {
         let _ = writeln!(out, "parent: {}", yaml_string(parent));
+    }
+    if let Some(location) = &doc.location {
+        let _ = writeln!(out, "location: {}", yaml_string(location));
     }
     if let Some(icon) = doc.icon.as_deref().filter(|icon| !icon.trim().is_empty()) {
         let _ = writeln!(out, "icon: {}", yaml_string(icon));
@@ -1311,8 +1317,10 @@ mod tests {
     fn round_trips_doc_wiki_flag() {
         let mut doc = Doc::new("page", "Wiki page");
         doc.wiki = true;
+        doc.location = Some("list:Work/Website/Design".to_owned());
         let text = serialize_doc(&doc);
         assert!(text.contains("wiki: true"));
+        assert!(text.contains("location: \"list:Work/Website/Design\""));
         let parsed = parse_doc(&text, "fallback-id").unwrap();
         assert!(parsed.wiki);
         assert_eq!(parsed, doc);

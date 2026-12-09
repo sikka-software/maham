@@ -1356,7 +1356,11 @@ impl Engine {
                 name,
                 shift_dates,
             } => self.create_space_from_template(&template, name, shift_dates),
-            Command::CreateDoc { title, parent } => self.create_doc(title, parent),
+            Command::CreateDoc {
+                title,
+                parent,
+                location,
+            } => self.create_doc(title, parent, location),
             Command::UpdateDoc { id, patch } => self.update_doc(&id, patch),
             Command::DeleteDoc { id } => self.delete_doc(&id),
             Command::SetDocArchived { doc_id, archived } => {
@@ -4518,6 +4522,7 @@ impl Engine {
         &mut self,
         title: String,
         parent: Option<String>,
+        location: Option<String>,
     ) -> Result<Outcome, EngineError> {
         let title = title.trim();
         if title.is_empty() {
@@ -4527,6 +4532,9 @@ impl Engine {
         }
         let mut doc = Doc::new(doc_id_for(title), title);
         doc.parent = parent.filter(|parent| !parent.trim().is_empty());
+        doc.location = location
+            .map(|location| location.trim().to_owned())
+            .filter(|location| !location.is_empty());
         self.write_doc(&doc)?;
         let id = doc.id.clone();
         self.docs.push(doc);
@@ -4561,6 +4569,11 @@ impl Engine {
         }
         if let Some(parent) = patch.parent {
             doc.parent = parent.filter(|parent| !parent.trim().is_empty());
+        }
+        if let Some(location) = patch.location {
+            doc.location = location
+                .map(|location| location.trim().to_owned())
+                .filter(|location| !location.is_empty());
         }
         if let Some(icon) = patch.icon {
             doc.icon = normalize_doc_meta(icon);
@@ -20273,12 +20286,54 @@ mod tests {
     }
 
     #[test]
+    fn docs_store_and_update_a_location_scope() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let id = engine
+            .execute(Command::CreateDoc {
+                title: "Design notes".to_owned(),
+                parent: None,
+                location: Some("list:Work/Website/Design".to_owned()),
+            })
+            .unwrap()
+            .doc
+            .unwrap();
+        assert_eq!(
+            engine.doc(&id).unwrap().location.as_deref(),
+            Some("list:Work/Website/Design")
+        );
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    location: Some(Some("space:Work".to_owned())),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            engine.doc(&id).unwrap().location.as_deref(),
+            Some("space:Work")
+        );
+        engine
+            .execute(Command::UpdateDoc {
+                id: id.clone(),
+                patch: DocPatch {
+                    location: Some(None),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(engine.doc(&id).unwrap().location.is_none());
+    }
+
+    #[test]
     fn doc_icon_and_cover_updates_preserve_body_and_timestamps() {
         let (mut engine, dir) = engine_with_temp_workspace();
         let id = engine
             .execute(Command::CreateDoc {
                 title: "Page with style".to_owned(),
                 parent: None,
+                location: None,
             })
             .unwrap()
             .doc
@@ -20518,6 +20573,7 @@ mod tests {
             .execute(Command::CreateDoc {
                 title: "Team page".to_owned(),
                 parent: Some(parent.clone()),
+                location: None,
             })
             .unwrap()
             .doc
@@ -20775,6 +20831,7 @@ mod tests {
             .execute(Command::CreateDoc {
                 title: title.to_owned(),
                 parent: None,
+                location: None,
             })
             .unwrap()
             .doc

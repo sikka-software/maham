@@ -93,6 +93,8 @@ pub enum Command {
     CreateDoc {
         title: String,
         parent: Option<String>,
+        /// Optional `space:`, `folder:`, or `list:` location key.
+        location: Option<String>,
     },
     UpdateDoc {
         id: String,
