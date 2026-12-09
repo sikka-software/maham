@@ -590,11 +590,13 @@ still TODO.
   `target/ui-lab/list-templates/list-template-save.png`,
   `list-template-saved.png`, `list-template-apply.png`, and
   `list-template-created.png`.
-- Folder templates capture a folder's direct lists and their task trees into
-  `folder_templates:` in the workspace config. Settings → **Folder templates**
-  saves a folder and recreates it in a space with a unique name, fresh list
-  directories, and remapped tasks; comments, attachments, time, and automations
-  are not copied. Reference:
+- Folder templates capture a folder's direct lists, its one-level subfolders, and
+  their task trees into `folder_templates:` in the workspace config. Settings →
+  **Folder templates** saves a folder and recreates it in a space with a unique
+  name, fresh folder/list directories, and remapped tasks; comments,
+  attachments, time, and automations are not copied. **Duplicate folder** uses
+  the same path-aware copying so subfolders and their lists stay under the
+  copied tree. Reference:
   `target/ui-lab/folder-templates/folder-template-save.png`,
   `folder-template-apply.png`, and `folder-template-created.png`.
 - Space templates capture a space's status catalogue, direct lists, folders,

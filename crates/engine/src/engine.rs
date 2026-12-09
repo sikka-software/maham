@@ -4091,22 +4091,20 @@ impl Engine {
             name.trim().to_owned()
         });
         template.description = description.trim().to_owned();
-        let folder_space = list_space(&folder).map(str::to_owned);
-        let folder_name = list_name(&folder).to_owned();
-        let mut lists: Vec<String> = self
+        let prefix = format!("{folder}/");
+        let mut lists: Vec<(String, String)> = self
             .lists
             .iter()
-            .filter(|list| {
-                list_space(list) == folder_space.as_deref()
-                    && list_folder(list) == Some(folder_name.as_str())
+            .filter_map(|list| {
+                let relative = list.strip_prefix(&prefix)?;
+                (relative.split('/').count() <= 2).then(|| (list.clone(), relative.to_owned()))
             })
-            .cloned()
             .collect();
-        lists.sort();
-        for list in lists {
+        lists.sort_by(|a, b| a.1.cmp(&b.1));
+        for (list, relative) in lists {
             template.lists.push(self.capture_list_template(
                 &list,
-                list_name(&list).to_owned(),
+                relative,
                 String::new(),
                 shift_dates,
             ));
@@ -4207,11 +4205,27 @@ impl Engine {
             .cloned()
             .ok_or_else(|| EngineError::InvalidList("The new folder was not found".to_owned()))?;
         for snapshot in template.lists.iter() {
+            let (subfolder, list_name) = snapshot
+                .name
+                .split_once('/')
+                .map_or((None, snapshot.name.as_str()), |(sub, name)| {
+                    (Some(sub), name)
+                });
+            let folder = match subfolder {
+                Some(sub) => {
+                    let identity = format!("{folder}/{sub}");
+                    if !self.folders.iter().any(|existing| existing == &identity) {
+                        self.create_subfolder(folder.clone(), sub.to_owned())?;
+                    }
+                    identity
+                }
+                None => folder.clone(),
+            };
             self.create_list_snapshot(
                 snapshot,
                 space,
-                Some(folder.clone()),
-                snapshot.name.clone(),
+                Some(folder),
+                list_name.to_owned(),
                 shift_dates,
             )?;
         }
@@ -9078,12 +9092,15 @@ impl Engine {
         let space = list_space(&source)
             .ok_or_else(|| EngineError::InvalidList("A folder must belong to a space".to_owned()))?
             .to_owned();
-        let folder_name = list_name(&source);
-        let base = format!("{folder_name} copy");
+        let parent = source.rsplit_once('/').map(|(parent, _)| parent.to_owned());
+        let target_prefix = parent
+            .map(|parent| format!("{parent}/"))
+            .unwrap_or_else(|| format!("{space}/"));
+        let base = format!("{} copy", list_name(&source));
         let mut target_name = base.clone();
         let mut suffix = 2;
         let target = loop {
-            let candidate = list_key(&space, &target_name);
+            let candidate = format!("{target_prefix}{target_name}");
             let taken = self
                 .folders
                 .iter()
@@ -9105,32 +9122,50 @@ impl Engine {
             self.config.folder_meta.insert(target.clone(), meta);
         }
 
-        let source_lists: Vec<String> = self
-            .lists
-            .iter()
-            .filter(|list| {
-                list_space(list) == Some(space.as_str()) && list_folder(list) == Some(folder_name)
-            })
-            .cloned()
-            .collect();
+        let source_prefix = format!("{source}/");
+        let mut subfolder_pairs = Vec::new();
+        for subfolder in self.folders.clone() {
+            let Some(relative) = subfolder.strip_prefix(&source_prefix) else {
+                continue;
+            };
+            if relative.contains('/') {
+                continue;
+            }
+            let target_subfolder = format!("{target}/{relative}");
+            {
+                let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+                store.create_folder(&target_subfolder)?;
+            }
+            if let Some(meta) = self.config.folder_meta.get(&subfolder).cloned() {
+                self.config
+                    .folder_meta
+                    .insert(target_subfolder.clone(), meta);
+            }
+            subfolder_pairs.push((subfolder, target_subfolder));
+        }
+
         let mut list_pairs = Vec::new();
-        for list in &source_lists {
-            let target_list = list_key(&target, list_name(list));
+        for list in self.lists.clone() {
+            let Some(relative) = list.strip_prefix(&source_prefix) else {
+                continue;
+            };
+            let target_list = format!("{target}/{relative}");
             {
                 let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
                 store.create_list(&target_list)?;
             }
             self.lists.push(target_list.clone());
-            if let Some(meta) = self.config.list_meta.get(list).cloned() {
+            if let Some(meta) = self.config.list_meta.get(&list).cloned() {
                 self.config.list_meta.insert(target_list.clone(), meta);
             }
-            if let Some(statuses) = self.config.list_statuses.get(list).cloned() {
+            if let Some(statuses) = self.config.list_statuses.get(&list).cloned() {
                 self.config
                     .list_statuses
                     .insert(target_list.clone(), statuses);
             }
-            list_pairs.push((list.clone(), target_list));
+            list_pairs.push((list, target_list));
         }
+        self.folders.sort_by_key(|name| name.to_lowercase());
         self.lists.sort_by_key(|name| name.to_lowercase());
         self.save_config()?;
 
@@ -9155,14 +9190,17 @@ impl Engine {
             }
         }
 
+        let target_rel = target
+            .strip_prefix(&format!("{space}/"))
+            .unwrap_or(&target)
+            .to_owned();
         self.reload_from_store(true)?;
         self.list_filter = ListFilter::Folder {
             space,
-            folder: list_name(&target).to_owned(),
+            folder: target_rel.clone(),
         };
         Ok(Outcome::notice(format!(
-            "Duplicated folder to '{}'",
-            list_name(&target)
+            "Duplicated folder to '{target_rel}'"
         )))
     }
 
@@ -19665,7 +19703,7 @@ mod tests {
                 name: "Sketches".to_owned(),
             })
             .unwrap();
-        let key = engine
+        let _key = engine
             .execute(Command::CreateTask {
                 title: "Moved sketch".to_owned(),
                 list: Some("Work/One/Studio/Sketches".to_owned()),
@@ -19673,7 +19711,17 @@ mod tests {
             .unwrap()
             .created
             .unwrap();
-        let id = engine.task(&key).unwrap().id.clone();
+        engine
+            .execute(Command::DuplicateFolder {
+                folder: "Work/One/Studio".to_owned(),
+            })
+            .unwrap();
+        assert!(engine
+            .folders()
+            .contains(&"Work/One/Studio copy".to_owned()));
+        assert!(engine
+            .lists()
+            .contains(&"Work/One/Studio copy/Sketches".to_owned()));
         engine
             .execute(Command::MoveSubfolder {
                 from: "Work/One/Studio".to_owned(),
@@ -19688,7 +19736,10 @@ mod tests {
             engine
                 .tasks()
                 .iter()
-                .find(|task| task.id == id)
+                .find(|task| {
+                    task.title == "Moved sketch"
+                        && task.list.as_deref() == Some("Work/Two/Studio/Sketches")
+                })
                 .unwrap()
                 .list
                 .as_deref(),
@@ -19696,6 +19747,57 @@ mod tests {
         );
         assert!(dir.path().join("tasks/Work/Two/Studio/Sketches").is_dir());
         assert!(!dir.path().join("tasks/Work/One/Studio").exists());
+    }
+
+    #[test]
+    fn folder_templates_capture_subfolder_lists() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Work".to_owned(),
+                name: "One".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateSubfolder {
+                folder: "Work/One".to_owned(),
+                name: "Studio".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: Some("One/Studio".to_owned()),
+                name: "Sketches".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SaveFolderAsTemplate {
+                folder: "Work/One".to_owned(),
+                name: "One snapshot".to_owned(),
+                description: String::new(),
+                shift_dates: false,
+            })
+            .unwrap();
+        let template = engine.config().folder_templates.last().unwrap().id.clone();
+        engine
+            .execute(Command::CreateFolderFromTemplate {
+                template,
+                space: "Work".to_owned(),
+                name: Some("Copy".to_owned()),
+                shift_dates: false,
+            })
+            .unwrap();
+        assert!(engine.folders().contains(&"Work/Copy".to_owned()));
+        assert!(engine.folders().contains(&"Work/Copy/Studio".to_owned()));
+        assert!(engine
+            .lists()
+            .contains(&"Work/Copy/Studio/Sketches".to_owned()));
     }
 
     #[test]

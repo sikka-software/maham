@@ -443,12 +443,13 @@ building more screens.
 
 ### 3.1 Hierarchy
 
-- [x] **Partial:** ClickUp's one-level subfolders inside Folders: the storage
+- [x] ClickUp's one-level subfolders inside Folders: the storage
       identity `Space/Folder/Subfolder/List`, filesystem scanning, nested
       sidebar rows, create/rename/delete/archive/restore, per-subfolder colours,
-      icons, privacy labels, and settings, list move/rename/duplicate, and
-      dragging a subfolder onto another top-level folder keep subfolder paths.
-      Subfolder templates and duplicate remain.
+      icons, privacy labels, and settings, list move/rename/duplicate, folder
+      templates and duplication, and dragging a subfolder onto another top-level
+      folder keep subfolder paths. Permissions remain out of scope for the local
+      single-user build.
 - [x] Support folderless Lists directly inside a Space.
 - [ ] Add "List in Multiple Locations" after the storage decision is made.
 - [ ] Add hierarchy drag/drop for Spaces, Folders, Subfolders, Lists, and tasks,
@@ -524,8 +525,8 @@ building more screens.
 - [x] **Partial:** Folder drag between Spaces moves the folder, its lists, its
       tasks, and its saved metadata together, with an accent space-row drop
       outline and a confirmation toast. Dropping onto the folder's current
-      Space is a no-op. Subfolder drag within a Folder remains.
-- [ ] Subfolder drag within a Folder.
+      Space is a no-op. Subfolder drag within a Folder moves its tree onto
+      another top-level folder.
 - [x] Folder-level Overview page: the sidebar Folder menu opens a read-only
       panel with task/list counts, per-list open totals, recent tasks, and a
       Folder settings shortcut.
