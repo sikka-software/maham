@@ -15574,7 +15574,7 @@ impl MahamApp {
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 ui.label(
-                    RichText::new("My Tasks")
+                    RichText::new("Home")
                         .font(fonts::semibold(15.0))
                         .color(tokens.text),
                 );
