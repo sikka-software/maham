@@ -276,14 +276,17 @@ still TODO.
   rule across the full window width, with the sidebar and content starting below
   it, exactly as in ClickUp. There is no rule above the strip. The sidebar has
   square corners and 1 px left/right rules.
-- Workspace storage: `tasks/<Space>/<List>/<task>.md` or
-  `tasks/<Space>/<Folder>/<List>/<task>.md`. Spaces are top-level directories,
-  folders group lists, and lists hold the task Markdown. Legacy flat lists
+- Workspace storage: `tasks/<Space>/<List>/<task>.md`,
+  `tasks/<Space>/<Folder>/<List>/<task>.md`, or
+  `tasks/<Space>/<Folder>/<Subfolder>/<List>/<task>.md`. Spaces are top-level
+  directories, folders group lists, one nested subfolder level groups more
+  lists, and lists hold the task Markdown. Legacy flat lists
   (`tasks/<List>/`) are moved into `tasks/My Space/` on open; hidden
   `.maham-space` and `.maham-folder` markers keep empty containers alive. The
-  task panel breadcrumb and list switcher show `Space / Folder / List`; the
-  table and list rows show the list name. Clicking a folder shows every task in
-  its lists.
+  sidebar renders subfolders indented between their parent folder and its direct
+  lists; folder menus create and rename subfolders, and list create/move/rename/
+  duplicate keep the full subfolder path. Reference:
+  `target/ui-lab/subfolder/subfolder-list-created.png`.
 - List header: breadcrumb with list icon and star, `...` actions, add task.
 - View tabs: saved views from `views` in `tasks/.maham.yaml`. The default set is
   Board, Calendar, and List. Right click a tab for Rename and Delete (the last

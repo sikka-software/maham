@@ -706,6 +706,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/folder-move.txt --out target/ui-lab/folder-move
 ```
 
+[`subfolder.txt`](ui-lab/subfolder.txt) creates a subfolder under a folder,
+then creates a list inside it and captures the nested sidebar:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/subfolder-workspace \
+    --script docs/ui-lab/subfolder.txt --out target/ui-lab/subfolder
+```
+
 [`folder-duplicate.txt`](ui-lab/folder-duplicate.txt) duplicates a Folder with
 its lists and tasks:
 

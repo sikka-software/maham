@@ -151,9 +151,9 @@ impl FsTaskStore {
                 "A folder must belong to a space".to_owned(),
             ));
         };
-        if rest.contains('/') {
+        if rest.split('/').count() > 2 {
             return Err(StoreError::InvalidList(
-                "Folders cannot be nested inside folders".to_owned(),
+                "Folders can be nested only one level deep".to_owned(),
             ));
         }
         Ok(self.tasks_dir.join(space).join(rest))
@@ -900,28 +900,7 @@ impl TaskStore for FsTaskStore {
                     continue;
                 }
                 if child_path.join(FOLDER_MARKER).exists() {
-                    // A folder groups lists one level deeper.
-                    let Ok(grandchildren) = fs::read_dir(&child_path) else {
-                        continue;
-                    };
-                    for grandchild in grandchildren.flatten() {
-                        let grandchild_path = grandchild.path();
-                        let is_list = grandchild
-                            .file_type()
-                            .map(|kind| kind.is_dir())
-                            .unwrap_or(false);
-                        if !is_list {
-                            continue;
-                        }
-                        let Some(list_name) =
-                            grandchild_path.file_name().and_then(|name| name.to_str())
-                        else {
-                            continue;
-                        };
-                        if is_valid_list_name(list_name) && !list_name.starts_with('.') {
-                            lists.push(list_key(name, &format!("{child_name}/{list_name}")));
-                        }
-                    }
+                    collect_list_dirs(&child_path, name, child_name, &mut lists);
                 } else {
                     lists.push(list_key(name, child_name));
                 }
@@ -966,6 +945,28 @@ impl TaskStore for FsTaskStore {
                 };
                 if is_valid_list_name(name) && !name.starts_with('.') {
                     folders.push(list_key(space, name));
+                    let Ok(nested) = fs::read_dir(&child_path) else {
+                        continue;
+                    };
+                    for subfolder in nested.flatten() {
+                        let subfolder_path = subfolder.path();
+                        if !subfolder
+                            .file_type()
+                            .map(|kind| kind.is_dir())
+                            .unwrap_or(false)
+                            || !subfolder_path.join(FOLDER_MARKER).exists()
+                        {
+                            continue;
+                        }
+                        let Some(subfolder_name) =
+                            subfolder_path.file_name().and_then(|name| name.to_str())
+                        else {
+                            continue;
+                        };
+                        if is_valid_list_name(subfolder_name) && !subfolder_name.starts_with('.') {
+                            folders.push(list_key(space, &format!("{name}/{subfolder_name}")));
+                        }
+                    }
                 }
             }
         }
@@ -1043,21 +1044,17 @@ impl TaskStore for FsTaskStore {
             return Err(StoreError::SpaceNotFound(space.to_owned()));
         }
         let mut path = space_path;
-        let mut segments = rest.split('/');
-        let first = segments
-            .next()
+        let mut segments: Vec<&str> = rest.split('/').collect();
+        let list_name = segments
+            .pop()
             .ok_or_else(|| StoreError::InvalidList("A list needs a name".to_owned()))?;
-        if let Some(name) = segments.next() {
-            // `rest` is `Folder/List`; the folder has to exist.
-            let folder_path = path.join(first);
-            if !folder_path.join(FOLDER_MARKER).exists() {
-                return Err(StoreError::FolderNotFound(list_key(space, first)));
+        for folder in &segments {
+            path.push(folder);
+            if !path.join(FOLDER_MARKER).exists() {
+                return Err(StoreError::FolderNotFound(list_key(space, folder)));
             }
-            path = folder_path;
-            path.push(name);
-        } else {
-            path.push(first);
         }
+        path.push(list_name);
         if path.exists() {
             return Err(StoreError::ListExists(list.to_owned()));
         }
@@ -1200,6 +1197,32 @@ impl TaskStore for FsTaskStore {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(err) => Err(StoreError::io(full.display().to_string(), err)),
+        }
+    }
+}
+
+fn collect_list_dirs(dir: &Path, space: &str, prefix: &str, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !is_valid_list_name(name) || name.starts_with('.') {
+            continue;
+        }
+        if path.join(FOLDER_MARKER).exists() {
+            // One nested folder level only.
+            if !prefix.contains('/') {
+                collect_list_dirs(&path, space, &format!("{prefix}/{name}"), out);
+            }
+        } else {
+            out.push(list_key(space, &format!("{prefix}/{name}")));
         }
     }
 }

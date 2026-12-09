@@ -2403,17 +2403,23 @@ pub fn split_list_key(key: &str) -> Option<(Option<&str>, &str)> {
     if !is_valid_list_name(space) {
         return None;
     }
-    let mut parts = rest.split('/');
-    let first = parts.next()?;
-    if !is_valid_list_name(first) {
-        return None;
-    }
-    match parts.next() {
-        None => Some((Some(space), rest)),
-        Some(name) => {
-            (is_valid_list_name(name) && parts.next().is_none()).then_some((Some(space), rest))
+    is_valid_list_rest(rest, 3).then_some((Some(space), rest))
+}
+
+/// Validates a list path without the Space: `List`, `Folder/List`, or
+/// `Folder/Subfolder/List`.
+fn is_valid_list_rest(rest: &str, max_segments: usize) -> bool {
+    let mut count = 0;
+    for part in rest.split('/') {
+        if !is_valid_list_name(part) {
+            return false;
+        }
+        count += 1;
+        if count > max_segments {
+            return false;
         }
     }
+    count > 0
 }
 
 /// Display name of a list identity, without its space or folder.
@@ -2431,6 +2437,15 @@ pub fn list_folder(key: &str) -> Option<&str> {
     split_list_key(key)
         .and_then(|(_, rest)| rest.split_once('/'))
         .map(|(folder, _)| folder)
+}
+
+/// Subfolder of a list identity, if it has one. Lists directly in a folder
+/// return `None`.
+pub fn list_subfolder(key: &str) -> Option<&str> {
+    let (_, rest) = split_list_key(key)?;
+    let (_, after_folder) = rest.split_once('/')?;
+    let (subfolder, _) = after_folder.split_once('/')?;
+    Some(subfolder)
 }
 
 /// True when `key` is a safe list identity (legacy name, `Space/List`, or
@@ -2455,19 +2470,7 @@ pub fn split_task_key(key: &str) -> Option<(Option<&str>, Option<&str>, &str)> {
     if !is_valid_list_name(space) {
         return None;
     }
-    let mut parts = list_rest.split('/');
-    let first = parts.next()?;
-    if !is_valid_list_name(first) {
-        return None;
-    }
-    match parts.next() {
-        None => Some((Some(space), Some(list_rest), id)),
-        Some(name) => (is_valid_list_name(name) && parts.next().is_none()).then_some((
-            Some(space),
-            Some(list_rest),
-            id,
-        )),
-    }
+    is_valid_list_rest(list_rest, 3).then_some((Some(space), Some(list_rest), id))
 }
 
 const WINDOWS_RESERVED_NAMES: [&str; 22] = [
@@ -2612,13 +2615,23 @@ mod tests {
         assert_eq!(list_space("Work"), None);
         assert_eq!(list_folder("Team/Design/Work"), Some("Design"));
         assert_eq!(list_folder("Team/Work"), None);
+        assert_eq!(list_subfolder("Team/Design/Work"), None);
+        assert_eq!(
+            split_list_key("Team/Design/Studio/Work"),
+            Some((Some("Team"), "Design/Studio/Work"))
+        );
+        assert_eq!(list_subfolder("Team/Design/Studio/Work"), Some("Studio"));
 
         assert_eq!(
             split_task_key("2026-11-27-buy-groceries"),
             Some((None, None, "2026-11-27-buy-groceries"))
         );
         assert_eq!(split_task_key("Work/../escape"), None);
-        assert_eq!(split_task_key("Work/a/b/c/d"), None);
+        assert_eq!(
+            split_task_key("Work/a/b/c/d"),
+            Some((Some("Work"), Some("a/b/c"), "d"))
+        );
+        assert_eq!(split_task_key("Work/a/b/c/d/e"), None);
     }
 
     #[test]

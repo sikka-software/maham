@@ -658,10 +658,16 @@ impl TaskStore for MemoryTaskStore {
                 "A folder must belong to a space".to_owned(),
             ));
         };
-        if rest.contains('/') {
+        if rest.split('/').count() > 2 {
             return Err(StoreError::InvalidList(
-                "Folders cannot be nested inside folders".to_owned(),
+                "Folders can be nested only one level deep".to_owned(),
             ));
+        }
+        if let Some((parent, _)) = rest.rsplit_once('/') {
+            let parent = format!("{space}/{parent}");
+            if !self.folders.contains(&parent) {
+                return Err(StoreError::FolderNotFound(parent));
+            }
         }
         if !self.spaces.contains(space) {
             return Err(StoreError::SpaceNotFound(space.to_owned()));

@@ -118,8 +118,16 @@ impl ListFilter {
                 .is_some_and(|existing| existing.eq_ignore_ascii_case(space)),
             ListFilter::Folder { space, folder } => task.list.as_deref().is_some_and(|list| {
                 crate::model::list_space(list).is_some_and(|s| s.eq_ignore_ascii_case(space))
-                    && crate::model::list_folder(list)
-                        .is_some_and(|f| f.eq_ignore_ascii_case(folder))
+                    && match folder.split_once('/') {
+                        Some((top, subfolder)) => {
+                            crate::model::list_folder(list)
+                                .is_some_and(|f| f.eq_ignore_ascii_case(top))
+                                && crate::model::list_subfolder(list)
+                                    .is_some_and(|f| f.eq_ignore_ascii_case(subfolder))
+                        }
+                        None => crate::model::list_folder(list)
+                            .is_some_and(|f| f.eq_ignore_ascii_case(folder)),
+                    }
             }),
             ListFilter::List(name) => task.list.as_deref() == Some(name.as_str()),
         }

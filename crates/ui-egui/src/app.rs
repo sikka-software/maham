@@ -12,10 +12,10 @@ use egui::{
     StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo,
 };
 use maham_engine::{
-    day_delta, list_folder, list_name, list_space, shift_date, ColumnConfig, Command,
-    CompletionWarnings, DueFilter, DuplicateOptions, Engine, FieldValue, Filter, GitStatus,
-    ListFilter, Priority, SearchFilters, SearchHit, SearchKind, SpaceMeta, Status, StatusDef, Task,
-    TaskPatch, TaskTypeDef, Theme, ViewKind, ViewSettings, COL_TITLE,
+    day_delta, list_folder, list_name, list_space, list_subfolder, shift_date, ColumnConfig,
+    Command, CompletionWarnings, DueFilter, DuplicateOptions, Engine, FieldValue, Filter,
+    GitStatus, ListFilter, Priority, SearchFilters, SearchHit, SearchKind, SpaceMeta, Status,
+    StatusDef, Task, TaskPatch, TaskTypeDef, Theme, ViewKind, ViewSettings, COL_TITLE,
 };
 
 use crate::app_lock::AppLock;
@@ -789,6 +789,7 @@ enum TreeKind {
     #[default]
     Space,
     Folder,
+    Subfolder,
 }
 
 #[derive(Debug, Default)]
@@ -1596,6 +1597,17 @@ impl MahamApp {
             kind: TreeKind::Folder,
             from: None,
             parent_space: Some(space.to_owned()),
+            name: String::new(),
+            description: String::new(),
+        });
+        self.tree_edit_focus = true;
+    }
+
+    fn open_new_subfolder(&mut self, parent: &str) {
+        self.tree_edit = Some(TreeEditState {
+            kind: TreeKind::Subfolder,
+            from: None,
+            parent_space: Some(parent.to_owned()),
             name: String::new(),
             description: String::new(),
         });
@@ -5888,6 +5900,7 @@ impl MahamApp {
         let mut create_list = false;
         let mut create_list_space: Option<String> = None;
         let mut create_list_folder: Option<(String, String)> = None;
+        let mut create_subfolder_parent: Option<String> = None;
         let mut create_task = false;
         let mut create_task_in_list: Option<String> = None;
         let mut create_space = false;
@@ -6478,18 +6491,39 @@ impl MahamApp {
                                 continue;
                             }
 
+                            let mut ordered_folders: Vec<(&String, bool)> = Vec::new();
                             for folder in &space_folders {
+                                if list_folder(folder).is_none() {
+                                    ordered_folders.push((folder, false));
+                                    for subfolder in &space_folders {
+                                        if list_folder(subfolder) == Some(list_name(folder)) {
+                                            ordered_folders.push((subfolder, true));
+                                        }
+                                    }
+                                }
+                            }
+                            for (folder, is_subfolder) in ordered_folders {
                                 let folder_name = list_name(folder);
+                                let folder_rel =
+                                    folder.strip_prefix(&format!("{space}/")).unwrap_or(folder);
                                 let folder_selected = !self.prefs.board_view
                                     && active_list
                                         == ListFilter::Folder {
                                             space: space.clone(),
-                                            folder: folder_name.to_owned(),
+                                            folder: folder_rel.to_owned(),
                                         };
                                 let folder_collapsed = self.collapsed_folders.contains(folder);
                                 let folder_lists: Vec<(String, usize)> = space_lists
                                     .iter()
-                                    .filter(|(key, _)| list_folder(key) == Some(folder_name))
+                                    .filter(|(key, _)| {
+                                        if is_subfolder {
+                                            list_folder(key) == list_folder(folder)
+                                                && list_subfolder(key) == Some(folder_name)
+                                        } else {
+                                            list_folder(key) == Some(folder_name)
+                                                && list_subfolder(key).is_none()
+                                        }
+                                    })
                                     .cloned()
                                     .collect();
                                 let folder_row = sidebar_indented_space_row(
@@ -6499,7 +6533,7 @@ impl MahamApp {
                                     TreeRowKind::Folder,
                                     folder_selected,
                                     folder_collapsed,
-                                    20.0,
+                                    if is_subfolder { 38.0 } else { 20.0 },
                                     SpaceBrand::default(),
                                     folder_brand(&self.engine, folder),
                                 );
@@ -6521,7 +6555,7 @@ impl MahamApp {
                                     let _ = self.engine.execute(Command::SetListFilter {
                                         list: ListFilter::Folder {
                                             space: space.clone(),
-                                            folder: folder_name.to_owned(),
+                                            folder: folder_rel.to_owned(),
                                         },
                                     });
                                     self.prefs.board_view = false;
@@ -6534,6 +6568,7 @@ impl MahamApp {
                                         space,
                                         folder,
                                         &mut create_list_folder,
+                                        &mut create_subfolder_parent,
                                         &mut pending_folder_rename,
                                         &mut pending_folder_delete,
                                         &mut pending_folder_settings,
@@ -6550,6 +6585,7 @@ impl MahamApp {
                                         space,
                                         folder,
                                         &mut create_list_folder,
+                                        &mut create_subfolder_parent,
                                         &mut pending_folder_rename,
                                         &mut pending_folder_delete,
                                         &mut pending_folder_settings,
@@ -6608,12 +6644,14 @@ impl MahamApp {
                                         ui.close();
                                     }
                                 });
-                                begin_folder_drag(ui, &folder_row.response, folder);
+                                if !is_subfolder {
+                                    begin_folder_drag(ui, &folder_row.response, folder);
+                                }
                                 if let Some(from) =
                                     space_row_list_drop(ui, &tokens, &folder_row.response)
                                 {
                                     pending_list_move =
-                                        Some((from, space.clone(), Some(folder_name.to_owned())));
+                                        Some((from, space.clone(), Some(folder_rel.to_owned())));
                                 }
 
                                 if folder_collapsed {
@@ -6630,7 +6668,7 @@ impl MahamApp {
                                         *count,
                                         selected,
                                         list_row_brand(&self.engine, key, list_color(key)),
-                                        38.0,
+                                        if is_subfolder { 54.0 } else { 38.0 },
                                     );
                                     begin_list_drag(ui, &list_row.response, key);
                                     if list_row.add.clicked() {
@@ -6839,6 +6877,8 @@ impl MahamApp {
             self.open_new_space();
         } else if let Some(space) = create_folder_space {
             self.open_new_folder(&space);
+        } else if let Some(parent) = create_subfolder_parent {
+            self.open_new_subfolder(&parent);
         } else if let Some((space, folder)) = create_list_folder {
             self.open_new_list_in(Some(space), Some(folder));
         } else if let Some(space) = create_list_space {
@@ -6960,6 +7000,7 @@ impl MahamApp {
         let mut open_templates = false;
         let mut create_list_space: Option<String> = None;
         let mut create_list_folder: Option<(String, String)> = None;
+        let mut create_subfolder_parent: Option<String> = None;
         let mut create_task_in_list: Option<String> = None;
         let mut new_doc = false;
         let mut pending_rename: Option<String> = None;
@@ -7223,18 +7264,39 @@ impl MahamApp {
                         continue;
                     }
 
+                    let mut ordered_folders: Vec<(&String, bool)> = Vec::new();
                     for folder in &space_folders {
+                        if list_folder(folder).is_none() {
+                            ordered_folders.push((folder, false));
+                            for subfolder in &space_folders {
+                                if list_folder(subfolder) == Some(list_name(folder)) {
+                                    ordered_folders.push((subfolder, true));
+                                }
+                            }
+                        }
+                    }
+                    for (folder, is_subfolder) in ordered_folders {
                         let folder_name = list_name(folder);
+                        let folder_rel =
+                            folder.strip_prefix(&format!("{space}/")).unwrap_or(folder);
                         let folder_selected = !self.prefs.board_view
                             && self.engine.list_filter()
                                 == &ListFilter::Folder {
                                     space: space.clone(),
-                                    folder: folder_name.to_owned(),
+                                    folder: folder_rel.to_owned(),
                                 };
                         let folder_collapsed = self.collapsed_folders.contains(folder);
                         let folder_lists: Vec<(String, usize)> = space_lists
                             .iter()
-                            .filter(|(key, _)| list_folder(key) == Some(folder_name))
+                            .filter(|(key, _)| {
+                                if is_subfolder {
+                                    list_folder(key) == list_folder(folder)
+                                        && list_subfolder(key) == Some(folder_name)
+                                } else {
+                                    list_folder(key) == Some(folder_name)
+                                        && list_subfolder(key).is_none()
+                                }
+                            })
                             .cloned()
                             .collect();
                         let folder_row = sidebar_indented_space_row(
@@ -7244,7 +7306,7 @@ impl MahamApp {
                             TreeRowKind::Folder,
                             folder_selected,
                             folder_collapsed,
-                            20.0,
+                            if is_subfolder { 38.0 } else { 20.0 },
                             SpaceBrand::default(),
                             folder_brand(&self.engine, folder),
                         );
@@ -7265,7 +7327,7 @@ impl MahamApp {
                             let _ = self.engine.execute(Command::SetListFilter {
                                 list: ListFilter::Folder {
                                     space: space.clone(),
-                                    folder: folder_name.to_owned(),
+                                    folder: folder_rel.to_owned(),
                                 },
                             });
                             self.prefs.board_view = false;
@@ -7278,6 +7340,7 @@ impl MahamApp {
                                 space,
                                 folder,
                                 &mut create_list_folder,
+                                &mut create_subfolder_parent,
                                 &mut pending_folder_rename,
                                 &mut pending_folder_delete,
                                 &mut pending_folder_settings,
@@ -7294,6 +7357,7 @@ impl MahamApp {
                                 space,
                                 folder,
                                 &mut create_list_folder,
+                                &mut create_subfolder_parent,
                                 &mut pending_folder_rename,
                                 &mut pending_folder_delete,
                                 &mut pending_folder_settings,
@@ -7335,10 +7399,12 @@ impl MahamApp {
                                 ui.close();
                             }
                         });
-                        begin_folder_drag(ui, &folder_row.response, folder);
+                        if !is_subfolder {
+                            begin_folder_drag(ui, &folder_row.response, folder);
+                        }
                         if let Some(from) = space_row_list_drop(ui, tokens, &folder_row.response) {
                             pending_list_move =
-                                Some((from, space.clone(), Some(folder_name.to_owned())));
+                                Some((from, space.clone(), Some(folder_rel.to_owned())));
                         }
                         if folder_collapsed {
                             continue;
@@ -7363,7 +7429,7 @@ impl MahamApp {
                                         tokens.text_faint
                                     },
                                 ),
-                                38.0,
+                                if is_subfolder { 54.0 } else { 38.0 },
                             );
                             begin_list_drag(ui, &list_row.response, key);
                             if list_row.add.clicked() {
@@ -7489,6 +7555,9 @@ impl MahamApp {
         }
         if let Some(space) = create_folder_space {
             self.open_new_folder(&space);
+        }
+        if let Some(parent) = create_subfolder_parent {
+            self.open_new_subfolder(&parent);
         }
         if let Some((space, folder)) = create_list_folder {
             self.open_new_list_in(Some(space), Some(folder));
@@ -22210,9 +22279,13 @@ impl MahamApp {
         let Some(state) = &mut self.tree_edit else {
             return;
         };
-        let is_folder = state.kind == TreeKind::Folder;
+        let is_folder = matches!(state.kind, TreeKind::Folder | TreeKind::Subfolder);
         let renaming = state.from.is_some();
-        let noun = if is_folder { "Folder" } else { "Space" };
+        let noun = match state.kind {
+            TreeKind::Space => "Space",
+            TreeKind::Folder => "Folder",
+            TreeKind::Subfolder => "Subfolder",
+        };
         let mut save = false;
         let mut close = false;
 
@@ -22378,10 +22451,12 @@ impl MahamApp {
                         ui.add_space(20.0);
                         let label = if renaming {
                             "Save"
-                        } else if is_folder {
-                            "Create Folder"
                         } else {
-                            "Create Space"
+                            match state.kind {
+                                TreeKind::Space => "Create Space",
+                                TreeKind::Folder => "Create Folder",
+                                TreeKind::Subfolder => "Create Subfolder",
+                            }
                         };
                         if widgets::button(ui, &tokens, label, ButtonStyle::Primary, false).clicked()
                             && !state.name.trim().is_empty()
@@ -22411,6 +22486,13 @@ impl MahamApp {
                     .execute(Command::RenameFolder { from, to: name }),
                 (TreeKind::Folder, None) => self.engine.execute(Command::CreateFolder {
                     space: parent_space.unwrap_or_default(),
+                    name,
+                }),
+                (TreeKind::Subfolder, Some(from)) => self
+                    .engine
+                    .execute(Command::RenameFolder { from, to: name }),
+                (TreeKind::Subfolder, None) => self.engine.execute(Command::CreateSubfolder {
+                    folder: parent_space.unwrap_or_default(),
                     name,
                 }),
             };
@@ -30629,6 +30711,7 @@ fn folder_menu(
     space: &str,
     folder: &str,
     create_list: &mut Option<(String, String)>,
+    create_subfolder: &mut Option<String>,
     rename: &mut Option<String>,
     delete: &mut Option<String>,
     settings: &mut Option<String>,
@@ -30665,7 +30748,19 @@ fn folder_menu(
         ui.close();
     }
     if widgets::menu_item(ui, tokens, Icon::List, "New list", MENU_BLUE).clicked() {
-        *create_list = Some((space.to_owned(), list_name(folder).to_owned()));
+        *create_list = Some((
+            space.to_owned(),
+            folder
+                .strip_prefix(&format!("{space}/"))
+                .unwrap_or(folder)
+                .to_owned(),
+        ));
+        ui.close();
+    }
+    if list_folder(folder).is_none()
+        && widgets::menu_item(ui, tokens, Icon::FolderSymlink, "New subfolder", MENU_BLUE).clicked()
+    {
+        *create_subfolder = Some(folder.to_owned());
         ui.close();
     }
     widgets::menu_separator(ui, tokens);

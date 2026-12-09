@@ -1,0 +1,18 @@
+# Subfolders: create a one-level subfolder inside a folder, then create a list
+# inside it and capture the nested sidebar. Run from the repository root with a
+# workspace that has a folder (Website) under a Space:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/subfolder-workspace `
+#       --script docs/ui-lab/subfolder.txt --out target/ui-lab/subfolder
+resize 1440x1000
+right_click "Website"
+click "New subfolder"
+type "Studio"
+click "Create Subfolder"
+right_click "Studio"
+click "New list"
+click_nth "List name" 1
+type "Sketches"
+click "Create list"
+shot subfolder-list-created

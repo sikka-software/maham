@@ -457,6 +457,12 @@ pub enum Command {
         space: String,
         name: String,
     },
+    /// Creates a subfolder inside a top-level folder.
+    CreateSubfolder {
+        /// Parent folder identity (`Space/Folder`).
+        folder: String,
+        name: String,
+    },
     RenameFolder {
         from: String,
         to: String,

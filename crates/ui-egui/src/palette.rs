@@ -1803,7 +1803,12 @@ impl ListEditorState {
         self.space = space.unwrap_or_else(|| spaces.first().cloned().unwrap_or_default());
         self.spaces = spaces;
         self.folders = folders;
-        self.folder = folder.map(|folder| list_name(&folder).to_owned());
+        self.folder = folder.map(|folder| {
+            folder
+                .strip_prefix(&format!("{}/", list_space(&folder).unwrap_or_default()))
+                .unwrap_or(&folder)
+                .to_owned()
+        });
         self.template = None;
         self.shift_dates = false;
         self.focus = true;
@@ -1987,7 +1992,12 @@ impl ListEditorState {
                             .folders
                             .iter()
                             .filter(|folder| list_space(folder) == Some(self.space.as_str()))
-                            .map(|folder| list_name(folder).to_owned())
+                            .map(|folder| {
+                                folder
+                                    .strip_prefix(&format!("{}/", self.space))
+                                    .unwrap_or(folder)
+                                    .to_owned()
+                            })
                             .collect();
                         folder_names.sort_by_key(|name| name.to_lowercase());
                         if let Some(folder) = &self.folder {
