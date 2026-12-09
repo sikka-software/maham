@@ -1411,6 +1411,11 @@ still TODO.
   flag, and flattened custom fields. Native only; the web build disables it
   with an explanation. Reference:
   `target/ui-lab/backups-export/backups-and-export.png`.
+- Settings **Storage** totals the attachment store under
+  `tasks/.maham/assets`, lists the largest files, and reports assets no task,
+  Doc, archived page, or trashed task mentions. **Remove unused files** deletes
+  only those unreferenced assets and refreshes the totals. Reference:
+  `target/ui-lab/storage/storage-before.png` and `storage-after.png`.
 
 ## Data and state parity
 

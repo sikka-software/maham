@@ -76,6 +76,24 @@ pub struct WorkspaceInfo {
     pub root: Option<PathBuf>,
 }
 
+/// Workspace attachment storage totals for Settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AttachmentUsage {
+    pub files: usize,
+    pub total_bytes: u64,
+    /// Assets that no task or Doc in `tasks/` references.
+    pub unused_files: usize,
+    pub unused_bytes: u64,
+    /// Largest assets, biggest first, capped by the engine.
+    pub largest: Vec<AttachmentUsageFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentUsageFile {
+    pub name: String,
+    pub bytes: u64,
+}
+
 /// A command's audit record before the command runs. The snapshot lets the
 /// engine drop no-op updates without teaching every command handler about the
 /// audit log.
@@ -1474,6 +1492,7 @@ impl Engine {
             Command::UndoLastDelete => self.undo_last_delete(),
             Command::PurgeTask { trash_id } => self.purge_task(&trash_id),
             Command::EmptyTrash => self.empty_trash(),
+            Command::CleanupUnusedAssets => self.cleanup_unused_assets(),
             Command::MoveTaskToList { key, list } => self.move_task_to_list(&key, list),
             Command::CreateList {
                 space,
@@ -10846,6 +10865,105 @@ impl Engine {
         Ok(backup::list_backups(&root)?)
     }
 
+    /// Summarizes files under `tasks/.maham/assets`. The web build has no
+    /// filesystem access, so it reports an empty store.
+    pub fn attachment_usage(&self) -> AttachmentUsage {
+        #[cfg(target_arch = "wasm32")]
+        {
+            return AttachmentUsage::default();
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(root) = self
+                .workspace
+                .as_ref()
+                .and_then(|workspace| workspace.root.as_ref())
+            else {
+                return AttachmentUsage::default();
+            };
+            let assets = root.join("tasks").join(".maham").join("assets");
+            let mut files = Vec::new();
+            collect_asset_files(&assets, "", &mut files);
+            let total_bytes = files.iter().map(|(_, bytes)| *bytes).sum();
+            let marks = read_workspace_markdown(&root.join("tasks"));
+            let mut unused_files = 0;
+            let mut unused_bytes = 0;
+            for (path, bytes) in &files {
+                if !asset_is_referenced(path, &marks) {
+                    unused_files += 1;
+                    unused_bytes += *bytes;
+                }
+            }
+            files.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let largest = files
+                .iter()
+                .take(8)
+                .map(|(name, bytes)| AttachmentUsageFile {
+                    name: name.clone(),
+                    bytes: *bytes,
+                })
+                .collect();
+            AttachmentUsage {
+                files: files.len(),
+                total_bytes,
+                unused_files,
+                unused_bytes,
+                largest,
+            }
+        }
+    }
+
+    /// Deletes assets under `tasks/.maham/assets` that no live task, Doc,
+    /// trashed task, or archived page references. Backups keep their own copies,
+    /// so removing an asset never changes an existing backup.
+    fn cleanup_unused_assets(&mut self) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            return Ok(Outcome::notice(
+                "Attachment cleanup is only available in the desktop app",
+            ));
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let root = self.local_workspace_root()?;
+            let marks = read_workspace_markdown(&root.join("tasks"));
+            let assets = self
+                .store
+                .as_ref()
+                .ok_or(EngineError::NoWorkspace)?
+                .list_assets()?;
+            let mut removed = 0;
+            let mut removed_bytes = 0_u64;
+            for path in assets {
+                if asset_is_referenced(&path, &marks) {
+                    continue;
+                }
+                let bytes = self
+                    .store
+                    .as_ref()
+                    .map(|store| store.asset_size(&path).unwrap_or(0))
+                    .unwrap_or(0);
+                self.store
+                    .as_mut()
+                    .ok_or(EngineError::NoWorkspace)?
+                    .delete_asset(&path)?;
+                removed += 1;
+                removed_bytes += bytes;
+            }
+            if removed == 0 {
+                return Ok(Outcome::notice("No unused attachments to remove"));
+            }
+            Ok(Outcome::notice(format!(
+                "Removed {removed} unused {} ({})",
+                if removed == 1 { "file" } else { "files" },
+                format_asset_bytes(removed_bytes)
+            )))
+        }
+    }
+
     /// Resolves the folder that holds `tasks/`, rejecting stores that only
     /// live in memory or in a browser repository.
     fn local_workspace_root(&self) -> Result<PathBuf, EngineError> {
@@ -12068,6 +12186,101 @@ fn compare_field_value(kind: FieldKind, a: &FieldValue, b: &FieldValue) -> std::
             .display_text()
             .to_lowercase()
             .cmp(&b.display_text().to_lowercase()),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn collect_asset_files(dir: &std::path::Path, prefix: &str, out: &mut Vec<(String, u64)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let relative = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if path.is_dir() {
+            collect_asset_files(&path, &relative, out);
+        } else if let Ok(metadata) = entry.metadata() {
+            out.push((relative, metadata.len()));
+        }
+    }
+}
+
+/// Concatenates every Markdown file under `tasks/`, including Docs, archived
+/// trees, and the trash, so cleanup never removes an asset those files mention.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_workspace_markdown(dir: &std::path::Path) -> String {
+    fn walk(dir: &std::path::Path, out: &mut String) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+            {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    out.push_str(&text);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    let mut text = String::new();
+    walk(dir, &mut text);
+    text
+}
+
+/// An asset counts as used when its stored file name appears in any workspace
+/// Markdown, either raw or percent-encoded the way Docs links write it.
+#[cfg(not(target_arch = "wasm32"))]
+fn asset_is_referenced(path: &str, marks: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if name.is_empty() {
+        return true;
+    }
+    if marks.contains(name) {
+        return true;
+    }
+    let encoded = percent_encode_asset_name(name);
+    encoded != name && marks.contains(&encoded)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn percent_encode_asset_name(name: &str) -> String {
+    let mut encoded = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        let keep = byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'~' | b'+');
+        if keep {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn format_asset_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
     }
 }
 
@@ -13829,6 +14042,10 @@ mod tests {
             .list_assets()
             .unwrap()
             .contains(&task.attachments[0].path));
+        let usage = engine.attachment_usage();
+        assert_eq!(usage.files, 1);
+        assert_eq!(usage.total_bytes, 16);
+        assert_eq!(usage.unused_files, 0);
         let attachment = task.attachments[0].id.clone();
         engine
             .execute(Command::RemoveAttachment {
@@ -13837,6 +14054,29 @@ mod tests {
             })
             .unwrap();
         assert!(engine.task(&key).unwrap().attachments.is_empty());
+        assert!(engine.list_assets().unwrap().is_empty());
+        let orphan = dir
+            .path()
+            .join("tasks")
+            .join(".maham")
+            .join("assets")
+            .join("999-orphan.txt");
+        std::fs::write(&orphan, b"orphan bytes").unwrap();
+        let usage = engine.attachment_usage();
+        assert_eq!(usage.files, 1);
+        assert_eq!(usage.unused_files, 1);
+        assert_eq!(usage.unused_bytes, 12);
+        engine.execute(Command::CleanupUnusedAssets).unwrap();
+        assert!(engine.list_assets().unwrap().is_empty());
+        assert_eq!(engine.attachment_usage().files, 0);
+    }
+
+    #[test]
+    fn asset_references_match_raw_and_encoded_names() {
+        let marks = "A cover: .maham/assets/1-launch plan.png\nA link: [file](.maham/assets/2-report%20final.pdf)";
+        assert!(asset_is_referenced("1-launch plan.png", marks));
+        assert!(asset_is_referenced("2-report final.pdf", marks));
+        assert!(!asset_is_referenced("3-missing.png", marks));
     }
 
     #[test]

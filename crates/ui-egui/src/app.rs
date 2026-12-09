@@ -26831,6 +26831,19 @@ impl MahamApp {
                 }
                 Err(err) => self.toast.error(format!("Could not create backup: {err}")),
             },
+            SettingsAction::CleanupAttachments => {
+                match self.engine.execute(Command::CleanupUnusedAssets) {
+                    Ok(outcome) => {
+                        self.settings.refresh_backups(&self.engine);
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not remove unused files: {err}")),
+                }
+            }
             SettingsAction::RevealBackup(path) => {
                 if !self.platform.reveal_in_file_manager(&path) {
                     self.toast

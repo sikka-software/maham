@@ -14,8 +14,8 @@ use egui::{
     ScrollArea, Sense, Stroke, TextEdit, Ui,
 };
 use maham_engine::{
-    slugify, AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine, ExportFormat, ListMeta,
-    Person, StoreKind, Theme, MAX_AUDIT_ENTRIES,
+    slugify, AttachmentUsage, AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine,
+    ExportFormat, ListMeta, Person, StoreKind, Theme, MAX_AUDIT_ENTRIES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -997,6 +997,8 @@ pub enum SettingsAction {
     EmptyTrash,
     /// Creates a timestamped copy of the workspace tasks.
     CreateBackup,
+    /// Deletes stored attachments that no task or Doc references.
+    CleanupAttachments,
     /// Opens a completed backup in the operating system's file manager.
     RevealBackup(PathBuf),
     /// Picks a destination and exports tasks in the chosen format.
@@ -1151,6 +1153,7 @@ impl PersonProfileDraft {
 #[derive(Debug, Default)]
 struct BackupPanel {
     backups: Vec<BackupInfo>,
+    usage: AttachmentUsage,
     loaded: bool,
     error: Option<String>,
     format: ExportFormat,
@@ -1673,6 +1676,7 @@ impl SettingsPage {
             return;
         }
         self.backups.loaded = true;
+        self.backups.usage = engine.attachment_usage();
         if engine.default_backup_dir().is_none() {
             self.backups.backups.clear();
             self.backups.error = None;
@@ -1890,6 +1894,7 @@ impl SettingsPage {
                                 &mut self.trash_confirm_empty,
                                 &mut action,
                             );
+                            storage(ui, tokens, engine, &self.backups.usage, &mut action);
                             backups_and_export(
                                 ui,
                                 tokens,
@@ -6127,6 +6132,111 @@ fn relative_time(at: DateTime<Utc>) -> String {
     } else {
         at.with_timezone(&Local).format("%b %-d").to_string()
     }
+}
+
+/// Attachment storage totals, with cleanup for files no task or Doc references.
+fn storage(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    usage: &AttachmentUsage,
+    action: &mut Option<SettingsAction>,
+) {
+    section(
+        ui,
+        tokens,
+        "Storage",
+        "Attachments live in tasks/.maham/assets and stay on this device.",
+        |ui| {
+            let local = engine.default_backup_dir().is_some();
+            if !local {
+                ui.label(
+                    RichText::new(
+                        "Storage reporting is only available in the desktop app with a local workspace.",
+                    )
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+                );
+                return;
+            }
+            if usage.files == 0 {
+                ui.label(
+                    RichText::new(
+                        "No attachments yet. Files you attach to tasks or pages appear here.",
+                    )
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+                );
+                return;
+            }
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} {} · {}",
+                        usage.files,
+                        if usage.files == 1 { "file" } else { "files" },
+                        format_size(usage.total_bytes)
+                    ))
+                    .font(fonts::medium(12.5))
+                    .color(tokens.text),
+                );
+                if usage.unused_files > 0 {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} unused · {}",
+                            usage.unused_files,
+                            format_size(usage.unused_bytes)
+                        ))
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_muted),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Remove unused files",
+                            ButtonStyle::Secondary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            *action = Some(SettingsAction::CleanupAttachments);
+                        }
+                    });
+                } else {
+                    ui.label(
+                        RichText::new("All attachments are referenced")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_muted),
+                    );
+                }
+            });
+            ui.add_space(SPACE_3);
+            setting_label(
+                ui,
+                tokens,
+                "Largest files",
+                "Removing unused files only deletes assets that no task, Doc, archived page, or trashed task mentions.",
+            );
+            ui.add_space(SPACE_2);
+            for file in &usage.largest {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&file.name)
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format_size(file.bytes))
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_faint),
+                        );
+                    });
+                });
+            }
+        },
+    );
 }
 
 fn backups_and_export(

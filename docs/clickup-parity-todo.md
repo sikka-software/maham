@@ -1367,7 +1367,10 @@ Implement every non-AI ClickUp field type:
       previews.
 - [ ] Resources card for Space/Folder attachments.
 - [ ] Attachment search across the workspace.
-- [ ] Storage usage reporting and cleanup.
+- [x] Storage usage reporting and cleanup: Settings → **Storage** totals the
+      attachment store, lists the largest files, counts assets no task or Doc
+      mentions, and **Remove unused files** deletes only those assets after
+      checking live, archived, Docs, and trashed Markdown.
 - [ ] Attachment links and permissions.
 - [ ] Clips Hub and transcript placeholders (recording only; AI excluded).
 

@@ -413,6 +413,8 @@ pub enum Command {
     },
     /// Permanently removes everything in the trash.
     EmptyTrash,
+    /// Deletes stored attachments that no task or Doc references.
+    CleanupUnusedAssets,
     /// Files a task under `list` (a folder inside `tasks/`), or moves it back
     /// to the inbox when `list` is `None`.
     MoveTaskToList {

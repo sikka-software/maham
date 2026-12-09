@@ -27,7 +27,7 @@ mod test_support;
 pub use audit::{AuditEntry, AuditFilter, AuditStatus, MAX_AUDIT_ENTRIES};
 pub use backup::{BackupInfo, ExportFormat};
 pub use command::{Command, Outcome};
-pub use engine::{Engine, Theme, WorkspaceInfo};
+pub use engine::{AttachmentUsage, AttachmentUsageFile, Engine, Theme, WorkspaceInfo};
 pub use error::EngineError;
 pub use filter::{Counts, DueFilter, Filter, ListFilter};
 pub use git::{GitRepoInfo, GitService, GitStatus, SyncReport};
