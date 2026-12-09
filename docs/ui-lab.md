@@ -1195,6 +1195,20 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/view-menu.txt --out target/ui-lab/view-menu
 ```
 
+[`recents-history.txt`](ui-lab/recents-history.txt) opens a view, task, and the
+Dashboard to show mixed Recent items, and [`priorities.txt`](ui-lab/priorities.txt)
+adds a priority and shows it in the profile menu:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/recents-workspace \
+    --script docs/ui-lab/recents-history.txt --out target/ui-lab/recents-history
+
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/priorities-workspace \
+    --script docs/ui-lab/priorities.txt --out target/ui-lab/priorities
+```
+
 [`card-resize.txt`](ui-lab/card-resize.txt) drags the Recents card's resize grip,
 and [`view-reorder.txt`](ui-lab/view-reorder.txt) drags a view tab onto another:
 

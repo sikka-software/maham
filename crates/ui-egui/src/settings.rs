@@ -165,6 +165,14 @@ pub struct CustomCommand {
     pub value: String,
 }
 
+/// One recently opened task, Doc, view, or Dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentItem {
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+}
+
 /// User-configurable presentation settings, stored by the host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -322,6 +330,12 @@ pub struct Preferences {
     /// List identities opened recently, newest first.
     #[serde(default)]
     pub recent_lists: Vec<String>,
+    /// Recently opened tasks, Docs, views, and Dashboards, newest first.
+    #[serde(default)]
+    pub recent_items: Vec<RecentItem>,
+    /// Task keys in the local person's priority order.
+    #[serde(default)]
+    pub priority_tasks: Vec<String>,
     /// List identities pinned in the recent strip, newest first.
     #[serde(default)]
     pub pinned_recents: Vec<String>,
@@ -618,6 +632,8 @@ impl Default for Preferences {
             dashboard_bookmark: DashboardBookmark::default(),
             recent_searches: Vec::new(),
             recent_lists: Vec::new(),
+            recent_items: Vec::new(),
+            priority_tasks: Vec::new(),
             pinned_recents: Vec::new(),
             saved_searches: Vec::new(),
             recent_commands: Vec::new(),
@@ -862,6 +878,26 @@ impl Preferences {
             .retain(|existing| !existing.eq_ignore_ascii_case(list));
         self.recent_lists.insert(0, list.to_owned());
         self.recent_lists.truncate(MAX_RECENT_LISTS);
+    }
+
+    /// Records a recently opened task, Doc, view, or Dashboard.
+    pub fn push_recent_item(&mut self, kind: &str, id: &str, title: &str) {
+        let id = id.trim();
+        let title = title.trim();
+        if id.is_empty() || title.is_empty() {
+            return;
+        }
+        self.recent_items
+            .retain(|item| !(item.kind == kind && item.id == id));
+        self.recent_items.insert(
+            0,
+            RecentItem {
+                kind: kind.to_owned(),
+                id: id.to_owned(),
+                title: title.to_owned(),
+            },
+        );
+        self.recent_items.truncate(12);
     }
 
     /// Pins a List in the recent strip.
@@ -7771,6 +7807,12 @@ mod tests {
             },
             recent_searches: vec!["roadmap".to_owned(), "design".to_owned()],
             recent_lists: vec!["Work/Design".to_owned()],
+            recent_items: vec![RecentItem {
+                kind: "task".to_owned(),
+                id: "Work/Design/audit".to_owned(),
+                title: "Audit the design tokens".to_owned(),
+            }],
+            priority_tasks: vec!["Work/Design/audit".to_owned()],
             pinned_recents: vec!["Personal/Errands".to_owned()],
             saved_searches: vec![SavedSearch {
                 id: "roadmap".to_owned(),

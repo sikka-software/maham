@@ -1,0 +1,16 @@
+# Recents history: open a view, a task, a Doc, and the Dashboard, then return
+# Home to see mixed recent items. Run from the repository root with a populated
+# workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/recents-workspace `
+#       --script docs/ui-lab/recents-history.txt --out target/ui-lab/recents-history
+resize 1440x1200
+click "All Tasks"
+click "Board"
+click "List"
+click "Audit the design tokens"
+click "Home"
+click "Dashboard"
+click "Home"
+shot recents-history

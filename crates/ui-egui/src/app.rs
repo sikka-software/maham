@@ -78,11 +78,20 @@ const MENU_ORANGE: Color32 = Color32::from_rgb(249, 115, 22);
 
 /// Card catalogue for Home. Order here is the order in the manage-cards menu,
 /// not the display order; display order lives in preferences.
-const HOME_CARD_DEFS: [(&str, &str, &str); 10] = [
-    ("recents", "Recents", "Recently created tasks"),
+const HOME_CARD_DEFS: [(&str, &str, &str); 11] = [
+    (
+        "recents",
+        "Recents",
+        "Recently opened tasks, Docs, views, and Dashboards",
+    ),
     ("agenda", "Agenda", "Upcoming calendar events"),
     ("my_work", "My Work", "Open work assigned to you"),
     ("assigned", "Assigned to me", "Tasks assigned to you"),
+    (
+        "priorities",
+        "Priorities",
+        "Your hand-picked, reorderable task list",
+    ),
     (
         "assigned_comments",
         "Assigned Comments",
@@ -462,6 +471,7 @@ pub struct MahamApp {
     home_cards_open: bool,
     home_quick_add: String,
     home_card_resize: Option<(String, f32)>,
+    last_recent_task: Option<String>,
     dashboard_cards_open: bool,
     view_picker_open: bool,
     /// Transient text filter for the current task view.
@@ -1215,6 +1225,7 @@ impl MahamApp {
             home_cards_open: false,
             home_quick_add: String::new(),
             home_card_resize: None,
+            last_recent_task: None,
             dashboard_cards_open: false,
             view_picker_open: false,
             view_search: String::new(),
@@ -5211,6 +5222,28 @@ impl MahamApp {
                                     .font(fonts::regular(10.5))
                                     .color(tokens.text_faint),
                             );
+                        }
+                        let priority_titles: Vec<String> = self
+                            .prefs
+                            .priority_tasks
+                            .iter()
+                            .filter_map(|key| self.engine.task(key).map(|task| task.title.clone()))
+                            .take(3)
+                            .collect();
+                        if !priority_titles.is_empty() {
+                            widgets::menu_separator(ui, &tokens);
+                            ui.label(
+                                RichText::new("Priorities")
+                                    .font(fonts::medium(10.5))
+                                    .color(tokens.text_faint),
+                            );
+                            for (index, title) in priority_titles.iter().enumerate() {
+                                ui.label(
+                                    RichText::new(format!("{}. {title}", index + 1))
+                                        .font(fonts::regular(11.0))
+                                        .color(tokens.text_muted),
+                                );
+                            }
                         }
                         widgets::menu_separator(ui, &tokens);
                         ui.label(
@@ -9897,6 +9930,10 @@ impl MahamApp {
             return;
         };
         self.reveal_doc_parents(&doc);
+        let recent_id = doc.id.clone();
+        let recent_title = doc.title.clone();
+        self.prefs
+            .push_recent_item("doc", &recent_id, &recent_title);
         self.selected_doc = Some(doc.id);
         self.doc_title = doc.title;
         self.doc_body = doc.body;
@@ -12712,6 +12749,8 @@ impl MahamApp {
     }
 
     fn open_dashboard(&mut self) {
+        self.prefs
+            .push_recent_item("dashboard", "dashboard", "Dashboard");
         self.task_expanded = false;
         self.editor.set_expanded(false);
         self.home_view = false;
@@ -14755,6 +14794,22 @@ impl MahamApp {
         });
     }
 
+    /// Records the selected task whenever the engine selection changes.
+    fn record_recent_task(&mut self) {
+        let Some(key) = self.engine.selected_key().map(str::to_owned) else {
+            self.last_recent_task = None;
+            return;
+        };
+        if self.last_recent_task.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        self.last_recent_task = Some(key.clone());
+        let title = self.engine.task(&key).map(|task| task.title.clone());
+        if let Some(title) = title {
+            self.prefs.push_recent_item("task", &key, &title);
+        }
+    }
+
     fn check_reminders(&mut self, ctx: &egui::Context) {
         if self
             .last_reminder_check
@@ -15672,24 +15727,93 @@ impl MahamApp {
         let gap = 16.0;
         let card_width = (ui.available_width() - gap) / 2.0;
 
-        let mut recent_tasks: Vec<&Task> = self.engine.tasks().iter().collect();
-        recent_tasks.sort_by_key(|task| std::cmp::Reverse(task.created_at));
-        recent_tasks.truncate(8);
-        let recents: Vec<(String, String, Color32, String)> = recent_tasks
-            .into_iter()
-            .map(|task| {
-                (
-                    task.key(),
-                    task.title.clone(),
-                    tokens.task_status_color(task),
-                    task.list
-                        .as_deref()
-                        .map(list_name)
-                        .unwrap_or("Inbox")
-                        .to_owned(),
-                )
-            })
-            .collect();
+        let mut recents: Vec<(String, String, String, String, Icon, Color32)> = Vec::new();
+        for item in &self.prefs.recent_items {
+            if recents.len() >= 8 {
+                break;
+            }
+            match item.kind.as_str() {
+                "task" => {
+                    if let Some(task) = self.engine.task(&item.id) {
+                        recents.push((
+                            "task".to_owned(),
+                            item.id.clone(),
+                            task.title.clone(),
+                            task.list
+                                .as_deref()
+                                .map(list_name)
+                                .unwrap_or("Inbox")
+                                .to_owned(),
+                            Icon::CheckCircle,
+                            tokens.task_status_color(task),
+                        ));
+                    }
+                }
+                "doc" => {
+                    if self.engine.doc(&item.id).is_some() {
+                        recents.push((
+                            "doc".to_owned(),
+                            item.id.clone(),
+                            item.title.clone(),
+                            "Doc".to_owned(),
+                            Icon::Doc,
+                            tokens.info,
+                        ));
+                    }
+                }
+                "view" => {
+                    if self
+                        .engine
+                        .config()
+                        .views
+                        .iter()
+                        .any(|view| view.id == item.id)
+                    {
+                        recents.push((
+                            "view".to_owned(),
+                            item.id.clone(),
+                            item.title.clone(),
+                            "View".to_owned(),
+                            Icon::Layers,
+                            tokens.accent,
+                        ));
+                    }
+                }
+                "dashboard" => {
+                    recents.push((
+                        "dashboard".to_owned(),
+                        item.id.clone(),
+                        item.title.clone(),
+                        "Dashboard".to_owned(),
+                        Icon::Chart,
+                        tokens.info,
+                    ));
+                }
+                _ => {}
+            }
+        }
+        if recents.is_empty() {
+            let mut recent_tasks: Vec<&Task> = self.engine.tasks().iter().collect();
+            recent_tasks.sort_by_key(|task| std::cmp::Reverse(task.created_at));
+            recent_tasks.truncate(8);
+            recents = recent_tasks
+                .into_iter()
+                .map(|task| {
+                    (
+                        "task".to_owned(),
+                        task.key(),
+                        task.title.clone(),
+                        task.list
+                            .as_deref()
+                            .map(list_name)
+                            .unwrap_or("Inbox")
+                            .to_owned(),
+                        Icon::CheckCircle,
+                        tokens.task_status_color(task),
+                    )
+                })
+                .collect();
+        }
         let me = self
             .engine
             .current_person()
@@ -15714,6 +15838,49 @@ impl MahamApp {
                     task.due_date,
                 )
             })
+            .collect();
+        let existing_tasks: HashSet<String> = self
+            .engine
+            .tasks()
+            .iter()
+            .filter(|task| !task.is_done())
+            .map(|task| task.key())
+            .collect();
+        self.prefs
+            .priority_tasks
+            .retain(|key| existing_tasks.contains(key));
+        let priority_rows: Vec<(String, String, Color32, Option<NaiveDate>)> = self
+            .prefs
+            .priority_tasks
+            .iter()
+            .filter_map(|key| {
+                self.engine.task(key).map(|task| {
+                    (
+                        key.clone(),
+                        task.title.clone(),
+                        tokens.task_status_color(task),
+                        task.due_date,
+                    )
+                })
+            })
+            .collect();
+        let priority_candidates: Vec<(String, String)> = self
+            .engine
+            .tasks()
+            .iter()
+            .filter(|task| {
+                !task.is_done()
+                    && !self
+                        .prefs
+                        .priority_tasks
+                        .iter()
+                        .any(|key| key == &task.key())
+                    && task
+                        .assignees
+                        .iter()
+                        .any(|person| person.eq_ignore_ascii_case(&me))
+            })
+            .map(|task| (task.key(), task.title.clone()))
             .collect();
         let assigned_comments: Vec<(String, String, String, String, String)> = self
             .engine
@@ -15828,6 +15995,11 @@ impl MahamApp {
         let total_tracked: u64 = self.engine.tasks().iter().map(Task::tracked_seconds).sum();
         let mut chosen_task: Option<String> = None;
         let mut chosen_doc: Option<String> = None;
+        let mut recent_view: Option<String> = None;
+        let mut open_dashboard_recent = false;
+        let mut priority_remove: Option<usize> = None;
+        let mut priority_move: Option<(usize, isize)> = None;
+        let mut priority_add: Option<String> = None;
         let mut open_goals = false;
         let mut add_task = false;
         let mut resolve_comment: Option<(String, String)> = None;
@@ -15866,6 +16038,7 @@ impl MahamApp {
                             let default_height = match card.as_str() {
                                 "my_work"
                                 | "assigned"
+                                | "priorities"
                                 | "assigned_comments"
                                 | "personal"
                                 | "reminders"
@@ -15896,12 +16069,17 @@ impl MahamApp {
                                                 "Recently viewed tasks will appear here.",
                                             );
                                         }
-                                        for (index, (key, title, status, list)) in
-                                            recents.iter().enumerate()
-                                        {
-                                            if home_task_row(ui, tokens, index, title, status, list)
-                                            {
-                                                chosen_task = Some(key.clone());
+                                        for (kind, id, title, subtitle, icon, color) in &recents {
+                                            if home_icon_row(
+                                                ui, tokens, title, subtitle, *icon, *color,
+                                            ) {
+                                                match kind.as_str() {
+                                                    "task" => chosen_task = Some(id.clone()),
+                                                    "doc" => chosen_doc = Some(id.clone()),
+                                                    "view" => recent_view = Some(id.clone()),
+                                                    "dashboard" => open_dashboard_recent = true,
+                                                    _ => {}
+                                                }
                                             }
                                         }
                                     }
@@ -16051,6 +16229,127 @@ impl MahamApp {
                                                 }
                                             }
                                         }
+                                    }
+                                    "priorities" => {
+                                        if priority_rows.is_empty() {
+                                            home_empty_state(
+                                                ui,
+                                                tokens,
+                                                Icon::Star,
+                                                "Add assigned tasks to build your priority list.",
+                                            );
+                                        } else {
+                                            for (index, (key, title, _status, due)) in
+                                                priority_rows.iter().enumerate()
+                                            {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new(format!("{}", index + 1))
+                                                            .font(fonts::medium(10.5))
+                                                            .color(tokens.text_faint),
+                                                    );
+                                                    if ui
+                                                        .add(
+                                                            egui::Label::new(
+                                                                RichText::new(title)
+                                                                    .font(fonts::regular(12.0))
+                                                                    .color(tokens.text),
+                                                            )
+                                                            .sense(Sense::click()),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        chosen_task = Some(key.clone());
+                                                    }
+                                                    if let Some(due) = due {
+                                                        ui.label(
+                                                            RichText::new(
+                                                                due.format("%b %-d").to_string(),
+                                                            )
+                                                            .font(fonts::regular(10.0))
+                                                            .color(tokens.text_faint),
+                                                        );
+                                                    }
+                                                    ui.with_layout(
+                                                        Layout::right_to_left(Align::Center),
+                                                        |ui| {
+                                                            if widgets::icon_button_sized(
+                                                                ui,
+                                                                tokens,
+                                                                Icon::Close,
+                                                                "Remove priority",
+                                                                false,
+                                                                18.0,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                priority_remove = Some(index);
+                                                            }
+                                                            if index + 1 < priority_rows.len()
+                                                                && widgets::icon_button_sized(
+                                                                    ui,
+                                                                    tokens,
+                                                                    Icon::ChevronDown,
+                                                                    "Move priority down",
+                                                                    false,
+                                                                    18.0,
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                priority_move = Some((index, 1));
+                                                            }
+                                                            if index > 0
+                                                                && widgets::icon_button_sized(
+                                                                    ui,
+                                                                    tokens,
+                                                                    Icon::ChevronUp,
+                                                                    "Move priority up",
+                                                                    false,
+                                                                    18.0,
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                priority_move = Some((index, -1));
+                                                            }
+                                                        },
+                                                    );
+                                                });
+                                            }
+                                        }
+                                        let add = widgets::button(
+                                            ui,
+                                            tokens,
+                                            "Add priority",
+                                            ButtonStyle::Secondary,
+                                            false,
+                                        );
+                                        egui::Popup::menu(&add).show(|ui| {
+                                            ui.set_min_width(240.0);
+                                            widgets::menu_ui(ui, tokens);
+                                            if priority_candidates.is_empty() {
+                                                ui.label(
+                                                    RichText::new(
+                                                        "No other assigned tasks to add.",
+                                                    )
+                                                    .font(fonts::regular(11.0))
+                                                    .color(tokens.text_faint),
+                                                );
+                                            }
+                                            for (key, title) in &priority_candidates {
+                                                if widgets::menu_item(
+                                                    ui,
+                                                    tokens,
+                                                    Icon::Plus,
+                                                    &format!("Add priority: {title}"),
+                                                    tokens.text,
+                                                )
+                                                .clicked()
+                                                {
+                                                    priority_add = Some(key.clone());
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
                                     }
                                     "assigned_comments" => {
                                         if assigned_comments.is_empty() {
@@ -16386,6 +16685,36 @@ impl MahamApp {
 
         if self.home_cards_open {
             self.show_home_cards(ui.ctx(), tokens);
+        }
+        if let Some(index) = priority_remove {
+            if index < self.prefs.priority_tasks.len() {
+                self.prefs.priority_tasks.remove(index);
+            }
+        }
+        if let Some((index, offset)) = priority_move {
+            let len = self.prefs.priority_tasks.len();
+            if index < len {
+                let target = (index as isize + offset).clamp(0, len as isize - 1) as usize;
+                if target != index {
+                    self.prefs.priority_tasks.swap(index, target);
+                }
+            }
+        }
+        if let Some(key) = priority_add {
+            if !self
+                .prefs
+                .priority_tasks
+                .iter()
+                .any(|existing| existing == &key)
+            {
+                self.prefs.priority_tasks.push(key);
+            }
+        }
+        if let Some(id) = recent_view {
+            self.activate_view_id(&id);
+        }
+        if open_dashboard_recent {
+            self.open_dashboard();
         }
         if let Some(id) = chosen_doc {
             self.open_docs();
@@ -23921,6 +24250,47 @@ impl MahamApp {
         }
     }
 
+    /// Switches to a saved view by id, used by Recents and other shortcuts.
+    fn activate_view_id(&mut self, id: &str) {
+        let Some(view) = self
+            .engine
+            .config()
+            .views
+            .iter()
+            .find(|view| view.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        self.workspace_page = None;
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.goals_view = false;
+        self.people_view = false;
+        self.whiteboards_view = false;
+        self.automations_view = false;
+        self.comment_page = None;
+        self.prefs.board_view = view.kind == ViewKind::Board;
+        self.prefs.calendar_view = view.kind == ViewKind::Calendar;
+        self.prefs.workload_view = view.kind == ViewKind::Workload;
+        self.prefs.gantt_view = view.kind == ViewKind::Gantt;
+        self.prefs.activity_view = view.kind == ViewKind::Activity;
+        self.prefs.timeline_view = view.kind == ViewKind::Timeline;
+        self.prefs.gallery_view = view.kind == ViewKind::Gallery;
+        self.prefs.mind_map_view = view.kind == ViewKind::MindMap;
+        self.prefs.map_view = view.kind == ViewKind::Map;
+        self.prefs.team_view = view.kind == ViewKind::Team;
+        self.prefs.active_view = view.id.clone();
+        if view.kind != ViewKind::List {
+            self.column_manager.close();
+        }
+        if view.kind == ViewKind::MindMap {
+            self.mind_map.fit_requested = true;
+        }
+    }
+
     fn add_view(&mut self, kind: ViewKind, pinned: bool, private: bool) {
         match self.engine.execute(Command::AddView {
             kind,
@@ -25106,6 +25476,7 @@ impl MahamApp {
                         if self.view_picker_open {
                             self.close_view_picker();
                         }
+                        self.prefs.push_recent_item("view", &view.id, &view.name);
                         match view.kind {
                             ViewKind::Board => {
                                 self.prefs.board_view = true;
@@ -30325,6 +30696,7 @@ impl eframe::App for MahamApp {
         #[cfg(not(target_arch = "wasm32"))]
         self.handle_window_edges(&ctx);
         self.engine.poll();
+        self.record_recent_task();
         self.check_reminders(&ctx);
         self.handle_git_transition();
         self.sync_preferences(&ctx);

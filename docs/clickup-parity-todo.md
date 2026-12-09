@@ -402,9 +402,11 @@ building more screens.
       from the card.
 - [x] Personal List card: create the Personal List, quick-add tasks, and open
       them without leaving Home.
-- [ ] Priorities card: reorder personal priorities and show them on the profile.
-- [ ] **Partial:** Recents card shows recently created tasks. Recently opened
-      tasks, Docs, views, and Dashboards remain.
+- [x] Priorities card: add assigned tasks, reorder them, remove them, and show
+      the top three in the profile menu.
+- [x] Recents card: recently opened tasks, Docs, views, and Dashboards, newest
+      first and capped at twelve. Falls back to recently created tasks when the
+      history is empty.
 - [x] Reminders card: list, snooze, complete, and open task reminders. Create
       reminders from the task Dates > Remind menu.
 - [ ] Agenda card: today's meetings and scheduled tasks, with join actions.

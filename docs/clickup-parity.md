@@ -267,10 +267,14 @@ still TODO.
   Unscheduled with an inline completion circle. Assigned Comments lists assigned
   threads with Resolve/Open. Personal List creates a list named Personal when
   missing and offers a quick-add field. Reminders lists task reminders with
-  Open/Snooze/Done. Manage cards adds, removes, and reorders all cards, and each
-  card has a bottom-right grip for vertical drag-resize. Reference:
-  `target/ui-lab/home-cards-tall/home-cards-tall.png` and
-  `target/ui-lab/card-resize/card-resized.png`.
+  Open/Snooze/Done. Priorities is a hand-picked, reorderable task list whose top
+  three appear in the profile menu. Recents records recently opened tasks, Docs,
+  views, and Dashboards. Manage cards adds, removes, and reorders all cards, and
+  each card has a bottom-right grip for vertical drag-resize. Reference:
+  `target/ui-lab/home-cards-tall/home-cards-tall.png`,
+  `target/ui-lab/card-resize/card-resized.png`,
+  `target/ui-lab/recents-history/recents-history.png`, and
+  `target/ui-lab/profile-priorities/profile-priorities.png`.
 - Creation dialogs match ClickUp's structure: `Create a Space`, `Create a
   Folder`, and `Create List` are wide modal sheets with an icon tile, name
   field, space/folder selector, and a right-aligned primary action in a divided
