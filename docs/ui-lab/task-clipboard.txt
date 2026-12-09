@@ -1,0 +1,13 @@
+# Task clipboard: select a task, copy it with Ctrl+C, and paste it with Ctrl+V.
+# Ctrl+Shift+V pastes the clipboard under the selected task. Run from the
+# repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/task-clipboard-workspace `
+#       --script docs/ui-lab/task-clipboard.txt --out target/ui-lab/task-clipboard
+resize 1440x1000
+click "All Tasks"
+click "Select Audit the design tokens"
+hotkey ctrl+c
+hotkey ctrl+v
+shot clipboard-paste

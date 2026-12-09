@@ -472,6 +472,7 @@ pub struct MahamApp {
     home_quick_add: String,
     home_card_resize: Option<(String, f32)>,
     last_recent_task: Option<String>,
+    task_clipboard: Vec<String>,
     dashboard_cards_open: bool,
     view_picker_open: bool,
     /// Transient text filter for the current task view.
@@ -1226,6 +1227,7 @@ impl MahamApp {
             home_quick_add: String::new(),
             home_card_resize: None,
             last_recent_task: None,
+            task_clipboard: Vec::new(),
             dashboard_cards_open: false,
             view_picker_open: false,
             view_search: String::new(),
@@ -4932,6 +4934,7 @@ impl MahamApp {
                 } else {
                     "none".to_owned()
                 };
+                self.prefs.group_order.clear();
             }
             Some(ChromeAction::SyncGit) => self.sync_git(),
             Some(ChromeAction::Minimize) => {
@@ -8824,6 +8827,67 @@ impl MahamApp {
             });
             ui.add_space(10.0);
             widgets::divider(ui, tokens);
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new("Progress over time")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let mut history: Vec<(chrono::DateTime<chrono::Utc>, f32)> = goal
+                .updates
+                .iter()
+                .map(|update| (update.created_at, update.progress))
+                .collect();
+            history.sort_by_key(|(created_at, _)| *created_at);
+            history.push((chrono::Utc::now(), self.engine.goal_progress(&goal)));
+            let (chart, chart_response) =
+                ui.allocate_exact_size(egui::vec2(440.0, 84.0), Sense::hover());
+            chart_response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Image, true, "Goal progress over time")
+            });
+            let painter = ui.painter();
+            painter.rect_filled(chart, CornerRadius::same(6), tokens.panel_alt);
+            for (fraction, label) in [(0.0, "0%"), (0.5, "50%"), (1.0, "100%")] {
+                let y = chart.bottom() - 8.0 - fraction * (chart.height() - 16.0);
+                painter.hline(
+                    (chart.left() + 34.0)..=(chart.right() - 8.0),
+                    y,
+                    Stroke::new(1.0, tokens.border),
+                );
+                painter.text(
+                    egui::pos2(chart.left() + 6.0, y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    fonts::regular(9.0),
+                    tokens.text_faint,
+                );
+            }
+            let count = history.len();
+            let points: Vec<egui::Pos2> = history
+                .iter()
+                .enumerate()
+                .map(|(index, (_, progress))| {
+                    let x = if count <= 1 {
+                        chart.center().x
+                    } else {
+                        chart.left()
+                            + 34.0
+                            + (chart.width() - 42.0) * index as f32 / (count - 1) as f32
+                    };
+                    let y =
+                        chart.bottom() - 8.0 - progress.clamp(0.0, 1.0) * (chart.height() - 16.0);
+                    egui::pos2(x, y)
+                })
+                .collect();
+            if points.len() > 1 {
+                painter.add(egui::Shape::line(
+                    points.clone(),
+                    Stroke::new(2.0, tokens.accent),
+                ));
+            }
+            for point in &points {
+                painter.circle_filled(*point, 3.0, tokens.accent);
+            }
             ui.add_space(8.0);
             if goal.updates.is_empty() {
                 ui.add_space(16.0);
@@ -14810,6 +14874,103 @@ impl MahamApp {
         }
     }
 
+    /// Copies selected tasks with Ctrl/Cmd+C and pastes them with Ctrl/Cmd+V.
+    /// Ctrl/Cmd+Shift+V pastes the clipboard under the selected task.
+    fn handle_task_clipboard_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+            return;
+        }
+        let paste_as_subtask =
+            ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::V));
+        let paste = !paste_as_subtask
+            && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::V));
+        let copy = ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::C));
+        if copy {
+            self.copy_selected_tasks();
+        }
+        if paste || paste_as_subtask {
+            self.paste_task_clipboard(paste_as_subtask);
+        }
+    }
+
+    fn copy_selected_tasks(&mut self) {
+        let keys: Vec<String> = if !self.selected_tasks.is_empty() {
+            self.selected_tasks.iter().cloned().collect()
+        } else if let Some(key) = self.engine.selected_key() {
+            vec![key.to_owned()]
+        } else {
+            Vec::new()
+        };
+        if keys.is_empty() {
+            self.toast.info("Select a task to copy");
+            return;
+        }
+        let count = keys.len();
+        self.task_clipboard = keys;
+        self.toast.success(format!(
+            "Copied {count} task{}",
+            if count == 1 { "" } else { "s" }
+        ));
+    }
+
+    fn paste_task_clipboard(&mut self, as_subtask: bool) {
+        if self.task_clipboard.is_empty() {
+            self.toast.info("Copy a task first");
+            return;
+        }
+        let anchor = self.engine.selected_key().map(str::to_owned);
+        if as_subtask && anchor.is_none() {
+            self.toast.info("Select the parent task first");
+            return;
+        }
+        let destination = if as_subtask {
+            anchor
+                .as_deref()
+                .and_then(|key| self.engine.task(key))
+                .and_then(|task| task.list.clone())
+        } else {
+            match self.engine.list_filter() {
+                ListFilter::List(list) => Some(list.clone()),
+                _ => None,
+            }
+        };
+        let sources = self.task_clipboard.clone();
+        let mut pasted = 0usize;
+        for source in sources {
+            let options = DuplicateOptions {
+                destination_list: destination.clone(),
+                include_subtasks: true,
+                ..Default::default()
+            };
+            match self.engine.execute(Command::DuplicateTaskWithOptions {
+                key: source,
+                options,
+            }) {
+                Ok(outcome) => {
+                    if let (true, Some(anchor), Some(new_key)) =
+                        (as_subtask, anchor.as_ref(), outcome.task)
+                    {
+                        if let Err(err) = self.engine.execute(Command::SetTaskParent {
+                            key: new_key,
+                            parent: Some(anchor.clone()),
+                        }) {
+                            self.toast
+                                .error(format!("Could not paste as a subtask: {err}"));
+                        }
+                    }
+                    pasted += 1;
+                }
+                Err(err) => self.toast.error(format!("Could not paste the task: {err}")),
+            }
+        }
+        if pasted > 0 {
+            self.toast.success(format!(
+                "Pasted {pasted} task{}",
+                if pasted == 1 { "" } else { "s" }
+            ));
+        }
+    }
+
     fn check_reminders(&mut self, ctx: &egui::Context) {
         if self
             .last_reminder_check
@@ -18568,7 +18729,44 @@ impl MahamApp {
             self.prefs.group_descending,
             |group| group.tasks.is_empty(),
         );
+        if !self.prefs.group_order.is_empty() {
+            groups.sort_by_key(|group| {
+                self.prefs
+                    .group_order
+                    .iter()
+                    .position(|key| key == &group.key)
+                    .unwrap_or(usize::MAX)
+            });
+        }
         groups
+    }
+
+    /// Moves one primary group earlier or later in the saved order.
+    fn move_group(&mut self, key: &str, offset: isize, rendered: &[String]) {
+        if self.prefs.group_order.is_empty() {
+            self.prefs.group_order = rendered.to_vec();
+        }
+        for group in rendered {
+            if !self
+                .prefs
+                .group_order
+                .iter()
+                .any(|existing| existing == group)
+            {
+                self.prefs.group_order.push(group.clone());
+            }
+        }
+        if let Some(position) = self
+            .prefs
+            .group_order
+            .iter()
+            .position(|existing| existing == key)
+        {
+            let target = (position as isize + offset)
+                .clamp(0, self.prefs.group_order.len() as isize - 1)
+                as usize;
+            self.prefs.group_order.swap(position, target);
+        }
     }
 
     /// Builds the secondary buckets shown inside one List group.
@@ -19282,6 +19480,31 @@ impl MahamApp {
                                             for key in &keys {
                                                 self.collapsed_groups.remove(key);
                                             }
+                                            ui.close();
+                                        }
+                                        widgets::menu_separator(ui, tokens);
+                                        if widgets::menu_item(
+                                            ui,
+                                            tokens,
+                                            Icon::ChevronUp,
+                                            "Move group up",
+                                            tokens.text_muted,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.move_group(&menu_key, -1, &keys);
+                                            ui.close();
+                                        }
+                                        if widgets::menu_item(
+                                            ui,
+                                            tokens,
+                                            Icon::ChevronDown,
+                                            "Move group down",
+                                            tokens.text_muted,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.move_group(&menu_key, 1, &keys);
                                             ui.close();
                                         }
                                         widgets::menu_separator(ui, tokens);
@@ -21053,6 +21276,25 @@ impl MahamApp {
                 table::RowContextAction::CopyLink => {
                     ctx.copy_text(format!("maham://task/{key}"));
                     self.toast.success("Task link copied");
+                }
+                table::RowContextAction::CopyTask => {
+                    self.task_clipboard = vec![key.clone()];
+                    self.toast.success("Task copied");
+                }
+                table::RowContextAction::PasteAsTask => {
+                    self.paste_task_clipboard(false);
+                }
+                table::RowContextAction::PasteAsSubtask => {
+                    let previous = self.engine.selected_key().map(str::to_owned);
+                    let _ = self.engine.execute(Command::SelectTask {
+                        key: Some(key.clone()),
+                    });
+                    self.paste_task_clipboard(true);
+                    if let Some(previous) = previous {
+                        let _ = self.engine.execute(Command::SelectTask {
+                            key: Some(previous),
+                        });
+                    }
                 }
                 table::RowContextAction::Duplicate => {
                     match self
@@ -23648,6 +23890,16 @@ impl MahamApp {
                                                                 );
                                                             })
                                                             .response;
+                                                        lane_header.widget_info(|| {
+                                                            egui::WidgetInfo::labeled(
+                                                                egui::Role::Button,
+                                                                true,
+                                                                format!(
+                                                                    "Swimlane {lane_label} ({})",
+                                                                    lane_tasks.len()
+                                                                ),
+                                                            )
+                                                        });
                                                         let lane_rect = Rect::from_min_max(
                                                             lane_header.rect.min,
                                                             egui::pos2(
@@ -23860,6 +24112,7 @@ impl MahamApp {
         ViewSettings {
             group_by: self.prefs.group_by.clone(),
             subgroup_by: self.prefs.subgroup_by.clone(),
+            group_order: self.prefs.group_order.clone(),
             group_descending: self.prefs.group_descending,
             show_empty_groups: self.prefs.show_empty_groups,
             row_height: self.prefs.row_height.clone(),
@@ -23883,6 +24136,7 @@ impl MahamApp {
     fn apply_view_settings(&mut self, settings: &ViewSettings) {
         self.prefs.group_by = settings.group_by.clone();
         self.prefs.subgroup_by = settings.subgroup_by.clone();
+        self.prefs.group_order = settings.group_order.clone();
         self.prefs.group_descending = settings.group_descending;
         self.prefs.show_empty_groups = settings.show_empty_groups;
         self.prefs.row_height = settings.row_height.clone();
@@ -26010,6 +26264,7 @@ impl MahamApp {
                         } else {
                             "status".to_owned()
                         };
+                        self.prefs.group_order.clear();
                         self.group_panel_open = false;
                         self.collapsed_groups.clear();
                     } else {
@@ -26388,6 +26643,7 @@ impl MahamApp {
                             if trash.clicked() {
                                 self.prefs.group_by = "none".to_owned();
                                 self.prefs.subgroup_by = "none".to_owned();
+                                self.prefs.group_order.clear();
                                 self.group_panel_open = false;
                                 self.group_field_menu = false;
                                 self.subgroup_field_menu = false;
@@ -26466,6 +26722,7 @@ impl MahamApp {
                                 "Group by",
                             ) {
                                 self.prefs.group_by = value;
+                                self.prefs.group_order.clear();
                                 if self.prefs.subgroup_by == self.prefs.group_by {
                                     self.prefs.subgroup_by = "none".to_owned();
                                 }
@@ -27860,6 +28117,16 @@ impl MahamApp {
                         .with(("workload-cell", name.as_str(), day_index)),
                     Sense::click_and_drag(),
                 );
+                cell_response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Button,
+                        true,
+                        format!(
+                            "Workload for {name} on {}",
+                            days[day_index].format("%b %-d")
+                        ),
+                    )
+                });
                 if *count > 0 {
                     painter.rect_filled(
                         cell.shrink2(egui::vec2(5.0, 6.0)),
@@ -30445,6 +30712,11 @@ impl MahamApp {
             self.prefs.accent,
             self.prefs.high_contrast,
         );
+        for theme in [egui::Theme::Dark, egui::Theme::Light] {
+            ctx.style_mut_of(theme, |style| {
+                style.animation_time = if self.prefs.reduce_motion { 0.0 } else { 0.15 };
+            });
+        }
 
         if self.prefs != self.saved_prefs {
             if let Some(json) = self.prefs.to_json() {
@@ -30697,6 +30969,7 @@ impl eframe::App for MahamApp {
         self.handle_window_edges(&ctx);
         self.engine.poll();
         self.record_recent_task();
+        self.handle_task_clipboard_shortcuts(&ctx);
         self.check_reminders(&ctx);
         self.handle_git_transition();
         self.sync_preferences(&ctx);
@@ -33767,7 +34040,14 @@ fn subgroup_header(
     color: Color32,
     icon: Option<Icon>,
 ) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 26.0), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 26.0), Sense::hover());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Label,
+            true,
+            format!("Subgroup {label} ({count})"),
+        )
+    });
     ui.painter()
         .rect_filled(rect, CornerRadius::ZERO, tokens.panel_alt);
     ui.painter()

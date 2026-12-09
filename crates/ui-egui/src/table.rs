@@ -943,6 +943,9 @@ pub enum RowContextAction {
     Open,
     CopyId,
     CopyLink,
+    CopyTask,
+    PasteAsTask,
+    PasteAsSubtask,
     Duplicate,
     ToggleArchive,
     ToggleStatus,
@@ -1243,6 +1246,36 @@ pub fn row(
                     .clicked()
                     {
                         result.context_action = Some(RowContextAction::CopyLink);
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, tokens, Icon::Layers, "Copy task", tokens.text_muted)
+                        .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::CopyTask);
+                        ui.close();
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Plus,
+                        "Paste as task",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::PasteAsTask);
+                        ui.close();
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::CheckCircle,
+                        "Paste as subtask",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::PasteAsSubtask);
                         ui.close();
                     }
                     if widgets::menu_item(ui, tokens, Icon::Layers, "Duplicate", tokens.text_muted)

@@ -275,6 +275,11 @@ still TODO.
   `target/ui-lab/card-resize/card-resized.png`,
   `target/ui-lab/recents-history/recents-history.png`, and
   `target/ui-lab/profile-priorities/profile-priorities.png`.
+- Task clipboard: Ctrl/Cmd+C copies the selected task or bulk selection;
+  Ctrl/Cmd+V duplicates it into the current List; Ctrl/Cmd+Shift+V duplicates it
+  under the selected task. The row context menu exposes Copy task, Paste as
+  task, and Paste as subtask. Reference:
+  `target/ui-lab/clipboard-paste/clipboard-paste.png`.
 - Creation dialogs match ClickUp's structure: `Create a Space`, `Create a
   Folder`, and `Create List` are wide modal sheets with an icon tile, name
   field, space/folder selector, and a right-aligned primary action in a divided
@@ -517,7 +522,9 @@ still TODO.
   selects, an Ascending/Descending select, delete controls, and a field menu for
   Status, Assignee, Priority, Tags, Due date, custom fields, and None. The
   secondary field renders muted subgroup headers with counts inside each
-  primary group, saved per view. Dropping a task row on a group header moves it
+  primary group, saved per view. Each group header's options menu can move the
+  group up or down; the custom order is saved per view. Dropping a task row on a
+  group header moves it
   to that status, task type, priority, assignee, tag, due bucket, or custom-field
   value, matching Board column drops. Reference:
   `target/ui-lab/subgroups/subgroups.png` and
@@ -692,6 +699,9 @@ still TODO.
   added or removed, and the dashboard Goals card summarises progress and folders.
   Search filters by name, description, folder, or owner; Archived toggles a
   separate archived section, and each card can archive or restore the goal.
+  Goal updates open in a modal with a progress-over-time chart built from saved
+  update snapshots plus the current progress. Reference:
+  `target/ui-lab/goal-chart/goal-chart.png`.
   Goals can name a parent goal, render active sub-goals with progress, and a
   parent without its own targets rolls up child progress; targets act as key
   results.
@@ -941,10 +951,13 @@ still TODO.
   view, with Reset Labs. Reference: `target/ui-lab/labs/labs-on.png`,
   `task-panel-wide.png`, and `calendar-weekends.png`.
 - Settings → Appearance exposes **List density** (Compact/Medium/Tall) and
-  **Board card density** (Compact/Medium/Large) with descriptions, plus a
-  persisted **High contrast** switch. High contrast strengthens text, borders,
-  panel separation, selection fills, overlays, and focus outlines through
-  theme tokens in both light and dark palettes. Reference:
+  **Board card density** (Compact/Medium/Large) with descriptions, plus
+  persisted **High contrast** and **Reduce motion** switches. High contrast
+  strengthens text, borders, panel separation, selection fills, overlays, and
+  focus outlines through theme tokens in both light and dark palettes; Reduce
+  motion sets the animation time to zero. Custom-painted view tabs, group and
+  subgroup headers, Workload cells, board lanes, Home resize grips, and the goal
+  chart expose accessible names. Reference:
   `target/ui-lab/density-and-contrast/appearance-density.png`,
   `rows-compact.png`, `rows-tall.png`,
   `high-contrast-dark-list.png`, and `high-contrast-light-list.png`.

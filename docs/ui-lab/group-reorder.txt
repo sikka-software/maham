@@ -1,0 +1,15 @@
+# Group reorder: group by Priority, open the High group's options, and move it
+# down. Run from the repository root with a workspace that has priority groups:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/group-reorder-workspace `
+#       --script docs/ui-lab/group-reorder.txt --out target/ui-lab/group-reorder
+resize 1440x1000
+click "All Tasks"
+click_contains "Group:"
+click "Group by field"
+click "Group by Priority"
+key Escape
+click "Group options · High"
+click "Move group down"
+shot group-reordered

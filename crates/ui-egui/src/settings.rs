@@ -218,6 +218,9 @@ pub struct Preferences {
     /// Secondary grouping inside each primary group, or none.
     #[serde(default = "default_subgroup_by")]
     pub subgroup_by: String,
+    /// Custom primary group order, by stable group key.
+    #[serde(default)]
+    pub group_order: Vec<String>,
     /// Reverse the order of groups in the list.
     pub group_descending: bool,
     /// Keep groups with no matching tasks visible.
@@ -237,6 +240,9 @@ pub struct Preferences {
     /// Strengthen text, borders, and selection outlines in either theme.
     #[serde(default)]
     pub high_contrast: bool,
+    /// Disable non-essential UI animation for motion sensitivity.
+    #[serde(default)]
+    pub reduce_motion: bool,
     /// Local presence shown on the workspace avatar: online, away, or focus.
     #[serde(default = "default_presence")]
     pub presence: String,
@@ -587,6 +593,7 @@ impl Default for Preferences {
             group_completed: true,
             group_by: "status".to_owned(),
             subgroup_by: default_subgroup_by(),
+            group_order: Vec::new(),
             group_descending: false,
             show_empty_groups: false,
             row_height: "medium".to_owned(),
@@ -594,6 +601,7 @@ impl Default for Preferences {
             board_swimlane: default_board_swimlane(),
             gallery_size: default_gallery_size(),
             high_contrast: false,
+            reduce_motion: false,
             presence: default_presence(),
             show_subtasks: true,
             new_tasks_in_current_list: true,
@@ -4503,6 +4511,14 @@ fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
                 "Strengthen text, borders, and focus and selection outlines. Works with both themes.",
                 &mut prefs.high_contrast,
             );
+            ui.add_space(SPACE_4);
+            toggle_row(
+                ui,
+                tokens,
+                "Reduce motion",
+                "Disable non-essential menu, popover, and panel animation.",
+                &mut prefs.reduce_motion,
+            );
 
             ui.add_space(SPACE_4);
             setting_label(
@@ -7764,6 +7780,7 @@ mod tests {
             group_completed: false,
             group_by: "priority".to_owned(),
             subgroup_by: "assignee".to_owned(),
+            group_order: vec!["HIGH".to_owned(), "NORMAL".to_owned()],
             group_descending: true,
             show_empty_groups: true,
             row_height: "compact".to_owned(),
@@ -7771,6 +7788,7 @@ mod tests {
             board_swimlane: "assignee".to_owned(),
             gallery_size: "small".to_owned(),
             high_contrast: true,
+            reduce_motion: true,
             presence: "focus".to_owned(),
             show_subtasks: false,
             new_tasks_in_current_list: false,

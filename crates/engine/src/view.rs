@@ -182,6 +182,9 @@ pub struct ViewSettings {
     /// Secondary grouping inside each primary group; `none` disables it.
     #[serde(default = "default_subgroup_by")]
     pub subgroup_by: String,
+    /// Custom primary group order, by stable group key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_order: Vec<String>,
     pub group_descending: bool,
     pub show_empty_groups: bool,
     pub row_height: String,
@@ -216,6 +219,7 @@ impl Default for ViewSettings {
         Self {
             group_by: "status".to_owned(),
             subgroup_by: default_subgroup_by(),
+            group_order: Vec::new(),
             group_descending: false,
             show_empty_groups: false,
             row_height: "medium".to_owned(),

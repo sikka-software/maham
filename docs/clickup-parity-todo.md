@@ -742,7 +742,9 @@ building more screens.
 - [ ] **Partial:** row checkboxes, Ctrl/Cmd-click toggle, Shift-click ranges,
       group select-all, row highlight, and selection count work. Still missing:
       keyboard selection and multi-select on Board/Calendar/other views.
-- [ ] Copy/paste tasks between Lists and views; paste as subtasks.
+- [x] Copy/paste tasks between Lists and views; Ctrl/Cmd+Shift+V pastes as a
+      subtask, and the row menu exposes Copy task / Paste as task / Paste as
+      subtask. Reference: `target/ui-lab/clipboard-paste/clipboard-paste.png`.
 - [x] Drag tasks between List group headers (status, task type, priority,
       assignee, tags, due date, custom fields), Lists, Board columns, Board
       swimlanes, Calendar dates, Gantt/Timeline bars, and Workload day cells.
@@ -1039,7 +1041,8 @@ Implement every non-AI ClickUp field type:
       each status column by Assignee, Priority, Tag, or Task type, with counts
       and saved per-view state. Dropping a card on another lane header rewrites
       that lane field. Richer lane headers remain.
-- [ ] Reorder groups.
+- [x] Reorder groups: the group menu moves a group up/down and saves the order
+      per view. Reference: `target/ui-lab/group-reorder5/group-reordered.png`.
 - [x] Drag a task onto a List group header to move it between status, task
       type, priority, assignee, tag, due-date, and custom-field groups. Board
       swimlane drops still remain.
@@ -1518,7 +1521,8 @@ Implement every non-AI ClickUp card:
 - [x] Goals card on Dashboards.
 - [ ] Link tasks/Lists to goals; show goal progress in task panels.
 - [ ] Goal templates and recurring goals.
-- [ ] Goal reporting and progress-over-time chart.
+- [x] **Partial:** goal updates show a progress-over-time chart built from saved
+      update snapshots. Exportable goal reports remain.
 
 ## 12. Forms
 
@@ -1963,13 +1967,15 @@ touch-specific navigation are not planned at this time.
 ### 21.1 Accessibility
 
 - [ ] Full keyboard operation for every screen and control.
-- [ ] Screen-reader names, roles, states, and descriptions on custom-painted
-      widgets.
+- [x] **Partial:** screen-reader names cover view tabs, group/subgroup headers,
+      Workload cells, board lanes, Home card resize grips, and the goal progress
+      chart. The remaining custom-painted controls still need labels.
 - [ ] Focus order and focus trapping in modals/menus.
 - [ ] Visible focus indicators.
 - [x] High-contrast theme and system contrast support for app palettes; OS
       contrast APIs remain.
-- [ ] Reduced-motion mode.
+- [x] Reduced-motion mode: Settings "Reduce motion" disables non-essential
+      animation.
 - [ ] Zoom up to 200% without clipping.
 - [ ] Colour is never the only signal (status, priority, errors, capacity).
 - [ ] Accessible tables, trees, charts, calendars, and kanban boards.

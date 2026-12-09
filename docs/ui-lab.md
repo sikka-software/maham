@@ -1195,6 +1195,25 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/view-menu.txt --out target/ui-lab/view-menu
 ```
 
+[`task-clipboard.txt`](ui-lab/task-clipboard.txt) copies and pastes a task,
+[`group-reorder.txt`](ui-lab/group-reorder.txt) moves a priority group, and
+[`goal-progress.txt`](ui-lab/goal-progress.txt) posts a goal update and shows the
+progress chart:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/task-clipboard-workspace \
+    --script docs/ui-lab/task-clipboard.txt --out target/ui-lab/task-clipboard
+
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/group-reorder-workspace \
+    --script docs/ui-lab/group-reorder.txt --out target/ui-lab/group-reorder
+
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/goal-progress-workspace \
+    --script docs/ui-lab/goal-progress.txt --out target/ui-lab/goal-progress
+```
+
 [`recents-history.txt`](ui-lab/recents-history.txt) opens a view, task, and the
 Dashboard to show mixed Recent items, and [`priorities.txt`](ui-lab/priorities.txt)
 adds a priority and shows it in the profile menu:
