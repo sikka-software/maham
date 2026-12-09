@@ -15,7 +15,7 @@ use egui::{
 };
 use maham_engine::{
     slugify, AttachmentUsage, AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine,
-    ExportFormat, FieldDef, ListMeta, Person, StoreKind, Theme, MAX_AUDIT_ENTRIES,
+    ExportFormat, FieldDef, ListMeta, Person, StoreKind, TaskTypeDef, Theme, MAX_AUDIT_ENTRIES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -2341,7 +2341,12 @@ fn space_meta(
                     .font(fonts::medium(11.0))
                     .color(tokens.text_muted),
             );
-            let task_types = engine.config().task_types.clone();
+            let task_types: Vec<TaskTypeDef> = engine
+                .config()
+                .task_types_for_location(draft.space.as_deref(), None, None)
+                .into_iter()
+                .cloned()
+                .collect();
             let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
             options.extend(task_types.iter().map(|task_type| {
                 (
@@ -3095,7 +3100,7 @@ fn list_settings(
                     .font(fonts::medium(11.0))
                     .color(tokens.text_muted),
             );
-            let task_types = engine.config().task_types.clone();
+            let task_types: Vec<TaskTypeDef> = engine.task_types_for_list(Some(&selected));
             let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
             options.extend(task_types.iter().map(|task_type| {
                 (
@@ -3465,7 +3470,14 @@ fn list_settings(
                     .font(fonts::medium(11.0))
                     .color(tokens.text_muted),
             );
-            let task_types = engine.config().task_types.clone();
+            let (folder_space, folder_name) =
+                selected.split_once('/').unwrap_or(("", selected.as_str()));
+            let task_types: Vec<TaskTypeDef> = engine
+                .config()
+                .task_types_for_location(Some(folder_space), Some(folder_name), None)
+                .into_iter()
+                .cloned()
+                .collect();
             let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
             options.extend(task_types.iter().map(|task_type| {
                 (
@@ -3491,8 +3503,6 @@ fn list_settings(
                     Some(task_types[index - 1].id.clone())
                 };
             }
-            let (folder_space, folder_name) =
-                selected.split_once('/').unwrap_or(("", selected.as_str()));
             custom_field_settings(
                 ui,
                 tokens,

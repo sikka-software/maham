@@ -123,7 +123,7 @@ re-plan them, not because they are at full ClickUp parity.
 | Home, navigation, command bar | Home/My Tasks, Inbox feed, Replies, Assigned Comments, live rail pages | Full ClickUp Home/My Tasks experience |
 | Spaces, folders, lists | Basic CRUD and drag | Metadata, privacy, permissions, templates, archive, multiple locations |
 | Tasks | Title, per-Space status catalogues, five priorities, due date, tags, body, comments, activity, files, time | Full ClickUp task model and every task panel action |
-| Custom fields | 14 common types with defaults, required flags, coloured options, and inline editing | ~12 specialised types, formulas, rollups, relationships, scope, permissions |
+| Custom fields | 14 common types with defaults, required flags, coloured options, inline editing, and workspace/Space/Folder/List scopes | ~12 specialised types, formulas, rollups, relationships, permissions |
 | Views | Grouped List, Board, Calendar month/week/day, Docs, Dashboard, Goals | All 15+ views and the complete view engine |
 | Search | Workspace search overlay across tasks, Docs, Lists, Spaces, and Goals | Persistent index, saved searches, operators, detailed previews |
 | Communication | Comments, Inbox feed, Replies, Assigned Comments | Chat, Clips, email, meetings, notifications |
@@ -485,8 +485,8 @@ building more screens.
       Space. Roles of required fields are additive; the nearest field order
       wins. New fields can be defined workspace-wide or scoped to a Space.
 - [x] **Partial:** Space task types: Space settings chooses a default task type
-      inherited by Folders and Lists without their own default. Space-specific
-      task type definitions remain.
+      inherited by Folders and Lists without their own default. New types can be
+      defined workspace-wide or scoped to a Space.
 - [ ] Space automations and forms.
 - [ ] Space templates.
 - [x] Space archive/restore, duplicate, export, and delete: archive moves the
@@ -511,7 +511,7 @@ building more screens.
 - [x] **Partial:** Folder task types choose a default inherited by its Lists;
       Folder required fields add to Space and List requirements; Folder field
       order overrides Space order, and Folder hidden fields union with Space and
-      List visibility. New fields can be scoped to a Folder and its Lists.
+      List visibility. Fields and task types can be scoped to a Folder.
 - [x] Folder default and required views: Folder settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from folder ordering and defaults.
@@ -543,9 +543,10 @@ building more screens.
       them per List. Completing a task warns with the number of missing required
       fields and can proceed anyway. Fields scoped to the List appear only in
       that List's tables and task panel.
-- [x] **Partial:** List settings chooses a **Default task type** from the
-      workspace catalogue. New tasks created in that List start with it, and the
-      New task dialog preselects it. List-specific task type definitions remain.
+- [x] **Partial:** List settings chooses a **Default task type** from the types
+      applicable to that List. New tasks created in that List start with it, and
+      the New task dialog lists only types that apply to the selected List.
+      List-specific task type definitions are stored in the catalogue.
 - [x] List default and required views: List settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from list ordering and defaults.

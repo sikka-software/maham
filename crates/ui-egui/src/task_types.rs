@@ -25,6 +25,8 @@ struct TypeEditor {
     name: String,
     color: String,
     icon: String,
+    scope_key: String,
+    scope_label: Option<String>,
     focus: bool,
 }
 
@@ -35,6 +37,8 @@ impl TypeEditor {
             name: String::new(),
             color: TYPE_COLORS[0].to_owned(),
             icon: TASK_TYPE_ICONS[0].to_owned(),
+            scope_key: String::new(),
+            scope_label: None,
             focus: true,
         }
     }
@@ -45,6 +49,8 @@ impl TypeEditor {
             name: task_type.name.clone(),
             color: task_type.color.clone(),
             icon: task_type.icon.clone(),
+            scope_key: String::new(),
+            scope_label: task_type.scope_label(),
             focus: true,
         }
     }
@@ -260,8 +266,18 @@ impl TaskTypeManager {
                 ui.add_space(SPACE_4);
                 ui.separator();
                 ui.add_space(SPACE_3);
+                let mut scopes = vec![(String::new(), "Workspace".to_owned())];
+                for space in engine.spaces() {
+                    scopes.push((format!("space:{space}"), format!("Space · {space}")));
+                }
+                for folder in engine.folders() {
+                    scopes.push((format!("folder:{folder}"), format!("Folder · {folder}")));
+                }
+                for list in engine.lists() {
+                    scopes.push((format!("list:{list}"), format!("List · {list}")));
+                }
                 if let Some(editor) = self.editor.as_mut() {
-                    editor_form(ui, tokens, editor, &mut action);
+                    editor_form(ui, tokens, editor, &scopes, &mut action);
                 }
             }
 
@@ -302,11 +318,17 @@ impl TaskTypeManager {
                             color: editor.color.clone(),
                             icon: editor.icon.clone(),
                         }),
-                        None => engine.execute(Command::AddTaskType {
-                            name: editor.name.clone(),
-                            color: editor.color.clone(),
-                            icon: editor.icon.clone(),
-                        }),
+                        None => {
+                            let (space, folder, list) = split_scope_key(&editor.scope_key);
+                            engine.execute(Command::AddTaskType {
+                                name: editor.name.clone(),
+                                color: editor.color.clone(),
+                                icon: editor.icon.clone(),
+                                space,
+                                folder,
+                                list,
+                            })
+                        }
                     };
                     match result {
                         Ok(_) => {
@@ -440,6 +462,13 @@ fn task_type_row(
                 .color(tokens.text_faint),
         );
     }
+    if let Some(scope) = task_type.scope_label() {
+        child.label(
+            RichText::new(scope)
+                .font(fonts::regular(10.0))
+                .color(tokens.text_faint),
+        );
+    }
 
     child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let deletable = task_type.id != "task";
@@ -482,7 +511,26 @@ fn task_type_row(
     action
 }
 
-fn editor_form(ui: &mut Ui, tokens: &Tokens, editor: &mut TypeEditor, action: &mut Option<Action>) {
+fn split_scope_key(key: &str) -> (Option<String>, Option<String>, Option<String>) {
+    if let Some(space) = key.strip_prefix("space:") {
+        return (Some(space.to_owned()), None, None);
+    }
+    if let Some(folder) = key.strip_prefix("folder:") {
+        return (None, Some(folder.to_owned()), None);
+    }
+    if let Some(list) = key.strip_prefix("list:") {
+        return (None, None, Some(list.to_owned()));
+    }
+    (None, None, None)
+}
+
+fn editor_form(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    editor: &mut TypeEditor,
+    scopes: &[(String, String)],
+    action: &mut Option<Action>,
+) {
     ui.label(
         RichText::new(if editor.id.is_some() {
             "Edit task type"
@@ -516,6 +564,54 @@ fn editor_form(ui: &mut Ui, tokens: &Tokens, editor: &mut TypeEditor, action: &m
         editor.focus = false;
     }
     ui.add_space(SPACE_3);
+
+    if let Some(label) = &editor.scope_label {
+        ui.label(
+            RichText::new(label)
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+        );
+        ui.add_space(SPACE_3);
+    } else {
+        ui.label(
+            RichText::new("Scope")
+                .font(fonts::medium(11.0))
+                .color(tokens.text_muted),
+        );
+        ui.add_space(SPACE_1);
+        let selected = scopes
+            .iter()
+            .find(|(key, _)| key == &editor.scope_key)
+            .map(|(_, label)| label.as_str())
+            .unwrap_or("Workspace");
+        let scope_button = widgets::button(
+            ui,
+            tokens,
+            &format!("Scope: {selected}"),
+            ButtonStyle::Secondary,
+            false,
+        );
+        egui::Popup::menu(&scope_button).show(|ui| {
+            ui.set_min_width(220.0);
+            widgets::menu_ui(ui, tokens);
+            for (key, label) in scopes {
+                if widgets::menu_item_selected(
+                    ui,
+                    tokens,
+                    Icon::Grid,
+                    label,
+                    tokens.text,
+                    &editor.scope_key == key,
+                )
+                .clicked()
+                {
+                    editor.scope_key = key.clone();
+                    ui.close();
+                }
+            }
+        });
+        ui.add_space(SPACE_3);
+    }
 
     ui.label(
         RichText::new("Colour")

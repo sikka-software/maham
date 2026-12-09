@@ -599,6 +599,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/field-scope.txt --out target/ui-lab/field-scope
 ```
 
+[`task-type-scope.txt`](ui-lab/task-type-scope.txt) creates a List-scoped task
+type and shows it in that List's New task dialog but not another List's:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/task-type-scope-workspace \
+    --script docs/ui-lab/task-type-scope.txt --out target/ui-lab/task-type-scope
+```
+
 [`list-task-type.txt`](ui-lab/list-task-type.txt) sets a List's default task
 type and opens New task to show it preselected:
 

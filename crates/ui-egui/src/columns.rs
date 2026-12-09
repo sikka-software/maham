@@ -622,8 +622,13 @@ impl ColumnManagerState {
             .find(|(key, _)| key == &self.new_scope)
             .map(|(_, label)| label.as_str())
             .unwrap_or("Workspace");
-        let scope_button =
-            widgets::button(ui, tokens, selected_scope, ButtonStyle::Secondary, false);
+        let scope_button = widgets::button(
+            ui,
+            tokens,
+            &format!("Scope: {selected_scope}"),
+            ButtonStyle::Secondary,
+            false,
+        );
         egui::Popup::menu(&scope_button).show(|ui| {
             ui.set_min_width(220.0);
             widgets::menu_ui(ui, tokens);

@@ -17124,6 +17124,9 @@ impl MahamApp {
             maham_engine::field_id_from_column(&column.id)
                 .is_none_or(|id| scoped_fields.iter().any(|field| field == id))
         });
+        config.task_types.retain(|task_type| {
+            task_type.applies_to(space.as_deref(), folder.as_deref(), list.as_deref())
+        });
         let custom: Vec<ColumnConfig> = config
             .columns
             .iter()
@@ -17481,9 +17484,9 @@ impl MahamApp {
             self.status_menu_rect = None;
             return;
         };
+        let task_types = self.engine.task_types_for_task(&task);
         let current = task.status;
         let current_type = task.task_type.clone();
-        let task_types = self.engine.config().task_types.clone();
         let anchor = ui.interact(
             rect,
             ui.scope_id().with(("status-menu-anchor", &key)),
@@ -26268,9 +26271,10 @@ impl MahamApp {
 
         if self.new_task.is_open() {
             let lists = self.engine.lists().to_vec();
+            let task_types = self.engine.task_types_for_list(self.new_task.list());
             if let Some(outcome) =
                 self.new_task
-                    .show(ctx, &self.tokens, &lists, self.engine.config())
+                    .show(ctx, &self.tokens, &lists, self.engine.config(), &task_types)
             {
                 match outcome {
                     NewTaskOutcome::Create(draft) => self.create_task(draft),
@@ -31660,6 +31664,9 @@ mod tests {
             name: name.to_owned(),
             color: "#7B68EE".to_owned(),
             icon: "list".to_owned(),
+            space: None,
+            folder: None,
+            list: None,
         }
     }
 

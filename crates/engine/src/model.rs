@@ -156,6 +156,85 @@ pub struct TaskTypeDef {
     pub color: String,
     #[serde(default)]
     pub icon: String,
+    /// Optional Space scope. `None` keeps the type workspace-wide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+    /// Optional folder identity (`Space/Folder`) scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Optional list identity scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
+}
+
+impl TaskTypeDef {
+    /// True when the type belongs at the given location. List scope wins over
+    /// folder scope, which wins over Space scope.
+    pub fn applies_to(
+        &self,
+        space: Option<&str>,
+        folder: Option<&str>,
+        list: Option<&str>,
+    ) -> bool {
+        if let Some(scope) = &self.list {
+            return list.is_some_and(|list| scope.eq_ignore_ascii_case(list));
+        }
+        if let Some(scope) = &self.folder {
+            return match (space, folder) {
+                (Some(space), Some(folder)) => {
+                    scope.eq_ignore_ascii_case(&format!("{space}/{folder}"))
+                }
+                _ => false,
+            };
+        }
+        if let Some(scope) = &self.space {
+            return space.is_some_and(|space| scope.eq_ignore_ascii_case(space));
+        }
+        true
+    }
+
+    /// Workspace, Space, folder, or list label for Settings and the type
+    /// manager.
+    pub fn scope_label(&self) -> Option<String> {
+        if let Some(list) = &self.list {
+            return Some(format!("List · {list}"));
+        }
+        if let Some(folder) = &self.folder {
+            return Some(format!("Folder · {folder}"));
+        }
+        self.space.as_ref().map(|space| format!("Space · {space}"))
+    }
+
+    /// Trims and keeps only the nearest scope.
+    pub(crate) fn normalize_scope(&mut self) {
+        self.space = normalize_type_scope(self.space.take());
+        self.folder = normalize_type_scope(self.folder.take());
+        self.list = normalize_type_scope(self.list.take());
+        if self.list.is_some() {
+            self.space = None;
+            self.folder = None;
+        } else if self.folder.is_some() {
+            self.space = None;
+        }
+    }
+
+    pub(crate) fn scope_rank(&self) -> u8 {
+        if self.list.is_some() {
+            3
+        } else if self.folder.is_some() {
+            2
+        } else if self.space.is_some() {
+            1
+        } else {
+            0
+        }
+    }
+}
+
+fn normalize_type_scope(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 pub fn default_task_type_color() -> String {

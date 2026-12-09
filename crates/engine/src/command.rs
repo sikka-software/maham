@@ -773,11 +773,15 @@ pub enum Command {
         folder: Option<String>,
         list: Option<String>,
     },
-    /// Adds a workspace task type with a generated stable id.
+    /// Adds a task type with a generated stable id. Scope fields keep it local
+    /// to a Space, folder, or list; all `None` adds a workspace type.
     AddTaskType {
         name: String,
         color: String,
         icon: String,
+        space: Option<String>,
+        folder: Option<String>,
+        list: Option<String>,
     },
     /// Renames or restyles a task type. Its id never changes.
     UpdateTaskType {

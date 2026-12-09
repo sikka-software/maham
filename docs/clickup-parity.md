@@ -1333,6 +1333,13 @@ still TODO.
   List (and its Folder and Space). Defaults apply only to tasks created in the
   matching scope. Reference: `target/ui-lab/field-scope/field-scope-created.png`,
   `field-scope-design.png`, and `field-scope-general.png`.
+- Task types use the same location scope. The task type manager's **Scope**
+  menu stores a workspace, Space, Folder, or List identity, labels scoped types,
+  filters the table's type catalogue and the New task dialog to the selected
+  List, and filters Space, Folder, and List default-task-type pickers to the
+  types that apply there. Reference:
+  `target/ui-lab/task-type-scope/task-type-scoped-created.png`,
+  `new-task-design.png`, and `new-task-general.png`.
 - Moving a List to another Space keeps its tasks and remaps any task status that
   the target catalogue does not contain, matching by group and then default.
   List duplication copies tasks, attachments, and List Info; field ids stay

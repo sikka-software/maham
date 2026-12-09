@@ -9,7 +9,7 @@ use egui::{
 };
 use maham_engine::{
     list_folder, list_name, list_space, Engine, Filter, ListFilter, ListTemplate, Priority,
-    WorkspaceConfig,
+    TaskTypeDef, WorkspaceConfig,
 };
 
 use crate::fonts;
@@ -1140,6 +1140,10 @@ impl NewTaskState {
         self.open
     }
 
+    pub fn list(&self) -> Option<&str> {
+        self.list.as_deref()
+    }
+
     pub fn open(&mut self, list: Option<String>) {
         self.open = true;
         self.title.clear();
@@ -1239,6 +1243,7 @@ impl NewTaskState {
         tokens: &Tokens,
         lists: &[String],
         config: &WorkspaceConfig,
+        task_types: &[TaskTypeDef],
     ) -> Option<NewTaskOutcome> {
         if !self.open {
             return None;
@@ -1250,6 +1255,15 @@ impl NewTaskState {
                 .default_status_for_list(self.list.as_deref())
                 .id
                 .clone();
+        }
+        if !task_types
+            .iter()
+            .any(|task_type| task_type.id == self.task_type)
+        {
+            self.task_type = task_types
+                .first()
+                .map(|task_type| task_type.id.clone())
+                .unwrap_or_else(|| DEFAULT_TASK_TYPE.to_owned());
         }
 
         let escape = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
@@ -1377,12 +1391,11 @@ impl NewTaskState {
                     ui.add_space(SPACE_2);
                     status_field(ui, tokens, &statuses, &mut self.status);
 
-                    if !config.task_types.is_empty() {
+                    if !task_types.is_empty() {
                         ui.add_space(SPACE_3);
                         widgets::field_label(ui, tokens, "Task type");
                         ui.add_space(SPACE_2);
-                        let type_options: Vec<(&str, Option<Color32>)> = config
-                            .task_types
+                        let type_options: Vec<(&str, Option<Color32>)> = task_types
                             .iter()
                             .map(|task_type| {
                                 (
@@ -1394,8 +1407,7 @@ impl NewTaskState {
                                 )
                             })
                             .collect();
-                        let type_selected = config
-                            .task_types
+                        let type_selected = task_types
                             .iter()
                             .position(|task_type| task_type.id == self.task_type);
                         if let Some(index) = widgets::segmented(
@@ -1405,7 +1417,7 @@ impl NewTaskState {
                             &type_options,
                             type_selected,
                         ) {
-                            self.task_type = config.task_types[index].id.clone();
+                            self.task_type = task_types[index].id.clone();
                         }
                     }
 

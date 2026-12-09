@@ -648,6 +648,20 @@ impl Engine {
         self.fields_for_list(task.list.as_deref())
     }
 
+    /// Task types visible for one list identity.
+    pub fn task_types_for_list(&self, list: Option<&str>) -> Vec<TaskTypeDef> {
+        self.config
+            .task_types_for_list(list)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Task types visible for the task's own list.
+    pub fn task_types_for_task(&self, task: &Task) -> Vec<TaskTypeDef> {
+        self.task_types_for_list(task.list.as_deref())
+    }
+
     pub fn columns(&self) -> &[ColumnConfig] {
         &self.config.columns
     }
@@ -1735,7 +1749,14 @@ impl Engine {
                 folder,
                 list,
             } => self.apply_status_template(&id, space, folder, list),
-            Command::AddTaskType { name, color, icon } => self.add_task_type(name, color, icon),
+            Command::AddTaskType {
+                name,
+                color,
+                icon,
+                space,
+                folder,
+                list,
+            } => self.add_task_type(name, color, icon, space, folder, list),
             Command::UpdateTaskType {
                 id,
                 name,
@@ -9839,11 +9860,16 @@ impl Engine {
         name: String,
         color: String,
         icon: String,
+        space: Option<String>,
+        folder: Option<String>,
+        list: Option<String>,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let name = validate_task_type_name(name)?;
         let color = validate_task_type_color(color)?;
         let icon = validate_task_type_icon(icon)?;
+        let (space, folder, list) =
+            self.resolve_definition_scope(space.as_deref(), folder.as_deref(), list.as_deref())?;
         let mut next = self.config.clone();
         if next
             .task_types
@@ -9868,6 +9894,9 @@ impl Engine {
             name: name.clone(),
             color,
             icon,
+            space,
+            folder,
+            list,
         });
         self.replace_config(next)?;
         Ok(Outcome::notice(format!("Task type '{name}' added")))
@@ -9937,6 +9966,9 @@ impl Engine {
                     name: "Task".to_owned(),
                     color: crate::model::default_task_type_color(),
                     icon: "list".to_owned(),
+                    space: None,
+                    folder: None,
+                    list: None,
                 },
             );
         }
@@ -10723,14 +10755,26 @@ impl Engine {
     }
 
     fn resolve_field_scope(&self, spec: &FieldSpec) -> Result<DefinitionScope, EngineError> {
-        let clean = |value: &Option<String>| {
+        self.resolve_definition_scope(
+            spec.space.as_deref(),
+            spec.folder.as_deref(),
+            spec.list.as_deref(),
+        )
+    }
+
+    fn resolve_definition_scope(
+        &self,
+        space: Option<&str>,
+        folder: Option<&str>,
+        list: Option<&str>,
+    ) -> Result<DefinitionScope, EngineError> {
+        let clean = |value: Option<&str>| {
             value
-                .as_deref()
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
         };
-        if let Some(list) = clean(&spec.list) {
+        if let Some(list) = clean(list) {
             let canonical = self
                 .lists
                 .iter()
@@ -10739,7 +10783,7 @@ impl Engine {
                 .ok_or_else(|| EngineError::ListNotFound(list.clone()))?;
             return Ok((None, None, Some(canonical)));
         }
-        if let Some(folder) = clean(&spec.folder) {
+        if let Some(folder) = clean(folder) {
             let canonical = self
                 .folders
                 .iter()
@@ -10750,7 +10794,7 @@ impl Engine {
                 })?;
             return Ok((None, Some(canonical), None));
         }
-        if let Some(space) = clean(&spec.space) {
+        if let Some(space) = clean(space) {
             let canonical = self
                 .spaces
                 .iter()
@@ -21031,6 +21075,103 @@ mod tests {
     }
 
     #[test]
+    fn task_type_definitions_scope_to_space_folder_and_list() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Work".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        for name in ["Design", "Marketing"] {
+            engine
+                .execute(Command::CreateList {
+                    space: "Work".to_owned(),
+                    folder: Some("Website".to_owned()),
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: None,
+                name: "General".to_owned(),
+            })
+            .unwrap();
+
+        let add = |engine: &mut Engine,
+                   name: &str,
+                   space: Option<&str>,
+                   folder: Option<&str>,
+                   list: Option<&str>| {
+            engine
+                .execute(Command::AddTaskType {
+                    name: name.to_owned(),
+                    color: "#00C2A8".to_owned(),
+                    icon: "flask".to_owned(),
+                    space: space.map(str::to_owned),
+                    folder: folder.map(str::to_owned),
+                    list: list.map(str::to_owned),
+                })
+                .unwrap()
+        };
+        add(&mut engine, "Research", None, None, None);
+        add(&mut engine, "Initiative", Some("Work"), None, None);
+        add(&mut engine, "Page", None, Some("Work/Website"), None);
+        add(
+            &mut engine,
+            "Design task",
+            None,
+            None,
+            Some("Work/Website/Design"),
+        );
+
+        let names = |engine: &Engine, list: Option<&str>| {
+            engine
+                .config()
+                .task_types_for_list(list)
+                .into_iter()
+                .map(|task_type| task_type.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&engine, Some("Work/Website/Design")),
+            vec![
+                "Task".to_owned(),
+                "Bug".to_owned(),
+                "Feature".to_owned(),
+                "Idea".to_owned(),
+                "Research".to_owned(),
+                "Initiative".to_owned(),
+                "Page".to_owned(),
+                "Design task".to_owned()
+            ]
+        );
+        assert!(names(&engine, Some("Work/Website/Marketing")).contains(&"Page".to_owned()));
+        assert!(!names(&engine, Some("Work/Website/Marketing")).contains(&"Design task".to_owned()));
+        assert!(names(&engine, Some("Work/General")).contains(&"Initiative".to_owned()));
+        assert!(!names(&engine, Some("Work/General")).contains(&"Page".to_owned()));
+        assert_eq!(names(&engine, None).len(), 5);
+
+        assert!(engine
+            .execute(Command::AddTaskType {
+                name: "Missing".to_owned(),
+                color: "#00C2A8".to_owned(),
+                icon: "flask".to_owned(),
+                space: None,
+                folder: None,
+                list: Some("Work/Missing".to_owned()),
+            })
+            .is_err());
+    }
+
+    #[test]
     fn task_types_can_be_added_and_updated() {
         let (mut engine, dir) = engine_with_temp_workspace();
         engine
@@ -21038,6 +21179,9 @@ mod tests {
                 name: "Research".to_owned(),
                 color: "#00c2a8".to_owned(),
                 icon: "flask".to_owned(),
+                space: None,
+                folder: None,
+                list: None,
             })
             .unwrap();
         let research = engine
@@ -21103,6 +21247,9 @@ mod tests {
                 name: "Research".to_owned(),
                 color: "#00C2A8".to_owned(),
                 icon: "flask".to_owned(),
+                space: None,
+                folder: None,
+                list: None,
             })
             .unwrap();
         let research = engine
@@ -21179,6 +21326,9 @@ mod tests {
                 name: "bug".to_owned(),
                 color: "#E93D82".to_owned(),
                 icon: "bug".to_owned(),
+                space: None,
+                folder: None,
+                list: None,
             })
             .unwrap_err();
         assert!(duplicate.to_string().contains("already exists"));
@@ -21188,6 +21338,9 @@ mod tests {
                 name: "Research".to_owned(),
                 color: "teal".to_owned(),
                 icon: "flask".to_owned(),
+                space: None,
+                folder: None,
+                list: None,
             })
             .unwrap_err();
         assert!(color.to_string().contains("six-digit hex"));
@@ -21197,6 +21350,9 @@ mod tests {
                 name: "Research".to_owned(),
                 color: "#00C2A8".to_owned(),
                 icon: "rocket".to_owned(),
+                space: None,
+                folder: None,
+                list: None,
             })
             .unwrap_err();
         assert!(icon.to_string().contains("Unknown task type icon"));
@@ -21206,6 +21362,9 @@ mod tests {
                 name: "   ".to_owned(),
                 color: "#00C2A8".to_owned(),
                 icon: "flask".to_owned(),
+                space: None,
+                folder: None,
+                list: None,
             })
             .unwrap_err();
         assert!(empty.to_string().contains("needs a name"));
@@ -21223,6 +21382,9 @@ mod tests {
                 name: "Research".to_owned(),
                 color: "#00C2A8".to_owned(),
                 icon: "flask".to_owned(),
+                space: None,
+                folder: None,
+                list: None,
             })
             .unwrap();
         engine

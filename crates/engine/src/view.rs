@@ -1958,6 +1958,28 @@ impl WorkspaceConfig {
         self.fields_for_location(list.and_then(list_space), list.and_then(list_folder), list)
     }
 
+    /// Task types visible at one location: workspace types first, then Space,
+    /// folder, and list definitions in creation order.
+    pub fn task_types_for_location(
+        &self,
+        space: Option<&str>,
+        folder: Option<&str>,
+        list: Option<&str>,
+    ) -> Vec<&TaskTypeDef> {
+        let mut types: Vec<&TaskTypeDef> = self
+            .task_types
+            .iter()
+            .filter(|task_type| task_type.applies_to(space, folder, list))
+            .collect();
+        types.sort_by_key(|task_type| task_type.scope_rank());
+        types
+    }
+
+    /// Task types visible for a list identity.
+    pub fn task_types_for_list(&self, list: Option<&str>) -> Vec<&TaskTypeDef> {
+        self.task_types_for_location(list.and_then(list_space), list.and_then(list_folder), list)
+    }
+
     pub fn default_task_type_for_list(&self, list: Option<&str>) -> Option<&str> {
         let list = list?;
         if let Some(task_type) = self
@@ -2582,24 +2604,36 @@ pub fn default_task_types() -> Vec<TaskTypeDef> {
             name: "Task".to_owned(),
             color: "#7B68EE".to_owned(),
             icon: "list".to_owned(),
+            space: None,
+            folder: None,
+            list: None,
         },
         TaskTypeDef {
             id: "bug".to_owned(),
             name: "Bug".to_owned(),
             color: "#E93D82".to_owned(),
             icon: "bug".to_owned(),
+            space: None,
+            folder: None,
+            list: None,
         },
         TaskTypeDef {
             id: "feature".to_owned(),
             name: "Feature".to_owned(),
             color: "#4A9EFF".to_owned(),
             icon: "sparkles".to_owned(),
+            space: None,
+            folder: None,
+            list: None,
         },
         TaskTypeDef {
             id: "idea".to_owned(),
             name: "Idea".to_owned(),
             color: "#F9D900".to_owned(),
             icon: "lightbulb".to_owned(),
+            space: None,
+            folder: None,
+            list: None,
         },
     ]
 }
@@ -2620,6 +2654,7 @@ fn normalize_task_types(task_types: &mut Vec<TaskTypeDef>) {
         if !crate::model::is_task_type_icon(&task_type.icon) {
             task_type.icon = "list".to_owned();
         }
+        task_type.normalize_scope();
         !task_type.id.is_empty() && !task_type.name.is_empty() && seen.insert(task_type.id.clone())
     });
     if task_types.is_empty() {
@@ -2633,6 +2668,9 @@ fn normalize_task_types(task_types: &mut Vec<TaskTypeDef>) {
                 name: "Task".to_owned(),
                 color: crate::model::default_task_type_color(),
                 icon: "list".to_owned(),
+                space: None,
+                folder: None,
+                list: None,
             },
         );
     }
@@ -2887,6 +2925,23 @@ views:
             parsed.scope_label().as_deref(),
             Some("List · Work/Website/Design")
         );
+
+        let mut scoped_type = TaskTypeDef {
+            id: "design-task".to_owned(),
+            name: "Design task".to_owned(),
+            color: "#7B68EE".to_owned(),
+            icon: "list".to_owned(),
+            space: None,
+            folder: None,
+            list: Some("Work/Website/Design".to_owned()),
+        };
+        let yaml = serde_yaml_ng::to_string(&scoped_type).expect("scoped task type serializes");
+        assert!(yaml.contains("list: Work/Website/Design"));
+        let parsed: TaskTypeDef = serde_yaml_ng::from_str(&yaml).expect("scoped type reloads");
+        assert_eq!(parsed, scoped_type);
+        scoped_type.space = Some("Work".to_owned());
+        scoped_type.normalize_scope();
+        assert_eq!(scoped_type.space, None);
     }
 
     #[test]

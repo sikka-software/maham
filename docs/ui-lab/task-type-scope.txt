@@ -1,0 +1,32 @@
+# Scoped task types: create a task type for one List, show its scope in the
+# manager, then confirm New task offers it in that List but not another.
+# Run from the repository root with a workspace that has a folder and two lists:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/task-type-scope-workspace `
+#       --script docs/ui-lab/task-type-scope.txt --out target/ui-lab/task-type-scope
+resize 1440x1200
+hotkey ctrl+k
+type "settings"
+key Enter
+click "Manage task types"
+click "Add task type"
+click "Scope: Workspace"
+click_nth "List · Work/Website/Design" 0
+click "Task type name"
+type "Design task"
+click "Save task type"
+shot task-type-scoped-created
+click "Close"
+click "Done"
+click "Design"
+hotkey ctrl+k
+type "new task"
+key Enter
+shot new-task-design
+key Escape
+click "General"
+hotkey ctrl+k
+type "new task"
+key Enter
+shot new-task-general

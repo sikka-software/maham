@@ -9,7 +9,7 @@ resize 1440x1000
 click "Design"
 click "Columns"
 click "Create new"
-click "Workspace"
+click "Scope: Workspace"
 click_contains "Work/Website/Design"
 click "Field name"
 type "Design stage"
