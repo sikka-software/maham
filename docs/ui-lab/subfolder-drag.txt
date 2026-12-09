@@ -1,0 +1,19 @@
+# Subfolder drag: create a second top-level folder and a subfolder, then drag
+# the subfolder from its parent onto the other folder. Run from the repository
+# root with a workspace that has a folder (Website) under a Space:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/subfolder-drag-workspace `
+#       --script docs/ui-lab/subfolder-drag.txt --out target/ui-lab/subfolder-drag
+resize 1440x1000
+right_click "Work"
+click "New folder"
+type "Archive"
+click "Create Folder"
+right_click "Website"
+click "New subfolder"
+type "Studio"
+click "Create Subfolder"
+shot subfolder-drag-before
+drag "Studio" 0 -123
+shot subfolder-drag-after

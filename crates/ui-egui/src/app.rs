@@ -5924,6 +5924,7 @@ impl MahamApp {
         let mut pending_task_move: Option<(String, String)> = None;
         let mut pending_list_move: Option<(String, String, Option<String>)> = None;
         let mut pending_folder_move: Option<(String, String)> = None;
+        let mut pending_subfolder_move: Option<(String, String)> = None;
         let workspace_label = self.workspace_label();
         let counts = self.engine.counts();
         let active_filter = self.engine.filter();
@@ -6644,14 +6645,22 @@ impl MahamApp {
                                         ui.close();
                                     }
                                 });
-                                if !is_subfolder {
-                                    begin_folder_drag(ui, &folder_row.response, folder);
-                                }
+                                begin_folder_drag(ui, &folder_row.response, folder);
                                 if let Some(from) =
                                     space_row_list_drop(ui, &tokens, &folder_row.response)
                                 {
                                     pending_list_move =
                                         Some((from, space.clone(), Some(folder_rel.to_owned())));
+                                }
+                                if !is_subfolder {
+                                    if let Some(from) = folder_row_folder_drop(
+                                        ui,
+                                        &tokens,
+                                        &folder_row.response,
+                                        folder,
+                                    ) {
+                                        pending_subfolder_move = Some((from, folder.clone()));
+                                    }
                                 }
 
                                 if folder_collapsed {
@@ -6989,6 +6998,16 @@ impl MahamApp {
                 Err(err) => self.toast.error(format!("Could not move folder: {err}")),
             }
         }
+        if let Some((from, folder)) = pending_subfolder_move {
+            match self.engine.execute(Command::MoveSubfolder { from, folder }) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.info(notice);
+                    }
+                }
+                Err(err) => self.toast.error(format!("Could not move subfolder: {err}")),
+            }
+        }
     }
 
     /// ClickUp's Spaces sidebar: a hierarchy-only rail with a workspace-level
@@ -7020,6 +7039,7 @@ impl MahamApp {
         let mut pending_task_move: Option<(String, String)> = None;
         let mut pending_list_move: Option<(String, String, Option<String>)> = None;
         let mut pending_folder_move: Option<(String, String)> = None;
+        let mut pending_subfolder_move: Option<(String, String)> = None;
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -7399,12 +7419,17 @@ impl MahamApp {
                                 ui.close();
                             }
                         });
-                        if !is_subfolder {
-                            begin_folder_drag(ui, &folder_row.response, folder);
-                        }
+                        begin_folder_drag(ui, &folder_row.response, folder);
                         if let Some(from) = space_row_list_drop(ui, tokens, &folder_row.response) {
                             pending_list_move =
                                 Some((from, space.clone(), Some(folder_rel.to_owned())));
+                        }
+                        if !is_subfolder {
+                            if let Some(from) =
+                                folder_row_folder_drop(ui, tokens, &folder_row.response, folder)
+                            {
+                                pending_subfolder_move = Some((from, folder.clone()));
+                            }
                         }
                         if folder_collapsed {
                             continue;
@@ -7664,6 +7689,16 @@ impl MahamApp {
                     }
                 }
                 Err(err) => self.toast.error(format!("Could not move folder: {err}")),
+            }
+        }
+        if let Some((from, folder)) = pending_subfolder_move {
+            match self.engine.execute(Command::MoveSubfolder { from, folder }) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.info(notice);
+                    }
+                }
+                Err(err) => self.toast.error(format!("Could not move subfolder: {err}")),
             }
         }
     }
@@ -30930,6 +30965,31 @@ fn begin_folder_drag(ui: &Ui, response: &egui::Response, key: &str) {
             },
         );
     }
+}
+
+/// Paints the drop highlight while a subfolder is dragged over a top-level
+/// folder row and returns the dragged subfolder identity on release.
+fn folder_row_folder_drop(
+    ui: &Ui,
+    tokens: &Tokens,
+    response: &egui::Response,
+    target: &str,
+) -> Option<String> {
+    let payload = egui::DragAndDrop::payload::<widgets::FolderDrag>(ui.ctx())?;
+    if !response.contains_pointer() || payload.key.eq_ignore_ascii_case(target) {
+        return None;
+    }
+    ui.painter().rect_stroke(
+        response.rect,
+        CornerRadius::same(5),
+        Stroke::new(1.0, tokens.accent),
+        egui::StrokeKind::Inside,
+    );
+    if ui.ctx().input(|input| input.pointer.primary_released()) {
+        return egui::DragAndDrop::take_payload::<widgets::FolderDrag>(ui.ctx())
+            .map(|drag| drag.key.clone());
+    }
+    None
 }
 
 /// Paints the drop highlight while a folder is dragged over a space row and

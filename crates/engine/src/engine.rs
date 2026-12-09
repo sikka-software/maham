@@ -1547,6 +1547,7 @@ impl Engine {
             Command::CreateSubfolder { folder, name } => self.create_subfolder(folder, name),
             Command::RenameFolder { from, to } => self.rename_folder(from, to),
             Command::MoveFolder { from, space } => self.move_folder(from, space),
+            Command::MoveSubfolder { from, folder } => self.move_subfolder(from, folder),
             Command::DeleteFolder { name } => self.delete_folder(name),
             Command::ArchiveFolder { folder } => self.archive_folder(folder),
             Command::DuplicateFolder { folder } => self.duplicate_folder(folder),
@@ -2817,6 +2818,12 @@ impl Engine {
             Command::MoveFolder { from, space } => Some(make(
                 "MoveFolder",
                 format!("Moved folder \"{from}\" to space \"{space}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::MoveSubfolder { from, folder } => Some(make(
+                "MoveSubfolder",
+                format!("Moved subfolder \"{from}\" to \"{folder}\""),
                 None,
                 AuditSnapshot::Always,
             )),
@@ -8807,6 +8814,91 @@ impl Engine {
     fn move_folder(&mut self, from: String, space: String) -> Result<Outcome, EngineError> {
         let name = list_name(&from).to_owned();
         self.relocate_folder(from, name, Some(space))
+    }
+
+    fn move_subfolder(&mut self, from: String, folder: String) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let from = self
+            .folders
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(from.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Folder '{from}' was not found")))?;
+        let (space, rest) =
+            split_list_key(&from).ok_or_else(|| EngineError::InvalidList(from.clone()))?;
+        let Some(space) = space else {
+            return Err(EngineError::InvalidList(
+                "A folder must belong to a space".to_owned(),
+            ));
+        };
+        if !rest.contains('/') {
+            return Err(EngineError::InvalidList(
+                "Only subfolders can move between folders".to_owned(),
+            ));
+        }
+        let target_parent = self
+            .folders
+            .iter()
+            .find(|candidate| candidate.eq_ignore_ascii_case(folder.trim()))
+            .cloned()
+            .ok_or_else(|| EngineError::InvalidList(format!("Folder '{folder}' was not found")))?;
+        if list_space(&target_parent) != Some(space) || list_folder(&target_parent).is_some() {
+            return Err(EngineError::InvalidList(
+                "Subfolders move between top-level folders in the same Space".to_owned(),
+            ));
+        }
+        let name = list_name(&from);
+        let target = format!("{target_parent}/{name}");
+        if target.eq_ignore_ascii_case(&from) {
+            return Ok(Outcome::none());
+        }
+        if self
+            .folders
+            .iter()
+            .any(|existing| existing != &from && existing.eq_ignore_ascii_case(&target))
+        {
+            return Err(EngineError::InvalidList(format!(
+                "A folder named '{name}' already exists"
+            )));
+        }
+        {
+            let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+            store.rename_folder(&from, &target)?;
+        }
+        self.config.rename_list_meta_prefix(&from, &target);
+        self.config.rename_list_statuses_prefix(&from, &target);
+        self.config.rename_folder_meta(&from, &target);
+        self.save_config()?;
+        self.folders.retain(|existing| existing != &from);
+        self.folders.push(target.clone());
+        self.folders.sort_by_key(|name| name.to_lowercase());
+        if let ListFilter::List(active) = self.list_filter.clone() {
+            if list_space(&active) == Some(space) {
+                if let Some(name) = active.strip_prefix(&format!("{from}/")).map(str::to_owned) {
+                    let folder_rel = target.strip_prefix(&format!("{space}/")).unwrap_or(&target);
+                    self.list_filter =
+                        ListFilter::List(list_key_in(space, Some(folder_rel), &name));
+                }
+            }
+        }
+        if let ListFilter::Folder {
+            space: active_space,
+            folder,
+        } = self.list_filter.clone()
+        {
+            let from_rel = from.strip_prefix(&format!("{space}/")).unwrap_or(&from);
+            if active_space == space && folder.eq_ignore_ascii_case(from_rel) {
+                let target_rel = target.strip_prefix(&format!("{space}/")).unwrap_or(&target);
+                self.list_filter = ListFilter::Folder {
+                    space: space.to_owned(),
+                    folder: target_rel.to_owned(),
+                };
+            }
+        }
+        self.reload_from_store(true)?;
+        Ok(Outcome::notice(format!(
+            "Subfolder moved to '{target_parent}'"
+        )))
     }
 
     /// Renames a folder or moves it into another Space. Both paths keep every
@@ -19542,6 +19634,68 @@ mod tests {
             })
             .unwrap();
         assert!(!engine.folders().contains(&"Work/Website/Studio".to_owned()));
+    }
+
+    #[test]
+    fn subfolders_move_between_top_level_folders() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        for name in ["One", "Two"] {
+            engine
+                .execute(Command::CreateFolder {
+                    space: "Work".to_owned(),
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::CreateSubfolder {
+                folder: "Work/One".to_owned(),
+                name: "Studio".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: Some("One/Studio".to_owned()),
+                name: "Sketches".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Moved sketch".to_owned(),
+                list: Some("Work/One/Studio/Sketches".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let id = engine.task(&key).unwrap().id.clone();
+        engine
+            .execute(Command::MoveSubfolder {
+                from: "Work/One/Studio".to_owned(),
+                folder: "Work/Two".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.folders().contains(&"Work/Two/Studio".to_owned()));
+        assert!(engine
+            .lists()
+            .contains(&"Work/Two/Studio/Sketches".to_owned()));
+        assert_eq!(
+            engine
+                .tasks()
+                .iter()
+                .find(|task| task.id == id)
+                .unwrap()
+                .list
+                .as_deref(),
+            Some("Work/Two/Studio/Sketches")
+        );
+        assert!(dir.path().join("tasks/Work/Two/Studio/Sketches").is_dir());
+        assert!(!dir.path().join("tasks/Work/One/Studio").exists());
     }
 
     #[test]

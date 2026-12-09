@@ -286,8 +286,10 @@ still TODO.
   sidebar renders subfolders indented between their parent folder and its direct
   lists; folder menus create and rename subfolders, and list create/move/rename/
   duplicate keep the full subfolder path. Subfolder rows open the same colour,
-  icon, privacy, settings, archive, and restore flows as top-level folders.
-  Reference: `target/ui-lab/subfolder/subfolder-list-created.png`.
+  icon, privacy, settings, archive, and restore flows as top-level folders, and
+  dragging a subfolder onto another top-level folder moves its whole tree.
+  Reference: `target/ui-lab/subfolder/subfolder-list-created.png` and
+  `target/ui-lab/subfolder-drag/subfolder-drag-after.png`.
 - List header: breadcrumb with list icon and star, `...` actions, add task.
 - View tabs: saved views from `views` in `tasks/.maham.yaml`. The default set is
   Board, Calendar, and List. Right click a tab for Rename and Delete (the last

@@ -715,6 +715,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/subfolder.txt --out target/ui-lab/subfolder
 ```
 
+[`subfolder-drag.txt`](ui-lab/subfolder-drag.txt) drags a subfolder onto
+another top-level folder and captures the moved tree:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/subfolder-drag-workspace \
+    --script docs/ui-lab/subfolder-drag.txt --out target/ui-lab/subfolder-drag
+```
+
 [`folder-duplicate.txt`](ui-lab/folder-duplicate.txt) duplicates a Folder with
 its lists and tasks:
 

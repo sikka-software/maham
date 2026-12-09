@@ -473,6 +473,13 @@ pub enum Command {
         from: String,
         space: String,
     },
+    /// Moves a subfolder into another top-level folder in the same Space.
+    MoveSubfolder {
+        /// Subfolder identity (`Space/Folder/Subfolder`).
+        from: String,
+        /// Destination top-level folder identity (`Space/Folder`).
+        folder: String,
+    },
     /// Deletes an empty folder. Its lists must be removed or moved first.
     DeleteFolder {
         name: String,

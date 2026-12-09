@@ -680,7 +680,7 @@ impl TaskStore for MemoryTaskStore {
     }
 
     fn rename_folder(&mut self, from: &str, to: &str) -> Result<(), StoreError> {
-        let (Some(_space), old_name) =
+        let (Some(_space), _old_name) =
             split_list_key(from).ok_or_else(|| StoreError::InvalidList(from.to_owned()))?
         else {
             return Err(StoreError::InvalidList(
@@ -694,11 +694,6 @@ impl TaskStore for MemoryTaskStore {
                 "A folder must belong to a space".to_owned(),
             ));
         };
-        if old_name.contains('/') || new_name.contains('/') {
-            return Err(StoreError::InvalidList(
-                "Folders cannot be nested inside folders".to_owned(),
-            ));
-        }
         if !self.folders.contains(from) {
             return Err(StoreError::FolderNotFound(from.to_owned()));
         }
