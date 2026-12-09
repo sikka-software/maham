@@ -69,9 +69,26 @@ and `resources`.
 | `task_move` | write | Move to a List or the inbox |
 | `task_comment` | write | Append a comment |
 | `task_delete` | write | Move a task to the trash; requires `confirm: true` |
+| `task_set_field` | write | Set or clear one custom field by id or name |
+| `task_set_dependencies` | write | Replace the tasks a task is waiting on |
+| `task_set_related` | write | Replace non-blocking related links |
+| `task_time_start` / `task_time_stop` | write | Start or stop the task timer |
+| `task_time_add` | write | Add a completed time entry in seconds |
+| `task_checklist_add` | write | Append a checklist |
+| `task_checklist_item_add` | write | Add an item by checklist id or name |
+| `task_checklist_item_done` | write | Mark an item done or not done by id or text |
+| `goals_list` | read | Active Goals with targets and progress |
+| `goal_create` / `goal_update` | write | Create or update a Goal |
+| `views_list` | read | Saved views |
+| `fields_list` | read | Custom field definitions |
+| `field_add` / `field_delete` | write | Create or delete a custom field, optionally scoped |
 | `search` | read | Workspace search across tasks, Docs, Lists, Spaces, Goals, and files |
 | `docs_list` | read | Non-archived Docs |
 | `doc_get` | read | One Doc by id or title |
+
+`task_get` and the write tools return checklists with item ids, custom field
+values, dependencies, reminders, and time entries, so an agent can discover the
+ids that later calls need.
 
 Tool results are JSON text in a `text` content block. Failures set
 `isError: true` and keep the message in the text block, so agents can correct

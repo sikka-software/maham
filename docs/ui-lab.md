@@ -1149,6 +1149,16 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 The scratch workspace folder must exist first. The scripts only read it and
 write screenshots, never preferences.
 
+[`create-menu.txt`](ui-lab/create-menu.txt) opens the workspace-bar **Create**
+split chip, shows the shared task/Doc/Whiteboard/Dashboard/List/Folder/Space/
+Goal/template menu, then creates a Doc from it:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/create-menu-workspace \
+    --script docs/ui-lab/create-menu.txt --out target/ui-lab/create-menu
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |

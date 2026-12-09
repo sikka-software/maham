@@ -236,6 +236,11 @@ still TODO.
 - 64 px rail slot with a floating 52 px rail panel (6 px gutter), 62 px items,
   18 px icons, active glow, and open-task badge: Home, Spaces, Docs, Dashboard,
   Goals, More, then Labs, Install, Invite.
+- Workspace bar: workspace pill, back/forward, centred search, a **Create**
+  split chip (plus, label, chevron), then the profile cluster. The chip and
+  both sidebar create buttons open one shared menu: New task, New Doc, New
+  Whiteboard, New Dashboard, New list, New folder, New Space, New Goal, and
+  New from template. Forms and Chat stay out of scope.
 - Sidebar: ClickUp's Home structure at 30 px rows with a 40 px header - 16 px
   semibold title; the resting header is one 46 x 33 outlined capsule with a
   26 px Create half and a 20 px Collapse half. Search lives in the workspace
@@ -258,8 +263,8 @@ still TODO.
   Folder`, and `Create List` are wide modal sheets with an icon tile, name
   field, space/folder selector, and a right-aligned primary action in a divided
   footer. The list row's `+` opens New task with that list preselected; the
-  space/folder `+` opens the create menu (New list / New folder where relevant /
-  New task / New doc).
+  space/folder `+` and the top-bar **Create** chip open the shared create menu.
+  Reference: `target/ui-lab/create-menu/create-menu.png`.
 - `Create a Space` follows ClickUp's Details step exactly: 580 px sheet, 12 px
   radius, 24 px body padding, semibold `Create a Space` title, the ClickUp
   description sentence, an `Icon & name` label with a 34 px coloured initial

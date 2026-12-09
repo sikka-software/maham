@@ -329,6 +329,20 @@ enum ViewPickerAction {
     Whiteboards,
 }
 
+/// One entry in the workspace-wide Create menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CreateAction {
+    Task,
+    Doc,
+    Whiteboard,
+    Dashboard,
+    List,
+    Folder,
+    Space,
+    Goal,
+    FromTemplate,
+}
+
 pub struct MahamApp {
     engine: Engine,
     platform: Box<dyn Platform>,
@@ -1556,6 +1570,47 @@ impl MahamApp {
         self.new_task.apply_default_status(default_status);
         if let Some(task_type) = default_task_type {
             self.new_task.apply_default_task_type(task_type);
+        }
+    }
+
+    /// Runs one entry from the shared Create menu.
+    fn apply_create_action(&mut self, action: CreateAction) {
+        if !self.engine.has_workspace() {
+            self.toast.info("Open a workspace first");
+            return;
+        }
+        match action {
+            CreateAction::Task => self.open_new_task(),
+            CreateAction::Doc => {
+                self.open_docs();
+                self.create_doc_page(None);
+            }
+            CreateAction::Whiteboard => {
+                self.open_whiteboards();
+                self.whiteboards_page.open_create();
+            }
+            CreateAction::Dashboard => {
+                self.open_dashboard();
+                self.dashboard_cards_open = true;
+            }
+            CreateAction::List => self.open_new_list(None),
+            CreateAction::Folder => {
+                let space = self
+                    .status_scope_space()
+                    .or_else(|| self.engine.spaces().first().cloned());
+                match space {
+                    Some(space) => self.open_new_folder(&space),
+                    None => self.open_new_space(),
+                }
+            }
+            CreateAction::Space => self.open_new_space(),
+            CreateAction::Goal => {
+                self.open_goals();
+                self.goal_editor = Some(GoalEditor::new());
+            }
+            CreateAction::FromTemplate => {
+                self.template_picker = Some(TemplatePickerKind::List);
+            }
         }
     }
 
@@ -4803,6 +4858,7 @@ impl MahamApp {
     fn show_workspace_bar(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
         let workspace_color = self.workspace_color();
+        let mut create_action: Option<CreateAction> = None;
         Panel::top("workspacebar")
             .exact_size(WORKSPACE_BAR_HEIGHT)
             .show_separator_line(false)
@@ -4918,6 +4974,67 @@ impl MahamApp {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(center), |ui| {
                     self.search_field(ui, &tokens, center.width());
                 });
+
+                // ClickUp keeps Create next to search: a split chip whose main
+                // half opens the workspace-wide create menu.
+                let create_rect = Rect::from_min_size(
+                    egui::pos2(center.right() + 8.0, center.center().y - 14.0),
+                    egui::vec2(96.0, 28.0),
+                );
+                let create_response = ui.interact(
+                    create_rect,
+                    ui.scope_id().with("workspace-create"),
+                    Sense::click(),
+                );
+                create_response
+                    .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Create"));
+                ui.painter().rect(
+                    create_rect,
+                    CornerRadius::same(8),
+                    if create_response.hovered() {
+                        tokens.panel_hover
+                    } else {
+                        tokens.pill
+                    },
+                    Stroke::new(1.0, tokens.border),
+                    egui::StrokeKind::Inside,
+                );
+                widgets::paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(
+                        egui::pos2(create_rect.left() + 16.0, create_rect.center().y),
+                        egui::vec2(13.0, 13.0),
+                    ),
+                    Icon::Plus,
+                    tokens.text,
+                    Color32::TRANSPARENT,
+                );
+                ui.painter().text(
+                    egui::pos2(create_rect.left() + 28.0, create_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    "Create",
+                    fonts::medium(12.0),
+                    tokens.text,
+                );
+                widgets::paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(
+                        egui::pos2(create_rect.right() - 12.0, create_rect.center().y),
+                        egui::vec2(10.0, 10.0),
+                    ),
+                    Icon::ChevronDown,
+                    tokens.text_muted,
+                    Color32::TRANSPARENT,
+                );
+                egui::Popup::menu(&create_response)
+                    .anchor(egui::PopupAnchor::ParentRect(create_rect))
+                    .align(egui::RectAlign::BOTTOM_START)
+                    .gap(4.0)
+                    .show(|ui| {
+                        if let Some(action) = create_menu(ui, &tokens) {
+                            create_action = Some(action);
+                        }
+                    });
 
                 let avatar_center = egui::pos2(rect.right() - 34.0, rect.center().y);
                 let avatar = Rect::from_center_size(avatar_center, egui::vec2(26.0, 26.0));
@@ -5152,6 +5269,10 @@ impl MahamApp {
                     }
                 }
             });
+
+        if let Some(action) = create_action {
+            self.apply_create_action(action);
+        }
     }
 
     fn open_search(&mut self, query: Option<String>) {
@@ -6106,7 +6227,6 @@ impl MahamApp {
 
     fn show_sidebar(&mut self, ui: &mut Ui) {
         let tokens = self.tokens;
-        let mut create_list = false;
         let mut create_list_space: Option<String> = None;
         let mut create_list_folder: Option<(String, String)> = None;
         let mut create_subfolder_parent: Option<String> = None;
@@ -6114,8 +6234,8 @@ impl MahamApp {
         let mut create_task_in_list: Option<String> = None;
         let mut create_space = false;
         let mut create_folder_space: Option<String> = None;
-        let mut open_templates = false;
         let mut new_doc = false;
+        let mut create_action: Option<CreateAction> = None;
         let mut pending_rename: Option<String> = None;
         let mut pending_delete: Option<String> = None;
         let mut pending_space_rename: Option<String> = None;
@@ -6249,42 +6369,8 @@ impl MahamApp {
                             capsule_fill,
                         );
                         egui::Popup::menu(&plus).show(|ui| {
-                            widgets::menu_ui(ui, &tokens);
-                            if widgets::menu_item(ui, &tokens, Icon::List, "New list", MENU_BLUE)
-                                .clicked()
-                            {
-                                create_list = true;
-                                ui.close();
-                            }
-                            if widgets::menu_item(
-                                ui,
-                                &tokens,
-                                Icon::CheckCircle,
-                                "New task",
-                                MENU_PURPLE,
-                            )
-                            .clicked()
-                            {
-                                create_task = true;
-                                ui.close();
-                            }
-                            if widgets::menu_item(ui, &tokens, Icon::Planet, "New space", MENU_BLUE)
-                                .clicked()
-                            {
-                                create_space = true;
-                                ui.close();
-                            }
-                            if widgets::menu_item(
-                                ui,
-                                &tokens,
-                                Icon::Layers,
-                                "New from template",
-                                MENU_BLUE,
-                            )
-                            .clicked()
-                            {
-                                open_templates = true;
-                                ui.close();
+                            if let Some(action) = create_menu(ui, &tokens) {
+                                create_action = Some(action);
                             }
                         });
                         if collapse.clicked() {
@@ -7097,9 +7183,6 @@ impl MahamApp {
                 });
             });
 
-        if open_templates {
-            self.template_picker = Some(TemplatePickerKind::List);
-        }
         if create_space {
             self.open_new_space();
         } else if let Some(space) = create_folder_space {
@@ -7110,16 +7193,18 @@ impl MahamApp {
             self.open_new_list_in(Some(space), Some(folder));
         } else if let Some(space) = create_list_space {
             self.open_new_list(Some(space));
-        } else if create_list {
-            self.open_new_list(None);
         }
         if let Some(list) = create_task_in_list {
             self.open_new_task_in(Some(list));
         } else if create_task {
             self.open_new_task();
         }
+        if let Some(action) = create_action {
+            self.apply_create_action(action);
+        }
         if new_doc {
-            self.toast.info("Docs aren't part of Maham yet");
+            self.open_docs();
+            self.create_doc_page(None);
         }
         if let Some(from) = pending_rename {
             self.list_editor.open_rename(&from);
@@ -7234,12 +7319,12 @@ impl MahamApp {
     fn show_spaces_sidebar(&mut self, ui: &mut Ui, tokens: &Tokens) {
         let mut create_space = false;
         let mut create_folder_space: Option<String> = None;
-        let mut open_templates = false;
         let mut create_list_space: Option<String> = None;
         let mut create_list_folder: Option<(String, String)> = None;
         let mut create_subfolder_parent: Option<String> = None;
         let mut create_task_in_list: Option<String> = None;
         let mut new_doc = false;
+        let mut create_action: Option<CreateAction> = None;
         let mut pending_rename: Option<String> = None;
         let mut pending_delete: Option<String> = None;
         let mut pending_space_rename: Option<String> = None;
@@ -7311,48 +7396,8 @@ impl MahamApp {
                     .align(egui::RectAlign::BOTTOM_END)
                     .gap(4.0)
                     .show(|ui| {
-                        widgets::menu_ui(ui, tokens);
-                        if widgets::menu_item(ui, tokens, Icon::Planet, "New space", MENU_BLUE)
-                            .clicked()
-                        {
-                            create_space = true;
-                            ui.close();
-                        }
-                        if widgets::menu_item(
-                            ui,
-                            tokens,
-                            Icon::Layers,
-                            "New from template",
-                            MENU_BLUE,
-                        )
-                        .clicked()
-                        {
-                            open_templates = true;
-                            ui.close();
-                        }
-                        if widgets::menu_item(ui, tokens, Icon::Folder, "New folder", MENU_BLUE)
-                            .clicked()
-                        {
-                            if let Some(space) = self.engine.spaces().first().cloned() {
-                                create_folder_space = Some(space);
-                            } else {
-                                create_space = true;
-                            }
-                            ui.close();
-                        }
-                        if widgets::menu_item(ui, tokens, Icon::List, "New list", MENU_BLUE)
-                            .clicked()
-                        {
-                            create_list_space = self.engine.spaces().first().cloned();
-                            if create_list_space.is_none() {
-                                create_space = true;
-                            }
-                            ui.close();
-                        }
-                        if widgets::menu_item(ui, tokens, Icon::Doc, "New doc", MENU_BLUE).clicked()
-                        {
-                            new_doc = true;
-                            ui.close();
+                        if let Some(action) = create_menu(ui, tokens) {
+                            create_action = Some(action);
                         }
                     });
             });
@@ -7790,9 +7835,6 @@ impl MahamApp {
                 ui.add_space(8.0);
             });
 
-        if open_templates {
-            self.template_picker = Some(TemplatePickerKind::List);
-        }
         if create_space {
             self.open_new_space();
         }
@@ -7811,8 +7853,12 @@ impl MahamApp {
         if let Some(list) = create_task_in_list {
             self.open_new_task_in(Some(list));
         }
+        if let Some(action) = create_action {
+            self.apply_create_action(action);
+        }
         if new_doc {
-            self.toast.info("Docs aren't part of Maham yet");
+            self.open_docs();
+            self.create_doc_page(None);
         }
         if let Some(from) = pending_rename {
             self.list_editor.open_rename(&from);
@@ -31040,6 +31086,54 @@ fn folder_menu(
         *delete = Some(folder.to_owned());
         ui.close();
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+/// The workspace-wide Create menu shared by the workspace bar and both
+/// sidebar headers. Forms, Chat, and Sheets stay out of scope, so the menu
+/// only offers entities this build can actually open.
+fn create_menu(ui: &mut Ui, tokens: &Tokens) -> Option<CreateAction> {
+    let mut action = None;
+    widgets::menu_ui(ui, tokens);
+    if widgets::menu_item(ui, tokens, Icon::CheckCircle, "New task", MENU_PURPLE).clicked() {
+        action = Some(CreateAction::Task);
+        ui.close();
+    }
+    if widgets::menu_item(ui, tokens, Icon::Doc, "New Doc", MENU_BLUE).clicked() {
+        action = Some(CreateAction::Doc);
+        ui.close();
+    }
+    if widgets::menu_item(ui, tokens, Icon::Board, "New Whiteboard", MENU_BLUE).clicked() {
+        action = Some(CreateAction::Whiteboard);
+        ui.close();
+    }
+    if widgets::menu_item(ui, tokens, Icon::Chart, "New Dashboard", MENU_BLUE).clicked() {
+        action = Some(CreateAction::Dashboard);
+        ui.close();
+    }
+    widgets::menu_separator(ui, tokens);
+    if widgets::menu_item(ui, tokens, Icon::List, "New list", MENU_BLUE).clicked() {
+        action = Some(CreateAction::List);
+        ui.close();
+    }
+    if widgets::menu_item(ui, tokens, Icon::Folder, "New folder", MENU_BLUE).clicked() {
+        action = Some(CreateAction::Folder);
+        ui.close();
+    }
+    if widgets::menu_item(ui, tokens, Icon::Planet, "New Space", MENU_BLUE).clicked() {
+        action = Some(CreateAction::Space);
+        ui.close();
+    }
+    if widgets::menu_item(ui, tokens, Icon::Trophy, "New Goal", MENU_PURPLE).clicked() {
+        action = Some(CreateAction::Goal);
+        ui.close();
+    }
+    widgets::menu_separator(ui, tokens);
+    if widgets::menu_item(ui, tokens, Icon::Layers, "New from template", MENU_BLUE).clicked() {
+        action = Some(CreateAction::FromTemplate);
+        ui.close();
+    }
+    action
 }
 
 #[allow(clippy::too_many_arguments)]

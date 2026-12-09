@@ -346,8 +346,9 @@ building more screens.
 - [x] **Partial:** top-bar profile menu: local person header, Online/Away/Focus
       status, theme toggle, Settings, Keyboard shortcuts, Lock app, and Open
       workspace folder. Help, What's new, Report a bug, and Quit remain.
-- [ ] Add the "Create" split button with the same menu as ClickUp: task, Doc,
-      Whiteboard, Dashboard, List, Folder, Space, Form, Goal, Chat channel.
+- [x] **Partial:** workspace-bar "Create" split chip plus the sidebar create
+      buttons share one menu: task, Doc, Whiteboard, Dashboard, List, Folder,
+      Space, Goal, and template. Forms and Chat are out of scope.
 - [ ] Add the location header above every Space, Folder, List, and view, with
       breadcrumbs and hierarchy jump actions.
 - [ ] Add the quick action menu (task, reminder, Doc, Whiteboard, Dashboard,
@@ -1818,8 +1819,9 @@ Implement every non-AI ClickUp card:
       create from Gmail, annotate screenshots.
 - [ ] Desktop global quick-add and clipboard history.
 - [x] **Partial:** stdio MCP server exposing workspace summary, Spaces,
-      Folders, Lists, tasks, status changes, comments, moves, search, and Docs.
-      MCP client mode and richer resources remain.
+      Folders, Lists, tasks, status changes, comments, moves, search, Docs,
+      checklists, dependencies, custom fields, time tracking, Goals, and saved
+      views. MCP client mode remains.
 - [ ] Connected search across configured providers.
 - [ ] Workspace-level connections so shared external content is searchable by
       everyone with access.
@@ -1832,8 +1834,9 @@ Implement every non-AI ClickUp card:
 - [ ] Local HTTP API on `127.0.0.1` with authentication, documented endpoints,
       pagination, filtering, and errors.
 - [x] **Partial:** MCP parity for workspace summary, Spaces, Folders, Lists,
-      tasks, comments, moves, search, and Docs. Checklists, dependencies, tags,
-      custom fields, time, goals, views, and raw frontmatter remain.
+      tasks, comments, moves, search, Docs, checklists, dependencies, custom
+      fields, time tracking, Goals, and saved views. Attachments, raw
+      frontmatter, and bulk export remain.
 - [ ] Personal API tokens and revocation. Out of scope; the local app has no
       accounts or hosted API.
 - [ ] OAuth-style app authorization for local integrations, with scoped
@@ -1843,7 +1846,8 @@ Implement every non-AI ClickUp card:
 - [ ] Keep the existing CLI; add commands for every new entity.
 - [ ] CLI `--json` stability and error contract.
 - [x] **Partial:** MCP server exposing the same engine capabilities used by the
-      core task, list, search, and Doc workflows. Remaining entities still need
+      core task, list, search, Doc, checklist, dependency, custom field, time,
+      Goal, and saved-view workflows. Attachments and bulk export still need
       tools.
 - [ ] Rate limits/quotas suitable for a local app.
 - [ ] API audit log.
