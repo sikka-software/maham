@@ -4976,6 +4976,18 @@ impl MahamApp {
             }
             SearchKind::View => self.open_saved_view(&hit.id),
             SearchKind::Dashboard => self.open_dashboard(),
+            SearchKind::File => {
+                if self.home_view {
+                    self.home_task_open = true;
+                }
+                if self.inbox_view {
+                    self.inbox_task_open = true;
+                }
+                let _ = self
+                    .engine
+                    .execute(Command::SelectTask { key: Some(hit.id) });
+                self.editor.open_files();
+            }
         }
     }
 
@@ -5102,7 +5114,7 @@ impl MahamApp {
                     height: 38.0,
                     text_size: 15.0,
                     icon_size: 18.0,
-                    placeholder: "Search tasks, Docs, Lists, Spaces, Goals, Whiteboards, People, Views, and Dashboard. Try assignee:me or list:\"Work/Design\"",
+                    placeholder: "Search tasks, Docs, Lists, Spaces, Goals, Whiteboards, People, Views, Dashboards, and Files. Try assignee:me or list:\"Work/Design\"",
                     hint: Some("Esc"),
                     hint_tooltip: Some("Close search"),
                     id_salt: "global-search-input",
@@ -5144,6 +5156,7 @@ impl MahamApp {
                     SearchKind::Person,
                     SearchKind::View,
                     SearchKind::Dashboard,
+                    SearchKind::File,
                 ] {
                     let count = results.count(kind);
                     if count == 0 && self.global_filter != Some(kind) {
@@ -28704,6 +28717,8 @@ fn search_kind_label(kind: SearchKind, count: usize) -> &'static str {
         (SearchKind::View, _) => "Views",
         (SearchKind::Dashboard, 1) => "Dashboard",
         (SearchKind::Dashboard, _) => "Dashboards",
+        (SearchKind::File, 1) => "File",
+        (SearchKind::File, _) => "Files",
     }
 }
 
@@ -28718,6 +28733,7 @@ fn search_kind_color(kind: SearchKind, tokens: &Tokens) -> Color32 {
         SearchKind::Person => Color32::from_rgb(236, 72, 153),
         SearchKind::View => Color32::from_rgb(14, 165, 233),
         SearchKind::Dashboard => Color32::from_rgb(245, 158, 11),
+        SearchKind::File => tokens.text_muted,
     }
 }
 
@@ -28732,6 +28748,7 @@ fn search_kind_icon(kind: SearchKind) -> Icon {
         SearchKind::Person => Icon::Users,
         SearchKind::View => Icon::Eye,
         SearchKind::Dashboard => Icon::Chart,
+        SearchKind::File => Icon::Paperclip,
     }
 }
 

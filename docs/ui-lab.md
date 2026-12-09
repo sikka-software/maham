@@ -472,6 +472,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/search-people.txt --out target/ui-lab/search-people
 ```
 
+[`search-files.txt`](ui-lab/search-files.txt) searches attachment names and
+opens the owning task's Files tab:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/search-files-workspace \
+    --script docs/ui-lab/search-files.txt --out target/ui-lab/search-files
+```
+
 [`search-views.txt`](ui-lab/search-views.txt) searches for a saved view and
 opens it:
 

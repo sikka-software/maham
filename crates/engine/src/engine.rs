@@ -1030,6 +1030,7 @@ impl Engine {
                 limit,
             ));
             extra.extend(crate::search::search_dashboard(query, limit));
+            extra.extend(crate::search::search_attachments(query, &self.tasks, limit));
             if !extra.is_empty() {
                 results.hits.append(&mut extra);
                 results.hits.sort_by(|left, right| {

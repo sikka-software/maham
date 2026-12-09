@@ -1,4 +1,5 @@
-//! Workspace-wide search across tasks, Docs, lists, Spaces, and Goals.
+//! Workspace-wide search across tasks, Docs, lists, Spaces, Goals, and attached
+//! files.
 //!
 //! Search is deliberately local and deterministic: it scans the in-memory
 //! workspace, ranks title matches above metadata and body matches, and returns
@@ -18,6 +19,7 @@ pub enum SearchKind {
     Person,
     View,
     Dashboard,
+    File,
 }
 
 impl SearchKind {
@@ -32,6 +34,7 @@ impl SearchKind {
             SearchKind::Person => "Person",
             SearchKind::View => "View",
             SearchKind::Dashboard => "Dashboard",
+            SearchKind::File => "File",
         }
     }
 }
@@ -326,6 +329,80 @@ pub fn search_people(query: &str, people: &[Person], limit: usize) -> Vec<Search
 }
 
 /// Matches saved views by name.
+/// Files attached to tasks, matched by stored name. The hit id is the task key
+/// so opening a result can reveal the task's Files tab.
+pub fn search_attachments(query: &str, tasks: &[Task], limit: usize) -> Vec<SearchHit> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let terms: Vec<&str> = query.split_whitespace().collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut hits = Vec::new();
+    for task in tasks {
+        for attachment in &task.attachments {
+            if !seen.insert((task.key(), attachment.name.to_lowercase())) {
+                continue;
+            }
+            let name = attachment.name.to_lowercase();
+            let haystack = format!("{} {}", name, attachment.path.to_lowercase());
+            if !terms.iter().all(|term| haystack.contains(term)) {
+                continue;
+            }
+            let score = if name == query {
+                120
+            } else if name.starts_with(&query) {
+                100
+            } else if name.contains(&query) {
+                85
+            } else {
+                50
+            };
+            hits.push(SearchHit {
+                kind: SearchKind::File,
+                id: task.key(),
+                title: attachment.name.clone(),
+                subtitle: task
+                    .list
+                    .as_deref()
+                    .map(display_list)
+                    .unwrap_or_else(|| "Inbox".to_owned()),
+                snippet: format!(
+                    "{}{}",
+                    task.title,
+                    if attachment.size > 0 {
+                        format!(" · {}", format_file_size(attachment.size))
+                    } else {
+                        String::new()
+                    }
+                ),
+                score,
+            });
+        }
+    }
+    hits.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    hits.truncate(limit);
+    hits
+}
+
+fn format_file_size(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    let bytes = bytes as f64;
+    if bytes >= MB {
+        format!("{:.1} MB", bytes / MB)
+    } else if bytes >= KB {
+        format!("{:.0} KB", bytes / KB)
+    } else {
+        format!("{} B", bytes as u64)
+    }
+}
+
 pub fn search_views(query: &str, views: &[ViewConfig], limit: usize) -> Vec<SearchHit> {
     let query = query.trim().to_lowercase();
     if query.is_empty() || limit == 0 {
@@ -1030,6 +1107,33 @@ mod tests {
             10,
         );
         assert_eq!(coordinates.count(SearchKind::Task), 1);
+    }
+
+    #[test]
+    fn attachments_search_by_file_name_and_open_their_task() {
+        let mut task = Task::new("report", "Quarterly report", Utc::now());
+        task.list = Some("Work/Finance".to_owned());
+        task.attachments.push(crate::model::Attachment::new(
+            "Q4 budget.xlsx",
+            ".maham/assets/1-q4-budget.xlsx",
+            4096,
+        ));
+        let mut other = Task::new("photo", "Brand shoot", Utc::now());
+        other.attachments.push(crate::model::Attachment::new(
+            "cover.png",
+            ".maham/assets/2-cover.png",
+            1024,
+        ));
+
+        let hits = search_attachments("budget", &[task, other.clone()], 10);
+
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].kind, SearchKind::File);
+        assert_eq!(hits[0].title, "Q4 budget.xlsx");
+        assert_eq!(hits[0].id, "Work/Finance/report");
+        assert!(hits[0].subtitle.contains("Finance"));
+        assert!(hits[0].snippet.contains("Quarterly report"));
+        assert!(search_attachments("missing", &[other], 10).is_empty());
     }
 
     #[test]

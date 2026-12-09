@@ -1158,8 +1158,12 @@ still TODO.
   **Versions** (Original, Cropped, Half size, Compressed) in the preview, with
   **Restore as copy** and a **Compare original** thumbnail. Other attachment types show a file card with native Open
   externally. The task header shows “Saving…” while
-  the debounced autosave is pending and “Saved” afterwards. Reference:
+  the debounced autosave is pending and "Saved" afterwards. Reference:
   `target/ui-lab/task-cover/cover-picker.png` and `cover-applied.png`.
+- Global search includes attached files. Results show the file name, owning
+  task, List, and size; opening one selects the task and reveals its **Files**
+  tab. Identical name/task pairs are listed once. Reference:
+  `target/ui-lab/search-files/search-files.png` and `search-file-open.png`.
 - Dependencies store `waiting_on:` task keys in frontmatter; the panel shows
   waiting-on and derived blocking tasks, with add and remove actions. Self-links
   and direct/transitive cycles are rejected with typed errors, dangling ids are

@@ -1370,7 +1370,10 @@ Implement every non-AI ClickUp field type:
 - [ ] Shared attachment viewer with image/video/audio/PDF/code/text/Office
       previews.
 - [ ] Resources card for Space/Folder attachments.
-- [ ] Attachment search across the workspace.
+- [x] Attachment search across the workspace: the global search overlay lists
+      attached files by name, shows their task and List, and opening a result
+      selects the task and reveals its Files tab. Duplicate name/task pairs are
+      shown once.
 - [x] Storage usage reporting and cleanup: Settings → **Storage** totals the
       attachment store, lists the largest files, counts assets no task or Doc
       mentions, and **Remove unused files** deletes only those assets after

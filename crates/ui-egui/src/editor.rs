@@ -2551,6 +2551,10 @@ impl EditorState {
         self.tab = EditorTab::Comments;
     }
 
+    pub fn open_files(&mut self) {
+        self.tab = EditorTab::Files;
+    }
+
     fn show_title(&mut self, ui: &mut Ui, tokens: &Tokens) {
         Frame::NONE
             .inner_margin(Margin {
