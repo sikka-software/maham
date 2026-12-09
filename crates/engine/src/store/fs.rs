@@ -792,11 +792,30 @@ impl TaskStore for FsTaskStore {
                 let Some(name) = child.file_name().to_str().map(str::to_owned) else {
                     continue;
                 };
-                if is_valid_list_name(&name)
-                    && !name.starts_with('.')
-                    && child.path().join(FOLDER_MARKER).exists()
-                {
-                    folders.push(format!("{space}/{name}"));
+                if is_valid_list_name(&name) && !name.starts_with('.') {
+                    if child.path().join(FOLDER_MARKER).exists() {
+                        folders.push(format!("{space}/{name}"));
+                    }
+                    let Ok(nested) = fs::read_dir(child.path()) else {
+                        continue;
+                    };
+                    for subfolder in nested.flatten() {
+                        if !subfolder
+                            .file_type()
+                            .map(|kind| kind.is_dir())
+                            .unwrap_or(false)
+                            || !subfolder.path().join(FOLDER_MARKER).exists()
+                        {
+                            continue;
+                        }
+                        let Some(sub_name) = subfolder.file_name().to_str().map(str::to_owned)
+                        else {
+                            continue;
+                        };
+                        if is_valid_list_name(&sub_name) && !sub_name.starts_with('.') {
+                            folders.push(format!("{space}/{name}/{sub_name}"));
+                        }
+                    }
                 }
             }
         }

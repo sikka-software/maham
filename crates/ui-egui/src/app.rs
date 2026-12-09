@@ -30735,14 +30735,15 @@ fn folder_menu(
         *overview = Some(folder.to_owned());
         ui.close();
     }
-    if widgets::menu_item(
-        ui,
-        tokens,
-        Icon::Layers,
-        "Duplicate folder",
-        tokens.text_muted,
-    )
-    .clicked()
+    if list_folder(folder).is_none()
+        && widgets::menu_item(
+            ui,
+            tokens,
+            Icon::Layers,
+            "Duplicate folder",
+            tokens.text_muted,
+        )
+        .clicked()
     {
         *duplicate = Some(folder.to_owned());
         ui.close();

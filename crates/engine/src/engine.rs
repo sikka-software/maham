@@ -19521,6 +19521,22 @@ mod tests {
             .contains(&"Work/Website/Studio/Sprint".to_owned()));
 
         engine
+            .execute(Command::ArchiveFolder {
+                folder: "Work/Website/Studio".to_owned(),
+            })
+            .unwrap();
+        assert!(!engine.folders().contains(&"Work/Website/Studio".to_owned()));
+        assert!(engine
+            .archived_folders()
+            .contains(&"Work/Website/Studio".to_owned()));
+        engine
+            .execute(Command::RestoreFolder {
+                folder: "Work/Website/Studio".to_owned(),
+            })
+            .unwrap();
+        assert!(engine.folders().contains(&"Work/Website/Studio".to_owned()));
+
+        engine
             .execute(Command::DeleteFolder {
                 name: "Work/Website/Studio".to_owned(),
             })

@@ -2593,8 +2593,11 @@ fn folder_meta(
             }
             ui.horizontal_wrapped(|ui| {
                 for folder in &folders {
+                    let label = maham_engine::list_space(folder)
+                        .and_then(|space| folder.strip_prefix(&format!("{space}/")))
+                        .unwrap_or(folder);
                     if ui
-                        .selectable_label(draft.folder.as_deref() == Some(folder.as_str()), folder)
+                        .selectable_label(draft.folder.as_deref() == Some(folder.as_str()), label)
                         .clicked()
                     {
                         draft.folder = Some(folder.clone());

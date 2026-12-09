@@ -445,9 +445,9 @@ building more screens.
 
 - [x] **Partial:** ClickUp's one-level subfolders inside Folders: the storage
       identity `Space/Folder/Subfolder/List`, filesystem scanning, nested
-      sidebar rows, create/rename/delete, and list move/rename/duplicate keep
-      subfolder paths. Subfolder colours, privacy, templates, archive, and drag
-      remain.
+      sidebar rows, create/rename/delete/archive/restore, per-subfolder colours,
+      icons, privacy labels, and settings, and list move/rename/duplicate keep
+      subfolder paths. Subfolder templates/duplicate and drag remain.
 - [x] Support folderless Lists directly inside a Space.
 - [ ] Add "List in Multiple Locations" after the storage decision is made.
 - [ ] Add hierarchy drag/drop for Spaces, Folders, Subfolders, Lists, and tasks,
