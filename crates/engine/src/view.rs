@@ -346,6 +346,15 @@ pub struct FieldDef {
     /// Applied to new tasks when the task does not set the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_value: Option<FieldValue>,
+    /// Optional Space scope. `None` keeps the field workspace-wide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+    /// Optional folder identity (`Space/Folder`) scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Optional list identity (`Space/List` or `Space/Folder/List`) scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
 }
 
 impl FieldDef {
@@ -359,8 +368,79 @@ impl FieldDef {
             description: String::new(),
             required: false,
             default_value: None,
+            space: None,
+            folder: None,
+            list: None,
         }
     }
+
+    /// True when the field belongs at the given location. List scope wins over
+    /// folder scope, which wins over Space scope.
+    pub fn applies_to(
+        &self,
+        space: Option<&str>,
+        folder: Option<&str>,
+        list: Option<&str>,
+    ) -> bool {
+        if let Some(scope) = &self.list {
+            return list.is_some_and(|list| scope.eq_ignore_ascii_case(list));
+        }
+        if let Some(scope) = &self.folder {
+            return match (space, folder) {
+                (Some(space), Some(folder)) => {
+                    scope.eq_ignore_ascii_case(&format!("{space}/{folder}"))
+                }
+                _ => false,
+            };
+        }
+        if let Some(scope) = &self.space {
+            return space.is_some_and(|space| scope.eq_ignore_ascii_case(space));
+        }
+        true
+    }
+
+    /// Workspace, Space, folder, or list label for Settings and the field
+    /// manager.
+    pub fn scope_label(&self) -> Option<String> {
+        if let Some(list) = &self.list {
+            return Some(format!("List · {list}"));
+        }
+        if let Some(folder) = &self.folder {
+            return Some(format!("Folder · {folder}"));
+        }
+        self.space.as_ref().map(|space| format!("Space · {space}"))
+    }
+
+    /// Trims and keeps only the nearest scope.
+    pub(crate) fn normalize_scope(&mut self) {
+        self.space = normalize_scope_value(self.space.take());
+        self.folder = normalize_scope_value(self.folder.take());
+        self.list = normalize_scope_value(self.list.take());
+        if self.list.is_some() {
+            self.space = None;
+            self.folder = None;
+        } else if self.folder.is_some() {
+            self.space = None;
+        }
+    }
+
+    fn scope_rank(&self) -> u8 {
+        if self.list.is_some() {
+            3
+        } else if self.folder.is_some() {
+            2
+        } else if self.space.is_some() {
+            1
+        } else {
+            0
+        }
+    }
+}
+
+fn normalize_scope_value(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 /// Editable field metadata sent by the UI when creating or updating a field.
@@ -373,6 +453,12 @@ pub struct FieldSpec {
     pub description: String,
     pub required: bool,
     pub default_value: Option<FieldValue>,
+    /// Optional Space scope for a new field.
+    pub space: Option<String>,
+    /// Optional folder identity (`Space/Folder`) scope for a new field.
+    pub folder: Option<String>,
+    /// Optional list identity scope for a new field.
+    pub list: Option<String>,
 }
 
 /// Position, visibility, and width of one list-view column.
@@ -1563,6 +1649,7 @@ impl WorkspaceConfig {
             field.id = field.id.trim().to_owned();
             field.name = field.name.trim().to_owned();
             field.description = field.description.trim().to_owned();
+            field.normalize_scope();
             if field.name.is_empty() || field.id.is_empty() || !seen_fields.insert(field.id.clone())
             {
                 return false;
@@ -1848,6 +1935,29 @@ impl WorkspaceConfig {
 
     /// Task type inherited by new tasks in a list: List first, then its
     /// Folder, then its Space. `None` falls back to the built-in `task` type.
+    /// Fields visible at one location: workspace fields first, then Space,
+    /// folder, and list definitions in creation order.
+    pub fn fields_for_location(
+        &self,
+        space: Option<&str>,
+        folder: Option<&str>,
+        list: Option<&str>,
+    ) -> Vec<&FieldDef> {
+        let mut fields: Vec<&FieldDef> = self
+            .fields
+            .iter()
+            .filter(|field| field.applies_to(space, folder, list))
+            .collect();
+        fields.sort_by_key(|field| field.scope_rank());
+        fields
+    }
+
+    /// Fields visible for a task's list identity, including the inbox as the
+    /// workspace scope.
+    pub fn fields_for_list(&self, list: Option<&str>) -> Vec<&FieldDef> {
+        self.fields_for_location(list.and_then(list_space), list.and_then(list_folder), list)
+    }
+
     pub fn default_task_type_for_list(&self, list: Option<&str>) -> Option<&str> {
         let list = list?;
         if let Some(task_type) = self
@@ -2766,6 +2876,17 @@ views:
         let field = FieldDef::new("place", "Location", FieldKind::Location);
         let yaml = serde_yaml_ng::to_string(&field).expect("field definition serializes");
         assert!(yaml.contains("kind: location"));
+
+        let mut scoped = FieldDef::new("stage", "Design stage", FieldKind::Text);
+        scoped.list = Some("Work/Website/Design".to_owned());
+        let yaml = serde_yaml_ng::to_string(&scoped).expect("scoped field serializes");
+        assert!(yaml.contains("list: Work/Website/Design"));
+        let parsed: FieldDef = serde_yaml_ng::from_str(&yaml).expect("scoped field reloads");
+        assert_eq!(parsed, scoped);
+        assert_eq!(
+            parsed.scope_label().as_deref(),
+            Some("List · Work/Website/Design")
+        );
     }
 
     #[test]

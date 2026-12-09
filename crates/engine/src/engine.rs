@@ -52,6 +52,9 @@ use crate::view::{
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
 const MAX_TITLE_CHARS: usize = 300;
 
+/// Optional Space, folder, and list identity for a scoped definition.
+type DefinitionScope = (Option<String>, Option<String>, Option<String>);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Theme {
@@ -629,6 +632,20 @@ impl Engine {
 
     pub fn fields(&self) -> &[FieldDef] {
         &self.config.fields
+    }
+
+    /// Custom fields visible for one list identity.
+    pub fn fields_for_list(&self, list: Option<&str>) -> Vec<FieldDef> {
+        self.config
+            .fields_for_list(list)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    /// Custom fields visible for the task's own list.
+    pub fn fields_for_task(&self, task: &Task) -> Vec<FieldDef> {
+        self.fields_for_list(task.list.as_deref())
     }
 
     pub fn columns(&self) -> &[ColumnConfig] {
@@ -10684,8 +10701,12 @@ impl Engine {
         self.require_store()?;
         let name = validate_field_name(spec.name.clone())?;
         let kind = spec.kind;
+        let (space, folder, list) = self.resolve_field_scope(&spec)?;
         let id = next_field_id(&self.config.fields, &name);
         let mut field = FieldDef::new(id.clone(), name.clone(), kind);
+        field.space = space;
+        field.folder = folder;
+        field.list = list;
         apply_field_spec(&mut field, spec)?;
 
         let mut next = self.config.clone();
@@ -10699,6 +10720,48 @@ impl Engine {
         }
         self.replace_config(next)?;
         Ok(Outcome::notice(format!("Column '{name}' added")))
+    }
+
+    fn resolve_field_scope(&self, spec: &FieldSpec) -> Result<DefinitionScope, EngineError> {
+        let clean = |value: &Option<String>| {
+            value
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
+        if let Some(list) = clean(&spec.list) {
+            let canonical = self
+                .lists
+                .iter()
+                .find(|candidate| candidate.eq_ignore_ascii_case(&list))
+                .cloned()
+                .ok_or_else(|| EngineError::ListNotFound(list.clone()))?;
+            return Ok((None, None, Some(canonical)));
+        }
+        if let Some(folder) = clean(&spec.folder) {
+            let canonical = self
+                .folders
+                .iter()
+                .find(|candidate| candidate.eq_ignore_ascii_case(&folder))
+                .cloned()
+                .ok_or_else(|| {
+                    EngineError::InvalidList(format!("Folder '{folder}' was not found"))
+                })?;
+            return Ok((None, Some(canonical), None));
+        }
+        if let Some(space) = clean(&spec.space) {
+            let canonical = self
+                .spaces
+                .iter()
+                .find(|candidate| candidate.eq_ignore_ascii_case(&space))
+                .cloned()
+                .ok_or_else(|| {
+                    EngineError::InvalidList(format!("Space '{space}' was not found"))
+                })?;
+            return Ok((Some(canonical), None, None));
+        }
+        Ok((None, None, None))
     }
 
     fn update_field(&mut self, id: &str, spec: FieldSpec) -> Result<Outcome, EngineError> {
@@ -11892,8 +11955,11 @@ fn number_text(value: f64) -> String {
 }
 
 fn apply_field_defaults(fields: &[FieldDef], task: &mut Task) {
+    let list = task.list.as_deref();
+    let space = list.and_then(list_space);
+    let folder = list.and_then(list_folder);
     for field in fields {
-        if task.fields.contains_key(&field.id) {
+        if !field.applies_to(space, folder, list) || task.fields.contains_key(&field.id) {
             continue;
         }
         let Some(default) = &field.default_value else {
@@ -15991,6 +16057,105 @@ mod tests {
     }
 
     #[test]
+    fn field_definitions_scope_to_space_folder_and_list() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Work".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        for name in ["Design", "Marketing"] {
+            engine
+                .execute(Command::CreateList {
+                    space: "Work".to_owned(),
+                    folder: Some("Website".to_owned()),
+                    name: name.to_owned(),
+                })
+                .unwrap();
+        }
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: None,
+                name: "General".to_owned(),
+            })
+            .unwrap();
+
+        let add = |engine: &mut Engine,
+                   name: &str,
+                   space: Option<&str>,
+                   folder: Option<&str>,
+                   list: Option<&str>| {
+            engine
+                .execute(Command::AddField {
+                    field: FieldSpec {
+                        name: name.to_owned(),
+                        kind: FieldKind::Text,
+                        space: space.map(str::to_owned),
+                        folder: folder.map(str::to_owned),
+                        list: list.map(str::to_owned),
+                        ..Default::default()
+                    },
+                })
+                .unwrap()
+        };
+        add(&mut engine, "Client", None, None, None);
+        add(&mut engine, "Budget", Some("Work"), None, None);
+        add(&mut engine, "Stage", None, Some("Work/Website"), None);
+        add(
+            &mut engine,
+            "Sprint",
+            None,
+            None,
+            Some("Work/Website/Design"),
+        );
+
+        let names = |engine: &Engine, list: Option<&str>| {
+            engine
+                .config()
+                .fields_for_list(list)
+                .into_iter()
+                .map(|field| field.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&engine, Some("Work/Website/Design")),
+            vec![
+                "Client".to_owned(),
+                "Budget".to_owned(),
+                "Stage".to_owned(),
+                "Sprint".to_owned()
+            ]
+        );
+        assert_eq!(
+            names(&engine, Some("Work/Website/Marketing")),
+            vec!["Client".to_owned(), "Budget".to_owned(), "Stage".to_owned()]
+        );
+        assert_eq!(
+            names(&engine, Some("Work/General")),
+            vec!["Client".to_owned(), "Budget".to_owned()]
+        );
+        assert_eq!(names(&engine, None), vec!["Client".to_owned()]);
+
+        assert!(engine
+            .execute(Command::AddField {
+                field: FieldSpec {
+                    name: "Missing".to_owned(),
+                    kind: FieldKind::Text,
+                    list: Some("Work/Missing".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .is_err());
+    }
+
+    #[test]
     fn extended_fields_validate_labels_and_defaults() {
         let (mut engine, _dir) = engine_with_temp_workspace();
         engine
@@ -16006,6 +16171,9 @@ mod tests {
                     description: "Where the work sits".to_owned(),
                     required: true,
                     default_value: Some(FieldValue::Text("Idea".to_owned())),
+                    space: None,
+                    folder: None,
+                    list: None,
                 },
             })
             .unwrap();
@@ -18308,6 +18476,9 @@ mod tests {
                         description: String::new(),
                         required: false,
                         default_value: None,
+                        space: None,
+                        folder: None,
+                        list: None,
                     },
                 })
                 .unwrap();
@@ -18398,6 +18569,9 @@ mod tests {
                         description: String::new(),
                         required: false,
                         default_value: None,
+                        space: None,
+                        folder: None,
+                        list: None,
                     },
                 })
                 .unwrap();
@@ -18488,6 +18662,9 @@ mod tests {
                     description: String::new(),
                     required: false,
                     default_value: None,
+                    space: None,
+                    folder: None,
+                    list: None,
                 },
             })
             .unwrap();
@@ -18563,6 +18740,9 @@ mod tests {
                         description: String::new(),
                         required: false,
                         default_value: None,
+                        space: None,
+                        folder: None,
+                        list: None,
                     },
                 })
                 .unwrap();

@@ -17112,6 +17112,18 @@ impl MahamApp {
             .into_iter()
             .map(str::to_owned)
             .collect();
+        let scoped_fields: Vec<String> = config
+            .fields_for_location(space.as_deref(), folder.as_deref(), list.as_deref())
+            .into_iter()
+            .map(|field| field.id.clone())
+            .collect();
+        config
+            .fields
+            .retain(|field| scoped_fields.iter().any(|id| id == &field.id));
+        config.columns.retain(|column| {
+            maham_engine::field_id_from_column(&column.id)
+                .is_none_or(|id| scoped_fields.iter().any(|field| field == id))
+        });
         let custom: Vec<ColumnConfig> = config
             .columns
             .iter()
@@ -27435,6 +27447,7 @@ impl eframe::App for MahamApp {
             &ctx,
             &self.tokens,
             self.engine.config(),
+            &self.engine,
             self.last_tabs_bottom,
         ) {
             self.handle_column_manager_action(action);

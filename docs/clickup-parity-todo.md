@@ -480,10 +480,10 @@ building more screens.
 - [x] Space default and required views: Space settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from Space ordering and defaults.
-- [x] **Partial:** Space custom fields: Space settings marks workspace fields
+- [x] **Partial:** Space custom fields: Space settings marks custom fields
       required, orders them, and hides them from tables in every List under the
       Space. Roles of required fields are additive; the nearest field order
-      wins. Space-specific field definitions remain.
+      wins. New fields can be defined workspace-wide or scoped to a Space.
 - [x] **Partial:** Space task types: Space settings chooses a default task type
       inherited by Folders and Lists without their own default. Space-specific
       task type definitions remain.
@@ -511,7 +511,7 @@ building more screens.
 - [x] **Partial:** Folder task types choose a default inherited by its Lists;
       Folder required fields add to Space and List requirements; Folder field
       order overrides Space order, and Folder hidden fields union with Space and
-      List visibility. Folder-specific field definitions remain.
+      List visibility. New fields can be scoped to a Folder and its Lists.
 - [x] Folder default and required views: Folder settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from folder ordering and defaults.
@@ -539,13 +539,13 @@ building more screens.
       names, colours, Not started/Active/Closed groups, order, and a default;
       without one it inherits its Space or workspace catalogue. Reset returns
       to the inherited catalogue and remaps affected tasks.
-- [x] **Partial:** List settings can mark workspace custom fields **Required**,
-      reorder them, and hide them per List. Completing a task warns with the
-      number of missing required fields and can proceed anyway. List-specific
-      field definitions remain.
+- [x] List settings can mark custom fields **Required**, reorder them, and hide
+      them per List. Completing a task warns with the number of missing required
+      fields and can proceed anyway. Fields scoped to the List appear only in
+      that List's tables and task panel.
 - [x] **Partial:** List settings chooses a **Default task type** from the
       workspace catalogue. New tasks created in that List start with it, and the
-      New task dialog preselects it. List-specific task definitions remain.
+      New task dialog preselects it. List-specific task type definitions remain.
 - [x] List default and required views: List settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from list ordering and defaults.

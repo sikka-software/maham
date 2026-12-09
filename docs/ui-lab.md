@@ -590,6 +590,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/list-field-order.txt --out target/ui-lab/list-field-order
 ```
 
+[`field-scope.txt`](ui-lab/field-scope.txt) creates a List-scoped custom field,
+shows it in that List's table, then shows another List without it:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/field-scope-workspace \
+    --script docs/ui-lab/field-scope.txt --out target/ui-lab/field-scope
+```
+
 [`list-task-type.txt`](ui-lab/list-task-type.txt) sets a List's default task
 type and opens New task to show it preselected:
 

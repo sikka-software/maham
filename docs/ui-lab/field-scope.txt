@@ -1,0 +1,22 @@
+# Scoped custom fields: create a field for one List, then show it in that List's
+# table and hidden in another List. Run from the repository root with a
+# workspace that has a folder and two lists:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/field-scope-workspace `
+#       --script docs/ui-lab/field-scope.txt --out target/ui-lab/field-scope
+resize 1440x1000
+click "Design"
+click "Columns"
+click "Create new"
+click "Workspace"
+click_contains "Work/Website/Design"
+click "Field name"
+type "Design stage"
+click "Create field"
+shot field-scope-created
+click "Close"
+scroll_x "Name" 400
+shot field-scope-design
+click "General"
+shot field-scope-general

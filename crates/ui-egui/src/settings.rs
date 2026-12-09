@@ -15,7 +15,7 @@ use egui::{
 };
 use maham_engine::{
     slugify, AttachmentUsage, AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine,
-    ExportFormat, ListMeta, Person, StoreKind, Theme, MAX_AUDIT_ENTRIES,
+    ExportFormat, FieldDef, ListMeta, Person, StoreKind, Theme, MAX_AUDIT_ENTRIES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1991,6 +1991,13 @@ fn workspace_badge(ui: &mut Ui, tokens: &Tokens, name: &str, color: Option<Color
         });
 }
 
+struct FieldSettingsContext<'a> {
+    hint: &'a str,
+    space: Option<&'a str>,
+    folder: Option<&'a str>,
+    list: Option<&'a str>,
+}
+
 fn custom_field_settings(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -1998,9 +2005,14 @@ fn custom_field_settings(
     required: &mut Vec<String>,
     order: &mut Vec<String>,
     hidden: &mut Vec<String>,
-    hint: &str,
+    context: FieldSettingsContext<'_>,
 ) {
-    let custom_fields = engine.fields().to_vec();
+    let custom_fields: Vec<FieldDef> = engine
+        .config()
+        .fields_for_location(context.space, context.folder, context.list)
+        .into_iter()
+        .cloned()
+        .collect();
     if custom_fields.is_empty() {
         return;
     }
@@ -2023,7 +2035,7 @@ fn custom_field_settings(
         }
     });
     ui.label(
-        RichText::new(hint)
+        RichText::new(context.hint)
             .font(fonts::regular(10.5))
             .color(tokens.text_faint),
     );
@@ -2362,7 +2374,12 @@ fn space_meta(
                 &mut draft.required_fields,
                 &mut draft.field_order,
                 &mut draft.hidden_fields,
-                "Completing a task in this Space warns when these fields are empty.",
+                FieldSettingsContext {
+                    hint: "Completing a task in this Space warns when these fields are empty.",
+                    space: draft.space.as_deref(),
+                    folder: None,
+                    list: None,
+                },
             );
             ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
@@ -3212,7 +3229,12 @@ fn list_settings(
                         .color(tokens.text_faint),
                 );
             });
-            let custom_fields = engine.fields().to_vec();
+            let custom_fields = engine
+                .config()
+                .fields_for_list(Some(selected.as_str()))
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>();
             if !custom_fields.is_empty() {
                 ui.add_space(SPACE_2);
                 ui.label(
@@ -3469,6 +3491,8 @@ fn list_settings(
                     Some(task_types[index - 1].id.clone())
                 };
             }
+            let (folder_space, folder_name) =
+                selected.split_once('/').unwrap_or(("", selected.as_str()));
             custom_field_settings(
                 ui,
                 tokens,
@@ -3476,7 +3500,12 @@ fn list_settings(
                 &mut draft.required_fields,
                 &mut draft.field_order,
                 &mut draft.hidden_fields,
-                "Completing a task in this Folder warns when these fields are empty.",
+                FieldSettingsContext {
+                    hint: "Completing a task in this Folder warns when these fields are empty.",
+                    space: Some(folder_space),
+                    folder: Some(folder_name),
+                    list: None,
+                },
             );
             ui.add_space(SPACE_2);
             ui.horizontal(|ui| {

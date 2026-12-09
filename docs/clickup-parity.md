@@ -1326,10 +1326,17 @@ still TODO.
   checkboxes. Required views cannot be deleted while any List needs them, and
   deleting a view clears it from list order/defaults. Reference:
   `target/ui-lab/list-view-order/list-view-order.png`.
+- Custom field definitions can be workspace-wide or scoped to a Space, a Folder,
+  or one List. The field manager's **Scope** menu lists all three, stores the
+  chosen identity in `tasks/.maham.yaml`, labels scoped fields in the field
+  list, and the table and task panel show only fields that apply to the active
+  List (and its Folder and Space). Defaults apply only to tasks created in the
+  matching scope. Reference: `target/ui-lab/field-scope/field-scope-created.png`,
+  `field-scope-design.png`, and `field-scope-general.png`.
 - Moving a List to another Space keeps its tasks and remaps any task status that
   the target catalogue does not contain, matching by group and then default.
-  List duplication copies tasks, attachments, and List Info; custom fields are
-  workspace-global, so field ids need no remapping.
+  List duplication copies tasks, attachments, and List Info; field ids stay
+  stable, so copied values need no remapping.
 - The Create List dialog chooses a Space and Folder, then optionally starts from
   a saved List template. Selecting a template prefills the List name and offers
   **Shift dates to today**; the created List becomes the active view. Reference:

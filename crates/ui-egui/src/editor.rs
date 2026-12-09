@@ -657,7 +657,7 @@ impl EditorState {
                 widgets::divider(ui, tokens);
 
                 self.show_notes(ui, tokens);
-                self.show_custom_fields(ui, tokens, engine, toast);
+                self.show_custom_fields(ui, tokens, engine, toast, task);
                 self.show_subtasks(ui, tokens, engine, toast);
                 self.show_checklists(ui, tokens, engine, toast);
                 ui.add_space(SPACE_3);
@@ -3919,8 +3919,9 @@ impl EditorState {
         tokens: &Tokens,
         engine: &mut Engine,
         toast: &mut ToastState,
+        task: &Task,
     ) {
-        let fields = engine.fields().to_vec();
+        let fields = engine.fields_for_task(task);
         if fields.is_empty() {
             return;
         }

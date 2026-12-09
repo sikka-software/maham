@@ -30,6 +30,7 @@ struct FieldEdit {
     required: bool,
     default_value: String,
     option_colors: std::collections::BTreeMap<String, String>,
+    scope: Option<String>,
 }
 
 impl FieldEdit {
@@ -50,6 +51,7 @@ impl FieldEdit {
                 })
                 .unwrap_or_default(),
             option_colors: field.option_colors.clone(),
+            scope: field.scope_label(),
         }
     }
 }
@@ -65,6 +67,9 @@ pub struct ColumnManagerState {
     new_description: String,
     new_required: bool,
     new_default: String,
+    /// Chosen definition scope key: empty for workspace, then `space:`, `folder:`,
+    /// or `list:` prefixes.
+    new_scope: String,
     editing: Option<FieldEdit>,
     delete_confirm: Option<String>,
 }
@@ -114,6 +119,7 @@ impl ColumnManagerState {
         ctx: &egui::Context,
         tokens: &Tokens,
         config: &WorkspaceConfig,
+        engine: &Engine,
         top: f32,
     ) -> Option<ColumnManagerAction> {
         if !self.open {
@@ -122,6 +128,16 @@ impl ColumnManagerState {
 
         let mut action = None;
         let mut close = false;
+        let mut scopes: Vec<(String, String)> = vec![(String::new(), "Workspace".to_owned())];
+        for space in engine.spaces() {
+            scopes.push((format!("space:{space}"), format!("Space · {space}")));
+        }
+        for folder in engine.folders() {
+            scopes.push((format!("folder:{folder}"), format!("Folder · {folder}")));
+        }
+        for list in engine.lists() {
+            scopes.push((format!("list:{list}"), format!("List · {list}")));
+        }
         let screen = ctx.content_rect();
         let width = 320.0;
         let height = (screen.bottom() - top).max(220.0);
@@ -268,7 +284,7 @@ impl ColumnManagerState {
                                 .id_salt("fields-create-scroll")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    self.show_field_form(ui, tokens, &mut action);
+                                    self.show_field_form(ui, tokens, &scopes, &mut action);
                                 });
                         } else {
                             egui::ScrollArea::vertical()
@@ -288,6 +304,11 @@ impl ColumnManagerState {
                                         let field = field_id_from_column(&column.id)
                                             .and_then(|id| config.field(id));
                                         let title = table::column_title(&column.id, field);
+                                        let title =
+                                            match field.and_then(|field| field.scope_label()) {
+                                                Some(scope) => format!("{title} · {scope}"),
+                                                None => title,
+                                            };
                                         if !query.is_empty()
                                             && !title.to_lowercase().contains(&query)
                                         {
@@ -379,6 +400,11 @@ impl ColumnManagerState {
                                         let field = field_id_from_column(&column.id)
                                             .and_then(|id| config.field(id));
                                         let title = table::column_title(&column.id, field);
+                                        let title =
+                                            match field.and_then(|field| field.scope_label()) {
+                                                Some(scope) => format!("{title} · {scope}"),
+                                                None => title,
+                                            };
                                         if !query.is_empty()
                                             && !title.to_lowercase().contains(&query)
                                         {
@@ -445,6 +471,7 @@ impl ColumnManagerState {
         &mut self,
         ui: &mut Ui,
         tokens: &Tokens,
+        scopes: &[(String, String)],
         action: &mut Option<ColumnManagerAction>,
     ) {
         if let Some(field_id) = self.delete_confirm.clone() {
@@ -510,6 +537,14 @@ impl ColumnManagerState {
                             }
                         }
                     });
+                if let Some(scope) = &editing.scope {
+                    ui.add_space(SPACE_1);
+                    ui.label(
+                        RichText::new(scope)
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                    );
+                }
                 if editing.kind.uses_options() {
                     ui.add_space(SPACE_1);
                     ui.add(
@@ -578,6 +613,38 @@ impl ColumnManagerState {
             .accessible_name("Field name");
         ui.add_space(SPACE_1);
         ui.label(
+            RichText::new("Scope")
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+        );
+        let selected_scope = scopes
+            .iter()
+            .find(|(key, _)| key == &self.new_scope)
+            .map(|(_, label)| label.as_str())
+            .unwrap_or("Workspace");
+        let scope_button =
+            widgets::button(ui, tokens, selected_scope, ButtonStyle::Secondary, false);
+        egui::Popup::menu(&scope_button).show(|ui| {
+            ui.set_min_width(220.0);
+            widgets::menu_ui(ui, tokens);
+            for (key, label) in scopes {
+                if widgets::menu_item_selected(
+                    ui,
+                    tokens,
+                    Icon::Grid,
+                    label,
+                    tokens.text,
+                    &self.new_scope == key,
+                )
+                .clicked()
+                {
+                    self.new_scope = key.clone();
+                    ui.close();
+                }
+            }
+        });
+        ui.add_space(SPACE_1);
+        ui.label(
             RichText::new("Type")
                 .font(fonts::regular(10.5))
                 .color(tokens.text_faint),
@@ -627,6 +694,7 @@ impl ColumnManagerState {
         let add_clicked =
             widgets::button(ui, tokens, "Create field", ButtonStyle::Primary, true).clicked();
         if (add_clicked || submit) && !self.new_name.trim().is_empty() {
+            let (space, folder, list) = split_scope_key(&self.new_scope);
             *action = Some(ColumnManagerAction::AddField {
                 field: FieldSpec {
                     name: self.new_name.trim().to_owned(),
@@ -636,6 +704,9 @@ impl ColumnManagerState {
                     description: self.new_description.trim().to_owned(),
                     required: self.new_required,
                     default_value: parse_field_default(self.new_kind, &self.new_default),
+                    space,
+                    folder,
+                    list,
                 },
             });
             self.new_name.clear();
@@ -856,7 +927,24 @@ fn field_spec_from_edit(edit: &FieldEdit) -> FieldSpec {
         description: edit.description.trim().to_owned(),
         required: edit.required,
         default_value: parse_field_default(edit.kind, &edit.default_value),
+        space: None,
+        folder: None,
+        list: None,
     }
+}
+
+/// Splits the field manager's scope key into the three optional identities.
+fn split_scope_key(key: &str) -> (Option<String>, Option<String>, Option<String>) {
+    if let Some(space) = key.strip_prefix("space:") {
+        return (Some(space.to_owned()), None, None);
+    }
+    if let Some(folder) = key.strip_prefix("folder:") {
+        return (None, Some(folder.to_owned()), None);
+    }
+    if let Some(list) = key.strip_prefix("list:") {
+        return (None, None, Some(list.to_owned()));
+    }
+    (None, None, None)
 }
 
 // ---------------------------------------------------------------------------
