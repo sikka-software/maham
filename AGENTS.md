@@ -15,6 +15,10 @@ and to WebAssembly. Read these rules before changing code.
   serialization).
 - All mutations are commands. Add a `Command` variant and handle it in
   `crates/engine/src/engine.rs`; do not mutate engine internals from the UI.
+- `apps/mcp` is a stdio Model Context Protocol adapter over the engine. It must
+  route every mutation through `Engine::execute`, keep stdout for JSON-RPC
+  messages only, and send diagnostics to stderr. It must not open a network
+  port or write task files directly.
 - Files are the source of truth. Every task is a standalone `.md` file with YAML
   frontmatter inside `<workspace>/tasks/<Space>/<List>/` or
   `<workspace>/tasks/<Space>/<Folder>/<List>/`. Keep the format interoperable
@@ -49,6 +53,7 @@ and to WebAssembly. Read these rules before changing code.
 crates/engine   pure domain: model, markdown, stores, commands, git worker
 crates/ui-egui  theme + three-pane egui UI + command palette (no I/O)
 apps/cli        native agent-facing CLI, depends only on the engine
+apps/mcp        stdio Model Context Protocol server, depends only on the engine
 apps/desktop    eframe + wgpu entry point, rfd folder picking
 apps/web        landing page + GitHub-backed wasm entry point, Trunk assets
 ```

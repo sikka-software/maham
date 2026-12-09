@@ -5,9 +5,9 @@ thin adapter over `maham-engine`, so every write uses the same validation,
 Markdown serialization, list-folder rules, and task-key handling as the desktop
 app.
 
-The CLI is intended for agents that can run shell commands. An MCP server is
-not required for those agents. If a client only speaks MCP, a thin MCP wrapper
-can call the same CLI later without adding a second business layer.
+The CLI is intended for agents that can run shell commands. If a client speaks
+the Model Context Protocol, use the separate [`maham-mcp`](mcp.md) stdio server
+instead; both adapters call the same engine and no second business layer exists.
 
 ## Build
 

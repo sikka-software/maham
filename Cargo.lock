@@ -2210,6 +2210,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "maham-mcp"
+version = "0.5.0"
+dependencies = [
+ "chrono",
+ "maham-engine",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "maham-ui"
 version = "0.5.0"
 dependencies = [

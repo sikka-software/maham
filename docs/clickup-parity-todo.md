@@ -75,7 +75,7 @@ substitutions must preserve the same user-visible outcomes.
 | Cloud notifications | Desktop/browser notifications, optional SMTP |
 | Cloud file storage | `tasks/.maham/assets/` plus optional Git LFS |
 | Billing, plans, SSO, SCIM | Not applicable to a local-first app; see open decisions |
-| ClickUp mobile apps | PWA/native companion if mobile is approved; see open decisions |
+| ClickUp mobile apps | Out of scope; desktop + web/wasm only |
 
 ## Current baseline
 
@@ -1748,7 +1748,8 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** local JSONL audit log (5000-line bound, actor, command,
       task key, filter, export, clear) with CLI `audit list/clear`. API tokens
       and webhook delivery do not apply to a local workspace and are documented
-      as such; the CLI `--json` mode is the local API.
+      as such; the CLI `--json` mode and the stdio MCP server are the local
+      agent interfaces.
 - [x] **Partial:** personal settings profile (name, title, email, colour),
       theme, accent, scale, start of week, date/time formats, time zones,
       currency, list/board density, high contrast, in-app notifications,
@@ -1816,7 +1817,9 @@ Implement every non-AI ClickUp card:
 - [ ] Browser extension: save page/email/screenshot as task, time tracking,
       create from Gmail, annotate screenshots.
 - [ ] Desktop global quick-add and clipboard history.
-- [ ] MCP server/client for agents (non-AI assistant use is allowed).
+- [x] **Partial:** stdio MCP server exposing workspace summary, Spaces,
+      Folders, Lists, tasks, status changes, comments, moves, search, and Docs.
+      MCP client mode and richer resources remain.
 - [ ] Connected search across configured providers.
 - [ ] Workspace-level connections so shared external content is searchable by
       everyone with access.
@@ -1828,16 +1831,20 @@ Implement every non-AI ClickUp card:
 
 - [ ] Local HTTP API on `127.0.0.1` with authentication, documented endpoints,
       pagination, filtering, and errors.
-- [ ] API parity for tasks, Lists, Folders, Spaces, views, comments, checklists,
-      dependencies, tags, custom fields, time, goals, Docs, and webhooks.
-- [ ] Personal API tokens and revocation.
+- [x] **Partial:** MCP parity for workspace summary, Spaces, Folders, Lists,
+      tasks, comments, moves, search, and Docs. Checklists, dependencies, tags,
+      custom fields, time, goals, views, and raw frontmatter remain.
+- [ ] Personal API tokens and revocation. Out of scope; the local app has no
+      accounts or hosted API.
 - [ ] OAuth-style app authorization for local integrations, with scoped
       permissions.
 - [ ] Webhook subscriptions with signing, retries, and delivery logs.
 - [ ] OpenAPI/JSON schema and generated examples.
 - [ ] Keep the existing CLI; add commands for every new entity.
 - [ ] CLI `--json` stability and error contract.
-- [ ] MCP server exposing the same engine capabilities.
+- [x] **Partial:** MCP server exposing the same engine capabilities used by the
+      core task, list, search, and Doc workflows. Remaining entities still need
+      tools.
 - [ ] Rate limits/quotas suitable for a local app.
 - [ ] API audit log.
 
@@ -1864,9 +1871,10 @@ Implement every non-AI ClickUp card:
 
 ### 19.2 Web
 
-- [ ] PWA install, offline cache, and service worker.
+Desktop + web/wasm are supported; mobile/PWA install is out of scope.
+
 - [ ] Browser notifications.
-- [ ] Responsive layout down to tablet/mobile widths.
+- [ ] Responsive layout down to tablet widths.
 - [ ] Touch and pen input for Whiteboards/Calendar.
 - [ ] GitHub token storage and permission guidance.
 - [ ] GitHub-backed assets and conflict handling.
@@ -1876,16 +1884,14 @@ Implement every non-AI ClickUp card:
 - [ ] CSP, sanitized HTML/Markdown, and XSS protection.
 - [ ] Web keyboard shortcuts that do not conflict with browser shortcuts.
 
-### 19.3 Mobile (decision required)
+### 19.3 Mobile (out of scope)
 
-- [ ] Decide whether Maham ships native iOS/Android apps or a responsive PWA.
-- [ ] If native: Home, tasks, views, Docs, Chat, Inbox, notifications,
-      home-screen widgets, share sheet, Siri/voice, offline sync, biometric
-      lock.
-- [ ] If PWA: installable experience, push notifications, offline queue, share
-      target, responsive task/Doc editors.
-- [ ] Mobile launch screen preference.
-- [ ] Mobile-specific navigation and density.
+Maham ships desktop + web/wasm. Native mobile apps, a PWA/mobile install, and
+touch-specific navigation are not planned at this time.
+
+- [x] Decide mobile scope: no native iOS/Android apps and no mobile PWA work.
+- [ ] If mobile is revisited: Home, tasks, views, Docs, Inbox, notifications,
+      share sheet, offline sync, and biometric lock.
 
 ### 19.4 Offline, sync, and data safety
 
@@ -1951,7 +1957,10 @@ Implement every non-AI ClickUp card:
 - [ ] Accessible tables, trees, charts, calendars, and kanban boards.
 - [ ] Automated accessibility checks in the UI lab.
 
-### 21.2 Localisation
+### 21.2 Localisation (out of scope for now)
+
+English-only is the current product decision. The items below stay recorded for
+a future localisation effort; they are not part of the local single-user build.
 
 - [ ] Externalise all UI strings.
 - [ ] Language picker and per-user language.
@@ -2072,9 +2081,9 @@ coverage, not just code.
 
 ### Phase 6 — Platform and polish
 
-- Desktop tray/updates/global shortcuts/multi-window, PWA/offline/mobile,
-  accessibility, localisation, performance at scale, visual certification,
-  documentation, release hardening.
+- Desktop tray/updates/global shortcuts/multi-window, offline behavior,
+  accessibility, performance at scale, visual certification, documentation, and
+  release hardening. Mobile and localisation are out of scope.
 - **Exit:** feature, interaction, and pixel parity matrix is green on every
   supported platform and theme.
 
@@ -2108,32 +2117,37 @@ model and cannot be cheaply reversed.
 - [ ] **Real-time collaboration.** Git + conflict UI, CRDT (Automerge/Yjs-like),
       or a hybrid? Local-first cannot promise ClickUp's instant multi-user
       editing without a sync service.
-- [ ] **Rich text engine.** Build a block editor in egui, or embed a web view
-      for Docs/descriptions? This is the largest UI risk.
-- [ ] **Whiteboard/canvas engine.** Custom egui painting or a web canvas? Decide
-      before building tools.
+- [x] **Rich text engine.** Use a hybrid: Markdown stays canonical and the
+      egui block editor covers normal Docs/descriptions. Add a desktop-only
+      webview editor only if ClickUp-level rich text becomes mandatory. wasm
+      parity must not depend on a webview.
+- [x] **Whiteboard/canvas engine.** Stay egui-native for native + wasm parity,
+      no web canvas dependency. Build missing tools incrementally behind the
+      existing board file format.
 - [ ] **Multiple status scopes.** Are statuses primarily per Space, per List, or
       both with overrides? ClickUp allows all three; migrations get harder later.
 - [ ] **Public sharing.** Static HTML/JSON export, GitHub Pages, or a local
       HTTP server? No hosted Maham service exists by rule.
 - [ ] **Permissions reality.** Files can be edited outside Maham. How strongly
       do we enforce ACLs, and how do we explain the boundary?
-- [ ] **Mobile scope.** Native apps, PWA, or desktop-only. This is a multi-year
-      product decision, not a checkbox.
+- [x] **Mobile scope.** Desktop + web/wasm only. No native mobile app and no
+      PWA/mobile work for now.
 - [ ] **Chat/SyncUps/Clips scope.** These are whole products (WebRTC, media
       storage, screen capture). Include them only if "identical in every
       aspect" truly includes communication infrastructure.
-- [ ] **Local API.** Desktop-only localhost server vs CLI/MCP only. An API
-      expands the attack surface and needs authentication.
+- [x] **Local API.** MCP stdio server plus the existing CLI `--json` mode. No
+      localhost HTTP server, ports, OAuth, or token management.
 - [ ] **Asset storage.** Git LFS vs content-addressed files under
       `tasks/.maham/assets`; how to keep repositories small and portable.
 - [ ] **Search index.** In-memory rebuild on open vs persisted index; wasm size
       and startup time trade-offs.
-- [ ] **Localisation.** Which languages, and who maintains translations?
+- [x] **Localisation.** English only for now. Date, time, number, currency, and
+      timezone formatting settings stay as formatting preferences; no
+      translation workflow or RTL work.
 - [ ] **ClickUp baseline.** Pin parity to ClickUp 3.5.402 or track the current
       release? Tracking a moving target makes "identical" a permanent effort.
-- [ ] **Billing/SSO/SCIM.** Confirm these hosted-account features stay out of
-      scope. They cannot be "identical" in a local-first, accountless app.
+- [x] **Billing/SSO/SCIM.** Permanently out of scope for the local, accountless
+      app.
 - [ ] **AI boundary.** Confirm that AI-adjacent features (transcription, smart
       summaries, suggested automations, AI search) stay excluded even when they
       are bundled with a non-AI feature.

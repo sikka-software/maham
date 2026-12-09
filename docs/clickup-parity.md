@@ -1480,6 +1480,19 @@ When comparing, either point the lab at a workspace seeded with the same data
 (`--workspace`), or compare the chrome regions (title/menu/workspace bars,
 rail, sidebar frame, view tabs, table header, panel frame).
 
+## Agent interface
+
+Agents have two local adapters over the same engine:
+
+- `maham-cli --json` for shell access, with stable JSON and errors on stderr.
+- `maham-mcp` for Model Context Protocol clients over stdio, with tools for
+  workspace summary, Spaces/Folders/Lists, tasks, status changes, comments,
+  moves, search, and Docs, plus workspace/task/doc resources.
+
+Neither adapter opens a network port or writes task files directly. Every
+mutation goes through `Engine::execute`. See [`docs/mcp.md`](mcp.md) for client
+configuration and the tool table.
+
 ## Next
 
 The hover/interaction state inventory lives in

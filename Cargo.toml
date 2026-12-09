@@ -6,6 +6,7 @@ members = [
     "apps/cli",
     "apps/desktop",
     "apps/web",
+    "apps/mcp",
 ]
 
 [workspace.package]

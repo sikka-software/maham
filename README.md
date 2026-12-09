@@ -72,8 +72,9 @@ Gatekeeper requires right-click → Open the first time. Signing steps are in
 - **Desktop and web** — the same UI and engine compile to native (wgpu) and
   WebAssembly. The web build signs in with GitHub, reads the `tasks/` folder of
   a repository you choose, and commits edits back to that branch.
-- **Agent-ready CLI** — `maham-cli` reads and writes the same workspace from a
-  terminal, with stable `--json` output for AI agents and scripts.
+- **Agent-ready interfaces** - `maham-cli` reads and writes the same workspace
+  from a terminal with stable `--json` output, and `maham-mcp` exposes the
+  workspace as Model Context Protocol tools and resources over stdio.
 
 ## Quick start
 
@@ -101,7 +102,7 @@ bar, sidebar, and command palette.
 
 ### Command line / agents
 
-Agents with shell access can manage the same workspace without an MCP server:
+Agents with shell access can manage the same workspace through the CLI:
 
 ```bash
 cargo build --release -p maham-cli
@@ -114,6 +115,18 @@ cargo build --release -p maham-cli
 
 Use `maham-cli tools` for a machine-readable command manifest, or
 [`docs/cli.md`](docs/cli.md) for the full guide and JSON shapes.
+
+Agents that speak the Model Context Protocol can use the local stdio server
+instead:
+
+```bash
+cargo build --release -p maham-mcp
+
+./target/release/maham-mcp --workspace ~/Tasks
+```
+
+See [`docs/mcp.md`](docs/mcp.md) for client configuration and the tool surface.
+Both interfaces read and write the same workspace through the same engine.
 
 ### Web
 

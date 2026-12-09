@@ -1,0 +1,21 @@
+[package]
+name = "maham-mcp"
+description = "Model Context Protocol stdio server for Maham workspaces"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "maham-mcp"
+path = "src/main.rs"
+
+[dependencies]
+maham-engine.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
