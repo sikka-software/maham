@@ -459,6 +459,12 @@ pub enum Command {
         from: String,
         to: String,
     },
+    /// Moves a folder and its lists into another Space.
+    MoveFolder {
+        /// Folder identity (`Space/Folder`).
+        from: String,
+        space: String,
+    },
     /// Deletes an empty folder. Its lists must be removed or moved first.
     DeleteFolder {
         name: String,

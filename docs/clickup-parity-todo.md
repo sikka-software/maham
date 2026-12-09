@@ -517,7 +517,11 @@ building more screens.
       delete them. Deleting a view clears it from folder ordering and defaults.
 - [x] **Partial:** Folder archive/restore, duplicate, template, delete, and
       **Export Folder** (CSV/JSON of every task in the folder) are implemented.
-- [ ] Folder drag between Spaces; subfolder drag within a Folder.
+- [x] **Partial:** Folder drag between Spaces moves the folder, its lists, its
+      tasks, and its saved metadata together, with an accent space-row drop
+      outline and a confirmation toast. Dropping onto the folder's current
+      Space is a no-op. Subfolder drag within a Folder remains.
+- [ ] Subfolder drag within a Folder.
 - [x] Folder-level Overview page: the sidebar Folder menu opens a read-only
       panel with task/list counts, per-list open totals, recent tasks, and a
       Folder settings shortcut.

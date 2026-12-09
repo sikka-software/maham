@@ -1509,6 +1509,7 @@ impl Engine {
             Command::SetListMeta { list, meta } => self.set_list_meta(&list, meta),
             Command::CreateFolder { space, name } => self.create_folder(space, name),
             Command::RenameFolder { from, to } => self.rename_folder(from, to),
+            Command::MoveFolder { from, space } => self.move_folder(from, space),
             Command::DeleteFolder { name } => self.delete_folder(name),
             Command::ArchiveFolder { folder } => self.archive_folder(folder),
             Command::DuplicateFolder { folder } => self.duplicate_folder(folder),
@@ -2760,6 +2761,12 @@ impl Engine {
             Command::RenameFolder { from, to } => Some(make(
                 "RenameFolder",
                 format!("Renamed folder \"{from}\" to \"{to}\""),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::MoveFolder { from, space } => Some(make(
+                "MoveFolder",
+                format!("Moved folder \"{from}\" to space \"{space}\""),
                 None,
                 AuditSnapshot::Always,
             )),
@@ -8709,6 +8716,23 @@ impl Engine {
     }
 
     fn rename_folder(&mut self, from: String, to: String) -> Result<Outcome, EngineError> {
+        self.relocate_folder(from, to, None)
+    }
+
+    fn move_folder(&mut self, from: String, space: String) -> Result<Outcome, EngineError> {
+        let name = list_name(&from).to_owned();
+        self.relocate_folder(from, name, Some(space))
+    }
+
+    /// Renames a folder or moves it into another Space. Both paths keep every
+    /// list and task identity in sync and remap the active selection, view, and
+    /// saved metadata prefixes.
+    fn relocate_folder(
+        &mut self,
+        from: String,
+        to: String,
+        target_space: Option<String>,
+    ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let from = from.trim().to_owned();
         let to = to.trim().to_owned();
@@ -8725,7 +8749,24 @@ impl Engine {
                 "Folders cannot be nested inside folders".to_owned(),
             ));
         }
-        let target = list_key(space, &to);
+        let target_space = match target_space {
+            Some(raw) => {
+                let raw = raw.trim();
+                self.spaces
+                    .iter()
+                    .find(|existing| existing.eq_ignore_ascii_case(raw))
+                    .cloned()
+                    .ok_or_else(|| {
+                        EngineError::InvalidList(format!("Space '{raw}' was not found"))
+                    })?
+            }
+            None => space.to_owned(),
+        };
+        let target = list_key(&target_space, &to);
+        if target.eq_ignore_ascii_case(&from) {
+            return Ok(Outcome::none());
+        }
+        let moving = !target_space.eq_ignore_ascii_case(space);
         if !self.folders.iter().any(|folder| folder == &from) {
             return Err(EngineError::InvalidList(format!(
                 "Folder '{from}' was not found"
@@ -8749,7 +8790,10 @@ impl Engine {
             let list = list?;
             let old_prefix = format!("{old_name}/");
             let name = list.strip_prefix(&old_prefix)?;
-            Some(task_key(Some(&list_key_in(space, Some(&to), name)), id))
+            Some(task_key(
+                Some(&list_key_in(&target_space, Some(&to), name)),
+                id,
+            ))
         });
 
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
@@ -8765,7 +8809,8 @@ impl Engine {
         if let ListFilter::List(active) = self.list_filter.clone() {
             if list_space(&active) == Some(space) {
                 if let Some(name) = active.strip_prefix(&format!("{from}/")).map(str::to_owned) {
-                    self.list_filter = ListFilter::List(list_key_in(space, Some(&to), &name));
+                    self.list_filter =
+                        ListFilter::List(list_key_in(&target_space, Some(&to), &name));
                 }
             }
         }
@@ -8776,7 +8821,7 @@ impl Engine {
         {
             if active_space == space && folder == old_name {
                 self.list_filter = ListFilter::Folder {
-                    space: space.to_owned(),
+                    space: target_space.clone(),
                     folder: to.clone(),
                 };
             }
@@ -8785,7 +8830,11 @@ impl Engine {
             self.selected_key = Some(key);
         }
         self.reload_from_store(true)?;
-        Ok(Outcome::notice(format!("Folder renamed to '{to}'")))
+        Ok(Outcome::notice(if moving {
+            format!("Folder moved to '{target}'")
+        } else {
+            format!("Folder renamed to '{to}'")
+        }))
     }
 
     fn delete_folder(&mut self, name: String) -> Result<Outcome, EngineError> {
@@ -19092,6 +19141,105 @@ mod tests {
             })
             .unwrap();
         assert!(!engine.config().folder_meta.contains_key("S/Site"));
+    }
+
+    #[test]
+    fn moves_a_folder_between_spaces() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Alpha".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Beta".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Alpha".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Alpha".to_owned(),
+                folder: Some("Website".to_owned()),
+                name: "Site".to_owned(),
+            })
+            .unwrap();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Move with folder".to_owned(),
+                list: Some("Alpha/Website/Site".to_owned()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let id = engine.task(&key).unwrap().id.clone();
+        engine
+            .execute(Command::SetFolderMeta {
+                folder: "Alpha/Website".to_owned(),
+                description: "Public site".to_owned(),
+                color: String::new(),
+                icon: String::new(),
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
+                default_task_type: None,
+                required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
+            })
+            .unwrap();
+
+        engine
+            .execute(Command::MoveFolder {
+                from: "Alpha/Website".to_owned(),
+                space: "Beta".to_owned(),
+            })
+            .unwrap();
+
+        assert!(engine.folders().contains(&"Beta/Website".to_owned()));
+        assert!(!engine.folders().contains(&"Alpha/Website".to_owned()));
+        assert!(engine.lists().contains(&"Beta/Website/Site".to_owned()));
+        assert!(!engine.lists().contains(&"Alpha/Website/Site".to_owned()));
+        assert!(engine.config().folder_meta.contains_key("Beta/Website"));
+        assert!(!engine.config().folder_meta.contains_key("Alpha/Website"));
+        let moved = engine
+            .tasks()
+            .iter()
+            .find(|task| task.id == id)
+            .expect("moved task");
+        assert_eq!(moved.list.as_deref(), Some("Beta/Website/Site"));
+        assert_eq!(moved.key(), format!("Beta/Website/Site/{id}"));
+        assert!(dir
+            .path()
+            .join("tasks")
+            .join("Beta")
+            .join("Website")
+            .join("Site")
+            .is_dir());
+        assert!(!dir
+            .path()
+            .join("tasks")
+            .join("Alpha")
+            .join("Website")
+            .exists());
+
+        engine
+            .execute(Command::CreateFolder {
+                space: "Alpha".to_owned(),
+                name: "Website".to_owned(),
+            })
+            .unwrap();
+        assert!(engine
+            .execute(Command::MoveFolder {
+                from: "Alpha/Website".to_owned(),
+                space: "Beta".to_owned(),
+            })
+            .is_err());
     }
 
     #[test]

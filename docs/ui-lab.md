@@ -661,6 +661,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/folder-overview.txt --out target/ui-lab/folder-overview
 ```
 
+[`folder-move.txt`](ui-lab/folder-move.txt) drags a Folder onto another Space
+and captures the moved tree with its confirmation toast:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/folder-move-workspace \
+    --script docs/ui-lab/folder-move.txt --out target/ui-lab/folder-move
+```
+
 [`folder-duplicate.txt`](ui-lab/folder-duplicate.txt) duplicates a Folder with
 its lists and tasks:
 

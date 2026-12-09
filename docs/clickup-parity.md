@@ -246,7 +246,9 @@ still TODO.
   The pinned `Customize Sidebar` footer replaces the old People block. The
   collapse action hides the panel; the rail reopens it. Drag a list onto a space
   or folder to move it there, and drag a task row onto a list to file it there;
-  both show an accent drop outline.
+  both show an accent drop outline. Dragging a folder onto another Space moves
+  the folder tree, lists, tasks, and saved metadata together and reports the new
+  identity. Reference: `target/ui-lab/folder-move/folder-moved.png`.
 - Creation dialogs match ClickUp's structure: `Create a Space`, `Create a
   Folder`, and `Create List` are wide modal sheets with an icon tile, name
   field, space/folder selector, and a right-aligned primary action in a divided

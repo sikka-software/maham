@@ -982,6 +982,12 @@ pub struct ListDrag {
     pub key: String,
 }
 
+/// Payload carried while a sidebar folder is dragged onto another space.
+#[derive(Debug, Clone)]
+pub struct FolderDrag {
+    pub key: String,
+}
+
 pub fn board_add_card(ui: &mut Ui, tokens: &Tokens, highlight: bool) -> Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());

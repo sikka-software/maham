@@ -5895,6 +5895,7 @@ impl MahamApp {
         let mut pending_folder_delete: Option<String> = None;
         let mut pending_task_move: Option<(String, String)> = None;
         let mut pending_list_move: Option<(String, String, Option<String>)> = None;
+        let mut pending_folder_move: Option<(String, String)> = None;
         let workspace_label = self.workspace_label();
         let counts = self.engine.counts();
         let active_filter = self.engine.filter();
@@ -6453,6 +6454,10 @@ impl MahamApp {
                             if let Some(from) = space_row_list_drop(ui, &tokens, &row.response) {
                                 pending_list_move = Some((from, space.clone(), None));
                             }
+                            if let Some(folder) = space_row_folder_drop(ui, &tokens, &row.response)
+                            {
+                                pending_folder_move = Some((folder, space.clone()));
+                            }
 
                             if collapsed {
                                 continue;
@@ -6588,6 +6593,7 @@ impl MahamApp {
                                         ui.close();
                                     }
                                 });
+                                begin_folder_drag(ui, &folder_row.response, folder);
                                 if let Some(from) =
                                     space_row_list_drop(ui, &tokens, &folder_row.response)
                                 {
@@ -6918,6 +6924,16 @@ impl MahamApp {
                 Err(err) => self.toast.error(format!("Could not move list: {err}")),
             }
         }
+        if let Some((from, space)) = pending_folder_move {
+            match self.engine.execute(Command::MoveFolder { from, space }) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.info(notice);
+                    }
+                }
+                Err(err) => self.toast.error(format!("Could not move folder: {err}")),
+            }
+        }
     }
 
     /// ClickUp's Spaces sidebar: a hierarchy-only rail with a workspace-level
@@ -6947,6 +6963,7 @@ impl MahamApp {
         let mut pending_folder_delete: Option<String> = None;
         let mut pending_task_move: Option<(String, String)> = None;
         let mut pending_list_move: Option<(String, String, Option<String>)> = None;
+        let mut pending_folder_move: Option<(String, String)> = None;
 
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -7184,6 +7201,9 @@ impl MahamApp {
                     if let Some(from) = space_row_list_drop(ui, tokens, &row.response) {
                         pending_list_move = Some((from, space.clone(), None));
                     }
+                    if let Some(folder) = space_row_folder_drop(ui, tokens, &row.response) {
+                        pending_folder_move = Some((folder, space.clone()));
+                    }
                     if collapsed {
                         continue;
                     }
@@ -7300,6 +7320,7 @@ impl MahamApp {
                                 ui.close();
                             }
                         });
+                        begin_folder_drag(ui, &folder_row.response, folder);
                         if let Some(from) = space_row_list_drop(ui, tokens, &folder_row.response) {
                             pending_list_move =
                                 Some((from, space.clone(), Some(folder_name.to_owned())));
@@ -7549,6 +7570,16 @@ impl MahamApp {
                     }
                 }
                 Err(err) => self.toast.error(format!("Could not move list: {err}")),
+            }
+        }
+        if let Some((from, space)) = pending_folder_move {
+            match self.engine.execute(Command::MoveFolder { from, space }) {
+                Ok(outcome) => {
+                    if let Some(notice) = outcome.notice {
+                        self.toast.info(notice);
+                    }
+                }
+                Err(err) => self.toast.error(format!("Could not move folder: {err}")),
             }
         }
     }
@@ -29579,8 +29610,10 @@ fn sidebar_space_row(
     folder_brand: FolderBrand,
 ) -> SidebarSpaceRow {
     let width = ui.available_width();
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, SIDEBAR_ROW_HEIGHT), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, SIDEBAR_ROW_HEIGHT),
+        Sense::click_and_drag(),
+    );
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
     let hovered = ui.rect_contains_pointer(rect);
     if selected || hovered {
@@ -30125,6 +30158,40 @@ fn begin_list_drag(ui: &Ui, response: &egui::Response, key: &str) {
             },
         );
     }
+}
+
+/// Starts a sidebar folder drag. Only space rows accept the drop, which moves
+/// the folder and its lists into that Space.
+fn begin_folder_drag(ui: &Ui, response: &egui::Response, key: &str) {
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        egui::DragAndDrop::set_payload(
+            ui.ctx(),
+            widgets::FolderDrag {
+                key: key.to_owned(),
+            },
+        );
+    }
+}
+
+/// Paints the drop highlight while a folder is dragged over a space row and
+/// returns the dragged folder identity when the pointer is released there.
+fn space_row_folder_drop(ui: &Ui, tokens: &Tokens, response: &egui::Response) -> Option<String> {
+    let payload = egui::DragAndDrop::payload::<widgets::FolderDrag>(ui.ctx())?;
+    if !response.contains_pointer() {
+        return None;
+    }
+    ui.painter().rect_stroke(
+        response.rect,
+        CornerRadius::same(5),
+        Stroke::new(1.0, tokens.accent),
+        egui::StrokeKind::Inside,
+    );
+    if ui.ctx().input(|input| input.pointer.primary_released()) {
+        let _ = payload;
+        return egui::DragAndDrop::take_payload::<widgets::FolderDrag>(ui.ctx())
+            .map(|drag| drag.key.clone());
+    }
+    None
 }
 
 /// Paints the drop highlight while a list is dragged over a space or folder row
