@@ -908,7 +908,9 @@ still TODO.
   highlighted, and the bottom bulk bar has status, priority, assignee, date,
   tag, move/add, copy, duplicate, archive, delete, and clear actions. Bulk
   status changes use the chosen id where a task's catalogue has it and otherwise
-  map by status kind, then that catalogue's default and first status.
+  map by status kind, then that catalogue's default and first status. The
+  **Custom Fields** menu can also copy the first selected task's value for a
+  field down to the rest of the selection.
 - Duplicate now has a chooser. The task panel's More menu opens **Duplicate…**
   with a destination picker grouped by Space and folder and checkboxes for
   subtasks (recursive), comments, attachments, checklists, custom fields, and

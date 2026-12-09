@@ -15828,6 +15828,7 @@ impl MahamApp {
             Duplicate,
             Archive,
             CustomField(String, Option<FieldValue>),
+            CopyField(String, String),
             ConvertToSubtask(String),
             Delete,
             Clear,
@@ -16126,6 +16127,21 @@ impl MahamApp {
                                             Some(BulkAction::CustomField(field.id.clone(), value));
                                         ui.close();
                                     }
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::Layers,
+                                        "Copy from first selected",
+                                        tokens.text_muted,
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some(BulkAction::CopyField(
+                                            field.id.clone(),
+                                            field.name.clone(),
+                                        ));
+                                        ui.close();
+                                    }
                                 }
                             });
                             let tags = bulk_button(ui, tokens, Icon::Tag, "Tags", true);
@@ -16377,6 +16393,22 @@ impl MahamApp {
                     .join("\n");
                 ctx.copy_text(text);
                 self.toast.info("Copied task titles");
+            }
+            Some(BulkAction::CopyField(field, name)) => {
+                let value = keys
+                    .first()
+                    .and_then(|key| self.engine.task(key))
+                    .and_then(|task| task.field(&field).cloned());
+                for key in &keys {
+                    let _ = self.engine.execute(Command::SetTaskField {
+                        key: key.clone(),
+                        field: field.clone(),
+                        value: value.clone(),
+                    });
+                }
+                self.selected_tasks.clear();
+                self.toast
+                    .success(format!("Copied '{name}' to {} tasks", keys.len()));
             }
             Some(BulkAction::CustomField(field, value)) => {
                 for key in &keys {
