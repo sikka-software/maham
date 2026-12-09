@@ -171,6 +171,9 @@ fn is_false(value: &bool) -> bool {
 #[serde(default)]
 pub struct ViewSettings {
     pub group_by: String,
+    /// Secondary grouping inside each primary group; `none` disables it.
+    #[serde(default = "default_subgroup_by")]
+    pub subgroup_by: String,
     pub group_descending: bool,
     pub show_empty_groups: bool,
     pub row_height: String,
@@ -204,6 +207,7 @@ impl Default for ViewSettings {
     fn default() -> Self {
         Self {
             group_by: "status".to_owned(),
+            subgroup_by: default_subgroup_by(),
             group_descending: false,
             show_empty_groups: false,
             row_height: "medium".to_owned(),
@@ -2531,6 +2535,10 @@ fn default_column_width() -> f32 {
     140.0
 }
 
+fn default_subgroup_by() -> String {
+    "none".to_owned()
+}
+
 fn default_board_card_size() -> String {
     "medium".to_owned()
 }
@@ -2836,6 +2844,7 @@ views:
         assert_eq!(settings.group_by, "priority");
         assert_eq!(settings.status_filter.as_deref(), Some("todo"));
         assert_eq!(settings.task_type_filter, None);
+        assert_eq!(settings.subgroup_by, "none");
         assert_eq!(settings.board_card_size, "medium");
         assert_eq!(settings.gallery_size, "medium");
     }

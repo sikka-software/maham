@@ -1,0 +1,12 @@
+# Two-level List grouping: group by Status, then subgroup by Priority from the
+# Group builder. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/subgroups-workspace `
+#       --script docs/ui-lab/subgroups.txt --out target/ui-lab/subgroups
+resize 1440x1000
+click "Everything"
+click "Group: Status"
+click "Subgroup by field"
+click "Subgroup by Priority"
+shot subgroups

@@ -13,9 +13,10 @@ use egui::{
 };
 use maham_engine::{
     day_delta, list_folder, list_name, list_space, list_subfolder, shift_date, ColumnConfig,
-    Command, CompletionWarnings, DueFilter, DuplicateOptions, Engine, FieldValue, Filter,
-    GitStatus, ListFilter, Priority, SearchFilters, SearchHit, SearchKind, SpaceMeta, Status,
-    StatusDef, Task, TaskPatch, TaskTypeDef, Theme, ViewKind, ViewSettings, COL_TITLE,
+    Command, CompletionWarnings, DueFilter, DuplicateOptions, Engine, FieldDef, FieldKind,
+    FieldValue, Filter, GitStatus, ListFilter, Priority, SearchFilters, SearchHit, SearchKind,
+    SpaceMeta, Status, StatusDef, Task, TaskPatch, TaskTypeDef, Theme, ViewKind, ViewSettings,
+    COL_TITLE,
 };
 
 use crate::app_lock::AppLock;
@@ -343,6 +344,14 @@ enum CreateAction {
     FromTemplate,
 }
 
+/// Workspace-level pages that are not tied to one List.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WorkspacePage {
+    Everything,
+    MyTasks,
+    SpacesHome,
+}
+
 pub struct MahamApp {
     engine: Engine,
     platform: Box<dyn Platform>,
@@ -379,6 +388,7 @@ pub struct MahamApp {
     group_add: Option<GroupAddState>,
     board_add: Option<BoardAddState>,
     group_field_menu: bool,
+    subgroup_field_menu: bool,
     group_panel_open: bool,
     group_panel_anchor: Option<Rect>,
     customize_view_open: bool,
@@ -431,6 +441,7 @@ pub struct MahamApp {
     bulk_field: Option<String>,
     bulk_field_value: String,
     collapsed_spaces: HashSet<String>,
+    workspace_page: Option<WorkspacePage>,
     home_view: bool,
     home_task_open: bool,
     home_cards_open: bool,
@@ -1127,6 +1138,7 @@ impl MahamApp {
             group_add: None,
             board_add: None,
             group_field_menu: false,
+            subgroup_field_menu: false,
             group_panel_open: false,
             group_panel_anchor: None,
             customize_view_open: false,
@@ -1167,6 +1179,7 @@ impl MahamApp {
             bulk_field: None,
             bulk_field_value: String::new(),
             collapsed_spaces,
+            workspace_page: None,
             home_view: true,
             home_task_open: false,
             home_cards_open: false,
@@ -4234,8 +4247,18 @@ impl MahamApp {
                 } else {
                     "List"
                 };
-                let title = if self.home_view {
-                    format!("My Tasks | {}", self.workspace_label())
+                let title = if let Some(page) = self.workspace_page {
+                    format!(
+                        "{} | {}",
+                        match page {
+                            WorkspacePage::Everything => "Everything",
+                            WorkspacePage::MyTasks => "My Tasks",
+                            WorkspacePage::SpacesHome => "Spaces",
+                        },
+                        self.workspace_label()
+                    )
+                } else if self.home_view {
+                    format!("Home | {}", self.workspace_label())
                 } else if self.inbox_view {
                     format!("Inbox | {}", self.workspace_label())
                 } else if self.dashboard_view {
@@ -6080,39 +6103,11 @@ impl MahamApp {
                     )
                     .clicked()
                     {
-                        // ClickUp's active rail icon toggles its sidebar off;
-                        // otherwise it only switches sidebars and leaves the
-                        // current list or view open.
-                        if home_active && !self.sidebar_collapsed {
-                            self.sidebar_collapsed = true;
-                        } else {
-                            self.prefs.spaces_sidebar = false;
-                            self.sidebar_collapsed = false;
-                            self.task_expanded = false;
-                            self.editor.set_expanded(false);
-                            let _ = self.engine.execute(Command::SetFilter {
-                                filter: Filter::All,
-                            });
-                            let _ = self.engine.execute(Command::SetListFilter {
-                                list: ListFilter::Any,
-                            });
-                            self.prefs.board_view = false;
-                            self.prefs.calendar_view = false;
-                            self.prefs.workload_view = false;
-                            self.prefs.gantt_view = false;
-                            self.prefs.activity_view = false;
-                            self.prefs.timeline_view = false;
-                            self.prefs.gallery_view = false;
-                            self.prefs.mind_map_view = false;
-                            self.prefs.map_view = false;
-                            self.prefs.team_view = false;
-                            self.home_view = true;
-                            self.inbox_view = false;
-                            self.dashboard_view = false;
-                            self.docs_view = false;
-                            self.home_task_open = false;
-                            let _ = self.engine.execute(Command::SelectTask { key: None });
-                        }
+                        // ClickUp's Home rail switches to the Home sidebar and
+                        // opens the Home page; the sidebar capsule collapses it.
+                        self.prefs.spaces_sidebar = false;
+                        self.sidebar_collapsed = false;
+                        self.open_home();
                     }
                     if rail_item(ui, &tokens, Icon::Search, "Search", self.search_open, None)
                         .clicked()
@@ -6451,20 +6446,31 @@ impl MahamApp {
                         {
                             self.open_comment_page(CommentPage::Assigned);
                         }
-                        if sidebar_row_icon(ui, &tokens, Icon::Planet, "All Spaces", 0, false, None)
-                            .clicked()
+                        if sidebar_row_icon(
+                            ui,
+                            &tokens,
+                            Icon::Planet,
+                            "All Spaces",
+                            0,
+                            self.workspace_page == Some(WorkspacePage::SpacesHome),
+                            None,
+                        )
+                        .clicked()
                         {
-                            let _ = self.engine.execute(Command::SetFilter {
-                                filter: Filter::All,
-                            });
-                            let _ = self.engine.execute(Command::SetListFilter {
-                                list: ListFilter::Any,
-                            });
-                            self.prefs.board_view = false;
-                            self.home_view = false;
-                            self.inbox_view = false;
-                            self.dashboard_view = false;
-                            self.docs_view = false;
+                            self.open_workspace_page(WorkspacePage::SpacesHome);
+                        }
+                        if sidebar_row_icon(
+                            ui,
+                            &tokens,
+                            Icon::Layers,
+                            "Everything",
+                            self.engine.tasks().len(),
+                            self.workspace_page == Some(WorkspacePage::Everything),
+                            None,
+                        )
+                        .clicked()
+                        {
+                            self.open_workspace_page(WorkspacePage::Everything);
                         }
                         if sidebar_row_icon(
                             ui,
@@ -6479,39 +6485,30 @@ impl MahamApp {
                         {
                             self.enter_list(ListFilter::Any);
                         }
+                        let my_task_count = {
+                            let me = self.local_user_name();
+                            self.engine
+                                .tasks()
+                                .iter()
+                                .filter(|task| {
+                                    task.assignees
+                                        .iter()
+                                        .any(|name| name.eq_ignore_ascii_case(&me))
+                                })
+                                .count()
+                        };
                         if sidebar_row_icon(
                             ui,
                             &tokens,
                             Icon::UserCheck,
                             "My Tasks",
-                            counts.for_filter(Filter::All),
-                            self.home_view,
+                            my_task_count,
+                            self.workspace_page == Some(WorkspacePage::MyTasks),
                             None,
                         )
                         .clicked()
                         {
-                            let _ = self.engine.execute(Command::SetFilter {
-                                filter: Filter::All,
-                            });
-                            let _ = self.engine.execute(Command::SetListFilter {
-                                list: ListFilter::Any,
-                            });
-                            self.prefs.board_view = false;
-                            self.prefs.calendar_view = false;
-                            self.prefs.workload_view = false;
-                            self.prefs.gantt_view = false;
-                            self.prefs.activity_view = false;
-                            self.prefs.timeline_view = false;
-                            self.prefs.gallery_view = false;
-                            self.prefs.mind_map_view = false;
-                            self.prefs.map_view = false;
-                            self.prefs.team_view = false;
-                            self.home_view = true;
-                            self.inbox_view = false;
-                            self.dashboard_view = false;
-                            self.docs_view = false;
-                            self.home_task_open = false;
-                            let _ = self.engine.execute(Command::SelectTask { key: None });
+                            self.open_workspace_page(WorkspacePage::MyTasks);
                         }
                         if sidebar_row_icon(
                             ui,
@@ -6647,7 +6644,19 @@ impl MahamApp {
                         }
 
                         let summaries = self.engine.list_summaries();
-                        let spaces = self.engine.spaces().to_vec();
+                        let spaces: Vec<String> = self
+                            .engine
+                            .spaces()
+                            .iter()
+                            .filter(|space| {
+                                !self
+                                    .prefs
+                                    .hidden_spaces
+                                    .iter()
+                                    .any(|hidden| hidden.eq_ignore_ascii_case(space))
+                            })
+                            .cloned()
+                            .collect();
                         let folders = self.engine.folders().to_vec();
                         for space in &spaces {
                             let space_lists: Vec<(String, usize)> = summaries
@@ -7411,6 +7420,19 @@ impl MahamApp {
             .max_height(height)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                if sidebar_row_icon(
+                    ui,
+                    tokens,
+                    Icon::Planet,
+                    "Spaces Home",
+                    0,
+                    self.workspace_page == Some(WorkspacePage::SpacesHome),
+                    None,
+                )
+                .clicked()
+                {
+                    self.open_workspace_page(WorkspacePage::SpacesHome);
+                }
                 let all_tasks_selected = !self.prefs.board_view
                     && self.engine.filter() == Filter::All
                     && matches!(self.engine.list_filter(), ListFilter::Any);
@@ -7422,7 +7444,19 @@ impl MahamApp {
                 ui.add_space(2.0);
 
                 let summaries = self.engine.list_summaries();
-                let spaces = self.engine.spaces().to_vec();
+                let spaces: Vec<String> = self
+                    .engine
+                    .spaces()
+                    .iter()
+                    .filter(|space| {
+                        !self
+                            .prefs
+                            .hidden_spaces
+                            .iter()
+                            .any(|hidden| hidden.eq_ignore_ascii_case(space))
+                    })
+                    .cloned()
+                    .collect();
                 let folders = self.engine.folders().to_vec();
                 for space in &spaces {
                     let space_lists: Vec<(String, usize)> = summaries
@@ -8202,6 +8236,7 @@ impl MahamApp {
         }
         self.task_expanded = false;
         self.editor.set_expanded(false);
+        self.workspace_page = None;
         self.home_view = false;
         self.inbox_view = false;
         self.dashboard_view = false;
@@ -8224,6 +8259,9 @@ impl MahamApp {
         let _ = self.engine.execute(Command::SetFilter {
             filter: Filter::All,
         });
+        let _ = self
+            .engine
+            .execute(Command::SetAssigneeFilter { assignee: None });
         if let ListFilter::List(name) = &list {
             self.prefs.push_recent_list(name);
         }
@@ -14738,9 +14776,87 @@ impl MahamApp {
         }
     }
 
+    fn local_user_name(&self) -> String {
+        self.engine
+            .people()
+            .iter()
+            .find(|person| !person.archived && person.kind == "person")
+            .map(|person| person.name.clone())
+            .unwrap_or_else(|| "You".to_owned())
+    }
+
+    /// Switches to Everything, My Tasks, or Spaces Home and clears view state
+    /// that belongs to a List or a saved view.
+    fn open_workspace_page(&mut self, page: WorkspacePage) {
+        self.task_expanded = false;
+        self.editor.set_expanded(false);
+        self.home_view = false;
+        self.inbox_view = false;
+        self.dashboard_view = false;
+        self.docs_view = false;
+        self.goals_view = false;
+        self.people_view = false;
+        self.whiteboards_view = false;
+        self.automations_view = false;
+        self.comment_page = None;
+        self.home_task_open = false;
+        self.prefs.board_view = false;
+        self.prefs.calendar_view = false;
+        self.prefs.workload_view = false;
+        self.prefs.gantt_view = false;
+        self.prefs.activity_view = false;
+        self.prefs.timeline_view = false;
+        self.prefs.gallery_view = false;
+        self.prefs.mind_map_view = false;
+        self.prefs.map_view = false;
+        self.prefs.team_view = false;
+        self.column_manager.close();
+        self.customize_view_open = false;
+        self.group_panel_open = false;
+        let _ = self.engine.execute(Command::SetFilter {
+            filter: Filter::All,
+        });
+        let _ = self.engine.execute(Command::SetListFilter {
+            list: ListFilter::Any,
+        });
+        let _ = self
+            .engine
+            .execute(Command::SetStatusFilter { status: None });
+        let _ = self
+            .engine
+            .execute(Command::SetPriorityFilter { priority: None });
+        let _ = self.engine.execute(Command::SetDueFilter { due: None });
+        let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+        let _ = self
+            .engine
+            .execute(Command::SetTaskTypeFilter { task_type: None });
+        let _ = self.engine.execute(Command::SetQuery {
+            query: String::new(),
+        });
+        let _ = self
+            .engine
+            .execute(Command::SetAssigneeFilter { assignee: None });
+        let _ = self.engine.execute(Command::SelectTask { key: None });
+        self.workspace_page = Some(page);
+        match page {
+            WorkspacePage::Everything => {
+                self.prefs.group_by = "status".to_owned();
+            }
+            WorkspacePage::MyTasks => {
+                let me = self.local_user_name();
+                let _ = self
+                    .engine
+                    .execute(Command::SetAssigneeFilter { assignee: Some(me) });
+                self.prefs.group_by = "due".to_owned();
+            }
+            WorkspacePage::SpacesHome => {}
+        }
+    }
+
     fn open_home(&mut self) {
         self.task_expanded = false;
         self.editor.set_expanded(false);
+        self.workspace_page = None;
         self.home_view = true;
         self.inbox_view = false;
         self.dashboard_view = false;
@@ -14770,6 +14886,23 @@ impl MahamApp {
         let _ = self.engine.execute(Command::SetListFilter {
             list: ListFilter::Any,
         });
+        let _ = self
+            .engine
+            .execute(Command::SetStatusFilter { status: None });
+        let _ = self
+            .engine
+            .execute(Command::SetPriorityFilter { priority: None });
+        let _ = self.engine.execute(Command::SetDueFilter { due: None });
+        let _ = self.engine.execute(Command::SetTagFilter { tag: None });
+        let _ = self
+            .engine
+            .execute(Command::SetTaskTypeFilter { task_type: None });
+        let _ = self.engine.execute(Command::SetQuery {
+            query: String::new(),
+        });
+        let _ = self
+            .engine
+            .execute(Command::SetAssigneeFilter { assignee: None });
         let _ = self.engine.execute(Command::SelectTask { key: None });
     }
 
@@ -15178,6 +15311,251 @@ impl MahamApp {
             });
     }
 
+    /// Spaces Home: browse, open, hide, and manage every Space in one page.
+    fn show_spaces_home(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        ui.add_space(8.0);
+        let mut new_space = false;
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Spaces")
+                        .font(fonts::semibold(20.0))
+                        .color(tokens.text),
+                );
+                ui.label(
+                    RichText::new("Browse and manage every Space. Hidden Spaces stay on disk.")
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_muted),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, tokens, "New Space", ButtonStyle::Primary, false).clicked() {
+                    new_space = true;
+                }
+            });
+        });
+        ui.add_space(12.0);
+
+        let spaces = self.engine.spaces().to_vec();
+        let summaries = self.engine.list_summaries();
+        let folders = self.engine.folders().to_vec();
+        let tasks = self.engine.tasks().to_vec();
+        let mut open_space: Option<String> = None;
+        let mut settings_space: Option<String> = None;
+        let mut toggle_hidden: Option<(String, bool)> = None;
+
+        if spaces.is_empty() {
+            Frame::NONE
+                .fill(tokens.panel_alt)
+                .stroke(Stroke::new(1.0, tokens.border))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(Margin::same(28))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new("No Spaces yet")
+                                .font(fonts::semibold(14.0))
+                                .color(tokens.text),
+                        );
+                        ui.label(
+                            RichText::new("Create a Space to group Lists and Folders.")
+                                .font(fonts::regular(12.0))
+                                .color(tokens.text_muted),
+                        );
+                        ui.add_space(8.0);
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            "Create a Space",
+                            ButtonStyle::Primary,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            new_space = true;
+                        }
+                    });
+                });
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("spaces-home")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for space in &spaces {
+                        let hidden = self
+                            .prefs
+                            .hidden_spaces
+                            .iter()
+                            .any(|name| name.eq_ignore_ascii_case(space));
+                        let brand = space_brand(&self.engine, space);
+                        let lists = summaries
+                            .iter()
+                            .filter(|(key, _)| list_space(key) == Some(space.as_str()))
+                            .count();
+                        let folder_count = folders
+                            .iter()
+                            .filter(|folder| list_space(folder) == Some(space.as_str()))
+                            .count();
+                        let space_tasks: Vec<&Task> = tasks
+                            .iter()
+                            .filter(|task| {
+                                task.list.as_deref().and_then(list_space) == Some(space.as_str())
+                            })
+                            .collect();
+                        let open = space_tasks.iter().filter(|task| !task.is_done()).count();
+                        let color = brand.color.unwrap_or_else(|| {
+                            let palette =
+                                [tokens.accent, tokens.success, tokens.warning, tokens.danger];
+                            palette[space.len() % palette.len()]
+                        });
+                        Frame::NONE
+                            .fill(if hidden { tokens.bg } else { tokens.panel_alt })
+                            .stroke(Stroke::new(1.0, tokens.border))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(Margin::symmetric(14, 12))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let (tile, _) = ui.allocate_exact_size(
+                                        egui::vec2(40.0, 40.0),
+                                        Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(tile, CornerRadius::same(9), color);
+                                    widgets::paint_icon(
+                                        ui.painter(),
+                                        Rect::from_center_size(
+                                            tile.center(),
+                                            egui::vec2(18.0, 18.0),
+                                        ),
+                                        brand.icon.unwrap_or(Icon::Planet),
+                                        Color32::WHITE,
+                                        Color32::TRANSPARENT,
+                                    );
+                                    ui.add_space(10.0);
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(space)
+                                                    .font(fonts::semibold(14.0))
+                                                    .color(tokens.text),
+                                            );
+                                            if brand.private {
+                                                widgets::paint_icon(
+                                                    ui.painter(),
+                                                    Rect::from_center_size(
+                                                        ui.cursor().left_top()
+                                                            + egui::vec2(6.0, 9.0),
+                                                        egui::vec2(11.0, 11.0),
+                                                    ),
+                                                    Icon::Lock,
+                                                    tokens.text_faint,
+                                                    Color32::TRANSPARENT,
+                                                );
+                                                ui.add_space(16.0);
+                                            }
+                                            if hidden {
+                                                ui.label(
+                                                    RichText::new("Hidden")
+                                                        .font(fonts::medium(9.5))
+                                                        .color(tokens.text_faint),
+                                                );
+                                            }
+                                        });
+                                        let list_word = if lists == 1 { "list" } else { "lists" };
+                                        let folder_word = if folder_count == 1 {
+                                            "folder"
+                                        } else {
+                                            "folders"
+                                        };
+                                        let task_word = if space_tasks.len() == 1 {
+                                            "task"
+                                        } else {
+                                            "tasks"
+                                        };
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} {} · {} {} · {} {} · {} open",
+                                                lists,
+                                                list_word,
+                                                folder_count,
+                                                folder_word,
+                                                space_tasks.len(),
+                                                task_word,
+                                                open
+                                            ))
+                                            .font(fonts::regular(11.0))
+                                            .color(tokens.text_muted),
+                                        );
+                                    });
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if widgets::button(
+                                            ui,
+                                            tokens,
+                                            if hidden {
+                                                "Show in sidebar"
+                                            } else {
+                                                "Hide from sidebar"
+                                            },
+                                            ButtonStyle::Ghost,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            toggle_hidden = Some((space.clone(), !hidden));
+                                        }
+                                        if widgets::button(
+                                            ui,
+                                            tokens,
+                                            "Settings",
+                                            ButtonStyle::Ghost,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            settings_space = Some(space.clone());
+                                        }
+                                        if widgets::button(
+                                            ui,
+                                            tokens,
+                                            "Open",
+                                            ButtonStyle::Secondary,
+                                            false,
+                                        )
+                                        .clicked()
+                                        {
+                                            open_space = Some(space.clone());
+                                        }
+                                    });
+                                });
+                            });
+                        ui.add_space(8.0);
+                    }
+                });
+        }
+
+        if new_space {
+            self.open_new_space();
+        } else if let Some(space) = open_space {
+            self.enter_list(ListFilter::Space(space));
+        } else if let Some(space) = settings_space {
+            self.settings.open_space(&space);
+        } else if let Some((space, hide)) = toggle_hidden {
+            if hide {
+                if !self
+                    .prefs
+                    .hidden_spaces
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&space))
+                {
+                    self.prefs.hidden_spaces.push(space);
+                }
+            } else {
+                self.prefs
+                    .hidden_spaces
+                    .retain(|name| !name.eq_ignore_ascii_case(&space));
+            }
+        }
+    }
+
     fn show_home(&mut self, ui: &mut Ui, tokens: &Tokens) {
         if !self.home_task_open && self.engine.selected_key().is_some() {
             let _ = self.engine.execute(Command::SelectTask { key: None });
@@ -15558,6 +15936,133 @@ impl MahamApp {
         }
     }
 
+    /// Compact assignment summary shown above the My Tasks list.
+    fn show_my_tasks_banner(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        let me = self.local_user_name();
+        let comments: Vec<(&Task, &maham_engine::Comment)> = self
+            .engine
+            .tasks()
+            .iter()
+            .flat_map(|task| task.comments.iter().map(move |comment| (task, comment)))
+            .filter(|(_, comment)| {
+                !comment.resolved
+                    && comment
+                        .assigned_to
+                        .as_deref()
+                        .is_some_and(|assignee| assignee.eq_ignore_ascii_case(&me))
+            })
+            .collect();
+        let checklist_items: Vec<(&Task, &maham_engine::ChecklistItem)> = self
+            .engine
+            .tasks()
+            .iter()
+            .flat_map(|task| {
+                task.checklists
+                    .iter()
+                    .flat_map(move |checklist| checklist.items.iter().map(move |item| (task, item)))
+            })
+            .filter(|(_, item)| {
+                !item.done
+                    && item
+                        .assignee
+                        .as_deref()
+                        .is_some_and(|assignee| assignee.eq_ignore_ascii_case(&me))
+            })
+            .collect();
+        let mut open_comments = false;
+        let mut open_task: Option<String> = None;
+        Frame::NONE
+            .fill(tokens.panel_alt)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Assigned to me")
+                            .font(fonts::medium(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(format!("{} tasks", visible.len()))
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text),
+                    );
+                    ui.label(
+                        RichText::new(format!("{} comments", comments.len()))
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.label(
+                        RichText::new(format!("{} checklist items", checklist_items.len()))
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    if !comments.is_empty()
+                        && widgets::button(
+                            ui,
+                            tokens,
+                            "Assigned comments",
+                            ButtonStyle::Ghost,
+                            false,
+                        )
+                        .clicked()
+                    {
+                        open_comments = true;
+                    }
+                });
+                for (task, item) in checklist_items.iter().take(3) {
+                    let response = ui
+                        .horizontal(|ui| {
+                            widgets::paint_icon(
+                                ui.painter(),
+                                Rect::from_center_size(
+                                    ui.cursor().left_top() + egui::vec2(7.0, 10.0),
+                                    egui::vec2(12.0, 12.0),
+                                ),
+                                Icon::CheckCircle,
+                                tokens.accent,
+                                Color32::TRANSPARENT,
+                            );
+                            ui.add_space(20.0);
+                            ui.label(
+                                RichText::new(item.text.clone())
+                                    .font(fonts::regular(11.0))
+                                    .color(tokens.text),
+                            );
+                            ui.label(
+                                RichText::new(task.title.clone())
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_faint),
+                            );
+                        })
+                        .response;
+                    let response = response.interact(Sense::click());
+                    if response.clicked() {
+                        open_task = Some(task.key());
+                    }
+                }
+                if checklist_items.len() > 3 {
+                    ui.label(
+                        RichText::new(format!(
+                            "+{} more checklist items",
+                            checklist_items.len() - 3
+                        ))
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                    );
+                }
+            });
+        ui.add_space(6.0);
+        if open_comments {
+            self.open_comment_page(CommentPage::Assigned);
+        } else if let Some(key) = open_task {
+            self.task_expanded = true;
+            let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+        }
+    }
+
     fn show_home_cards(&mut self, ctx: &egui::Context, tokens: &Tokens) {
         if !self.home_cards_open {
             return;
@@ -15891,6 +16396,23 @@ impl MahamApp {
             self.task_expanded = false;
             self.editor.set_expanded(false);
         }
+        if self.workspace_page.is_some()
+            && (self.engine.list_filter().is_active()
+                || self.home_view
+                || self.inbox_view
+                || self.dashboard_view
+                || self.docs_view
+                || self.goals_view
+                || self.people_view
+                || self.whiteboards_view
+                || self.automations_view
+                || self.comment_page.is_some())
+        {
+            self.workspace_page = None;
+            let _ = self
+                .engine
+                .execute(Command::SetAssigneeFilter { assignee: None });
+        }
         if self.comment_page.is_some()
             && (self.home_view
                 || self.inbox_view
@@ -16093,6 +16615,10 @@ impl MahamApp {
                 bottom: 0,
             }))
             .show(ui, |ui| {
+                if self.workspace_page == Some(WorkspacePage::SpacesHome) {
+                    self.show_spaces_home(ui, &tokens);
+                    return;
+                }
                 if self.home_view {
                     self.show_home(ui, &tokens);
                     return;
@@ -16160,6 +16686,9 @@ impl MahamApp {
                 self.handle_list_keyboard(ui, &visible);
                 let tabs_bottom = self.central_header(ui, &tokens, &visible);
                 self.last_tabs_bottom = tabs_bottom;
+                if self.workspace_page == Some(WorkspacePage::MyTasks) {
+                    self.show_my_tasks_banner(ui, &tokens, &visible);
+                }
 
                 if self.view_picker_open {
                     self.show_view_picker(ui, &tokens);
@@ -17180,6 +17709,168 @@ impl MahamApp {
         groups
     }
 
+    /// Builds the secondary buckets shown inside one List group.
+    fn build_subgroups<'a>(
+        &self,
+        tasks: &[&'a Task],
+        tokens: &Tokens,
+        today: NaiveDate,
+    ) -> Vec<Subgroup<'a>> {
+        let by = self.prefs.subgroup_by.as_str();
+        if by == "none" || by.is_empty() {
+            return Vec::new();
+        }
+        let mut buckets: Vec<SubgroupBucket<'a>> = Vec::new();
+        for task in tasks {
+            let (order, label, color, icon) = self.subgroup_for_task(task, by, tokens, today);
+            if let Some(bucket) = buckets
+                .iter_mut()
+                .find(|bucket| bucket.1.eq_ignore_ascii_case(&label))
+            {
+                bucket.4.push(task);
+            } else {
+                buckets.push((order, label, color, icon, vec![task]));
+            }
+        }
+        buckets.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+        });
+        buckets
+            .into_iter()
+            .map(|(_, label, color, icon, tasks)| Subgroup {
+                label,
+                tasks,
+                color,
+                icon,
+            })
+            .collect()
+    }
+
+    fn subgroup_for_task(
+        &self,
+        task: &Task,
+        by: &str,
+        tokens: &Tokens,
+        today: NaiveDate,
+    ) -> (usize, String, Color32, Option<Icon>) {
+        match by {
+            "status" => {
+                let statuses = self.scope_statuses();
+                if let Some(index) = statuses.iter().position(|status| status.id == task.status) {
+                    let status = &statuses[index];
+                    (
+                        index,
+                        status.name.clone(),
+                        tokens.status_def_color(status),
+                        None,
+                    )
+                } else {
+                    let label = if task.status_name.trim().is_empty() {
+                        task.status.clone()
+                    } else {
+                        task.status_name.clone()
+                    };
+                    (statuses.len(), label, tokens.text_muted, None)
+                }
+            }
+            "task_type" => {
+                let types = &self.engine.config().task_types;
+                let index = types
+                    .iter()
+                    .position(|task_type| task_type.id == task.task_type);
+                match index {
+                    Some(index) => {
+                        let definition = &types[index];
+                        (
+                            index,
+                            definition.name.clone(),
+                            theme::parse_color(&definition.color).unwrap_or(tokens.text_muted),
+                            Some(widgets::task_type_icon(&definition.icon)),
+                        )
+                    }
+                    None => (
+                        types.len(),
+                        task.task_type.clone(),
+                        tokens.text_muted,
+                        Some(Icon::List),
+                    ),
+                }
+            }
+            "assignee" => match task.assignees.first() {
+                Some(name) => (1, name.clone(), Color32::TRANSPARENT, Some(Icon::Users)),
+                None => (
+                    2,
+                    "Unassigned".to_owned(),
+                    Color32::TRANSPARENT,
+                    Some(Icon::Users),
+                ),
+            },
+            "priority" => {
+                let index = Priority::ALL
+                    .iter()
+                    .position(|priority| *priority == task.priority)
+                    .unwrap_or(Priority::ALL.len());
+                (
+                    index,
+                    task.priority.label().to_owned(),
+                    tokens.priority_color(task.priority),
+                    Some(Icon::Flag),
+                )
+            }
+            "due" => {
+                const LABELS: [&str; 7] = [
+                    "Overdue",
+                    "Today",
+                    "Tomorrow",
+                    "This week",
+                    "Next week",
+                    "Later",
+                    "No due date",
+                ];
+                let bucket = due_bucket(task, today);
+                let color = match bucket {
+                    0 => tokens.danger,
+                    1 => tokens.accent,
+                    _ => tokens.text_muted,
+                };
+                (
+                    bucket,
+                    LABELS[bucket.min(LABELS.len() - 1)].to_owned(),
+                    color,
+                    Some(Icon::Calendar),
+                )
+            }
+            "tags" => match task.tags.first() {
+                Some(tag) => (1, tag.clone(), table::option_color(tag), Some(Icon::Tag)),
+                None => (
+                    2,
+                    "No tags".to_owned(),
+                    Color32::TRANSPARENT,
+                    Some(Icon::Tag),
+                ),
+            },
+            other => {
+                let field = other
+                    .strip_prefix("field:")
+                    .and_then(|id| self.engine.config().field(id));
+                match field {
+                    Some(field) => {
+                        let label = field_value_label(task.field(&field.id));
+                        let order = field
+                            .options
+                            .iter()
+                            .position(|option| option.eq_ignore_ascii_case(&label))
+                            .unwrap_or(field.options.len());
+                        let color = table::field_option_color(field, &label);
+                        (order, label, color, Some(Icon::Layers))
+                    }
+                    None => (0, "All".to_owned(), tokens.text_muted, None),
+                }
+            }
+        }
+    }
+
     fn show_group_add_row(
         &mut self,
         ui: &mut Ui,
@@ -17641,6 +18332,38 @@ impl MahamApp {
                                         all_selected,
                                     },
                                 );
+                                let dragged = egui::DragAndDrop::payload::<widgets::BoardDrag>(
+                                    ui.ctx(),
+                                )
+                                .map(|drag| drag.key.clone());
+                                if let Some(dragged) = dragged {
+                                    let over_header = ui
+                                        .ctx()
+                                        .pointer_latest_pos()
+                                        .is_some_and(|pointer| header.rect.contains(pointer));
+                                    if over_header && !group_keys.contains(&dragged) {
+                                        ui.painter().rect_stroke(
+                                            header.rect,
+                                            CornerRadius::ZERO,
+                                            Stroke::new(2.0, tokens.accent),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        if ui
+                                            .ctx()
+                                            .input(|input| input.pointer.primary_released())
+                                        {
+                                            let value = group.value.clone();
+                                            if let Some(payload) =
+                                                egui::DragAndDrop::take_payload::<
+                                                    widgets::BoardDrag,
+                                                >(ui.ctx())
+                                            {
+                                                self.apply_group_drop(&payload.key, &value);
+                                                self.collapsed_groups.remove(&group_key);
+                                            }
+                                        }
+                                    }
+                                }
                                 if let Some(more) = header.more {
                                     let menu_key = group_key.clone();
                                     let keys = all_keys.clone();
@@ -17768,7 +18491,69 @@ impl MahamApp {
                                     });
                                 }
                                 if !collapsed {
-                                    for (position, node) in nodes.into_iter().enumerate() {
+                                    enum SubgroupRow<'a> {
+                                        Header(String, usize, Color32, Option<Icon>),
+                                        Task(TaskTreeRow<'a>),
+                                    }
+                                    let rows: Vec<SubgroupRow<'_>> = if self.prefs.subgroup_by
+                                        != "none"
+                                        && !self.prefs.subgroup_by.is_empty()
+                                    {
+                                        let mut rows = Vec::new();
+                                        for subgroup in
+                                            self.build_subgroups(&group_tasks, tokens, today)
+                                        {
+                                            rows.push(SubgroupRow::Header(
+                                                subgroup.label,
+                                                subgroup.tasks.len(),
+                                                subgroup.color,
+                                                subgroup.icon,
+                                            ));
+                                            let keys: HashSet<String> = subgroup
+                                                .tasks
+                                                .iter()
+                                                .map(|task| task.key())
+                                                .collect();
+                                            let roots: Vec<&Task> = subgroup
+                                                .tasks
+                                                .iter()
+                                                .copied()
+                                                .filter(|task| {
+                                                    task.parent
+                                                        .as_deref()
+                                                        .is_none_or(|parent| !keys.contains(parent))
+                                                })
+                                                .collect();
+                                            let nodes = task_tree_rows_for(
+                                                &subgroup.tasks,
+                                                &roots,
+                                                &self.collapsed_subtasks,
+                                                self.prefs.show_subtasks,
+                                            );
+                                            rows.extend(nodes.into_iter().map(SubgroupRow::Task));
+                                        }
+                                        rows
+                                    } else {
+                                        nodes.into_iter().map(SubgroupRow::Task).collect()
+                                    };
+                                    let mut position = 0usize;
+                                    for row in rows {
+                                        let node = match row {
+                                            SubgroupRow::Header(label, count, color, icon) => {
+                                                subgroup_header(
+                                                    ui,
+                                                    tokens,
+                                                    group_width,
+                                                    &label,
+                                                    count,
+                                                    color,
+                                                    icon,
+                                                );
+                                                continue;
+                                            }
+                                            SubgroupRow::Task(node) => node,
+                                        };
+                                        position += 1;
                                         let task = node.task;
                                         let key = task.key();
                                         let bulk_selected = self.selected_tasks.contains(&key);
@@ -17790,7 +18575,7 @@ impl MahamApp {
                                                 rollup: self.engine.subtask_rollup(&key),
                                             },
                                             self.engine.nested_subtask_rollup(&key),
-                                            position + 1,
+                                            position,
                                             self.row_height(),
                                         );
                                         self.apply_row_drop(
@@ -19241,6 +20026,38 @@ impl MahamApp {
     fn apply_columns(&mut self, columns: Vec<ColumnConfig>) {
         if let Err(err) = self.engine.execute(Command::SetColumns { columns }) {
             self.toast.error(format!("Could not update columns: {err}"));
+        }
+    }
+
+    /// Applies a List group header drop, mirroring the Board's column drops.
+    fn apply_group_drop(&mut self, key: &str, group: &GroupValue) {
+        let Some(task) = self.engine.task(key).cloned() else {
+            return;
+        };
+        if let GroupValue::Field(field_id, label) = group {
+            let Some(field) = self.engine.config().field(field_id).cloned() else {
+                return;
+            };
+            if let Some(value) = field_value_from_label(&field, label) {
+                if let Err(err) = self.engine.execute(Command::SetTaskField {
+                    key: task.key(),
+                    field: field.id,
+                    value: Some(value),
+                }) {
+                    self.toast.error(format!("Could not update field: {err}"));
+                }
+            }
+            return;
+        }
+        let today = self.engine.today();
+        let Some(patch) = group_drop_patch(&task, group, today) else {
+            return;
+        };
+        if let Err(err) = self.engine.execute(Command::UpdateTask {
+            key: task.key(),
+            patch,
+        }) {
+            self.toast.error(format!("Could not update task: {err}"));
         }
     }
 
@@ -22075,6 +22892,7 @@ impl MahamApp {
     fn current_view_settings(&self) -> ViewSettings {
         ViewSettings {
             group_by: self.prefs.group_by.clone(),
+            subgroup_by: self.prefs.subgroup_by.clone(),
             group_descending: self.prefs.group_descending,
             show_empty_groups: self.prefs.show_empty_groups,
             row_height: self.prefs.row_height.clone(),
@@ -22097,6 +22915,7 @@ impl MahamApp {
 
     fn apply_view_settings(&mut self, settings: &ViewSettings) {
         self.prefs.group_by = settings.group_by.clone();
+        self.prefs.subgroup_by = settings.subgroup_by.clone();
         self.prefs.group_descending = settings.group_descending;
         self.prefs.show_empty_groups = settings.show_empty_groups;
         self.prefs.row_height = settings.row_height.clone();
@@ -23009,27 +23828,36 @@ impl MahamApp {
     fn central_header(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) -> f32 {
         self.sync_view_mode();
         ui.spacing_mut().item_spacing.y = 0.0;
-        let list_label = match self.engine.list_filter() {
-            ListFilter::Any => "All tasks".to_owned(),
-            ListFilter::Inbox => "Inbox".to_owned(),
-            ListFilter::Space(space) => space.clone(),
-            ListFilter::Folder { folder, .. } => folder.clone(),
-            ListFilter::List(name) => list_name(name).to_owned(),
+        let (list_label, list_icon, list_color) = match self.workspace_page {
+            Some(WorkspacePage::Everything) => {
+                ("Everything".to_owned(), Icon::Layers, tokens.accent)
+            }
+            Some(WorkspacePage::MyTasks) => ("My Tasks".to_owned(), Icon::UserCheck, tokens.accent),
+            _ => {
+                let label = match self.engine.list_filter() {
+                    ListFilter::Any => "All tasks".to_owned(),
+                    ListFilter::Inbox => "Inbox".to_owned(),
+                    ListFilter::Space(space) => space.clone(),
+                    ListFilter::Folder { folder, .. } => folder.clone(),
+                    ListFilter::List(name) => list_name(name).to_owned(),
+                };
+                let (icon, color) = match self.engine.list_filter() {
+                    ListFilter::Any => (Icon::Grid, tokens.accent),
+                    ListFilter::Inbox => (Icon::Inbox, tokens.text_faint),
+                    ListFilter::Space(_) => (Icon::Folder, tokens.accent),
+                    ListFilter::Folder { .. } => (Icon::Folder, tokens.accent),
+                    ListFilter::List(name) => (Icon::List, list_color(name)),
+                };
+                (label, icon, color)
+            }
         };
         let favorite_key = match self.engine.list_filter() {
-            ListFilter::List(key) => Some(key.clone()),
+            ListFilter::List(key) if self.workspace_page.is_none() => Some(key.clone()),
             _ => None,
         };
         let favorite = favorite_key
             .as_ref()
             .is_some_and(|key| self.engine.is_favorite_list(key));
-        let (list_icon, list_color) = match self.engine.list_filter() {
-            ListFilter::Any => (Icon::Grid, tokens.accent),
-            ListFilter::Inbox => (Icon::Inbox, tokens.text_faint),
-            ListFilter::Space(_) => (Icon::Folder, tokens.accent),
-            ListFilter::Folder { .. } => (Icon::Folder, tokens.accent),
-            ListFilter::List(name) => (Icon::List, list_color(name)),
-        };
         let workspace_color = self.workspace_color();
         let scene_space = match self.engine.list_filter() {
             ListFilter::Space(space) => Some(space.clone()),
@@ -24001,8 +24829,8 @@ impl MahamApp {
         }
     }
 
-    fn group_label(&self) -> String {
-        match self.prefs.group_by.as_str() {
+    fn group_label_for(&self, by: &str) -> String {
+        match by {
             "status" => "Status".to_owned(),
             "task_type" => "Task type".to_owned(),
             "assignee" => "Assignee".to_owned(),
@@ -24016,6 +24844,14 @@ impl MahamApp {
                 .map(|field| field.name.clone())
                 .unwrap_or_else(|| "Status".to_owned()),
         }
+    }
+
+    fn group_label(&self) -> String {
+        self.group_label_for(&self.prefs.group_by)
+    }
+
+    fn subgroup_label(&self) -> String {
+        self.group_label_for(&self.prefs.subgroup_by)
     }
 
     fn show_group_builder(&mut self, ui: &mut Ui, tokens: &Tokens) {
@@ -24107,101 +24943,111 @@ impl MahamApp {
                             );
                             if trash.clicked() {
                                 self.prefs.group_by = "none".to_owned();
+                                self.prefs.subgroup_by = "none".to_owned();
                                 self.group_panel_open = false;
                                 self.group_field_menu = false;
+                                self.subgroup_field_menu = false;
                             }
                         });
 
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new("Subgroup by")
+                                    .font(fonts::regular(12.0))
+                                    .color(tokens.text_muted),
+                            );
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let field = select_control(
+                                ui,
+                                tokens,
+                                &self.subgroup_label(),
+                                "Subgroup by field",
+                                196.0,
+                            );
+                            if field.clicked() {
+                                self.subgroup_field_menu = !self.subgroup_field_menu;
+                                self.group_field_menu = false;
+                            }
+                            ui.label(
+                                RichText::new("Nested")
+                                    .font(fonts::regular(11.0))
+                                    .color(tokens.text_faint),
+                            );
+                            let (trash_rect, trash) =
+                                ui.allocate_exact_size(egui::vec2(24.0, 28.0), Sense::click());
+                            trash.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Button,
+                                    true,
+                                    "Remove subgroup",
+                                )
+                            });
+                            if trash.hovered() {
+                                ui.painter().rect_filled(
+                                    trash_rect,
+                                    CornerRadius::same(6),
+                                    tokens.panel_hover,
+                                );
+                            }
+                            widgets::paint_icon(
+                                ui.painter(),
+                                Rect::from_center_size(trash_rect.center(), egui::vec2(14.0, 14.0)),
+                                Icon::Trash,
+                                if trash.hovered() {
+                                    tokens.text
+                                } else {
+                                    tokens.text_muted
+                                },
+                                Color32::TRANSPARENT,
+                            );
+                            if trash.clicked() {
+                                self.prefs.subgroup_by = "none".to_owned();
+                                self.subgroup_field_menu = false;
+                            }
+                        });
+
+                        let options = group_field_options(self.engine.config().fields.as_slice());
                         if self.group_field_menu {
                             ui.add_space(8.0);
-                            let custom_fields = self.engine.config().fields.clone();
-                            let mut options: Vec<(String, String, Icon)> = vec![
-                                ("status".to_owned(), "Status".to_owned(), Icon::Circle),
-                                ("task_type".to_owned(), "Task type".to_owned(), Icon::List),
-                                ("assignee".to_owned(), "Assignee".to_owned(), Icon::Users),
-                                ("priority".to_owned(), "Priority".to_owned(), Icon::Flag),
-                                ("tags".to_owned(), "Tags".to_owned(), Icon::Tag),
-                                ("due".to_owned(), "Due date".to_owned(), Icon::Calendar),
-                            ];
-                            for field in custom_fields {
-                                options.push((
-                                    format!("field:{}", field.id),
-                                    field.name,
-                                    Icon::Layers,
-                                ));
+                            if let Some(value) = group_field_list(
+                                ui,
+                                tokens,
+                                &options,
+                                &self.prefs.group_by,
+                                "Group by",
+                            ) {
+                                self.prefs.group_by = value;
+                                if self.prefs.subgroup_by == self.prefs.group_by {
+                                    self.prefs.subgroup_by = "none".to_owned();
+                                }
+                                self.group_field_menu = false;
+                                self.subgroup_field_menu = false;
+                                self.collapsed_groups.clear();
                             }
-                            options.push(("none".to_owned(), "None".to_owned(), Icon::Close));
-                            Frame::NONE
-                                .fill(tokens.panel_alt)
-                                .stroke(Stroke::new(1.0, tokens.border))
-                                .corner_radius(CornerRadius::same(8))
-                                .inner_margin(Margin::same(4))
-                                .show(ui, |ui| {
-                                    ui.set_width(188.0);
-                                    for (value, label, icon) in options {
-                                        let selected = self.prefs.group_by == value;
-                                        let (rect, row) = ui.allocate_exact_size(
-                                            egui::vec2(188.0, 28.0),
-                                            Sense::click(),
-                                        );
-                                        row.widget_info(|| {
-                                            egui::WidgetInfo::selected(
-                                                egui::Role::Button,
-                                                true,
-                                                selected,
-                                                format!("Group by {label}"),
-                                            )
-                                        });
-                                        if row.hovered() {
-                                            ui.painter().rect_filled(
-                                                rect,
-                                                CornerRadius::same(6),
-                                                tokens.panel_hover,
-                                            );
-                                        }
-                                        widgets::paint_icon(
-                                            ui.painter(),
-                                            Rect::from_center_size(
-                                                egui::pos2(rect.left() + 14.0, rect.center().y),
-                                                egui::vec2(14.0, 14.0),
-                                            ),
-                                            icon,
-                                            if selected {
-                                                tokens.text
-                                            } else {
-                                                tokens.text_muted
-                                            },
-                                            Color32::TRANSPARENT,
-                                        );
-                                        ui.painter().text(
-                                            egui::pos2(rect.left() + 28.0, rect.center().y),
-                                            Align2::LEFT_CENTER,
-                                            &label,
-                                            fonts::regular(12.0),
-                                            tokens.text,
-                                        );
-                                        if selected {
-                                            widgets::paint_icon(
-                                                ui.painter(),
-                                                Rect::from_center_size(
-                                                    egui::pos2(
-                                                        rect.right() - 14.0,
-                                                        rect.center().y,
-                                                    ),
-                                                    egui::vec2(12.0, 12.0),
-                                                ),
-                                                Icon::Check,
-                                                tokens.text_muted,
-                                                Color32::TRANSPARENT,
-                                            );
-                                        }
-                                        if row.clicked() {
-                                            self.prefs.group_by = value;
-                                            self.group_field_menu = false;
-                                            self.collapsed_groups.clear();
-                                        }
-                                    }
-                                });
+                        }
+                        if self.subgroup_field_menu {
+                            ui.add_space(8.0);
+                            if let Some(value) = group_field_list(
+                                ui,
+                                tokens,
+                                &options,
+                                &self.prefs.subgroup_by,
+                                "Subgroup by",
+                            ) {
+                                self.prefs.subgroup_by = if value == self.prefs.group_by {
+                                    "none".to_owned()
+                                } else {
+                                    value
+                                };
+                                self.subgroup_field_menu = false;
+                                self.group_field_menu = false;
+                                self.collapsed_groups.clear();
+                            }
                         }
                     });
             });
@@ -24210,12 +25056,16 @@ impl MahamApp {
         let escape = ui.input(|input| input.key_pressed(Key::Escape));
         if escape {
             self.group_panel_open = false;
+            self.group_field_menu = false;
+            self.subgroup_field_menu = false;
             return;
         }
         if clicked {
             if let Some(pointer) = ui.ctx().pointer_latest_pos() {
                 if !area.response.rect.contains(pointer) && !anchor.contains(pointer) {
                     self.group_panel_open = false;
+                    self.group_field_menu = false;
+                    self.subgroup_field_menu = false;
                 }
             }
         }
@@ -29471,6 +30321,16 @@ struct ListGroup<'a> {
     value: GroupValue,
 }
 
+/// One secondary bucket inside a primary List group.
+struct Subgroup<'a> {
+    label: String,
+    tasks: Vec<&'a Task>,
+    color: Color32,
+    icon: Option<Icon>,
+}
+
+type SubgroupBucket<'a> = (usize, String, Color32, Option<Icon>, Vec<&'a Task>);
+
 #[derive(Clone, Debug)]
 enum GroupValue {
     None,
@@ -29481,6 +30341,63 @@ enum GroupValue {
     Due(String),
     Tag(Option<String>),
     Field(String, String),
+}
+
+/// Turns a group header drop into the task patch that moves the task there.
+fn group_drop_patch(task: &Task, group: &GroupValue, today: NaiveDate) -> Option<TaskPatch> {
+    let mut patch = TaskPatch::default();
+    match group {
+        GroupValue::None | GroupValue::Field(_, _) => return None,
+        GroupValue::Status(status) => patch.status = Some(status.clone()),
+        GroupValue::TaskType(task_type) => patch.task_type = Some(task_type.clone()),
+        GroupValue::Priority(priority) => patch.priority = Some(*priority),
+        GroupValue::Assignee(Some(name)) => patch.assignees = Some(vec![name.clone()]),
+        GroupValue::Assignee(None) => patch.assignees = Some(Vec::new()),
+        GroupValue::Tag(Some(tag)) => {
+            let mut tags = task.tags.clone();
+            if !tags
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(tag))
+            {
+                tags.push(tag.clone());
+            }
+            patch.tags = Some(tags);
+        }
+        GroupValue::Tag(None) => patch.tags = Some(Vec::new()),
+        GroupValue::Due(label) => {
+            let date = match label.as_str() {
+                "Overdue" => Some(today - chrono::Duration::days(1)),
+                "Today" => Some(today),
+                "Tomorrow" => Some(today + chrono::Duration::days(1)),
+                "This week" => Some(today + chrono::Duration::days(3)),
+                "Next week" => Some(today + chrono::Duration::days(7)),
+                "Later" => Some(today + chrono::Duration::days(30)),
+                _ => None,
+            };
+            patch.due_date = Some(date);
+        }
+    }
+    (!patch.is_empty()).then_some(patch)
+}
+
+/// Converts a custom-field group label into the stored field value.
+fn field_value_from_label(field: &FieldDef, label: &str) -> Option<FieldValue> {
+    let label = label.trim();
+    if label.is_empty() || label.eq_ignore_ascii_case("empty") {
+        return None;
+    }
+    match field.kind {
+        FieldKind::Labels => Some(FieldValue::List(vec![label.to_owned()])),
+        FieldKind::Number | FieldKind::Currency | FieldKind::Rating | FieldKind::Progress => {
+            label.parse::<f64>().ok().map(FieldValue::Number)
+        }
+        FieldKind::Checkbox => match label.to_ascii_lowercase().as_str() {
+            "true" | "yes" | "done" => Some(FieldValue::Bool(true)),
+            "false" | "no" => Some(FieldValue::Bool(false)),
+            _ => None,
+        },
+        _ => Some(FieldValue::Text(label.to_owned())),
+    }
 }
 
 struct TaskTypeGroup<'a, 'b> {
@@ -31137,6 +32054,144 @@ fn create_menu(ui: &mut Ui, tokens: &Tokens) -> Option<CreateAction> {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn group_field_options(fields: &[maham_engine::FieldDef]) -> Vec<(String, String, Icon)> {
+    let mut options: Vec<(String, String, Icon)> = vec![
+        ("status".to_owned(), "Status".to_owned(), Icon::Circle),
+        ("task_type".to_owned(), "Task type".to_owned(), Icon::List),
+        ("assignee".to_owned(), "Assignee".to_owned(), Icon::Users),
+        ("priority".to_owned(), "Priority".to_owned(), Icon::Flag),
+        ("tags".to_owned(), "Tags".to_owned(), Icon::Tag),
+        ("due".to_owned(), "Due date".to_owned(), Icon::Calendar),
+    ];
+    for field in fields {
+        options.push((
+            format!("field:{}", field.id),
+            field.name.clone(),
+            Icon::Layers,
+        ));
+    }
+    options.push(("none".to_owned(), "None".to_owned(), Icon::Close));
+    options
+}
+
+fn group_field_list(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    options: &[(String, String, Icon)],
+    selected_value: &str,
+    accessible_prefix: &str,
+) -> Option<String> {
+    let mut chosen = None;
+    Frame::NONE
+        .fill(tokens.panel_alt)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(4))
+        .show(ui, |ui| {
+            ui.set_width(188.0);
+            for (value, label, icon) in options {
+                let selected = selected_value == value;
+                let (rect, row) = ui.allocate_exact_size(egui::vec2(188.0, 28.0), Sense::click());
+                row.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::Role::Button,
+                        true,
+                        selected,
+                        format!("{accessible_prefix} {label}"),
+                    )
+                });
+                if row.hovered() {
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(6), tokens.panel_hover);
+                }
+                widgets::paint_icon(
+                    ui.painter(),
+                    Rect::from_center_size(
+                        egui::pos2(rect.left() + 14.0, rect.center().y),
+                        egui::vec2(14.0, 14.0),
+                    ),
+                    *icon,
+                    if selected {
+                        tokens.text
+                    } else {
+                        tokens.text_muted
+                    },
+                    Color32::TRANSPARENT,
+                );
+                ui.painter().text(
+                    egui::pos2(rect.left() + 28.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    fonts::regular(12.0),
+                    tokens.text,
+                );
+                if selected {
+                    widgets::paint_icon(
+                        ui.painter(),
+                        Rect::from_center_size(
+                            egui::pos2(rect.right() - 14.0, rect.center().y),
+                            egui::vec2(12.0, 12.0),
+                        ),
+                        Icon::Check,
+                        tokens.text_muted,
+                        Color32::TRANSPARENT,
+                    );
+                }
+                if row.clicked() {
+                    chosen = Some(value.clone());
+                }
+            }
+        });
+    chosen
+}
+
+/// Paints a lightweight secondary group header inside a List group.
+fn subgroup_header(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    width: f32,
+    label: &str,
+    count: usize,
+    color: Color32,
+    icon: Option<Icon>,
+) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 26.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::ZERO, tokens.panel_alt);
+    ui.painter()
+        .hline(rect.x_range(), rect.top(), Stroke::new(1.0, tokens.border));
+    if let Some(icon) = icon {
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                egui::pos2(rect.left() + 50.0, rect.center().y),
+                egui::vec2(12.0, 12.0),
+            ),
+            icon,
+            color,
+            Color32::TRANSPARENT,
+        );
+    }
+    let label = label.to_uppercase();
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.clone(), fonts::semibold(9.5), tokens.text_muted);
+    let left = rect.left() + 62.0;
+    ui.painter().galley(
+        egui::pos2(left, rect.center().y - galley.size().y / 2.0),
+        galley.clone(),
+        tokens.text_muted,
+    );
+    ui.painter().text(
+        egui::pos2(left + galley.size().x + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        count.to_string(),
+        fonts::regular(9.5),
+        tokens.text_faint,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 fn list_menu(
     ui: &mut Ui,
     tokens: &Tokens,
@@ -32558,6 +33613,65 @@ mod tests {
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).expect("valid test date")
+    }
+
+    #[test]
+    fn group_header_drops_patch_the_grouped_field() {
+        let mut task = Task::new("id", "Ship release", Utc::now());
+        task.tags = vec!["launch".to_owned()];
+        let today = date(2026, 12, 9);
+
+        let status = group_drop_patch(&task, &GroupValue::Status("done".to_owned()), today)
+            .expect("status patch");
+        assert_eq!(status.status.as_deref(), Some("done"));
+
+        let priority = group_drop_patch(&task, &GroupValue::Priority(Priority::Urgent), today)
+            .expect("priority patch");
+        assert_eq!(priority.priority, Some(Priority::Urgent));
+
+        let assignee = group_drop_patch(
+            &task,
+            &GroupValue::Assignee(Some("Layla".to_owned())),
+            today,
+        )
+        .expect("assignee patch");
+        assert_eq!(assignee.assignees, Some(vec!["Layla".to_owned()]));
+
+        let tag = group_drop_patch(&task, &GroupValue::Tag(Some("release".to_owned())), today)
+            .expect("tag patch");
+        assert_eq!(
+            tag.tags,
+            Some(vec!["launch".to_owned(), "release".to_owned()])
+        );
+
+        let today_patch =
+            group_drop_patch(&task, &GroupValue::Due("Today".to_owned()), today).expect("due");
+        assert_eq!(today_patch.due_date, Some(Some(today)));
+        let unscheduled =
+            group_drop_patch(&task, &GroupValue::Due("No due date".to_owned()), today)
+                .expect("clear due");
+        assert_eq!(unscheduled.due_date, Some(None));
+    }
+
+    #[test]
+    fn group_drop_field_labels_map_to_typed_values() {
+        let labels = FieldDef::new("labels", "Labels", FieldKind::Labels);
+        assert_eq!(
+            field_value_from_label(&labels, "release"),
+            Some(FieldValue::List(vec!["release".to_owned()]))
+        );
+        let number = FieldDef::new("points", "Points", FieldKind::Number);
+        assert_eq!(
+            field_value_from_label(&number, "8"),
+            Some(FieldValue::Number(8.0))
+        );
+        assert_eq!(field_value_from_label(&number, "many"), None);
+        let checkbox = FieldDef::new("done", "Done", FieldKind::Checkbox);
+        assert_eq!(
+            field_value_from_label(&checkbox, "yes"),
+            Some(FieldValue::Bool(true))
+        );
+        assert_eq!(field_value_from_label(&checkbox, "maybe"), None);
     }
 
     #[test]

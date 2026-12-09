@@ -12916,6 +12916,7 @@ mod tests {
 
         let mut settings = ViewSettings {
             group_by: "priority".to_owned(),
+            subgroup_by: "assignee".to_owned(),
             group_descending: true,
             show_empty_groups: true,
             row_height: "tall".to_owned(),

@@ -366,9 +366,10 @@ building more screens.
       Today & Overdue, Recently assigned, Personal List, More, Favourites,
       Spaces tree, Docs, Dashboards, Whiteboards, Goals, Forms, Calendars, Chat,
       Templates, Trash, and app sections.
-- [ ] Add "Everything" (all tasks in the workspace) and "Me Mode" (only work
-      assigned to me, including comments and checklist items).
-- [ ] Make "My Tasks" a real assigned-to-me page. Today it is a filter alias.
+- [x] Add "Everything" (all tasks in the workspace) and "Me Mode" (only work
+      assigned to me). Me Mode is the assignee-filter pill in the view toolbar.
+- [x] Make "My Tasks" a real assigned-to-me page: assigned tasks grouped by due
+      date plus an assigned comments/checklist summary.
 - [x] **Partial:** list favorites toggle from the list-header star, persist in
       `favorite_lists:`, and appear in the sidebar Favorites section. Doc rows
       also toggle a persisted favorite star. Favorites for tasks, folders,
@@ -380,7 +381,8 @@ building more screens.
       them.
 - [ ] Add sidebar search, resizing, collapse, keyboard navigation, multi-select,
       and per-workspace state.
-- [ ] Add the "Spaces Home" page: browse, show/hide, and manage every Space.
+- [x] Add the "Spaces Home" page: browse, show/hide, and manage every Space.
+      Hidden Spaces are stored in local preferences and stay on disk.
 - [ ] Add the "Customize Sidebar" panel with live preview, reorder, visibility,
       and reset.
 
@@ -735,8 +737,9 @@ building more screens.
       group select-all, row highlight, and selection count work. Still missing:
       keyboard selection and multi-select on Board/Calendar/other views.
 - [ ] Copy/paste tasks between Lists and views; paste as subtasks.
-- [ ] Drag tasks between groups, Lists, Board columns, Calendar dates, Gantt
-      bars, Timeline rows, and Workload days.
+- [x] **Partial:** drag tasks between List group headers (status, task type,
+      priority, assignee, tags, due date, custom fields), Lists, Board columns,
+      and Calendar dates. Gantt bars, Timeline rows, and Workload days remain.
 - [x] **Partial:** Undo/redo restores prior snapshots of task edits (last 50)
       from the task panel More menu and `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z`
       (plus `Ctrl+Y`) when no text field has focus. **Undo last delete**
@@ -1017,7 +1020,9 @@ Implement every non-AI ClickUp field type:
 
 - [x] **Partial:** group by Status, Task type, Assignee, Priority, Due date,
       Tags, and custom fields.
-- [ ] Multiple grouping levels with a defined order.
+- [x] Multiple grouping levels with a defined order: the Group builder adds a
+      Subgroup by field, saved per view, and the List renders secondary headers
+      inside each primary group.
 - [x] Collapse/expand groups; remember state; collapse all.
 - [x] Show empty groups.
 - [x] Group summaries and counts.
@@ -1027,8 +1032,9 @@ Implement every non-AI ClickUp field type:
       type, with counts and saved per-view state. Dragging between lanes and
       richer lane headers remain.
 - [ ] Reorder groups.
-- [x] **Partial:** dragging between Task type groups changes the task type.
-      Drops between status, priority, assignee, and custom-field groups remain.
+- [x] Drag a task onto a List group header to move it between status, task
+      type, priority, assignee, tag, due-date, and custom-field groups. Board
+      swimlane drops still remain.
 - [ ] **Partial:** manual drag order within a group/list is stored in task
       frontmatter and survives reloads. Resetting manual order remains.
 - [x] Multi-column sorting with direction and priority: the view menu sets a

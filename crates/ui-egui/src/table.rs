@@ -600,12 +600,26 @@ fn group_for_column(slot: &ColumnSlot) -> Option<String> {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct GroupResponse {
     pub toggle: bool,
     pub add: bool,
     pub select_all: bool,
     pub more: Option<Response>,
+    /// Full header rectangle, used as a drag-and-drop target.
+    pub rect: Rect,
+}
+
+impl Default for GroupResponse {
+    fn default() -> Self {
+        Self {
+            toggle: false,
+            add: false,
+            select_all: false,
+            more: None,
+            rect: Rect::NOTHING,
+        }
+    }
 }
 
 /// Visual description of one List group header.
@@ -641,7 +655,10 @@ pub fn group_header(
         )
     });
     let painter = ui.painter().clone();
-    let mut result = GroupResponse::default();
+    let mut result = GroupResponse {
+        rect,
+        ..GroupResponse::default()
+    };
     let row_hovered = response.hovered();
     if row_hovered {
         painter.rect_filled(

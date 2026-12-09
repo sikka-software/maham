@@ -207,6 +207,9 @@ pub struct Preferences {
     pub group_completed: bool,
     /// Current list grouping: status, assignee, priority, due, tags, field id, or none.
     pub group_by: String,
+    /// Secondary grouping inside each primary group, or none.
+    #[serde(default = "default_subgroup_by")]
+    pub subgroup_by: String,
     /// Reverse the order of groups in the list.
     pub group_descending: bool,
     /// Keep groups with no matching tasks visible.
@@ -258,6 +261,9 @@ pub struct Preferences {
     pub collapsed_spaces: Vec<String>,
     /// Folders the user has collapsed in the sidebar.
     pub collapsed_folders: Vec<String>,
+    /// Spaces hidden from the sidebar from the Spaces Home page.
+    #[serde(default)]
+    pub hidden_spaces: Vec<String>,
     /// Show the hierarchy-only Spaces sidebar instead of the Home sidebar.
     pub spaces_sidebar: bool,
     /// Millisecond timestamp of the last time the Inbox was marked read.
@@ -399,6 +405,10 @@ fn default_quiet_start() -> String {
 
 fn default_quiet_end() -> String {
     DEFAULT_QUIET_END.to_owned()
+}
+
+fn default_subgroup_by() -> String {
+    "none".to_owned()
 }
 
 fn default_board_card_size() -> String {
@@ -559,6 +569,7 @@ impl Default for Preferences {
             active_view: String::new(),
             group_completed: true,
             group_by: "status".to_owned(),
+            subgroup_by: default_subgroup_by(),
             group_descending: false,
             show_empty_groups: false,
             row_height: "medium".to_owned(),
@@ -578,6 +589,7 @@ impl Default for Preferences {
             week_start: default_week_start(),
             collapsed_spaces: Vec::new(),
             collapsed_folders: Vec::new(),
+            hidden_spaces: Vec::new(),
             spaces_sidebar: false,
             last_inbox_seen: 0,
             notify_inapp: true,
@@ -7711,6 +7723,7 @@ mod tests {
             active_view: "view-list".to_owned(),
             group_completed: false,
             group_by: "priority".to_owned(),
+            subgroup_by: "assignee".to_owned(),
             group_descending: true,
             show_empty_groups: true,
             row_height: "compact".to_owned(),
@@ -7730,6 +7743,7 @@ mod tests {
             week_start: "monday".to_owned(),
             collapsed_spaces: vec!["Work".to_owned()],
             collapsed_folders: vec!["Work/Website".to_owned()],
+            hidden_spaces: vec!["Archive".to_owned()],
             spaces_sidebar: true,
             last_inbox_seen: 1_234_567,
             notify_inapp: true,

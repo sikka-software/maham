@@ -245,8 +245,12 @@ still TODO.
   semibold title; the resting header is one 46 x 33 outlined capsule with a
   26 px Create half and a 20 px Collapse half. Search lives in the workspace
   bar and the sidebar customiser lives in the footer. Rows are New, Inbox,
-  All Spaces, All Tasks, My Tasks, Today & Overdue, Personal List, More, then a
-  group rule, Favorites, a second group, and the space tree.
+  Replies, Assigned Comments, All Spaces, Everything, All Tasks, My Tasks,
+  Today & Overdue, Personal List, More, then a group rule, Favorites, a second
+  group, and the space tree. **Everything** opens every task, **My Tasks** is a
+  real assigned-to-me page grouped by due date with an assigned
+  comments/checklist summary, and **All Spaces** opens Spaces Home.
+  Reference: `target/ui-lab/workspace-pages/spaces-home.png`.
   Nav icons are 16 px with an 8 px inset and 8 px icon gap; row hover/selection
   is the same 7% white ClickUp uses. The tree adds a bordered `All Tasks –
   workspace` tile, coloured Space initials, folder and list indent guides, and
@@ -487,9 +491,15 @@ still TODO.
   `Me Mode` quick assignee toggle with the current user, then Columns / Filter /
   Closed / Assignee / Customize / Add Task on the right. Me Mode uses the normal
   assignee filter, so it persists per saved view and clears with the chip. The
-  group builder is a compact 374 px panel with a 28 px field
-  select, Ascending/Descending select, delete control, and a field menu for
-  Status, Assignee, Priority, Tags, Due date, custom fields, and None.
+  group builder is a compact 374 px panel with Group by and Subgroup by field
+  selects, an Ascending/Descending select, delete controls, and a field menu for
+  Status, Assignee, Priority, Tags, Due date, custom fields, and None. The
+  secondary field renders muted subgroup headers with counts inside each
+  primary group, saved per view. Dropping a task row on a group header moves it
+  to that status, task type, priority, assignee, tag, due bucket, or custom-field
+  value, matching Board column drops. Reference:
+  `target/ui-lab/subgroups/subgroups.png` and
+  `target/ui-lab/group-drag/after-drag.png`.
   Reference: `target/clickup/clickup-group-menu.png`,
   `target/ui-lab/group-builder.png`, `group-priority.png`, and
   `target/ui-lab/me-mode/me-mode.png`.

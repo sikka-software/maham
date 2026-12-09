@@ -1159,6 +1159,24 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/create-menu.txt --out target/ui-lab/create-menu
 ```
 
+[`workspace-pages.txt`](ui-lab/workspace-pages.txt) visits Everything, My
+Tasks, and Spaces Home:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/workspace-pages-workspace \
+    --script docs/ui-lab/workspace-pages.txt --out target/ui-lab/workspace-pages
+```
+
+[`subgroups.txt`](ui-lab/subgroups.txt) opens the Group builder and adds a
+Priority subgroup to the Status grouping:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/subgroups-workspace \
+    --script docs/ui-lab/subgroups.txt --out target/ui-lab/subgroups
+```
+
 | Step | What it does |
 | --- | --- |
 | `click "Label"` | Click the first widget with that exact accessible name |
