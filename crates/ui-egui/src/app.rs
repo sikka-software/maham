@@ -4926,6 +4926,9 @@ impl MahamApp {
                     ui.scope_id().with("workspace-avatar"),
                     Sense::click(),
                 );
+                avatar_response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, true, "Profile and settings")
+                });
                 ui.painter().circle_filled(
                     avatar_center,
                     13.0,
@@ -4949,7 +4952,12 @@ impl MahamApp {
                 );
                 let presence = avatar_center + egui::vec2(9.5, 9.5);
                 ui.painter().circle_filled(presence, 5.0, tokens.bg);
-                ui.painter().circle_filled(presence, 3.8, tokens.success);
+                let presence_color = match self.prefs.presence.as_str() {
+                    "away" => tokens.warning,
+                    "focus" => tokens.accent,
+                    _ => tokens.success,
+                };
+                ui.painter().circle_filled(presence, 3.8, presence_color);
                 widgets::paint_icon(
                     ui.painter(),
                     Rect::from_center_size(
@@ -4960,9 +4968,141 @@ impl MahamApp {
                     tokens.text_faint,
                     Color32::TRANSPARENT,
                 );
-                if avatar_response.on_hover_text("Settings").clicked() {
-                    self.settings.open();
-                }
+                egui::Popup::menu(&avatar_response.on_hover_text("Profile and settings")).show(
+                    |ui| {
+                        ui.set_min_width(240.0);
+                        widgets::menu_ui(ui, &tokens);
+                        let person = self
+                            .engine
+                            .people()
+                            .iter()
+                            .find(|person| !person.archived && person.kind == "person")
+                            .cloned();
+                        ui.label(
+                            RichText::new(
+                                person
+                                    .as_ref()
+                                    .map(|person| person.name.as_str())
+                                    .unwrap_or("You"),
+                            )
+                            .font(fonts::semibold(13.0))
+                            .color(tokens.text),
+                        );
+                        let subtitle = person
+                            .as_ref()
+                            .map(|person| {
+                                if person.title.is_empty() {
+                                    person.email.clone()
+                                } else {
+                                    person.title.clone()
+                                }
+                            })
+                            .unwrap_or_default();
+                        if !subtitle.is_empty() {
+                            ui.label(
+                                RichText::new(subtitle)
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_faint),
+                            );
+                        }
+                        widgets::menu_separator(ui, &tokens);
+                        ui.label(
+                            RichText::new("Status")
+                                .font(fonts::medium(10.5))
+                                .color(tokens.text_faint),
+                        );
+                        for (key, label, color) in [
+                            ("online", "Online", tokens.success),
+                            ("away", "Away", tokens.warning),
+                            ("focus", "Focus mode", tokens.accent),
+                        ] {
+                            if widgets::menu_item_selected(
+                                ui,
+                                &tokens,
+                                Icon::Circle,
+                                label,
+                                color,
+                                self.prefs.presence == key,
+                            )
+                            .clicked()
+                            {
+                                self.prefs.presence = key.to_owned();
+                                ui.close();
+                            }
+                        }
+                        widgets::menu_separator(ui, &tokens);
+                        let theme_label = if self.prefs.theme == Theme::Dark {
+                            "Light theme"
+                        } else {
+                            "Dark theme"
+                        };
+                        if widgets::menu_item(
+                            ui,
+                            &tokens,
+                            Icon::Smile,
+                            theme_label,
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            self.prefs.theme = self.prefs.theme.toggled();
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            &tokens,
+                            Icon::Settings,
+                            "Settings",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            self.settings.open();
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            &tokens,
+                            Icon::Grid,
+                            "Keyboard shortcuts",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            self.settings.open_shortcuts();
+                            ui.close();
+                        }
+                        let can_lock = self.prefs.app_lock_enabled
+                            && !self.prefs.app_lock_hash.is_empty()
+                            && !self.prefs.app_lock_salt.is_empty();
+                        if can_lock
+                            && widgets::menu_item(
+                                ui,
+                                &tokens,
+                                Icon::Lock,
+                                "Lock app",
+                                tokens.text_muted,
+                            )
+                            .clicked()
+                        {
+                            self.app_lock.lock(Instant::now());
+                            ui.close();
+                        }
+                        if self.platform.supports_folder_picking()
+                            && widgets::menu_item(
+                                ui,
+                                &tokens,
+                                Icon::Folder,
+                                "Open workspace folder",
+                                tokens.text_muted,
+                            )
+                            .clicked()
+                        {
+                            self.open_workspace_dialog();
+                            ui.close();
+                        }
+                    },
+                );
 
                 let top_actions: [(Icon, &str); 4] = [
                     (Icon::Clock, "Time tracking"),

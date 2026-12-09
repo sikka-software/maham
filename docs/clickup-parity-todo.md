@@ -343,8 +343,9 @@ building more screens.
       user-customisable ordering.
 - [ ] Add the workspace switcher for multiple local workspaces, with recent
       workspaces, "Open folder", and a keyboard shortcut.
-- [ ] Add the top-bar profile menu: profile, status, theme, settings, keyboard
-      shortcuts, help, what's new, report a bug, lock app, quit.
+- [x] **Partial:** top-bar profile menu: local person header, Online/Away/Focus
+      status, theme toggle, Settings, Keyboard shortcuts, Lock app, and Open
+      workspace folder. Help, What's new, Report a bug, and Quit remain.
 - [ ] Add the "Create" split button with the same menu as ClickUp: task, Doc,
       Whiteboard, Dashboard, List, Folder, Space, Form, Goal, Chat channel.
 - [ ] Add the location header above every Space, Folder, List, and view, with

@@ -224,7 +224,11 @@ still TODO.
   reference name length, 18 px avatar, 12 px chevron), 346×28 centered search
   with the inline `Ctrl J` hint, ClickUp's top-right actions in their order
   (time tracking, calendar, inbox, new task) on a 29 px grid, and the avatar
-  with its chevron.
+  with its chevron. The avatar opens the profile menu with the local-person
+  header, Online/Away/Focus status (the avatar dot changes colour), theme
+  toggle, Settings, Keyboard shortcuts, Lock app when a passcode exists, and
+  Open workspace folder. Reference:
+  `target/ui-lab/profile-menu/profile-menu.png` and `profile-focus.png`.
 - 28 px recent-item strip between the workspace bar and the content, showing the
   active List plus up to six pinned and recently opened Lists. Chips overlap the
   bar by 3 px. The rail, sidebar, central pane, and task panel all start at

@@ -226,6 +226,9 @@ pub struct Preferences {
     /// Strengthen text, borders, and selection outlines in either theme.
     #[serde(default)]
     pub high_contrast: bool,
+    /// Local presence shown on the workspace avatar: online, away, or focus.
+    #[serde(default = "default_presence")]
+    pub presence: String,
     /// Show subtasks nested under their parent in the list.
     pub show_subtasks: bool,
     /// Pre-fill the new-task dialog with the list currently being viewed.
@@ -406,6 +409,10 @@ fn default_board_swimlane() -> String {
     "none".to_owned()
 }
 
+fn default_presence() -> String {
+    "online".to_owned()
+}
+
 fn default_gallery_size() -> String {
     "medium".to_owned()
 }
@@ -559,6 +566,7 @@ impl Default for Preferences {
             board_swimlane: default_board_swimlane(),
             gallery_size: default_gallery_size(),
             high_contrast: false,
+            presence: default_presence(),
             show_subtasks: true,
             new_tasks_in_current_list: true,
             absolute_dates: false,
@@ -724,6 +732,11 @@ impl Preferences {
             "tag" => "tag".to_owned(),
             "task_type" => "task_type".to_owned(),
             _ => "none".to_owned(),
+        };
+        self.presence = match self.presence.trim() {
+            "away" => "away".to_owned(),
+            "focus" => "focus".to_owned(),
+            _ => "online".to_owned(),
         };
         self.gallery_size = match self.gallery_size.trim() {
             "small" => "small".to_owned(),
@@ -1677,6 +1690,12 @@ impl SettingsPage {
         self.audit.loaded = false;
         self.audit.confirm_clear = false;
         self.audit.copied_example = false;
+    }
+
+    /// Opens Settings and scrolls to the keyboard shortcut editor.
+    pub fn open_shortcuts(&mut self) {
+        self.open();
+        self.scroll_to_shortcuts = true;
     }
 
     /// Opens Settings on the Spaces section with `space` selected.
@@ -7699,6 +7718,7 @@ mod tests {
             board_swimlane: "assignee".to_owned(),
             gallery_size: "small".to_owned(),
             high_contrast: true,
+            presence: "focus".to_owned(),
             show_subtasks: false,
             new_tasks_in_current_list: false,
             absolute_dates: true,

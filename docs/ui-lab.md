@@ -123,6 +123,15 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/recents.txt --out target/ui-lab/recents
 ```
 
+[`profile-menu.txt`](ui-lab/profile-menu.txt) opens the top-bar profile menu and
+switches presence to Focus mode:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/profile-menu-workspace \
+    --script docs/ui-lab/profile-menu.txt --out target/ui-lab/profile-menu
+```
+
 [`palette-task-actions.txt`](ui-lab/palette-task-actions.txt) selects a demo task
 first, then captures the palette's Task group, a filtered task action, and the
 delete confirmation (the palette never deletes on its own):
