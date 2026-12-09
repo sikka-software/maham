@@ -1013,7 +1013,10 @@ Implement every non-AI ClickUp field type:
 - [x] Show empty groups.
 - [x] Group summaries and counts.
 - [x] Group colours and status ordering.
-- [ ] Board swimlanes/subgroups by a second field.
+- [x] **Partial:** Board swimlanes/subgroups by a second field: cards can be
+      sub-grouped inside each status column by Assignee, Priority, Tag, or Task
+      type, with counts and saved per-view state. Dragging between lanes and
+      richer lane headers remain.
 - [ ] Reorder groups.
 - [x] **Partial:** dragging between Task type groups changes the task type.
       Drops between status, priority, assignee, and custom-field groups remain.
@@ -1063,11 +1066,13 @@ Implement every non-AI ClickUp field type:
       due date, comment/attachment counts, assignee avatars, a sticky
       per-column Add task row with inline title entry, within-column drag
       reordering with a 2 px insertion line, and WIP limits with presets and
-      over-capacity styling. Covers, subtask/checklist progress, custom fields,
-      swimlanes, and card density remain.
+      over-capacity styling. Covers, subtask/checklist progress, and custom
+      fields remain.
 - [x] **Partial:** column headers carry colour, count, WIP limit menu (custom
       and presets), and add button. Collapse remains.
-- [ ] Swimlanes/subgroups.
+- [x] **Partial:** swimlanes/subgroups by Assignee, Priority, Tag, or Task type
+      inside each status column, with lane counts and saved per-view state.
+      Dragging a card between lanes does not yet reassign the lane field.
 - [x] **Partial:** drag cards between columns to change status, and drag within
       a column to reorder with midpoint orders. Dragging between lanes remains.
 - [x] Add-card row with inline title entry.

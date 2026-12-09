@@ -213,6 +213,10 @@ pub struct Preferences {
     /// Board card density: compact, medium, or large.
     #[serde(default = "default_board_card_size")]
     pub board_card_size: String,
+    /// Board subgroups within each status column: none, assignee, priority,
+    /// tag, or task_type.
+    #[serde(default = "default_board_swimlane")]
+    pub board_swimlane: String,
     /// Gallery card size: small, medium, or large.
     #[serde(default = "default_gallery_size")]
     pub gallery_size: String,
@@ -389,6 +393,10 @@ fn default_board_card_size() -> String {
     "medium".to_owned()
 }
 
+fn default_board_swimlane() -> String {
+    "none".to_owned()
+}
+
 fn default_gallery_size() -> String {
     "medium".to_owned()
 }
@@ -539,6 +547,7 @@ impl Default for Preferences {
             show_empty_groups: false,
             row_height: "medium".to_owned(),
             board_card_size: default_board_card_size(),
+            board_swimlane: default_board_swimlane(),
             gallery_size: default_gallery_size(),
             high_contrast: false,
             show_subtasks: true,
@@ -697,6 +706,13 @@ impl Preferences {
             "compact" => "compact".to_owned(),
             "large" => "large".to_owned(),
             _ => "medium".to_owned(),
+        };
+        self.board_swimlane = match self.board_swimlane.trim() {
+            "assignee" => "assignee".to_owned(),
+            "priority" => "priority".to_owned(),
+            "tag" => "tag".to_owned(),
+            "task_type" => "task_type".to_owned(),
+            _ => "none".to_owned(),
         };
         self.gallery_size = match self.gallery_size.trim() {
             "small" => "small".to_owned(),
@@ -7609,6 +7625,7 @@ mod tests {
             show_empty_groups: true,
             row_height: "compact".to_owned(),
             board_card_size: "large".to_owned(),
+            board_swimlane: "assignee".to_owned(),
             gallery_size: "small".to_owned(),
             high_contrast: true,
             show_subtasks: false,

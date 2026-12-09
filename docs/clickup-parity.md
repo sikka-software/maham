@@ -361,7 +361,13 @@ still TODO.
   workspace task-type glyph in the type colour on the title row. Board card
   density is saved per view: Customize view offers Small/Medium/Large, which
   change padding, title size, and avatar scale while keeping the type glyph,
-  priority, due chip, and assignees visible. An empty status column shows a
+  priority, due chip, and assignees visible. The **Swimlanes** menu groups cards
+  inside each status column by Assignee, Priority, Tag, or Task type, with a
+  lane label and count; the choice persists in preferences. Within-column
+  reordering pauses while lanes are active so the visible group order cannot
+  write a misleading `order`. Reference:
+  `target/ui-lab/board-swimlanes/board-swimlanes-priority.png`.
+  An empty status column shows a
   compact filled panel with a muted status glyph, "No tasks", a short hint, and
   an inline Add task link that opens the same draft row; the panel gives way to
   the draft while it is open. Reference:

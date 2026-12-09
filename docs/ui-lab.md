@@ -954,6 +954,15 @@ Seed that workspace with one list (`Work/Projects`) containing:
 
 The script creates no task files itself.
 
+[`board-swimlanes.txt`](ui-lab/board-swimlanes.txt) opens the Board and enables
+priority swimlanes inside each status column:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/board-swimlanes-workspace \
+    --script docs/ui-lab/board-swimlanes.txt --out target/ui-lab/board-swimlanes
+```
+
 [`checklists.txt`](ui-lab/checklists.txt) builds a structured checklist on the
 demo task "Draft the Q4 roadmap", then captures inline rename, an assignee and
 ISO due date, the item More menu, reordering, both conversion confirmations, and

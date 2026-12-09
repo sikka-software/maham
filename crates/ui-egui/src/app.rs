@@ -20972,7 +20972,6 @@ impl MahamApp {
         }
 
         let selected = self.engine.selected_key().map(str::to_owned);
-        let height = ui.available_height();
         let column_width = 288.0_f32.min((ui.available_width() - 24.0).max(150.0));
         let dragging_key =
             egui::DragAndDrop::payload::<widgets::BoardDrag>(ui.ctx()).map(|drag| drag.key.clone());
@@ -20994,6 +20993,48 @@ impl MahamApp {
         let statuses = self.scope_statuses();
         let wip_limits = self.prefs.wip_limits.clone();
         let card_size = widgets::BoardCardSize::from_key(&self.prefs.board_card_size);
+        let board_task_types = self.engine.config().task_types.clone();
+        let board_swimlane = self.prefs.board_swimlane.clone();
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let current = self.prefs.board_swimlane.clone();
+            let label = match current.as_str() {
+                "assignee" => "Swimlanes: Assignee",
+                "priority" => "Swimlanes: Priority",
+                "tag" => "Swimlanes: Tag",
+                "task_type" => "Swimlanes: Task type",
+                _ => "Swimlanes: None",
+            };
+            let button = toolbar_pill(ui, tokens, Icon::Layers, label, current != "none", false);
+            egui::Popup::menu(&button).show(|ui| {
+                ui.set_min_width(180.0);
+                widgets::menu_ui(ui, tokens);
+                for (key, item) in [
+                    ("none", "No swimlanes"),
+                    ("assignee", "Assignee"),
+                    ("priority", "Priority"),
+                    ("tag", "Tag"),
+                    ("task_type", "Task type"),
+                ] {
+                    if widgets::menu_item_selected(
+                        ui,
+                        tokens,
+                        Icon::Layers,
+                        item,
+                        tokens.text,
+                        current == key,
+                    )
+                    .clicked()
+                    {
+                        self.prefs.board_swimlane = key.to_owned();
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.add_space(SPACE_2);
+        let height = ui.available_height();
 
         egui::ScrollArea::horizontal()
             .id_salt("board-scroll")
@@ -21065,7 +21106,8 @@ impl MahamApp {
                                     dragging_status.as_deref() == Some(status.id.as_str());
                                 let over_source = source_column
                                     && ui.ctx().rect_contains_pointer(ui.layer_id(), column_rect);
-                                let reorder_target = over_source && !sorted;
+                                let reorder_target =
+                                    over_source && !sorted && board_swimlane == "none";
 
                                 if drop_target
                                     && ui.ctx().input(|input| input.pointer.primary_released())
@@ -21287,42 +21329,71 @@ impl MahamApp {
                                                 }
                                                 let mut cards: Vec<(&Task, Rect)> =
                                                     Vec::with_capacity(tasks.len());
-                                                for task in tasks {
-                                                    let type_def = self
-                                                        .engine
-                                                        .config()
-                                                        .task_type(&task.task_type);
-                                                    let task_type = widgets::BoardCardType {
-                                                        icon: widgets::task_type_icon(
-                                                            type_def.map_or("list", |task_type| {
-                                                                task_type.icon.as_str()
-                                                            }),
-                                                        ),
-                                                        name: type_def
-                                                            .map_or("Task", |task_type| {
-                                                                task_type.name.as_str()
-                                                            }),
-                                                        color: type_def
-                                                            .and_then(|task_type| {
-                                                                crate::theme::parse_color(
-                                                                    &task_type.color,
+                                                for (lane_label, lane_tasks) in board_lane_groups(
+                                                    &tasks,
+                                                    &board_swimlane,
+                                                    &board_task_types,
+                                                ) {
+                                                    if !lane_label.is_empty() {
+                                                        ui.add_space(SPACE_1);
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(
+                                                                RichText::new(
+                                                                    lane_label.to_uppercase(),
                                                                 )
-                                                            })
-                                                            .unwrap_or(tokens.text_muted),
-                                                    };
-                                                    let response = widgets::board_card(
-                                                        ui,
-                                                        tokens,
-                                                        task,
-                                                        self.engine.subtask_rollup(&task.key()),
-                                                        task_type,
-                                                        card_size,
-                                                        self.prefs.formats(),
-                                                        selected.as_deref()
-                                                            == Some(task.key().as_str()),
-                                                    );
-                                                    cards.push((task, response.response.rect));
-                                                    self.handle_task_response(task, response);
+                                                                .font(fonts::medium(10.0))
+                                                                .color(tokens.text_faint),
+                                                            );
+                                                            ui.label(
+                                                                RichText::new(
+                                                                    lane_tasks.len().to_string(),
+                                                                )
+                                                                .font(fonts::regular(10.0))
+                                                                .color(tokens.text_faint),
+                                                            );
+                                                        });
+                                                        ui.add_space(2.0);
+                                                    }
+                                                    for task in lane_tasks {
+                                                        let type_def = self
+                                                            .engine
+                                                            .config()
+                                                            .task_type(&task.task_type);
+                                                        let task_type = widgets::BoardCardType {
+                                                            icon: widgets::task_type_icon(
+                                                                type_def.map_or(
+                                                                    "list",
+                                                                    |task_type| {
+                                                                        task_type.icon.as_str()
+                                                                    },
+                                                                ),
+                                                            ),
+                                                            name: type_def
+                                                                .map_or("Task", |task_type| {
+                                                                    task_type.name.as_str()
+                                                                }),
+                                                            color: type_def
+                                                                .and_then(|task_type| {
+                                                                    crate::theme::parse_color(
+                                                                        &task_type.color,
+                                                                    )
+                                                                })
+                                                                .unwrap_or(tokens.text_muted),
+                                                        };
+                                                        let response = widgets::board_card(
+                                                            ui,
+                                                            tokens,
+                                                            task,
+                                                            self.engine.subtask_rollup(&task.key()),
+                                                            task_type,
+                                                            card_size,
+                                                            self.prefs.formats(),
+                                                            selected.as_deref()
+                                                                == Some(task.key().as_str()),
+                                                        );
+                                                        cards.push((task, response.response.rect));
+                                                        self.handle_task_response(task, response);
+                                                    }
                                                 }
                                                 if reorder_target {
                                                     if let (Some(key), Some(pointer)) = (
@@ -27217,6 +27288,76 @@ impl MahamApp {
 /// Where a dragged card would land among the other cards in its column.
 ///
 /// The dragged card is skipped so the pointer never targets itself.
+/// Groups a board column's tasks into swimlane buckets. Empty labels mean the
+/// board is not sub-grouped.
+fn board_lane_groups<'a>(
+    tasks: &[&'a Task],
+    lane: &str,
+    task_types: &[TaskTypeDef],
+) -> Vec<(String, Vec<&'a Task>)> {
+    if lane == "none" {
+        return vec![(String::new(), tasks.to_vec())];
+    }
+    let mut groups: std::collections::BTreeMap<String, Vec<&'a Task>> =
+        std::collections::BTreeMap::new();
+    if lane == "priority" {
+        let mut lanes = Vec::new();
+        for priority in Priority::ALL {
+            let bucket: Vec<&Task> = tasks
+                .iter()
+                .copied()
+                .filter(|task| task.priority == priority)
+                .collect();
+            if !bucket.is_empty() {
+                lanes.push((priority.label().to_owned(), bucket));
+            }
+        }
+        return lanes;
+    }
+    for task in tasks {
+        let key = match lane {
+            "assignee" => task
+                .assignees
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "No assignee".to_owned()),
+            "tag" => task
+                .tags
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "No tags".to_owned()),
+            "task_type" => task_types
+                .iter()
+                .find(|task_type| task_type.id == task.task_type)
+                .map(|task_type| task_type.name.clone())
+                .unwrap_or_else(|| "Other".to_owned()),
+            _ => String::new(),
+        };
+        groups.entry(key).or_default().push(task);
+    }
+    let mut lanes: Vec<(String, Vec<&Task>)> = groups.into_iter().collect();
+    if lane == "task_type" {
+        let order: Vec<&str> = task_types
+            .iter()
+            .map(|task_type| task_type.name.as_str())
+            .collect();
+        lanes.sort_by_key(|(label, _)| {
+            order
+                .iter()
+                .position(|name| name == label)
+                .unwrap_or(order.len())
+        });
+    } else {
+        lanes.sort_by(|a, b| {
+            let empty = |label: &str| label.starts_with("No ");
+            empty(&a.0)
+                .cmp(&empty(&b.0))
+                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+        });
+    }
+    lanes
+}
+
 fn board_insertion_index(cards: &[(&Task, Rect)], dragged: &str, pointer_y: f32) -> usize {
     let mut index = 0;
     for (task, rect) in cards {
@@ -32103,6 +32244,41 @@ mod tests {
             keys,
             ["task_type:feature", "task_type:bug", "task_type:task"]
         );
+    }
+
+    #[test]
+    fn board_lane_groups_order_priority_and_assignee() {
+        let mut urgent = board_task("urgent", None);
+        urgent.priority = Priority::Urgent;
+        let mut normal = board_task("normal", None);
+        normal.priority = Priority::Normal;
+        let tasks = [&normal, &urgent];
+        let priority_groups = board_lane_groups(&tasks, "priority", &[]);
+        assert_eq!(
+            priority_groups
+                .iter()
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Urgent", "Normal"]
+        );
+        assert_eq!(priority_groups[0].1[0].id, "urgent");
+
+        let mut zoe = board_task("zoe", None);
+        zoe.assignees = vec!["Zoe".to_owned()];
+        let mut amy = board_task("amy", None);
+        amy.assignees = vec!["Amy".to_owned()];
+        let mut unassigned = board_task("none", None);
+        unassigned.assignees.clear();
+        let tasks = [&zoe, &unassigned, &amy];
+        let assignee_groups = board_lane_groups(&tasks, "assignee", &[]);
+        assert_eq!(
+            assignee_groups
+                .iter()
+                .map(|(label, _)| label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Amy", "Zoe", "No assignee"]
+        );
+        assert_eq!(board_lane_groups(&tasks, "none", &[])[0].1.len(), 3);
     }
 
     #[test]

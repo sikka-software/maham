@@ -1,0 +1,12 @@
+# Board swimlanes: enable priority subgroups inside each status column.
+# Run from the repository root with a populated workspace:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/board-swimlanes-workspace `
+#       --script docs/ui-lab/board-swimlanes.txt --out target/ui-lab/board-swimlanes
+resize 1440x1000
+click "All Tasks"
+click "Board"
+click "Swimlanes: None"
+click "Priority"
+shot board-swimlanes-priority
