@@ -1,0 +1,11 @@
+# View tab drag reorder: drag the Calendar tab onto the right half of the List
+# tab. Run from the repository root with a workspace that has Calendar and List
+# view tabs:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/view-reorder-workspace `
+#       --script docs/ui-lab/view-reorder.txt --out target/ui-lab/view-reorder
+resize 1440x1000
+click "All Tasks"
+drag_at 542 175 118 0
+shot view-reordered

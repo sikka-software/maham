@@ -408,8 +408,8 @@ building more screens.
 - [x] Reminders card: list, snooze, complete, and open task reminders. Create
       reminders from the task Dates > Remind menu.
 - [ ] Agenda card: today's meetings and scheduled tasks, with join actions.
-- [x] **Partial:** card add/remove/reorder is persisted in local preferences.
-      Resize remains.
+- [x] **Partial:** card add/remove/reorder and vertical drag-resize are persisted
+      in local preferences. Width resize remains.
 - [ ] Add the one-person "personal workspace" layout that hides collaboration
       features and assigns everything to the local user.
 
@@ -972,9 +972,9 @@ Implement every non-AI ClickUp field type:
       pin, set default, require, protect, and private. Sharing, export, and save
       as template remain.
 - [x] **Partial:** View bar parity. Tabs, right-click Duplicate/Move/Pin/Protect/
-      Require/Default/Rename/Delete, active underline, pinned star, add-view
-      button, and view icons are shipped. Overflow, tab scrolling, and drag
-      reorder remain.
+      Private/Require/Default/Rename/Delete, drag reorder, active underline,
+      pinned star, add-view button, and view icons are shipped. Overflow and tab
+      scrolling remain.
 - [x] **Partial:** `+ View` is a full picker sheet with capsule search,
       Private/Pin controls, task and file tiles, disabled unsupported kinds,
       filtering, and pinned insertion. The Personalized, Dashboards, and

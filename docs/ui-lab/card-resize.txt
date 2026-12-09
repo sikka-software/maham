@@ -1,0 +1,9 @@
+# Home card resize: drag the Recents card's bottom-right grip down. Run from
+# the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/card-resize-workspace `
+#       --script docs/ui-lab/card-resize.txt --out target/ui-lab/card-resize
+resize 1440x1000
+drag "Resize Recents" 0 120
+shot card-resized

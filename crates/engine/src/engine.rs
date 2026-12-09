@@ -1679,8 +1679,11 @@ impl Engine {
             Command::DeleteView { id } => self.delete_view(&id),
             Command::DuplicateView { id } => self.duplicate_view(&id),
             Command::MoveView { id, offset } => self.move_view(&id, offset),
+            Command::MoveViewBefore { id, before } => self.move_view_before(&id, &before),
+            Command::MoveViewAfter { id, after } => self.move_view_after(&id, &after),
             Command::SetViewPinned { id, pinned } => self.set_view_pinned(&id, pinned),
             Command::SetViewProtected { id, protected } => self.set_view_protected(&id, protected),
+            Command::SetViewPrivate { id, private } => self.set_view_private(&id, private),
             Command::SaveViewSettings { id, settings } => self.save_view_settings(&id, settings),
             Command::AddStatus {
                 space,
@@ -3049,6 +3052,26 @@ impl Engine {
                 None,
                 AuditSnapshot::config(self.config.clone()),
             )),
+            Command::MoveViewBefore { id, before } => Some(make(
+                "MoveViewBefore",
+                format!(
+                    "Moved view \"{}\" before \"{}\"",
+                    self.audit_view_name(id),
+                    self.audit_view_name(before)
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::MoveViewAfter { id, after } => Some(make(
+                "MoveViewAfter",
+                format!(
+                    "Moved view \"{}\" after \"{}\"",
+                    self.audit_view_name(id),
+                    self.audit_view_name(after)
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
             Command::SetViewPinned { id, pinned } => Some(make(
                 "SetViewPinned",
                 format!(
@@ -3069,6 +3092,16 @@ impl Engine {
                         "Unprotected"
                     },
                     self.audit_view_name(id)
+                ),
+                None,
+                AuditSnapshot::config(self.config.clone()),
+            )),
+            Command::SetViewPrivate { id, private } => Some(make(
+                "SetViewPrivate",
+                format!(
+                    "Made view \"{}\" {}",
+                    self.audit_view_name(id),
+                    if *private { "private" } else { "visible" }
                 ),
                 None,
                 AuditSnapshot::config(self.config.clone()),
@@ -9643,6 +9676,99 @@ impl Engine {
         Ok(Outcome::none())
     }
 
+    fn move_view_before(&mut self, id: &str, before: &str) -> Result<Outcome, EngineError> {
+        if id == before {
+            return Ok(Outcome::none());
+        }
+        self.require_store()?;
+        if !self.config.views.iter().any(|view| view.id == before) {
+            return Err(EngineError::InvalidView(
+                "The target view no longer exists".to_owned(),
+            ));
+        }
+        let mut next = self.config.clone();
+        let from = next
+            .views
+            .iter()
+            .position(|view| view.id == id)
+            .ok_or_else(|| EngineError::InvalidView("That view no longer exists".to_owned()))?;
+        let view = next.views.remove(from);
+        let to = next
+            .views
+            .iter()
+            .position(|view| view.id == before)
+            .unwrap_or(next.views.len());
+        next.views.insert(to, view);
+        let reorder = |order: &mut Vec<String>| {
+            if let Some(from) = order.iter().position(|view| view == id) {
+                let view = order.remove(from);
+                if let Some(to) = order.iter().position(|view| view == before) {
+                    order.insert(to, view);
+                } else {
+                    order.push(view);
+                }
+            }
+        };
+        for meta in next.list_meta.values_mut() {
+            reorder(&mut meta.view_order);
+        }
+        for meta in next.folder_meta.values_mut() {
+            reorder(&mut meta.view_order);
+        }
+        for meta in next.space_meta.values_mut() {
+            reorder(&mut meta.view_order);
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn move_view_after(&mut self, id: &str, after: &str) -> Result<Outcome, EngineError> {
+        if id == after {
+            return Ok(Outcome::none());
+        }
+        self.require_store()?;
+        if !self.config.views.iter().any(|view| view.id == after) {
+            return Err(EngineError::InvalidView(
+                "The target view no longer exists".to_owned(),
+            ));
+        }
+        let mut next = self.config.clone();
+        let from = next
+            .views
+            .iter()
+            .position(|view| view.id == id)
+            .ok_or_else(|| EngineError::InvalidView("That view no longer exists".to_owned()))?;
+        let view = next.views.remove(from);
+        let to = next
+            .views
+            .iter()
+            .position(|view| view.id == after)
+            .map(|index| index + 1)
+            .unwrap_or(next.views.len());
+        next.views.insert(to, view);
+        let reorder = |order: &mut Vec<String>| {
+            if let Some(from) = order.iter().position(|view| view == id) {
+                let view = order.remove(from);
+                if let Some(to) = order.iter().position(|view| view == after) {
+                    order.insert(to + 1, view);
+                } else {
+                    order.push(view);
+                }
+            }
+        };
+        for meta in next.list_meta.values_mut() {
+            reorder(&mut meta.view_order);
+        }
+        for meta in next.folder_meta.values_mut() {
+            reorder(&mut meta.view_order);
+        }
+        for meta in next.space_meta.values_mut() {
+            reorder(&mut meta.view_order);
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
     fn set_view_pinned(&mut self, id: &str, pinned: bool) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let mut next = self.config.clone();
@@ -9665,6 +9791,19 @@ impl Engine {
             .find(|view| view.id == id)
             .ok_or_else(|| EngineError::InvalidView("That view no longer exists".to_owned()))?;
         view.protected = protected;
+        self.replace_config(next)?;
+        Ok(Outcome::none())
+    }
+
+    fn set_view_private(&mut self, id: &str, private: bool) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let view = next
+            .views
+            .iter_mut()
+            .find(|view| view.id == id)
+            .ok_or_else(|| EngineError::InvalidView("That view no longer exists".to_owned()))?;
+        view.private = private;
         self.replace_config(next)?;
         Ok(Outcome::none())
     }
@@ -13024,6 +13163,31 @@ mod tests {
                 pinned: true,
             })
             .unwrap();
+        engine
+            .execute(Command::SetViewPrivate {
+                id: id.clone(),
+                private: true,
+            })
+            .unwrap();
+        engine
+            .execute(Command::MoveViewBefore {
+                id: id.clone(),
+                before: copy.clone(),
+            })
+            .unwrap();
+        let id_index = engine
+            .config()
+            .views
+            .iter()
+            .position(|view| view.id == id)
+            .unwrap();
+        let copy_index = engine
+            .config()
+            .views
+            .iter()
+            .position(|view| view.id == copy)
+            .unwrap();
+        assert_eq!(id_index + 1, copy_index);
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         let view = reopened
@@ -13034,6 +13198,7 @@ mod tests {
             .unwrap();
         assert!(view.pinned);
         assert!(!view.protected);
+        assert!(view.private);
         assert!(reopened.config().views.iter().any(|view| view.id == copy));
     }
 

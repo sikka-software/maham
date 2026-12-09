@@ -301,6 +301,9 @@ pub struct Preferences {
     pub quiet_end: String,
     /// Enabled Home cards in display order.
     pub home_cards: Vec<String>,
+    /// Custom Home card heights in points, keyed by card id.
+    #[serde(default)]
+    pub home_card_heights: BTreeMap<String, f32>,
     /// Enabled Dashboard cards in display order.
     #[serde(default = "default_dashboard_cards")]
     pub dashboard_cards: Vec<String>,
@@ -608,6 +611,7 @@ impl Default for Preferences {
                 "my_work".to_owned(),
                 "assigned".to_owned(),
             ],
+            home_card_heights: BTreeMap::new(),
             dashboard_cards: default_dashboard_cards(),
             wip_limits: BTreeMap::new(),
             dashboard_note: String::new(),
@@ -7757,6 +7761,7 @@ mod tests {
             quiet_start: "21:30".to_owned(),
             quiet_end: "06:45".to_owned(),
             home_cards: vec!["recents".to_owned(), "goals".to_owned()],
+            home_card_heights: BTreeMap::from([("recents".to_owned(), 360.0)]),
             dashboard_cards: vec!["stats".to_owned(), "goals".to_owned()],
             wip_limits: BTreeMap::from([("todo".to_owned(), 2)]),
             dashboard_note: "Review the roadmap".to_owned(),

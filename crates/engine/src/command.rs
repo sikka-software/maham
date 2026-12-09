@@ -665,6 +665,16 @@ pub enum Command {
         id: String,
         offset: isize,
     },
+    /// Moves a saved view directly before another view.
+    MoveViewBefore {
+        id: String,
+        before: String,
+    },
+    /// Moves a saved view directly after another view.
+    MoveViewAfter {
+        id: String,
+        after: String,
+    },
     /// Pins a view to the front of the tab strip.
     SetViewPinned {
         id: String,
@@ -674,6 +684,11 @@ pub enum Command {
     SetViewProtected {
         id: String,
         protected: bool,
+    },
+    /// Marks a view private in the workspace config.
+    SetViewPrivate {
+        id: String,
+        private: bool,
     },
     /// Adds a status to the workspace catalogue or one Space catalogue.
     AddStatus {

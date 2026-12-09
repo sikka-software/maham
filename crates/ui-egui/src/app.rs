@@ -461,6 +461,7 @@ pub struct MahamApp {
     home_task_open: bool,
     home_cards_open: bool,
     home_quick_add: String,
+    home_card_resize: Option<(String, f32)>,
     dashboard_cards_open: bool,
     view_picker_open: bool,
     /// Transient text filter for the current task view.
@@ -603,6 +604,12 @@ struct FilterRenameState {
     id: String,
     name: String,
     focus: bool,
+}
+
+/// Payload for dragging a saved view tab onto another tab.
+#[derive(Clone, Debug)]
+struct ViewDrag {
+    id: String,
 }
 
 /// Payload for dragging one Workload day cell to another day.
@@ -1207,6 +1214,7 @@ impl MahamApp {
             home_task_open: false,
             home_cards_open: false,
             home_quick_add: String::new(),
+            home_card_resize: None,
             dashboard_cards_open: false,
             view_picker_open: false,
             view_search: String::new(),
@@ -15855,7 +15863,7 @@ impl MahamApp {
                             if index > 0 {
                                 ui.add_space(gap);
                             }
-                            let height = match card.as_str() {
+                            let default_height = match card.as_str() {
                                 "my_work"
                                 | "assigned"
                                 | "assigned_comments"
@@ -15864,12 +15872,20 @@ impl MahamApp {
                                 | "docs" => bottom_height,
                                 _ => card_height,
                             };
+                            let height = self
+                                .prefs
+                                .home_card_heights
+                                .get(card)
+                                .copied()
+                                .unwrap_or(default_height)
+                                .clamp(220.0, 720.0);
                             let title = HOME_CARD_DEFS
                                 .iter()
                                 .find(|(id, _, _)| id == card)
                                 .map(|(_, title, _)| *title)
                                 .unwrap_or("Card");
-                            home_card(ui, tokens, card_width, height, title, |ui| {
+                            let card_response =
+                                home_card(ui, tokens, card_width, height, title, |ui| {
                                 match card.as_str() {
                                     "recents" => {
                                         if recents.is_empty() {
@@ -16307,6 +16323,60 @@ impl MahamApp {
                                     _ => {}
                                 }
                             });
+                            let grip_rect = Rect::from_min_size(
+                                egui::pos2(
+                                    card_response.rect.right() - 18.0,
+                                    card_response.rect.bottom() - 18.0,
+                                ),
+                                egui::vec2(14.0, 14.0),
+                            );
+                            let grip = ui.interact(
+                                grip_rect,
+                                ui.make_persistent_id(("home-card-resize", card.as_str())),
+                                Sense::drag(),
+                            );
+                            grip.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::Button,
+                                    true,
+                                    format!("Resize {title}"),
+                                )
+                            });
+                            if grip.hovered() || grip.dragged() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                                for offset in [0.0, 4.0, 8.0] {
+                                    ui.painter().line_segment(
+                                        [
+                                            egui::pos2(
+                                                grip_rect.right() - 4.0 - offset,
+                                                grip_rect.bottom() - 10.0,
+                                            ),
+                                            egui::pos2(
+                                                grip_rect.right() - 10.0,
+                                                grip_rect.bottom() - 4.0 - offset,
+                                            ),
+                                        ],
+                                        Stroke::new(1.0, tokens.text_faint),
+                                    );
+                                }
+                            }
+                            if grip.drag_started() {
+                                self.home_card_resize = Some((card.clone(), height));
+                            }
+                            if grip.dragged() {
+                                if let Some((id, start)) = &self.home_card_resize {
+                                    if id == card {
+                                        let new_height =
+                                            (*start + grip.drag_delta().y).clamp(220.0, 720.0);
+                                        self.prefs
+                                            .home_card_heights
+                                            .insert(card.clone(), new_height);
+                                    }
+                                }
+                            }
+                            if grip.drag_stopped() {
+                                self.home_card_resize = None;
+                            }
                         }
                     });
                     ui.add_space(gap);
@@ -24937,6 +25007,8 @@ impl MahamApp {
                 let mut move_request: Option<(String, isize)> = None;
                 let mut pin_request: Option<(String, bool)> = None;
                 let mut protect_request: Option<(String, bool)> = None;
+                let mut private_request: Option<(String, bool)> = None;
+                let mut reorder_request: Option<(String, String, bool)> = None;
                 let mut default_request: Option<String> = None;
                 let mut require_request: Option<String> = None;
                 let current_required: Vec<String> = match self.engine.list_filter() {
@@ -24994,6 +25066,42 @@ impl MahamApp {
                         view.private,
                         view.pinned,
                     );
+                    if response.drag_started_by(egui::PointerButton::Primary) {
+                        egui::DragAndDrop::set_payload(
+                            ui.ctx(),
+                            ViewDrag {
+                                id: view.id.clone(),
+                            },
+                        );
+                    }
+                    if let Some(drag) = egui::DragAndDrop::payload::<ViewDrag>(ui.ctx()) {
+                        if drag.id != view.id
+                            && ui.ctx().rect_contains_pointer(ui.layer_id(), response.rect)
+                        {
+                            let before = ui
+                                .ctx()
+                                .pointer_latest_pos()
+                                .is_none_or(|pointer| pointer.x < response.rect.center().x);
+                            let line_x = if before {
+                                response.rect.left() + 1.0
+                            } else {
+                                response.rect.right() - 1.0
+                            };
+                            ui.painter().vline(
+                                line_x,
+                                response.rect.y_range(),
+                                Stroke::new(2.0, tokens.accent),
+                            );
+                            if ui.ctx().input(|input| input.pointer.primary_released()) {
+                                let target = view.id.clone();
+                                if let Some(payload) =
+                                    egui::DragAndDrop::take_payload::<ViewDrag>(ui.ctx())
+                                {
+                                    reorder_request = Some((payload.id.clone(), target, before));
+                                }
+                            }
+                        }
+                    }
                     if response.clicked() {
                         if self.view_picker_open {
                             self.close_view_picker();
@@ -25290,6 +25398,22 @@ impl MahamApp {
                             protect_request = Some((view.id.clone(), !view.protected));
                             ui.close();
                         }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Eye,
+                            if view.private {
+                                "Make view visible"
+                            } else {
+                                "Make view private"
+                            },
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            private_request = Some((view.id.clone(), !view.private));
+                            ui.close();
+                        }
                         let required = current_required.iter().any(|id| id == &view.id);
                         if widgets::menu_item(
                             ui,
@@ -25356,6 +25480,22 @@ impl MahamApp {
                         }
                     });
                 }
+                if let Some((id, target, before)) = reorder_request {
+                    let result = if before {
+                        self.engine
+                            .execute(Command::MoveViewBefore { id, before: target })
+                    } else {
+                        self.engine
+                            .execute(Command::MoveViewAfter { id, after: target })
+                    };
+                    if let Err(err) = result {
+                        self.toast
+                            .error(format!("Could not reorder the view: {err}"));
+                    }
+                }
+                if ui.ctx().input(|input| input.pointer.primary_released()) {
+                    let _ = egui::DragAndDrop::take_payload::<ViewDrag>(ui.ctx());
+                }
                 tab_divider(ui, tokens);
                 let add_view = add_view_tab(ui, tokens);
                 if add_view.clicked() {
@@ -25419,6 +25559,12 @@ impl MahamApp {
                     {
                         self.toast
                             .error(format!("Could not protect the view: {err}"));
+                    }
+                }
+                if let Some((id, private)) = private_request {
+                    if let Err(err) = self.engine.execute(Command::SetViewPrivate { id, private }) {
+                        self.toast
+                            .error(format!("Could not change view visibility: {err}"));
                     }
                 }
                 if let Some(id) = default_request {
@@ -31196,7 +31342,7 @@ fn home_card(
     height: f32,
     title: &str,
     add: impl FnOnce(&mut Ui),
-) {
+) -> egui::Response {
     Frame::NONE
         .fill(if tokens.dark {
             Color32::from_rgb(21, 21, 21)
@@ -31218,7 +31364,8 @@ fn home_card(
                 ui.add_space(10.0);
                 add(ui);
             });
-        });
+        })
+        .response
 }
 
 fn home_icon(ui: &mut Ui, tokens: &Tokens, icon: Icon, size: f32) {
@@ -34454,7 +34601,7 @@ fn view_tab(
         .layout_no_wrap(label.to_owned(), fonts::medium(12.5), tokens.text);
     let width =
         galley.size().x + 28.0 + if private { 16.0 } else { 0.0 } + if pinned { 16.0 } else { 0.0 };
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 33.0), Sense::click_and_drag());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
     let hovered = ui.rect_contains_pointer(rect);
     if hovered && !active {

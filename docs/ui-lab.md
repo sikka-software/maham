@@ -1195,6 +1195,19 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/view-menu.txt --out target/ui-lab/view-menu
 ```
 
+[`card-resize.txt`](ui-lab/card-resize.txt) drags the Recents card's resize grip,
+and [`view-reorder.txt`](ui-lab/view-reorder.txt) drags a view tab onto another:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/card-resize-workspace \
+    --script docs/ui-lab/card-resize.txt --out target/ui-lab/card-resize
+
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --workspace target/ui-lab/view-reorder-workspace \
+    --script docs/ui-lab/view-reorder.txt --out target/ui-lab/view-reorder
+```
+
 [`board-lane-drag.txt`](ui-lab/board-lane-drag.txt) drags a card between Board
 swimlanes, and [`workload-drag.txt`](ui-lab/workload-drag.txt) moves a Workload
 day cell to the next day:

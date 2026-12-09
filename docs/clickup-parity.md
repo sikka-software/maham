@@ -267,8 +267,10 @@ still TODO.
   Unscheduled with an inline completion circle. Assigned Comments lists assigned
   threads with Resolve/Open. Personal List creates a list named Personal when
   missing and offers a quick-add field. Reminders lists task reminders with
-  Open/Snooze/Done. Manage cards adds, removes, and reorders all cards. Reference:
-  `target/ui-lab/home-cards-tall/home-cards-tall.png`.
+  Open/Snooze/Done. Manage cards adds, removes, and reorders all cards, and each
+  card has a bottom-right grip for vertical drag-resize. Reference:
+  `target/ui-lab/home-cards-tall/home-cards-tall.png` and
+  `target/ui-lab/card-resize/card-resized.png`.
 - Creation dialogs match ClickUp's structure: `Create a Space`, `Create a
   Folder`, and `Create List` are wide modal sheets with an icon tile, name
   field, space/folder selector, and a right-aligned primary action in a divided
@@ -317,10 +319,12 @@ still TODO.
 - List header: breadcrumb with list icon and star, `...` actions, add task.
 - View tabs: saved views from `views` in `tasks/.maham.yaml`. The default set is
   Board, Calendar, and List. Right click a tab for Duplicate, Move left/right,
-  Pin to front, Protect, Require, Set as default, Rename, and Delete (the last
-  view cannot be deleted and protected views disable Rename/Delete). Pinned
-  views sort first with a star; private views show a lock. Reference:
-  `target/ui-lab/view-menu/view-menu.png`. The settings for grouping, filters, sort,
+  Pin to front, Protect, Make private, Require, Set as default, Rename, and
+  Delete (the last view cannot be deleted and protected views disable
+  Rename/Delete). Drag a tab onto another tab to reorder it; an accent line
+  marks the insertion point. Pinned views sort first with a star; private views
+  show a lock. Reference: `target/ui-lab/view-menu/view-menu.png` and
+  `target/ui-lab/view-reorder5/view-reordered.png`. The settings for grouping, filters, sort,
   columns, row height, subtasks, and closed-task visibility stored on each view.
   The strip uses a white active underline at y = 192 and a full-width rule
   across the central pane below the tabs. Tab icons are 18 px and the first
