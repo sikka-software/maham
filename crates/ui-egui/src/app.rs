@@ -1276,10 +1276,29 @@ impl MediaHost for DocsMediaHost<'_> {
                 (task.title.clone(), task.status_name.clone(), due)
             })
             .collect();
+        let board_columns = if view.kind == maham_engine::ViewKind::Board {
+            let mut columns: Vec<(String, Vec<String>)> = Vec::new();
+            for task in &matched {
+                if let Some(column) = columns
+                    .iter_mut()
+                    .find(|column| column.0 == task.status_name)
+                {
+                    if column.1.len() < 4 {
+                        column.1.push(task.title.clone());
+                    }
+                } else {
+                    columns.push((task.status_name.clone(), vec![task.title.clone()]));
+                }
+            }
+            columns
+        } else {
+            Vec::new()
+        };
         Some(crate::docs_media::ViewEmbed {
             title: view.name.clone(),
             kind_label: format!("{:?} view", view.kind),
             rows,
+            board_columns,
             total: matched.len(),
         })
     }
@@ -27331,6 +27350,103 @@ impl MahamApp {
                         let _ = self.engine.execute(Command::SetMeMode { on: !me_on });
                     }
 
+                    if toolbar_pill(ui, tokens, Icon::Doc, "Print", false, false)
+                        .on_hover_text("Save this view as a printable/public HTML page")
+                        .accessible_name("Print view")
+                        .clicked()
+                        && self.platform.supports_file_export()
+                    {
+                        if let Some(destination) = self.platform.pick_export_folder() {
+                            let title = self.view_name();
+                            let kind = self.active_view_kind();
+                            match self.engine.execute(Command::ExportViewHtml {
+                                destination,
+                                title,
+                                kind,
+                            }) {
+                                Ok(outcome) => {
+                                    if let Some(notice) = outcome.notice {
+                                        self.toast.success(notice);
+                                    }
+                                }
+                                Err(err) => {
+                                    self.toast.error(format!("Could not print view: {err}"))
+                                }
+                            }
+                        }
+                    }
+
+                    {
+                        let has_assignee = self
+                            .engine
+                            .conditions()
+                            .iter()
+                            .any(|condition| matches!(condition, FilterCondition::Assignee { .. }));
+                        let people_pill = toolbar_pill(
+                            ui,
+                            tokens,
+                            Icon::Users,
+                            "People",
+                            has_assignee,
+                            false,
+                        );
+                        let mut toggle_person: Option<String> = None;
+                        egui::Popup::menu(&people_pill).show(|ui| {
+                            widgets::menu_ui(ui, tokens);
+                            ui.label(
+                                RichText::new("Filter by person")
+                                    .font(fonts::medium(10.5))
+                                    .color(tokens.text_faint),
+                            );
+                            let mut people: Vec<(String, String)> =
+                                vec![("Me".to_owned(), "me".to_owned())];
+                            for person in self.engine.assignees() {
+                                people.push((person.clone(), person));
+                            }
+                            for (label, value) in &people {
+                                let active = self.engine.conditions().iter().any(|condition| {
+                                    matches!(condition, FilterCondition::Assignee { person } if person.eq_ignore_ascii_case(value) || person.eq_ignore_ascii_case(label))
+                                });
+                                let count = self.engine.count_with_condition(
+                                    &FilterCondition::Assignee {
+                                        person: value.clone(),
+                                    },
+                                );
+                                if widgets::menu_item_selected(
+                                    ui,
+                                    tokens,
+                                    Icon::Users,
+                                    &format!("{label} ({count})"),
+                                    tokens.text,
+                                    active,
+                                )
+                                .clicked()
+                                {
+                                    toggle_person = Some(value.clone());
+                                    ui.close();
+                                }
+                            }
+                        });
+                        if let Some(person) = toggle_person {
+                            let mut next = self.engine.conditions().to_vec();
+                            if let Some(position) = next.iter().position(|condition| {
+                                matches!(condition, FilterCondition::Assignee { person: existing } if existing.eq_ignore_ascii_case(&person) || existing.eq_ignore_ascii_case("me") && person == "me")
+                            }) {
+                                next.remove(position);
+                            } else {
+                                next.retain(|condition| {
+                                    !matches!(condition, FilterCondition::Assignee { .. })
+                                });
+                                next.push(FilterCondition::Assignee { person });
+                            }
+                            let match_any = self.engine.match_any_conditions();
+                            let _ = self.engine.execute(Command::SetFilterConditions {
+                                conditions: next,
+                                match_any,
+                            });
+                        }
+                    }
+
                     let show_completed = self.engine.show_closed();
                     let completed = toolbar_pill(
                         ui,
@@ -31512,6 +31628,7 @@ impl MahamApp {
     }
 
     fn show_calendar_week(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        let mut pending_create: Option<NaiveDate> = None;
         let today = chrono::Local::now().date_naive();
         let start = self
             .prefs
@@ -31571,6 +31688,14 @@ impl MahamApp {
                 cell.top() + header_h,
                 Stroke::new(1.0, tokens.border),
             );
+            let cell_response = ui.interact(
+                cell,
+                ui.scope_id().with(("calendar-week-cell", date)),
+                Sense::click(),
+            );
+            if cell_response.double_clicked() {
+                pending_create = Some(date);
+            }
             let drop_target = dragging && ui.ctx().rect_contains_pointer(ui.layer_id(), cell);
             if drop_target {
                 painter.rect_filled(
@@ -31712,9 +31837,19 @@ impl MahamApp {
                 self.offer_dependent_reschedule(&key, previous_due, date);
             }
         }
+        if let Some(date) = pending_create {
+            let list = match self.engine.list_filter() {
+                ListFilter::List(key) => Some(key.clone()),
+                _ => None,
+            };
+            self.open_new_task_in(list);
+            self.new_task
+                .set_due_text(date.format("%Y-%m-%d").to_string());
+        }
     }
 
     fn show_calendar_day(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {
+        let mut create_for_day = false;
         let date = self.calendar_anchor;
         let mut tasks: Vec<&Task> = visible
             .iter()
@@ -31738,6 +31873,13 @@ impl MahamApp {
                 .font(fonts::regular(12.0))
                 .color(tokens.text_faint),
             );
+            ui.add_space(8.0);
+            if widgets::button(ui, tokens, "New task for this day", ButtonStyle::Secondary, false)
+                .accessible_name("New task for this day")
+                .clicked()
+            {
+                create_for_day = true;
+            }
         });
         ui.add_space(8.0);
         ui.separator();
@@ -31854,6 +31996,15 @@ impl MahamApp {
                     let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
                 }
             });
+        if create_for_day {
+            let list = match self.engine.list_filter() {
+                ListFilter::List(key) => Some(key.clone()),
+                _ => None,
+            };
+            self.open_new_task_in(list);
+            self.new_task
+                .set_due_text(date.format("%Y-%m-%d").to_string());
+        }
     }
 
     fn show_calendar_year(&mut self, ui: &mut Ui, tokens: &Tokens, visible: &[Task]) {

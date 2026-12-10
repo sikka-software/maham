@@ -251,3 +251,66 @@ pub trait TaskStore: Send {
         ))
     }
 }
+
+#[cfg(test)]
+mod conformance_tests {
+    use super::*;
+    use crate::model::{Task, TrashEntry};
+
+    /// The same operations must behave identically on every store.
+    fn run_conformance(store: &mut dyn TaskStore) {
+        store.create_space("Work").unwrap();
+        store.create_list("Work/Design").unwrap();
+        assert_eq!(store.list_spaces().unwrap(), vec!["Work".to_owned()]);
+        assert_eq!(store.list_lists().unwrap(), vec!["Work/Design".to_owned()]);
+
+        let mut task = Task::new("t1", "Hello", chrono::Utc::now());
+        task.list = Some("Work/Design".to_owned());
+        store.write_task(&task).unwrap();
+        assert_eq!(store.read_task("Work/Design/t1").unwrap().title, "Hello");
+        assert_eq!(store.list_tasks().unwrap().len(), 1);
+
+        let mut moved = task.clone();
+        moved.list = None;
+        store.move_task("Work/Design/t1", &moved).unwrap();
+        assert!(store.read_task("t1").is_ok());
+        assert!(store.read_task("Work/Design/t1").is_err());
+
+        let entry = TrashEntry {
+            id: "t1".to_owned(),
+            task_id: "t1".to_owned(),
+            title: "Hello".to_owned(),
+            list: None,
+            key: "t1".to_owned(),
+            original_path: "t1.md".to_owned(),
+            deleted_at: chrono::Utc::now(),
+            kind: "task".to_owned(),
+            deleted_by: "You".to_owned(),
+        };
+        store.trash_task("t1", &entry).unwrap();
+        assert_eq!(store.list_trash().unwrap().len(), 1);
+        store.restore_trash(&entry, None, "t1").unwrap();
+        assert!(store.read_task("t1").is_ok());
+
+        store.trash_task("t1", &entry).unwrap();
+        store.purge_trash("t1").unwrap();
+        assert!(store.list_trash().unwrap().is_empty());
+
+        let config = store.load_config().unwrap();
+        store.save_config(&config).unwrap();
+        assert_eq!(store.load_config().unwrap().version, config.version);
+    }
+
+    #[test]
+    fn memory_store_conformance() {
+        run_conformance(&mut MemoryTaskStore::new());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn fs_store_conformance() {
+        let dir = crate::test_support::tempdir();
+        let mut store = FsTaskStore::open(dir.path()).unwrap();
+        run_conformance(&mut store);
+    }
+}

@@ -36,6 +36,61 @@ const ARCHIVE_DIR: &str = ".maham-archive";
 const ARCHIVED_LISTS_DIR: &str = ".maham-list-archive";
 /// Hidden folder holding archived folder trees (their lists and tasks).
 const ARCHIVED_FOLDERS_DIR: &str = ".maham-folder-archive";
+/// Advisory lock file: `"<pid> <epoch-seconds>"`, refreshed on writes. A lock
+/// from another process younger than the TTL blocks opening the workspace.
+const LOCK_FILE: &str = ".maham-lock";
+const LOCK_TTL_SECS: i64 = 30;
+
+/// Writes `bytes` to `path` atomically via a sibling temp file + rename, so
+/// a crash mid-write never leaves a torn task/config file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    let temp_name = format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    );
+    let temp = path.with_file_name(temp_name);
+    fs::write(&temp, bytes).map_err(|err| StoreError::io(temp.display().to_string(), err))?;
+    if let Err(err) = fs::rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(StoreError::io(path.display().to_string(), err));
+    }
+    Ok(())
+}
+
+fn lock_contents() -> String {
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    format!("{} {epoch}\n", std::process::id())
+}
+
+/// Acquires the workspace lock, refusing when another live process holds a
+/// fresh lock. Stale locks (crashed processes) are taken over.
+fn acquire_lock(tasks_dir: &Path) -> Result<(), StoreError> {
+    let lock_path = tasks_dir.join(LOCK_FILE);
+    if let Ok(contents) = fs::read_to_string(&lock_path) {
+        let mut parts = contents.split_whitespace();
+        if let (Some(pid), Some(epoch)) = (parts.next(), parts.next()) {
+            if let (Ok(pid), Ok(epoch)) = (pid.parse::<u32>(), epoch.parse::<i64>()) {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_secs() as i64)
+                    .unwrap_or(0);
+                if pid != std::process::id() && now - epoch < LOCK_TTL_SECS && now >= epoch {
+                    return Err(StoreError::Unsupported(format!(
+                        "This workspace is open in another Maham window (process {pid}). Close it first, or wait a moment if it crashed."
+                    )));
+                }
+            }
+        }
+    }
+    fs::write(&lock_path, lock_contents())
+        .map_err(|err| StoreError::io(lock_path.display().to_string(), err))
+}
 
 pub struct FsTaskStore {
     root: PathBuf,
@@ -60,6 +115,7 @@ impl FsTaskStore {
         fs::create_dir_all(&tasks_dir)
             .map_err(|err| StoreError::io(tasks_dir.display().to_string(), err))?;
         migrate_legacy_lists(&tasks_dir);
+        acquire_lock(&tasks_dir)?;
 
         let (tx, watch_rx) = mpsc::channel();
         let mut watcher =
@@ -321,7 +377,9 @@ impl TaskStore for FsTaskStore {
                 .map_err(|err| StoreError::io(parent.display().to_string(), err))?;
         }
         let contents = crate::markdown::serialize_task(task);
-        fs::write(&path, contents).map_err(|err| StoreError::io(path.display().to_string(), err))
+        write_atomic(&path, contents.as_bytes())?;
+        let _ = fs::write(self.tasks_dir.join(LOCK_FILE), lock_contents());
+        Ok(())
     }
 
     fn delete_task(&mut self, key: &str) -> Result<(), StoreError> {
@@ -1138,7 +1196,9 @@ impl TaskStore for FsTaskStore {
             path: path.display().to_string(),
             message: err.to_string(),
         })?;
-        fs::write(&path, raw).map_err(|err| StoreError::io(path.display().to_string(), err))
+        write_atomic(&path, raw.as_bytes())?;
+        let _ = fs::write(self.tasks_dir.join(LOCK_FILE), lock_contents());
+        Ok(())
     }
 
     fn take_watch_events(&mut self) -> Option<Receiver<()>> {

@@ -1823,6 +1823,36 @@ short list below is the immediate sequence from that document.
   and CLI `import`/`export`/`backup` commands. Labs: `forms.txt`,
   `chat.txt`, `sprints.txt` (all screenshot-verified).
 
+## Foundations hardening, views completion, accessibility & certification
+
+- **Data safety.** Task/config writes are atomic (temp file + rename in the
+  filesystem store), Doc writes already were; opening a workspace takes an
+  advisory `.maham-lock` (refreshed on writes, 30s TTL, stale locks taken
+  over); the workspace schema migrated v1 → v2 (`SCHEMA_VERSION`, additive
+  fields); integrity checks on load (duplicate keys, empty titles,
+  dangling/cyclic parents, unknown lists, missing Doc parents) surface in
+  Settings → Workspace; `BulkUpdateTasks` validates everything before
+  writing anything and rolls back on mid-batch failure; store conformance
+  tests now run the same operations against the filesystem and memory
+  stores.
+- **Views completion.** Creator/Comment-assignee conditions, "Me"
+  operators, nested OR groups, per-value filter counts, filter-aware empty
+  states, linked views, per-view manual order, Everything + Me Mode in the
+  engine, timed calendar rows, printable/public HTML view export, a People
+  filter popover, Board columns for embedded views, and calendar
+  click-to-create.
+- **Accessibility & performance.** Interface scale now reaches 200%
+  (clamp + segmented options); reduced motion already maps to egui's
+  animation time. An ignored 10k-task benchmark
+  (`perf_10k_tasks_visible_and_search`) measures ~11ms visible-task
+  collection and ~55ms search in a debug build.
+- **§22 captures.** `docs/ui-lab/certification-batch.txt` captures Home,
+  Spaces sidebar, Docs, Dashboard, Whiteboards, Forms, Chat, Sprints, and
+  Settings at 1920×1040 in one AccessKit-driven run; layouts verified
+  visually with no overflow. Measured diffs against ClickUp captures for
+  these screens, plus light/high-contrast and 125%/150% scale certification,
+  remain open.
+
 ## What "pixel identical" can mean
 
 Every layout coordinate ClickUp exposes — panel edges, row heights, label

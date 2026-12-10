@@ -326,6 +326,13 @@ pub enum Command {
         key: TaskKey,
         patch: TaskPatch,
     },
+    /// Applies one patch to many tasks transactionally: every key and the
+    /// patch's status/task-type references are validated before any task is
+    /// written, and a mid-batch failure rolls back applied tasks.
+    BulkUpdateTasks {
+        keys: Vec<TaskKey>,
+        patch: TaskPatch,
+    },
     /// Renames one checklist. Names are trimmed and must not be empty.
     RenameChecklist {
         key: TaskKey,
@@ -1133,6 +1140,12 @@ pub enum Command {
     },
     /// Copies `tasks/` into a timestamped folder under `.maham-backups/`.
     CreateBackup,
+    /// Writes a view as a printable/public HTML page grouped by status.
+    ExportViewHtml {
+        destination: PathBuf,
+        title: String,
+        kind: crate::view::ViewKind,
+    },
     /// Writes one task as a printable HTML page (print to PDF from a browser).
     ExportTaskHtml {
         key: TaskKey,

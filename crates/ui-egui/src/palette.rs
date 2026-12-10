@@ -1176,6 +1176,12 @@ impl NewTaskState {
         }
     }
 
+    /// Prefills the due-date text (calendar click-to-create).
+    pub fn set_due_text(&mut self, text: String) {
+        self.due_text = text;
+        self.due_invalid = false;
+    }
+
     /// Reopens with an error banner (for example required-field failures),
     /// keeping whatever the user typed.
     pub fn reopen_with_error(&mut self, message: String) {

@@ -328,6 +328,28 @@ pub fn render_with_media(
                                     },
                                 );
                             });
+                            if !embed.board_columns.is_empty() {
+                                ui.horizontal_top(|ui| {
+                                    for (status, titles) in &embed.board_columns {
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                RichText::new(status)
+                                                    .font(fonts::semibold(11.0))
+                                                    .color(tokens.text_muted),
+                                            );
+                                            for entry in titles {
+                                                ui.label(
+                                                    RichText::new(entry)
+                                                        .font(fonts::regular(11.5))
+                                                        .color(tokens.text),
+                                                );
+                                            }
+                                            ui.add_space(10.0);
+                                        });
+                                        ui.add_space(14.0);
+                                    }
+                                });
+                            }
                             for (title, status, due) in &embed.rows {
                                 ui.add_space(2.0);
                                 ui.label(

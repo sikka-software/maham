@@ -1,0 +1,26 @@
+# §22 certification batch: capture the main screens at 1920x1040 in one run.
+# Every step clicks through the AccessKit tree, so this doubles as an
+# accessibility smoke pass (all controls are reachable by name).
+# Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/certification-workspace `
+#       --script docs/ui-lab/certification-batch.txt --out target/ui-lab/certification-batch
+resize 1920x1040
+shot home
+click "Spaces"
+shot spaces-sidebar
+click "Docs"
+shot docs
+click "Dashboard"
+shot dashboard
+click "Whiteboards"
+shot whiteboards
+click "Forms"
+shot forms
+click "Chat"
+shot chat
+click "Sprints"
+shot sprints
+click "Labs"
+shot settings

@@ -36,7 +36,14 @@ const CONTENT_WIDTH: f32 = 760.0;
 pub const USER_GUIDE_URL: &str = "https://github.com/sikka-software/maham#readme";
 pub const RELEASE_NOTES_URL: &str = "https://github.com/sikka-software/maham/releases";
 
-const SCALES: [(f32, &str); 4] = [(0.9, "90%"), (1.0, "100%"), (1.1, "110%"), (1.25, "125%")];
+const SCALES: [(f32, &str); 6] = [
+    (0.9, "90%"),
+    (1.0, "100%"),
+    (1.1, "110%"),
+    (1.25, "125%"),
+    (1.5, "150%"),
+    (2.0, "200%"),
+];
 
 /// Avatar colours shared by the workspace and personal profiles.
 const PROFILE_COLORS: [&str; 12] = [
@@ -877,7 +884,7 @@ impl Preferences {
         if !self.scale.is_finite() {
             self.scale = 1.0;
         }
-        self.scale = self.scale.clamp(0.8, 1.4);
+        self.scale = self.scale.clamp(0.8, 2.0);
         self.row_height = match self.row_height.trim() {
             "compact" => "compact".to_owned(),
             "tall" => "tall".to_owned(),
@@ -7426,6 +7433,29 @@ fn workspace(
                     .font(fonts::regular(11.5))
                     .color(tokens.text_muted),
                 );
+                if !engine.integrity_issues().is_empty() {
+                    ui.add_space(SPACE_2);
+                    ui.label(
+                        RichText::new(format!(
+                            "{} integrity problem{} found on load:",
+                            engine.integrity_issues().len(),
+                            if engine.integrity_issues().len() == 1 {
+                                ""
+                            } else {
+                                "s"
+                            }
+                        ))
+                        .font(fonts::medium(11.5))
+                        .color(tokens.danger),
+                    );
+                    for issue in engine.integrity_issues().iter().take(5) {
+                        ui.label(
+                            RichText::new(format!("• {issue}"))
+                                .font(fonts::regular(11.0))
+                                .color(tokens.text_muted),
+                        );
+                    }
+                }
                 ui.add_space(SPACE_3);
                 ui.horizontal(|ui| {
                     if can_pick_folder
@@ -8288,7 +8318,7 @@ mod tests {
     #[test]
     fn preferences_clamp_scale_and_fill_missing_fields() {
         let prefs = Preferences::from_json(r#"{"scale": 9.0}"#).expect("partial preferences");
-        assert_eq!(prefs.scale, 1.4);
+        assert_eq!(prefs.scale, 2.0);
         assert_eq!(prefs.theme, Theme::Dark);
         assert_eq!(prefs.accent, AccentScheme::Violet);
         assert!(prefs.group_completed);

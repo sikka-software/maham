@@ -196,6 +196,7 @@ pub struct Engine {
     condition_groups: Vec<Vec<crate::filter::FilterCondition>>,
     manual_order: Vec<String>,
     everything_view: bool,
+    integrity_issues: Vec<String>,
     list_filter: ListFilter,
     show_closed: bool,
     query: String,
@@ -253,6 +254,7 @@ impl Engine {
             condition_groups: Vec::new(),
             manual_order: Vec::new(),
             everything_view: false,
+            integrity_issues: Vec::new(),
             list_filter: ListFilter::Any,
             show_closed: true,
             query: String::new(),
@@ -314,6 +316,7 @@ impl Engine {
             condition_groups: Vec::new(),
             manual_order: Vec::new(),
             everything_view: false,
+            integrity_issues: Vec::new(),
             list_filter: ListFilter::Any,
             show_closed: true,
             query: String::new(),
@@ -400,6 +403,7 @@ impl Engine {
             condition_groups: Vec::new(),
             manual_order: Vec::new(),
             everything_view: false,
+            integrity_issues: Vec::new(),
             list_filter: ListFilter::Any,
             show_closed: true,
             query: String::new(),
@@ -826,6 +830,11 @@ impl Engine {
 
     pub fn everything_view(&self) -> bool {
         self.everything_view
+    }
+
+    /// Data-integrity problems found when the workspace was loaded.
+    pub fn integrity_issues(&self) -> &[String] {
+        &self.integrity_issues
     }
 
     /// How many tasks in the current list scope would match if `candidate`
@@ -1520,6 +1529,8 @@ impl Engine {
             self.archived_spaces = archived_spaces;
             self.archived_lists = archived_lists;
             self.archived_folders = archived_folders;
+            self.integrity_issues =
+                compute_integrity_issues(&self.tasks, &self.lists, &self.docs);
             self.config = config;
             self.config_error = config_error;
             self.apply_status_catalog();
@@ -1754,6 +1765,7 @@ impl Engine {
             } => self.update_time_entry(&key, &entry, start, duration, description, billable, tags),
             Command::DeleteTimeEntry { key, entry } => self.delete_time_entry(&key, &entry),
             Command::UpdateTask { key, patch } => self.update_task(&key, patch),
+            Command::BulkUpdateTasks { keys, patch } => self.bulk_update_tasks(&keys, patch),
             Command::RenameChecklist {
                 key,
                 checklist_id,
@@ -2291,6 +2303,11 @@ impl Engine {
             Command::ExportTaskHtml { key, destination } => {
                 self.export_task_html(&key, destination)
             }
+            Command::ExportViewHtml {
+                destination,
+                title,
+                kind,
+            } => self.export_view_html(destination, title, kind),
             Command::ExportTasks {
                 destination,
                 format,
@@ -7707,6 +7724,64 @@ impl Engine {
                 || status.name.eq_ignore_ascii_case(requested)
                 || status.id == canonical
         })
+    }
+
+    fn bulk_update_tasks(
+        &mut self,
+        keys: &[String],
+        patch: TaskPatch,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        // Pre-validate everything before writing anything.
+        let mut previous: Vec<Task> = Vec::with_capacity(keys.len());
+        for key in keys {
+            let task = self
+                .task(key)
+                .cloned()
+                .ok_or_else(|| EngineError::TaskNotFound(key.clone()))?;
+            if let Some(status) = &patch.status {
+                if self.status_definition(task.list.as_deref(), status).is_none() {
+                    return Err(EngineError::InvalidTask(format!(
+                        "Unknown status \"{status}\" for \"{}\"",
+                        task.title
+                    )));
+                }
+            }
+            if let Some(task_type) = &patch.task_type {
+                if !self
+                    .config
+                    .task_types
+                    .iter()
+                    .any(|candidate| candidate.id.eq_ignore_ascii_case(task_type))
+                {
+                    return Err(EngineError::InvalidTask(format!(
+                        "Unknown task type \"{task_type}\""
+                    )));
+                }
+            }
+            previous.push(task);
+        }
+        for (index, key) in keys.iter().enumerate() {
+            if let Err(err) = self.update_task(key, patch.clone()) {
+                // Roll back the tasks already written in this batch.
+                for (done_key, snapshot) in keys.iter().zip(previous.iter()).take(index) {
+                    if let Some(position) =
+                        self.tasks.iter().position(|task| &task.key() == done_key)
+                    {
+                        if let Some(store) = self.store.as_mut() {
+                            let _ = store.write_task(snapshot);
+                        }
+                        self.tasks[position] = snapshot.clone();
+                    }
+                }
+                self.tasks.sort_by(compare_tasks);
+                return Err(err);
+            }
+        }
+        Ok(Outcome::notice(format!(
+            "Updated {} tasks",
+            keys.len()
+        )))
     }
 
     fn update_task(&mut self, key: &str, patch: TaskPatch) -> Result<Outcome, EngineError> {
@@ -13781,6 +13856,30 @@ impl Engine {
         )))
     }
 
+    fn export_view_html(
+        &mut self,
+        destination: PathBuf,
+        title: String,
+        kind: crate::view::ViewKind,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        self.local_workspace_root()?;
+        let tasks: Vec<Task> = self
+            .visible_tasks_for_view(kind, true)
+            .into_iter()
+            .cloned()
+            .collect();
+        let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let path = crate::backup::export_view_html(&tasks, &title, &destination, &stamp)?;
+        Ok(Outcome::notice(format!(
+            "Saved printable view page ({} tasks) to {}",
+            tasks.len(),
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string())
+        )))
+    }
+
     fn export_tasks(
         &mut self,
         destination: PathBuf,
@@ -14745,6 +14844,70 @@ var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='s
         fields,
         escape(&form.id)
     )
+}
+
+/// Data-integrity problems found in a freshly loaded workspace: duplicate
+/// keys, empty titles, dangling/cyclic parents, tasks in unknown lists, and
+/// Docs with missing parents. Empty means the workspace is consistent.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn compute_integrity_issues(tasks: &[Task], lists: &[String], docs: &[crate::model::Doc]) -> Vec<String> {
+    let mut issues = Vec::new();
+    let mut seen_keys = std::collections::BTreeSet::new();
+    let known_lists: std::collections::HashSet<&str> = lists.iter().map(String::as_str).collect();
+    for task in tasks {
+        let key = task.key();
+        if !seen_keys.insert(key.to_lowercase()) {
+            issues.push(format!("Duplicate task key {key}"));
+        }
+        if task.title.trim().is_empty() {
+            issues.push(format!("Task {key} has an empty title"));
+        }
+        if let Some(list) = task.list.as_deref() {
+            if !known_lists.contains(list) {
+                issues.push(format!("Task {key} is in unknown list {list}"));
+            }
+        }
+    }
+    let by_key: std::collections::HashMap<String, &Task> =
+        tasks.iter().map(|task| (task.key(), task)).collect();
+    for task in tasks {
+        if let Some(parent) = task.parent.as_deref() {
+            let key = task.key();
+            if parent == key {
+                issues.push(format!("Task {key} is its own parent"));
+                continue;
+            }
+            match by_key.get(parent) {
+                None => issues.push(format!("Task {key} has missing parent {parent}")),
+                Some(mut cursor) => {
+                    let mut visited = std::collections::HashSet::new();
+                    let mut cyclic = false;
+                    while let Some(next) = cursor.parent.as_deref() {
+                        if !visited.insert(next.to_owned()) {
+                            cyclic = true;
+                            break;
+                        }
+                        match by_key.get(next) {
+                            Some(found) => cursor = found,
+                            None => break,
+                        }
+                    }
+                    if cyclic {
+                        issues.push(format!("Task {key} is in a parent cycle"));
+                    }
+                }
+            }
+        }
+    }
+    let doc_ids: std::collections::HashSet<&str> = docs.iter().map(|doc| doc.id.as_str()).collect();
+    for doc in docs {
+        if let Some(parent) = doc.parent.as_deref() {
+            if !doc_ids.contains(parent) {
+                issues.push(format!("Doc {} has missing parent {parent}", doc.id));
+            }
+        }
+    }
+    issues
 }
 
 /// Converts an imported text cell to a typed custom-field value.
@@ -25623,6 +25786,92 @@ mod tests {
         assert_eq!(task.checklists.len(), 1);
         assert_eq!(task.checklists[0].items.len(), 1);
         assert_eq!(task.checklists[0].items[0].text, "Step one");
+    }
+
+    #[test]
+    fn bulk_update_validates_before_writing() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let first = engine
+            .execute(Command::CreateTask {
+                title: "One".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let second = engine
+            .execute(Command::CreateTask {
+                title: "Two".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        // Unknown status: nothing is written.
+        let result = engine.execute(Command::BulkUpdateTasks {
+            keys: vec![first.clone(), second.clone()],
+            patch: TaskPatch {
+                status: Some("nope".to_owned()),
+                ..Default::default()
+            },
+        });
+        assert!(result.is_err());
+        let before = engine.task(&first).unwrap().status.clone();
+        engine
+            .execute(Command::BulkUpdateTasks {
+                keys: vec![first.clone(), second.clone()],
+                patch: TaskPatch {
+                    priority: Some(crate::model::Priority::High),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            engine.task(&first).unwrap().priority,
+            crate::model::Priority::High
+        );
+        assert_eq!(
+            engine.task(&second).unwrap().priority,
+            crate::model::Priority::High
+        );
+        assert_eq!(engine.task(&first).unwrap().status, before);
+    }
+
+    /// Performance smoke at 10k tasks (ignored in normal runs):
+    /// `cargo test -p maham-engine perf_10k -- --ignored --nocapture`
+    #[test]
+    #[ignore = "performance benchmark"]
+    fn perf_10k_tasks_visible_and_search() {
+        let mut engine = Engine::sample();
+        engine.tasks.clear();
+        let now = Utc::now();
+        for i in 0..10_000 {
+            let mut task = Task::new(
+                format!("bench-{i}"),
+                format!("Benchmark task {i} needle"),
+                now,
+            );
+            task.list = Some("Work/Design".to_owned());
+            engine.tasks.push(task);
+        }
+        let started = std::time::Instant::now();
+        let visible = engine.visible_tasks();
+        let visible_elapsed = started.elapsed();
+        let started = std::time::Instant::now();
+        let hits =
+            engine.search_filtered("needle", &crate::search::SearchFilters::default(), 50);
+        let search_elapsed = started.elapsed();
+        eprintln!(
+            "10k tasks: visible {} in {:?}, search {} hits in {:?}",
+            visible.len(),
+            visible_elapsed,
+            hits.hits.len(),
+            search_elapsed
+        );
+        assert_eq!(visible.len(), 10_000);
+        assert!(!hits.hits.is_empty());
+        assert!(visible_elapsed.as_secs() < 10, "visible_tasks too slow: {visible_elapsed:?}");
+        assert!(search_elapsed.as_secs() < 10, "search too slow: {search_elapsed:?}");
     }
 
     #[test]

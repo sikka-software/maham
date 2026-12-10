@@ -982,6 +982,11 @@ pub struct FolderMeta {
     pub hidden_fields: Vec<String>,
 }
 
+/// Current on-disk workspace schema version. Bump when a migration changes
+/// how fields are represented; additive serde-defaulted fields only need a
+/// version bump when older builds must not silently drop them.
+pub const SCHEMA_VERSION: u32 = 2;
+
 /// Everything that describes how a workspace is presented and extended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1091,7 +1096,7 @@ pub struct WorkspaceConfig {
 impl Default for WorkspaceConfig {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: SCHEMA_VERSION,
             statuses: default_statuses(),
             task_types: default_task_types(),
             space_statuses: BTreeMap::new(),
@@ -1159,7 +1164,19 @@ impl WorkspaceConfig {
     /// Repairs a hand-edited config: removes duplicates, adds new built-in
     /// columns, and drops references to deleted fields.
     pub fn normalize(&mut self) {
-        self.version = 1;
+        self.migrate();
+    }
+
+    /// Forward-migrates older configs to [`SCHEMA_VERSION`]. Migrations are
+    /// additive: v2 added forms, sprints, chat, Me Mode, space order, and
+    /// per-view condition groups/manual order/everything/linked lists, all
+    /// serde-defaulted, so a v1 file needs no rewriting beyond the version.
+    fn migrate(&mut self) {
+        if self.version < 2 {
+            // v1 → v2: new collections start empty via serde defaults.
+            self.version = 2;
+        }
+        self.version = SCHEMA_VERSION;
 
         if self.statuses.is_empty() {
             self.statuses = default_statuses();
@@ -3086,9 +3103,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn v1_config_migrates_to_current_schema() {
+        let mut config: WorkspaceConfig = serde_yaml_ng::from_str("version: 1\n").unwrap();
+        config.normalize();
+        assert_eq!(config.version, SCHEMA_VERSION);
+        assert!(!config.statuses.is_empty());
+    }
+
+    #[test]
     fn default_config_has_all_builtin_columns() {
         let config = WorkspaceConfig::default();
-        assert_eq!(config.version, 1);
+        assert_eq!(config.version, SCHEMA_VERSION);
         assert_eq!(config.columns.len(), 18);
         assert!(config
             .column(COL_TITLE)

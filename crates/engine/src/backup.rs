@@ -227,6 +227,63 @@ pub fn export_task_html(
     Ok(path)
 }
 
+/// Writes a whole view as a printable/public HTML page grouped by status.
+pub fn export_view_html(
+    tasks: &[Task],
+    title: &str,
+    destination: &Path,
+    stamp: &str,
+) -> Result<PathBuf, StoreError> {
+    if destination.as_os_str().is_empty() {
+        return Err(StoreError::Unsupported(
+            "Choose a folder for the export".to_owned(),
+        ));
+    }
+    fs::create_dir_all(destination)
+        .map_err(|err| StoreError::io(destination.display().to_string(), err))?;
+    let escape = |text: &str| {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let mut groups: Vec<(String, Vec<&Task>)> = Vec::new();
+    for task in tasks {
+        if let Some(group) = groups.iter_mut().find(|group| group.0 == task.status_name) {
+            group.1.push(task);
+        } else {
+            groups.push((task.status_name.clone(), vec![task]));
+        }
+    }
+    let mut body = String::new();
+    for (status, group_tasks) in &groups {
+        body.push_str(&format!("<h2>{} ({})</h2><ul>", escape(status), group_tasks.len()));
+        for task in group_tasks.iter().copied() {
+            let due = task
+                .due_date
+                .map(|date| date.format("%Y-%m-%d").to_string())
+                .unwrap_or_default();
+            body.push_str(&format!(
+                "<li>{} <span class=\"meta\">{}</span></li>",
+                escape(&task.title),
+                escape(&due)
+            ));
+        }
+        body.push_str("</ul>");
+    }
+    let html = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{}</title>\
+<style>body{{font-family:system-ui,sans-serif;margin:40px;color:#111}}li{{margin:4px 0}}.meta{{color:#888}}</style></head><body><h1>{}</h1><p>{} tasks</p>{}</body></html>",
+        escape(title),
+        escape(title),
+        tasks.len(),
+        body
+    );
+    let path = destination.join(format!("maham-view-{stamp}.html"));
+    fs::write(&path, html).map_err(|err| StoreError::io(path.display().to_string(), err))?;
+    Ok(path)
+}
+
 /// Builds the CSV document, including a header row.
 fn export_csv(tasks: &[Task], fields: &[FieldDef]) -> String {
     const HEADERS: [&str; 14] = [
@@ -531,7 +588,7 @@ fn copy_tasks_tree(source: &Path, destination: &Path) -> Result<(), StoreError> 
         let Some(name) = name.to_str() else {
             continue;
         };
-        if name == TRASH_DIR || name == BACKUP_DIR || name == AUDIT_FILE {
+        if name == TRASH_DIR || name == BACKUP_DIR || name == AUDIT_FILE || name == ".maham-lock" {
             continue;
         }
         let from = entry.path();
@@ -1449,7 +1506,7 @@ fn collect_zip_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let Some(name) = name.to_str() else {
             continue;
         };
-        if name == TRASH_DIR || name == BACKUP_DIR {
+        if name == TRASH_DIR || name == BACKUP_DIR || name == ".maham-lock" {
             continue;
         }
         let path = entry.path();

@@ -267,23 +267,30 @@ building more screens.
       embeds, checklists with metadata, and inline custom-field references.
 - [ ] Define attachment references that work when the workspace is moved,
       zipped, or opened on another OS.
-- [ ] Version the workspace schema and write forward migrations from every
+- [x] **Partial:** schema versioning with a v1 → v2 migration framework
+      (`SCHEMA_VERSION`); per-release forward migrations remain.
       released version.
-- [ ] Add atomic writes, temp-file replacement, backup-on-write, and recovery
+- [x] **Partial:** atomic temp-file+rename writes for tasks, config, and
+      Docs. Backup-on-write and crash recovery remain.
       from a partially written file.
 - [ ] Add deterministic serialization so Git diffs stay small and reviewable.
-- [ ] Add file locking/conflict detection for a workspace open in two windows
+- [x] **Partial:** advisory workspace lock (pid + timestamp, refreshed on
+      writes, stale takeover) blocks a second live window. Merge/conflict
+      resolution remains.
       or two machines.
 - [ ] Add an import path for legacy flat lists (`tasks/<List>/`) and all older
       config shapes.
-- [ ] Add store conformance tests that run every operation against `FsTaskStore`
+- [x] **Partial:** conformance operations run against both `FsTaskStore` and
+      `MemoryTaskStore`. The GitHub store remains.
       and `MemoryTaskStore`.
 
 ### 1.3 Engine and command layer
 
 - [ ] Expand `Command` to cover every new entity and every mutation listed in
       this document.
-- [ ] Add transactional multi-entity commands (bulk update, move list with
+- [x] **Partial:** `BulkUpdateTasks` validates all keys/references before
+      writing and rolls back on mid-batch failure. Larger multi-entity
+      transactions remain.
       tasks, apply template, import, automation action) with all-or-nothing
       semantics.
 - [ ] Add a query layer: filter AST, grouping, multi-sort, pagination, field
@@ -2077,7 +2084,9 @@ touch-specific navigation are not planned at this time.
 - [x] **Partial:** timestamped workspace backups (create/list/reveal, ten
       kept) and CSV/JSON import/export exist. In-app restore from a backup
       and disaster-recovery drills remain.
-- [ ] Data integrity checks on open.
+- [x] **Partial:** integrity checks on open (duplicate keys, empty titles,
+      dangling/cyclic parents, unknown lists, missing Doc parents) surfaced
+      in Settings → Workspace.
 - [ ] Storage usage and cleanup.
 - [ ] Retention settings for trash, activity, chat, and attachments;
       configurable deletion windows.
@@ -2092,7 +2101,9 @@ touch-specific navigation are not planned at this time.
       Activity, and Map views.
 - [ ] Incremental search index and lazy loading.
 - [ ] Lazy-load attachments, images, Docs, and Whiteboards.
-- [ ] Benchmarks for 1k, 10k, 100k tasks and 1k Docs/pages.
+- [x] **Partial:** ignored 10k-task benchmark (visible collection + search)
+      runnable via `cargo test -p maham-engine perf_10k -- --ignored`.
+      100k-task and Docs benchmarks remain.
 - [ ] Startup time budget and idle CPU budget.
 - [ ] Memory budget for wasm.
 - [ ] Background parsing and batched writes.
@@ -2131,7 +2142,8 @@ touch-specific navigation are not planned at this time.
       contrast APIs remain.
 - [x] Reduced-motion mode: Settings "Reduce motion" disables non-essential
       animation.
-- [ ] Zoom up to 200% without clipping.
+- [x] **Partial:** interface scale options and clamp now reach 200%.
+      Layout verification at 200% remains.
 - [ ] Colour is never the only signal (status, priority, errors, capacity).
 - [ ] Accessible tables, trees, charts, calendars, and kanban boards.
 - [ ] Automated accessibility checks in the UI lab.
@@ -2193,7 +2205,11 @@ a future localisation effort; they are not part of the local single-user build.
       Table, Workload, Box/Team, Activity, Map, Mind Map, Docs, Whiteboards,
       Dashboards, Goals, Forms, Chat, Templates, Trash, Settings, People,
       Automations, search, command bar, modals, menus, popovers,
-      notifications, toasts, and empty/loading/error states.
+      notifications, toasts, and empty/loading/error states. A 1920×1040
+      capture batch for Home, Spaces sidebar, Docs, Dashboard, Whiteboards,
+      Forms, Chat, Sprints, and Settings now exists
+      (`docs/ui-lab/certification-batch.txt`, also an AccessKit smoke pass);
+      measured ClickUp diffs for those screens remain.
 - [ ] Record exact region sizes, paddings, colours, typography, icon sizes, and
       hover/focus states for each.
 - [ ] Build the same fixtures/data volumes so screenshots compare content, not

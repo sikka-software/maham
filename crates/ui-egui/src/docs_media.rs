@@ -602,6 +602,8 @@ pub struct ViewEmbed {
     pub kind_label: String,
     /// `(title, status, due label)` rows, already limited for display.
     pub rows: Vec<(String, String, String)>,
+    /// For Board views: `(status name, task titles)` columns.
+    pub board_columns: Vec<(String, Vec<String>)>,
     pub total: usize,
 }
 
