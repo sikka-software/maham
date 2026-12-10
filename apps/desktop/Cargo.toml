@@ -17,7 +17,7 @@ maham-ui.workspace = true
 eframe.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.18"
-tray-icon = "0.28"
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
 [build-dependencies]
 winresource = "0.1"
@@ -53,13 +53,13 @@ icons = [
 extensions = ["md"]
 name = "Markdown"
 description = "Maham task files"
-role = "Editor"
+role = "editor"
 mime-type = "text/markdown"
 
 [[package.metadata.packager.deep-link-protocols]]
 schemes = ["maham"]
 name = "Maham"
-role = "Viewer"
+role = "viewer"
 
 [package.metadata.packager.deb]
 depends = [
