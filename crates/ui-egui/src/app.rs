@@ -2918,6 +2918,22 @@ impl MahamApp {
 
     /// Drains closed-status and due-date choices made inside the inspector.
     fn handle_editor_requests(&mut self) {
+        if let Some(text) = self.editor.take_save_later_request() {
+            if self.prefs.saved_comments.len() < 20 {
+                self.prefs.saved_comments.push(text);
+                self.toast.success("Saved for later");
+            }
+        }
+        if let Some(index) = self.editor.take_restore_saved_request() {
+            if index < self.prefs.saved_comments.len() {
+                self.prefs.saved_comments.remove(index);
+            }
+        }
+        if let Some(index) = self.editor.take_delete_saved_request() {
+            if index < self.prefs.saved_comments.len() {
+                self.prefs.saved_comments.remove(index);
+            }
+        }
         if let Some(PendingStatusChange { key, status }) = self.editor.take_pending_status() {
             self.request_status_change(key, status, None);
         }
@@ -12904,7 +12920,24 @@ impl MahamApp {
 
     fn handle_doc_media_action(&mut self, action: PreviewAction) {
         match action {
-            PreviewAction::OpenUrl(url) => self.open_external_link(&url),
+            PreviewAction::OpenUrl(url) => {
+                if let Some(key) = url.strip_prefix("maham://task/") {
+                    let _ = self
+                        .engine
+                        .execute(Command::SelectTask { key: Some(key.to_owned()) });
+                } else if let Some(id) = url.strip_prefix("maham://doc/") {
+                    self.open_docs();
+                    self.select_doc(id);
+                } else if let Some(id) = url.strip_prefix("maham://view/") {
+                    self.open_saved_view(id);
+                } else if let Some(id) = url.strip_prefix("maham://list/") {
+                    self.show_search_location(ListFilter::List(id.to_owned()));
+                } else if let Some(id) = url.strip_prefix("maham://space/") {
+                    self.show_search_location(ListFilter::Space(id.to_owned()));
+                } else {
+                    self.open_external_link(&url)
+                }
+            }
             PreviewAction::OpenView(view_id) => self.open_saved_view(&view_id),
             PreviewAction::OpenAsset(path) => {
                 let Some(root) = self
@@ -31892,6 +31925,7 @@ impl MahamApp {
         let (grid, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
         let painter = ui.painter().clone();
         let mut chosen: Option<String> = None;
+        let mut expand_chosen = false;
         let mut pending_drop: Option<(String, NaiveDate, Option<chrono::NaiveTime>)> = None;
         let dragging = egui::DragAndDrop::payload::<widgets::BoardDrag>(ui.ctx()).is_some();
 
@@ -32063,7 +32097,10 @@ impl MahamApp {
                     );
                 }
                 let task_key = task.key();
-                if response.clicked() {
+                if response.double_clicked() {
+                    chosen = Some(task_key.clone());
+                    expand_chosen = true;
+                } else if response.clicked() {
                     chosen = Some(task_key.clone());
                 }
                 if response.drag_started() {
@@ -32084,6 +32121,10 @@ impl MahamApp {
         }
         if let Some(key) = chosen {
             let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+            if expand_chosen {
+                self.task_expanded = true;
+                self.editor.set_expanded(true);
+            }
         }
         if let Some((key, date, time)) = pending_drop {
             let previous_due = self.engine.task(&key).and_then(|task| task.due_date);
@@ -34056,6 +34097,7 @@ impl MahamApp {
                                         .prefs
                                         .comment_thread_last_seen
                                         .clone(),
+                                    saved_comments: self.prefs.saved_comments.clone(),
                                 },
                             );
                         },
@@ -34264,6 +34306,7 @@ impl MahamApp {
                             .cloned()
                             .collect(),
                         comment_thread_last_seen: self.prefs.comment_thread_last_seen.clone(),
+                        saved_comments: self.prefs.saved_comments.clone(),
                     },
                 );
                 self.handle_editor_attach_request();

@@ -36,10 +36,11 @@ pub enum SlashCommand {
     Link,
     Mention,
     Today,
+    SyncBlock,
 }
 
 impl SlashCommand {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Heading1,
         Self::Heading2,
         Self::Heading3,
@@ -56,6 +57,7 @@ impl SlashCommand {
         Self::Link,
         Self::Mention,
         Self::Today,
+        Self::SyncBlock,
     ];
 
     /// Sentence-case label used in the menu and in tests.
@@ -77,6 +79,7 @@ impl SlashCommand {
             Self::Link => "Link",
             Self::Mention => "Mention person",
             Self::Today => "Today's date",
+            Self::SyncBlock => "Synced block",
         }
     }
 
@@ -99,6 +102,7 @@ impl SlashCommand {
             Self::Link => "url hyperlink",
             Self::Mention => "person people assign",
             Self::Today => "date now current",
+            Self::SyncBlock => "sync reuse repeat same text everywhere",
         }
     }
 
@@ -121,6 +125,7 @@ impl SlashCommand {
             Self::Link => "↗",
             Self::Mention => "@",
             Self::Today => "◷",
+            Self::SyncBlock => "S",
         }
     }
 
@@ -181,6 +186,11 @@ impl SlashCommand {
                     select: (caret, caret),
                 })
             }
+            Self::SyncBlock => plain(
+                "<!-- sync:summary -->\nWrite the synced text once.\n\n{{sync:summary}}"
+                    .to_owned(),
+                23,
+            ),
             Self::Image | Self::File | Self::Mention => None,
         }
     }

@@ -83,8 +83,73 @@ pub enum Command {
     },
     /// Create a timestamped workspace backup.
     Backup,
+    /// List, create, and submit local-first Forms.
+    Forms {
+        #[command(subcommand)]
+        command: FormCommand,
+    },
+    /// List channels and send Chat messages.
+    Chat {
+        #[command(subcommand)]
+        command: ChatCommand,
+    },
+    /// List and create Sprints.
+    Sprints {
+        #[command(subcommand)]
+        command: SprintCommand,
+    },
     /// Print machine-readable command definitions as JSON.
     Tools,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FormCommand {
+    /// List forms with ids and open state.
+    List,
+    /// Create a form with the default title/description fields.
+    Create {
+        /// Form name.
+        name: String,
+    },
+    /// Submit a response; creates the destination task.
+    Submit {
+        /// Form id.
+        form: String,
+        /// Response title.
+        title: String,
+        /// Response description.
+        #[arg(long)]
+        description: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ChatCommand {
+    /// List channels with unread counts.
+    Channels,
+    /// Create a channel.
+    CreateChannel {
+        /// Channel name.
+        name: String,
+    },
+    /// Send a message to a channel id.
+    Send {
+        /// Channel id.
+        channel: String,
+        /// Message body.
+        body: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SprintCommand {
+    /// List sprints with status.
+    List,
+    /// Create a sprint.
+    Create {
+        /// Sprint name.
+        name: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

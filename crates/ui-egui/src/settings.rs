@@ -522,6 +522,9 @@ pub struct Preferences {
     pub new_task_draft_title: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub new_task_draft_notes: String,
+    /// Comment drafts saved for later from the composer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_comments: Vec<String>,
 }
 
 fn default_dashboard_cards() -> Vec<DashboardCardConfig> {
@@ -790,6 +793,7 @@ impl Default for Preferences {
             labs_highlight_weekends: false,
             new_task_draft_title: String::new(),
             new_task_draft_notes: String::new(),
+            saved_comments: Vec::new(),
         }
     }
 }
@@ -8197,6 +8201,7 @@ mod tests {
             labs_highlight_weekends: true,
             new_task_draft_title: "Draft".to_owned(),
             new_task_draft_notes: String::new(),
+            saved_comments: Vec::new(),
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));

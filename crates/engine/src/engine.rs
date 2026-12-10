@@ -1670,6 +1670,7 @@ impl Engine {
         // not block the user's command.
         let _ = self.process_due_automations();
         let _ = self.process_scheduled_automations();
+        let _ = self.process_scheduled_comments();
         let pending = self.prepare_audit(&command);
         match self.dispatch(command) {
             Ok(outcome) => {
@@ -2347,7 +2348,10 @@ impl Engine {
             Command::UpdateField { id, field } => self.update_field(&id, field),
             Command::DeleteField { id } => self.delete_field(&id),
             Command::SetTaskField { key, field, value } => self.set_task_field(&key, &field, value),
-            Command::AddComment { key, body } => self.add_comment(&key, &body),
+            Command::AddComment { key, body } => self.add_comment_at(&key, &body, None),
+            Command::ScheduleComment { key, body, at } => {
+                self.add_comment_at(&key, &body, Some(at))
+            }
             Command::AddReply { key, parent, body } => self.add_reply(&key, &parent, &body),
             Command::EditComment { key, comment, body } => self.edit_comment(&key, &comment, &body),
             Command::ToggleCommentReaction {
@@ -8609,7 +8613,42 @@ impl Engine {
         Ok(Outcome::updated(parent_key.to_owned()))
     }
 
-    fn add_comment(&mut self, key: &str, body: &str) -> Result<Outcome, EngineError> {
+    /// Publishes scheduled comments whose time has come.
+    fn process_scheduled_comments(&mut self) -> Result<(), EngineError> {
+        let now = Utc::now();
+        let mut changed: Vec<Task> = Vec::new();
+        for task in &self.tasks {
+            if task
+                .comments
+                .iter()
+                .any(|comment| comment.scheduled_at.is_some_and(|at| at <= now))
+            {
+                let mut updated = task.clone();
+                for comment in &mut updated.comments {
+                    if comment.scheduled_at.is_some_and(|at| at <= now) {
+                        comment.scheduled_at = None;
+                    }
+                }
+                changed.push(updated);
+            }
+        }
+        for updated in changed {
+            let key = updated.key();
+            if let Some(index) = self.tasks.iter().position(|task| task.key() == key) {
+                let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
+                store.write_task(&updated)?;
+                self.tasks[index] = updated;
+            }
+        }
+        Ok(())
+    }
+
+    fn add_comment_at(
+        &mut self,
+        key: &str,
+        body: &str,
+        scheduled_at: Option<DateTime<Utc>>,
+    ) -> Result<Outcome, EngineError> {
         let body = body.trim();
         if body.is_empty() {
             return Err(EngineError::InvalidTask(
@@ -8629,6 +8668,7 @@ impl Engine {
             .unwrap_or_else(|| "You".to_owned());
         let mut comment = crate::model::Comment::new(body);
         comment.author = author.clone();
+        comment.scheduled_at = scheduled_at;
         task.comments.push(comment);
         if !task
             .watchers
@@ -8637,9 +8677,17 @@ impl Engine {
         {
             task.watchers.push(author);
         }
-        task.activity
-            .push(ActivityEntry::new("comment", "commented on this task"));
-        self.run_automations(&mut task, &[AutomationEvent::CommentAdded])?;
+        task.activity.push(ActivityEntry::new(
+            "comment",
+            if scheduled_at.is_some() {
+                "scheduled a comment"
+            } else {
+                "commented on this task"
+            },
+        ));
+        if scheduled_at.is_none() {
+            self.run_automations(&mut task, &[AutomationEvent::CommentAdded])?;
+        }
         let store = self.store.as_mut().ok_or(EngineError::NoWorkspace)?;
         store.write_task(&task)?;
         self.tasks[index] = task;
@@ -26165,6 +26213,41 @@ mod tests {
         assert!(!hits.hits.is_empty());
         assert!(first.as_secs() < 60, "first search too slow: {first:?}");
         assert!(second.as_secs() < 60, "cached search too slow: {second:?}");
+    }
+
+    #[test]
+    fn scheduled_comments_publish_when_due() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Sched".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::ScheduleComment {
+                key: key.clone(),
+                body: "Future note".to_owned(),
+                at: Utc::now() + chrono::Duration::days(2),
+            })
+            .unwrap();
+        engine
+            .execute(Command::ScheduleComment {
+                key: key.clone(),
+                body: "Due note".to_owned(),
+                at: Utc::now() - chrono::Duration::minutes(1),
+            })
+            .unwrap();
+        // Any next command processes due scheduled comments.
+        engine.execute(Command::Refresh).unwrap();
+        let comments = &engine.task(&key).unwrap().comments;
+        assert_eq!(comments.len(), 2);
+        assert!(comments[0].scheduled_at.is_some());
+        assert!(comments[1].scheduled_at.is_none());
+        let text = crate::markdown::serialize_task(engine.task(&key).unwrap());
+        assert!(text.contains("scheduled_at:"), "{text}");
     }
 
     #[test]

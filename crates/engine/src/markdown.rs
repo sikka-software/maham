@@ -710,6 +710,13 @@ fn write_comments(out: &mut String, comments: &[Comment]) {
                     .to_rfc3339_opts(SecondsFormat::AutoSi, true)
             )
         );
+        if let Some(scheduled) = &comment.scheduled_at {
+            let _ = writeln!(
+                out,
+                "    scheduled_at: {}",
+                yaml_string(&scheduled.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+            );
+        }
         if let Some(edited) = &comment.edited_at {
             let _ = writeln!(
                 out,

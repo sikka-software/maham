@@ -603,6 +603,10 @@ pub enum WhiteboardNodeKind {
     /// Freehand pen stroke; `text` holds `x,y;x,y` points relative to the
     /// node's origin.
     Stroke,
+    /// A labeled frame grouping other elements; `text` is the frame title.
+    Frame,
+    /// An embedded workspace image asset; `text` is the asset path.
+    Image,
 }
 
 impl WhiteboardNodeKind {
@@ -613,6 +617,8 @@ impl WhiteboardNodeKind {
             WhiteboardNodeKind::Ellipse => "Ellipse",
             WhiteboardNodeKind::Text => "Text",
             WhiteboardNodeKind::Stroke => "Stroke",
+            WhiteboardNodeKind::Frame => "Frame",
+            WhiteboardNodeKind::Image => "Image",
         }
     }
 }
@@ -631,6 +637,16 @@ pub struct WhiteboardNode {
     pub text: String,
     #[serde(default = "default_whiteboard_node_color")]
     pub color: String,
+    /// Locked elements cannot be dragged or edited.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    /// Stroke width for pen/highlighter strokes; `None` uses the pen default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<f32>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn default_whiteboard_node_color() -> String {
@@ -655,6 +671,8 @@ impl WhiteboardNode {
             h,
             text: String::new(),
             color: default_whiteboard_node_color(),
+            locked: false,
+            stroke_width: None,
         }
     }
 }
@@ -2377,6 +2395,10 @@ pub struct Comment {
     /// Files attached to this comment; `path` is relative to `tasks/`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
+    /// When set and in the future, the comment is scheduled: hidden from the
+    /// feed until the engine processes it due and clears the stamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<DateTime<Utc>>,
     /// Char range in the host document this comment is anchored to (Docs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor_start: Option<usize>,
@@ -2408,6 +2430,7 @@ impl Comment {
             assigned_to: None,
             resolved: false,
             attachments: Vec::new(),
+            scheduled_at: None,
             anchor_start: None,
             anchor_end: None,
             body: body.into().trim().to_owned(),

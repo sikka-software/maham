@@ -13,8 +13,9 @@ use maham_engine::{
 use serde_json::{json, Value};
 
 use crate::args::{
-    AuditCommand, Cli, Command as CliCommand, CreateTaskArgs, FolderCommand, ListCommand,
-    MoveTaskArgs, SpaceCommand, TaskCommand, TaskListArgs, UpdateTaskArgs,
+    AuditCommand, ChatCommand, Cli, Command as CliCommand, CreateTaskArgs, FolderCommand,
+    FormCommand, ListCommand, MoveTaskArgs, SpaceCommand, SprintCommand, TaskCommand,
+    TaskListArgs, UpdateTaskArgs,
 };
 use crate::error::{CliError, Result};
 use crate::output;
@@ -54,6 +55,9 @@ pub fn run(cli: Cli) -> Result<()> {
             let outcome = engine.execute(Command::CreateBackup)?;
             print_notice(outcome.notice.as_deref(), "Backup created", json)
         }
+        CliCommand::Forms { command } => run_forms(&mut engine, command, json),
+        CliCommand::Chat { command } => run_chat(&mut engine, command, json),
+        CliCommand::Sprints { command } => run_sprints(&mut engine, command, json),
         CliCommand::Tools => unreachable!("handled before opening the workspace"),
     }
 }
@@ -130,6 +134,121 @@ fn run_export(
         format,
     })?;
     print_notice(outcome.notice.as_deref(), "Exported", json_output)
+}
+
+fn run_forms(engine: &mut Engine, command: FormCommand, json_output: bool) -> Result<()> {
+    match command {
+        FormCommand::List => {
+            let forms: Vec<Value> = engine
+                .forms()
+                .iter()
+                .map(|form| {
+                    json!({ "id": form.id, "name": form.name, "open": form.open })
+                })
+                .collect();
+            if json_output {
+                return output::print_json(&json!({ "ok": true, "forms": forms }));
+            }
+            for form in engine.forms() {
+                println!("{}\t{}\t{}", form.id, form.name, if form.open { "open" } else { "closed" });
+            }
+            Ok(())
+        }
+        FormCommand::Create { name } => {
+            let outcome = engine.execute(Command::CreateForm {
+                form: maham_engine::Form::new(name),
+            })?;
+            print_notice(outcome.notice.as_deref(), "Form created", json_output)
+        }
+        FormCommand::Submit {
+            form,
+            title,
+            description,
+        } => {
+            let mut values = std::collections::BTreeMap::new();
+            values.insert("title".to_owned(), title);
+            if let Some(description) = description {
+                values.insert("description".to_owned(), description);
+            }
+            let outcome = engine.execute(Command::SubmitForm {
+                form_id: form,
+                values,
+            })?;
+            print_notice(outcome.notice.as_deref(), "Form submitted", json_output)
+        }
+    }
+}
+
+fn run_chat(engine: &mut Engine, command: ChatCommand, json_output: bool) -> Result<()> {
+    match command {
+        ChatCommand::Channels => {
+            let channels: Vec<Value> = engine
+                .chat_channels()
+                .iter()
+                .map(|channel| {
+                    json!({
+                        "id": channel.id,
+                        "name": channel.name,
+                        "unread": engine.chat_unread_count(&channel.id),
+                    })
+                })
+                .collect();
+            if json_output {
+                return output::print_json(&json!({ "ok": true, "channels": channels }));
+            }
+            for channel in engine.chat_channels() {
+                println!(
+                    "{}\t#{}\t{} unread",
+                    channel.id,
+                    channel.name,
+                    engine.chat_unread_count(&channel.id)
+                );
+            }
+            Ok(())
+        }
+        ChatCommand::CreateChannel { name } => {
+            let outcome = engine.execute(Command::CreateChatChannel {
+                name,
+                private: false,
+            })?;
+            print_notice(outcome.notice.as_deref(), "Channel created", json_output)
+        }
+        ChatCommand::Send { channel, body } => {
+            let outcome = engine.execute(Command::SendChatMessage {
+                channel,
+                body,
+                parent: None,
+            })?;
+            print_notice(outcome.notice.as_deref(), "Message sent", json_output)
+        }
+    }
+}
+
+fn run_sprints(engine: &mut Engine, command: SprintCommand, json_output: bool) -> Result<()> {
+    match command {
+        SprintCommand::List => {
+            let sprints: Vec<Value> = engine
+                .sprints()
+                .iter()
+                .map(|sprint| {
+                    json!({ "id": sprint.id, "name": sprint.name, "status": sprint.status })
+                })
+                .collect();
+            if json_output {
+                return output::print_json(&json!({ "ok": true, "sprints": sprints }));
+            }
+            for sprint in engine.sprints() {
+                println!("{}\t{}\t{}", sprint.id, sprint.name, sprint.status);
+            }
+            Ok(())
+        }
+        SprintCommand::Create { name } => {
+            let outcome = engine.execute(Command::CreateSprint {
+                sprint: maham_engine::Sprint::new(name),
+            })?;
+            print_notice(outcome.notice.as_deref(), "Sprint created", json_output)
+        }
+    }
 }
 
 fn run_tasks(engine: &mut Engine, command: TaskCommand, json_output: bool) -> Result<()> {

@@ -2225,8 +2225,9 @@ a future localisation effort; they are not part of the local single-user build.
 - [ ] Build the same fixtures/data volumes so screenshots compare content, not
       only chrome.
 - [ ] Compare chrome and content crops separately where content differs.
-- [x] **Partial:** dark and light themes captured at 1920×1040
-      (`--theme light` lab flag); high-contrast remains.
+- [x] **Partial:** dark, light (`--theme light`), and high-contrast
+      (`--contrast`) themes captured at 1920×1040; Home also at
+      125%/150%/200% scales. Measured ClickUp diffs remain.
 - [ ] Certify native Windows, macOS, Linux, and web rendering.
 - [ ] Certify keyboard-only, mouse-only, touch, and screen-reader flows.
 - [ ] Maintain a live parity matrix: feature, status, screenshots, lab script,

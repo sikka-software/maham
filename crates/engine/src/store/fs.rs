@@ -53,6 +53,15 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     );
     let temp = path.with_file_name(temp_name);
     fs::write(&temp, bytes).map_err(|err| StoreError::io(temp.display().to_string(), err))?;
+    // Backup-on-write: keep the previous version as `<name>.bak` so a bad
+    // write (or a hand edit gone wrong) can be recovered from.
+    if path.exists() {
+        let backup = path.with_file_name(format!(
+            "{}.bak",
+            path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        ));
+        let _ = fs::copy(path, backup);
+    }
     if let Err(err) = fs::rename(&temp, path) {
         let _ = fs::remove_file(&temp);
         return Err(StoreError::io(path.display().to_string(), err));
@@ -1184,10 +1193,20 @@ impl TaskStore for FsTaskStore {
         let raw = fs::read_to_string(&path)
             .map_err(|err| StoreError::io(path.display().to_string(), err))?;
         let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-        serde_yaml_ng::from_str(raw).map_err(|err| StoreError::Parse {
-            path: path.display().to_string(),
-            message: err.to_string(),
-        })
+        match serde_yaml_ng::from_str(raw) {
+            Ok(config) => Ok(config),
+            Err(err) => {
+                // Recovery from the backup-on-write copy.
+                let backup = backup_path_for(&path);
+                fs::read_to_string(&backup)
+                    .ok()
+                    .and_then(|text| serde_yaml_ng::from_str(&text).ok())
+                    .ok_or(StoreError::Parse {
+                        path: path.display().to_string(),
+                        message: err.to_string(),
+                    })
+            }
+        }
     }
 
     fn save_config(&mut self, config: &WorkspaceConfig) -> Result<(), StoreError> {
@@ -1394,13 +1413,35 @@ fn migrate_legacy_lists(tasks_dir: &Path) {
     }
 }
 
+fn backup_path_for(path: &Path) -> PathBuf {
+    path.with_file_name(format!(
+        "{}.bak",
+        path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    ))
+}
+
 fn read_task_file(path: &Path, id: &str, list: Option<&str>) -> Result<Task, StoreError> {
     let source =
         fs::read_to_string(path).map_err(|err| StoreError::io(path.display().to_string(), err))?;
-    let mut task = parse_task(&source, id).map_err(|err| StoreError::Parse {
-        path: path.display().to_string(),
-        message: err.to_string(),
-    })?;
+    let mut task = match parse_task(&source, id) {
+        Ok(task) => task,
+        Err(err) => {
+            // Recovery: fall back to the backup-on-write copy.
+            let backup = backup_path_for(path);
+            let recovered = fs::read_to_string(&backup)
+                .ok()
+                .and_then(|text| parse_task(&text, id).ok());
+            match recovered {
+                Some(task) => task,
+                None => {
+                    return Err(StoreError::Parse {
+                        path: path.display().to_string(),
+                        message: err.to_string(),
+                    })
+                }
+            }
+        }
+    };
     // The file's location is the storage identity. If somebody edits the id
     // inside the frontmatter, keep working with the file we actually found.
     task.id = id.to_owned();
@@ -1416,6 +1457,53 @@ mod tests {
 
     fn sample(id: &str, title: &str) -> Task {
         Task::new(id, title, chrono::Utc::now())
+    }
+
+    #[test]
+    fn backup_on_write_recovers_corrupt_task_and_config() {
+        let dir = crate::test_support::tempdir();
+        let mut store = FsTaskStore::open(dir.path()).unwrap();
+        let mut task = sample("t1", "Original");
+        store.write_task(&task).unwrap();
+        task.title = "Updated".to_owned();
+        store.write_task(&task).unwrap();
+        let path = dir.path().join("tasks/t1.md");
+        assert!(dir.path().join("tasks/t1.md.bak").exists());
+        // Corrupt the live file; the backup (previous version) reads back.
+        fs::write(&path, "---\ntitle: [unclosed\n---\nbody").unwrap();
+        let recovered = store.read_task("t1").unwrap();
+        assert_eq!(recovered.title, "Original");
+
+        let mut config = store.load_config().unwrap();
+        config.version = 2;
+        store.save_config(&config).unwrap();
+        config.version = 2;
+        store.save_config(&config).unwrap();
+        let config_path = dir.path().join("tasks/.maham.yaml");
+        fs::write(&config_path, "::: not yaml [").unwrap();
+        let recovered = store.load_config().unwrap();
+        assert_eq!(recovered.version, 2);
+    }
+
+    #[test]
+    fn serialization_is_deterministic_and_round_trips() {
+        let dir = crate::test_support::tempdir();
+        let mut store = FsTaskStore::open(dir.path()).unwrap();
+        let mut task = sample("t-rich", "Rich \"quoted\" task");
+        task.priority = Priority::Urgent;
+        task.tags = vec!["alpha".to_owned(), "beta".to_owned()];
+        task.assignees = vec!["Layla".to_owned(), "Omar".to_owned()];
+        task.body = "# Notes\n\n- [ ] one\n- [x] two\n".to_owned();
+        task.fields.insert(
+            "score".to_owned(),
+            crate::model::FieldValue::Number(42.5),
+        );
+        store.write_task(&task).unwrap();
+        let first = fs::read_to_string(dir.path().join("tasks/t-rich.md")).unwrap();
+        let parsed = store.read_task("t-rich").unwrap();
+        store.write_task(&parsed).unwrap();
+        let second = fs::read_to_string(dir.path().join("tasks/t-rich.md")).unwrap();
+        assert_eq!(first, second);
     }
 
     #[test]

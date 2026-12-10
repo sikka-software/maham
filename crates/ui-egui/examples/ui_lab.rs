@@ -101,6 +101,7 @@ struct Args {
     dump: bool,
     cursor: bool,
     theme: Option<String>,
+    contrast: bool,
 }
 
 impl Args {
@@ -115,6 +116,7 @@ impl Args {
             dump: false,
             cursor: false,
             theme: None,
+            contrast: false,
         };
 
         let mut iter = std::env::args().skip(1);
@@ -127,6 +129,7 @@ impl Args {
                 "--dump" => args.dump = true,
                 "--cursor" => args.cursor = true,
                 "--theme" => args.theme = Some(next(&mut iter, "--theme")?),
+                "--contrast" => args.contrast = true,
                 "--size" => {
                     let value = next(&mut iter, "--size")?;
                     let (width, height) = value
@@ -232,21 +235,24 @@ fn run() -> Result<(), String> {
     } else {
         Engine::sample()
     };
-    let preferences = match &args.theme {
-        Some(theme) => {
-            let theme = theme.to_lowercase();
-            let mut value: serde_json::Value = desktop_preferences()
-                .and_then(|raw| serde_json::from_str(&raw).ok())
-                .unwrap_or_else(|| serde_json::json!({}));
-            if let Some(object) = value.as_object_mut() {
+    let preferences = if args.theme.is_some() || args.contrast {
+        let mut value: serde_json::Value = desktop_preferences()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        if let Some(object) = value.as_object_mut() {
+            if let Some(theme) = &args.theme {
                 object.insert(
                     "theme".to_owned(),
-                    serde_json::Value::String(theme),
+                    serde_json::Value::String(theme.to_lowercase()),
                 );
             }
-            Some(value.to_string())
+            if args.contrast {
+                object.insert("high_contrast".to_owned(), serde_json::Value::Bool(true));
+            }
         }
-        None => desktop_preferences(),
+        Some(value.to_string())
+    } else {
+        desktop_preferences()
     };
     let platform = LabPlatform {
         workspace: args.workspace.clone(),

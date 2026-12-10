@@ -19,6 +19,7 @@ use maham_engine::{
 use crate::fonts;
 use crate::formats::{DateFormat, Formats};
 use crate::markdown_format::{number_markdown_lines, prefix_markdown_lines, wrap_markdown};
+use crate::app::truncate_text;
 use crate::settings::WeekStart;
 use crate::theme::{Tokens, RADIUS_LG, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
@@ -38,6 +39,8 @@ pub struct EditorOptions {
     pub followed_comment_threads: std::collections::BTreeSet<String>,
     /// Last-seen millisecond timestamps by followed thread root id.
     pub comment_thread_last_seen: std::collections::BTreeMap<String, i64>,
+    /// Comment drafts saved for later (from preferences).
+    pub saved_comments: Vec<String>,
 }
 
 /// A closed-status choice collected by the inspector. The app applies the
@@ -118,6 +121,10 @@ pub struct EditorState {
     comment_follow_request: Option<CommentThreadFollowChange>,
     followed_comment_threads: std::collections::BTreeSet<String>,
     comment_thread_last_seen: std::collections::BTreeMap<String, i64>,
+    saved_comments: Vec<String>,
+    save_later_request: Option<String>,
+    restore_saved_request: Option<usize>,
+    delete_saved_request: Option<usize>,
     expand_requested: bool,
     open_window_requested: bool,
     print_requested: bool,
@@ -621,6 +628,18 @@ impl EditorState {
         std::mem::take(&mut self.print_requested)
     }
 
+    pub fn take_save_later_request(&mut self) -> Option<String> {
+        self.save_later_request.take()
+    }
+
+    pub fn take_restore_saved_request(&mut self) -> Option<usize> {
+        self.restore_saved_request.take()
+    }
+
+    pub fn take_delete_saved_request(&mut self) -> Option<usize> {
+        self.delete_saved_request.take()
+    }
+
     pub fn take_duplicate_request(&mut self) -> bool {
         std::mem::take(&mut self.duplicate_requested)
     }
@@ -823,6 +842,7 @@ impl EditorState {
         self.formats = options.formats;
         self.followed_comment_threads = options.followed_comment_threads;
         self.comment_thread_last_seen = options.comment_thread_last_seen;
+        self.saved_comments = options.saved_comments;
         let Some(task) = engine.selected_task().cloned() else {
             if self.task_key.is_some() {
                 ui.vertical_centered(|ui| {
@@ -1236,6 +1256,78 @@ impl EditorState {
             .cloned()
             .collect();
         roots.sort_by_key(|comment| comment.created_at);
+        roots.retain(|comment| {
+            comment
+                .scheduled_at
+                .is_none_or(|at| at <= chrono::Utc::now())
+        });
+        let scheduled: Vec<Comment> = comments
+            .iter()
+            .filter(|comment| {
+                comment
+                    .scheduled_at
+                    .is_some_and(|at| at > chrono::Utc::now())
+            })
+            .cloned()
+            .collect();
+        if !scheduled.is_empty() || !self.saved_comments.is_empty() {
+            ui.vertical(|ui| {
+                if !scheduled.is_empty() {
+                    ui.label(
+                        RichText::new("Scheduled")
+                            .font(fonts::semibold(11.5))
+                            .color(tokens.text_muted),
+                    );
+                    for comment in &scheduled {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {}",
+                                    comment
+                                        .scheduled_at
+                                        .map(|at| at.with_timezone(&Local).format("%b %-d, %H:%M").to_string())
+                                        .unwrap_or_default(),
+                                    truncate_text(&comment.body, 60)
+                                ))
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_muted),
+                            );
+                            if ui.small_button("Cancel").clicked() {
+                                let _ = engine.execute(Command::DeleteComment {
+                                    key: key.clone(),
+                                    comment: comment.id.clone(),
+                                });
+                            }
+                        });
+                    }
+                    ui.add_space(6.0);
+                }
+                if !self.saved_comments.is_empty() {
+                    ui.label(
+                        RichText::new("Saved for later")
+                            .font(fonts::semibold(11.5))
+                            .color(tokens.text_muted),
+                    );
+                    for (index, text) in self.saved_comments.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(truncate_text(text, 60))
+                                    .font(fonts::regular(11.5))
+                                    .color(tokens.text_muted),
+                            );
+                            if ui.small_button("Restore").clicked() {
+                                self.restore_saved_request = Some(index);
+                                self.comment_draft = text.clone();
+                            }
+                            if ui.small_button("Delete").clicked() {
+                                self.delete_saved_request = Some(index);
+                            }
+                        });
+                    }
+                    ui.add_space(6.0);
+                }
+            });
+        }
 
         let mut actions: Vec<CommentAction> = Vec::new();
         let activity_height = 98.0;
@@ -2212,8 +2304,90 @@ impl EditorState {
             ui.scope_id().with("comment-send-more"),
             Sense::click(),
         );
-        if split_response.clicked() {
-            toast.info("Send options aren't part of Maham yet");
+        {
+            let mut schedule_at: Option<chrono::DateTime<Utc>> = None;
+            let mut save_for_later = false;
+            egui::Popup::menu(&split_response).show(|ui| {
+                widgets::menu_ui(ui, tokens);
+                let at_nine = |days_ahead: i64| -> chrono::DateTime<Utc> {
+                    let local = Local::now().date_naive() + chrono::Duration::days(days_ahead);
+                    let naive = chrono::NaiveDateTime::new(
+                        local,
+                        chrono::NaiveTime::from_hms_opt(9, 0, 0).unwrap(),
+                    );
+                    Local
+                        .from_local_datetime(&naive)
+                        .earliest()
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|| Utc::now())
+                };
+                if widgets::menu_item(
+                    ui,
+                    tokens,
+                    Icon::Calendar,
+                    "Schedule for tomorrow 9:00",
+                    tokens.text_muted,
+                )
+                .clicked()
+                {
+                    schedule_at = Some(at_nine(1));
+                    ui.close();
+                }
+                let next_monday = {
+                    let dow = Local::now().weekday().num_days_from_monday() as i64;
+                    if dow == 0 { 7 } else { 7 - dow }
+                };
+                if widgets::menu_item(
+                    ui,
+                    tokens,
+                    Icon::Calendar,
+                    "Schedule next Monday 9:00",
+                    tokens.text_muted,
+                )
+                .clicked()
+                {
+                    schedule_at = Some(at_nine(next_monday));
+                    ui.close();
+                }
+                if widgets::menu_item(
+                    ui,
+                    tokens,
+                    Icon::Star,
+                    "Save for later",
+                    tokens.text_muted,
+                )
+                .clicked()
+                {
+                    save_for_later = true;
+                    ui.close();
+                }
+            });
+            if save_for_later {
+                let body = self.comment_draft.trim().to_owned();
+                if !body.is_empty() {
+                    self.save_later_request = Some(body);
+                    self.comment_draft.clear();
+                }
+            }
+            if let Some(at) = schedule_at {
+                let body = self.comment_draft.trim().to_owned();
+                if !body.is_empty() {
+                    match engine.execute(Command::ScheduleComment {
+                        key: key.to_owned(),
+                        body,
+                        at,
+                    }) {
+                        Ok(_) => {
+                            self.comment_draft.clear();
+                            toast.success("Comment scheduled");
+                            if let Some(task) = engine.task(key) {
+                                self.base = Some(task.clone());
+                            }
+                        }
+                        Err(err) => toast.error(format!("Could not schedule comment: {err}")),
+                    }
+                }
+            }
         }
         let submit_keys =
             ui.input(|input| input.modifiers.command && input.key_pressed(egui::Key::Enter));

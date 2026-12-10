@@ -1071,6 +1071,13 @@ pub enum Command {
         key: TaskKey,
         body: String,
     },
+    /// Adds a comment that stays hidden until `at`, then becomes visible when
+    /// the engine processes due scheduled comments on the next command.
+    ScheduleComment {
+        key: TaskKey,
+        body: String,
+        at: chrono::DateTime<chrono::Utc>,
+    },
     /// Appends a threaded reply to a top-level comment.
     AddReply {
         key: TaskKey,

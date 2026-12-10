@@ -229,6 +229,34 @@ pub fn render_with_media(
     actions: &mut Vec<PreviewAction>,
     mentions: &[Mention],
 ) {
+    // Synced blocks: `<!-- sync:<id> -->` defines the following paragraph;
+    // `{{sync:<id>}}` renders it wherever it appears.
+    let mut synced: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    {
+        let mut scan = body.lines().peekable();
+        while let Some(line) = scan.next() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("<!-- sync:") && trimmed.ends_with("-->") {
+                let id = trimmed
+                    .trim_start_matches("<!-- sync:")
+                    .trim_end_matches("-->")
+                    .trim()
+                    .to_owned();
+                let mut content = String::new();
+                while let Some(next) = scan.peek() {
+                    if next.trim().is_empty() {
+                        break;
+                    }
+                    content.push_str(next);
+                    content.push('\n');
+                    scan.next();
+                }
+                if !id.is_empty() {
+                    synced.insert(id, content.trim().to_owned());
+                }
+            }
+        }
+    }
     let mut lines = body.lines().peekable();
     while let Some(line) = lines.next() {
         if line.starts_with("```") {
@@ -284,6 +312,32 @@ pub fn render_with_media(
                 body_lines.push(next.trim().trim_start_matches('>').trim_start().to_owned());
             }
             render_callout(ui, tokens, kind, title, &body_lines.join("\n"), mentions);
+            continue;
+        }
+        if trimmed.starts_with("<!-- sync:") && trimmed.ends_with("-->") {
+            // The definition paragraph itself renders as normal text below.
+            continue;
+        }
+        if trimmed.starts_with("{{sync:") && trimmed.ends_with("}}") {
+            let id = trimmed
+                .trim_start_matches("{{sync:")
+                .trim_end_matches("}}")
+                .trim();
+            match synced.get(id) {
+                Some(text) => {
+                    for sync_line in text.lines() {
+                        inline_label(ui, tokens, sync_line, 12.5, tokens.text_muted, false, mentions);
+                    }
+                }
+                None => {
+                    ui.label(
+                        RichText::new(format!("Synced block \"{id}\" was not found"))
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_faint),
+                    );
+                }
+            }
+            ui.add_space(SPACE_2);
             continue;
         }
         if let Some(view_id) = trimmed
