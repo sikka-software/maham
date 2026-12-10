@@ -100,6 +100,7 @@ struct Args {
     scale: f32,
     dump: bool,
     cursor: bool,
+    theme: Option<String>,
 }
 
 impl Args {
@@ -113,6 +114,7 @@ impl Args {
             scale: 1.0,
             dump: false,
             cursor: false,
+            theme: None,
         };
 
         let mut iter = std::env::args().skip(1);
@@ -124,6 +126,7 @@ impl Args {
                 "--shot" => args.shot = Some(PathBuf::from(next(&mut iter, "--shot")?)),
                 "--dump" => args.dump = true,
                 "--cursor" => args.cursor = true,
+                "--theme" => args.theme = Some(next(&mut iter, "--theme")?),
                 "--size" => {
                     let value = next(&mut iter, "--size")?;
                     let (width, height) = value
@@ -229,9 +232,25 @@ fn run() -> Result<(), String> {
     } else {
         Engine::sample()
     };
+    let preferences = match &args.theme {
+        Some(theme) => {
+            let theme = theme.to_lowercase();
+            let mut value: serde_json::Value = desktop_preferences()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Some(object) = value.as_object_mut() {
+                object.insert(
+                    "theme".to_owned(),
+                    serde_json::Value::String(theme),
+                );
+            }
+            Some(value.to_string())
+        }
+        None => desktop_preferences(),
+    };
     let platform = LabPlatform {
         workspace: args.workspace.clone(),
-        preferences: desktop_preferences(),
+        preferences,
     };
 
     let mut harness = Harness::builder()
@@ -294,6 +313,19 @@ fn run_script(
             "click" => {
                 let label = one_arg(rest, "click")?;
                 run_node_action(harness, &label, 0, NodeAction::Click)
+            }
+            "assert_widget" => {
+                let label = one_arg(rest, "assert_widget")?;
+                for _ in 0..3 {
+                    harness.run();
+                }
+                let total = harness.query_all_by_label(&label).count();
+                if total == 0 {
+                    Err(format!("no widget labelled {label:?}"))
+                } else {
+                    println!("  assert_widget {label:?}: {total} widget(s) found");
+                    Ok(())
+                }
             }
             "click_nth" => {
                 let [label, index] = rest else {
@@ -520,7 +552,11 @@ fn run_node_action(
             node.scroll_to_me();
         }
     }
-    harness.run();
+    // Let scroll animations settle before re-querying the node position;
+    // one frame can leave the click point mid-animation on the wrong widget.
+    for _ in 0..6 {
+        harness.run();
+    }
 
     {
         let nodes: Vec<_> = harness.query_all_by_label(label).collect();
@@ -559,7 +595,11 @@ fn drag_node(
             node.scroll_to_me();
         }
     }
-    harness.run();
+    // Let scroll animations settle before re-querying the node position;
+    // one frame can leave the click point mid-animation on the wrong widget.
+    for _ in 0..6 {
+        harness.run();
+    }
 
     let center = {
         let nodes: Vec<_> = harness.query_all_by_label(label).collect();
@@ -592,7 +632,11 @@ fn press_node(
             node.scroll_to_me();
         }
     }
-    harness.run();
+    // Let scroll animations settle before re-querying the node position;
+    // one frame can leave the click point mid-animation on the wrong widget.
+    for _ in 0..6 {
+        harness.run();
+    }
 
     let center = {
         let nodes: Vec<_> = harness.query_all_by_label(label).collect();

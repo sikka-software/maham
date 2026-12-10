@@ -1849,9 +1849,14 @@ short list below is the immediate sequence from that document.
 - **§22 captures.** `docs/ui-lab/certification-batch.txt` captures Home,
   Spaces sidebar, Docs, Dashboard, Whiteboards, Forms, Chat, Sprints, and
   Settings at 1920×1040 in one AccessKit-driven run; layouts verified
-  visually with no overflow. Measured diffs against ClickUp captures for
-  these screens, plus light/high-contrast and 125%/150% scale certification,
-  remain open.
+  visually with no overflow. The batch was re-run in the light theme
+  (`--theme light`), also clean, and Home was captured at 200% scale
+  (960×520pt @2x): layout holds, with only minor rail-label crowding at
+  that small logical size. Measured diffs against ClickUp captures for
+  these screens, plus high-contrast and 125%/150% scale certification,
+  remain open. The lab gained an `assert_widget` step;
+  `accessibility-smoke.txt` passes 11 accessible-name assertions across
+  the main screens.
 
 ## What "pixel identical" can mean
 

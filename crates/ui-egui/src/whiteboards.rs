@@ -34,6 +34,7 @@ enum Tool {
     Ellipse,
     Text,
     Connector,
+    Pen,
 }
 
 impl Tool {
@@ -46,6 +47,7 @@ impl Tool {
             Tool::Ellipse => "Ellipse",
             Tool::Text => "Text",
             Tool::Connector => "Connector",
+            Tool::Pen => "Pen",
         }
     }
 
@@ -58,6 +60,7 @@ impl Tool {
             Tool::Ellipse => Icon::Circle,
             Tool::Text => Icon::Doc,
             Tool::Connector => Icon::Connector,
+            Tool::Pen => Icon::Pencil,
         }
     }
 
@@ -67,7 +70,7 @@ impl Tool {
             Tool::Rectangle => Some(WhiteboardNodeKind::Rectangle),
             Tool::Ellipse => Some(WhiteboardNodeKind::Ellipse),
             Tool::Text => Some(WhiteboardNodeKind::Text),
-            Tool::Select | Tool::Hand | Tool::Connector => None,
+            Tool::Select | Tool::Hand | Tool::Connector | Tool::Pen => None,
         }
     }
 }
@@ -116,6 +119,8 @@ pub struct WhiteboardsPage {
     edit_text: String,
     edit_focus: bool,
     rename_focus: bool,
+    stroke_draft: Vec<Pos2>,
+    layers_open: bool,
 }
 
 impl WhiteboardsPage {
@@ -804,7 +809,7 @@ impl WhiteboardsPage {
         // Floating tool rail.
         let toolbar = Rect::from_min_size(
             egui::pos2(canvas.left() + 14.0, canvas.top() + 14.0),
-            egui::vec2(42.0, 7.0 * 40.0 + 8.0),
+            egui::vec2(42.0, 8.0 * 40.0 + 8.0),
         );
         let mut chosen_tool = None;
         painter.rect(
@@ -822,6 +827,7 @@ impl WhiteboardsPage {
             Tool::Ellipse,
             Tool::Text,
             Tool::Connector,
+            Tool::Pen,
         ]
         .into_iter()
         .enumerate()
@@ -877,6 +883,184 @@ impl WhiteboardsPage {
                 self.color = default_color(kind).to_owned();
             }
             self.editing = None;
+        }
+
+        // Layers panel toggle (top-right of the canvas).
+        {
+            let layers_rect = Rect::from_min_size(
+                egui::pos2(canvas.right() - 48.0, canvas.top() + 14.0),
+                egui::vec2(34.0, 34.0),
+            );
+            let layers_btn = ui.interact(
+                layers_rect,
+                Id::unique(("whiteboard-layers-btn", board.id.clone())),
+                Sense::click(),
+            );
+            layers_btn.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Layers")
+            });
+            painter.rect_filled(
+                layers_rect,
+                CornerRadius::same(RADIUS_LG),
+                if self.layers_open {
+                    tokens.accent_soft
+                } else {
+                    tokens.card
+                },
+            );
+            painter.rect_stroke(
+                layers_rect,
+                CornerRadius::same(RADIUS_LG),
+                Stroke::new(1.0, tokens.border),
+                egui::StrokeKind::Inside,
+            );
+            widgets::paint_icon(
+                &painter,
+                Rect::from_center_size(layers_rect.center(), egui::vec2(16.0, 16.0)),
+                Icon::Layers,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            if layers_btn.clicked() {
+                self.layers_open = !self.layers_open;
+            }
+        }
+        if self.layers_open {
+            let mut reorder: Option<(usize, isize)> = None;
+            let mut align_mode: Option<&'static str> = None;
+            let mut select: Option<String> = None;
+            egui::Area::new(Id::unique(("whiteboard-layers", board.id.clone())))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(canvas.right() - 252.0, canvas.top() + 56.0))
+                .show(ui.ctx(), |ui| {
+                    Frame::NONE
+                        .fill(tokens.card)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(CornerRadius::same(RADIUS_LG))
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(228.0);
+                            ui.label(
+                                RichText::new("Layers")
+                                    .font(fonts::semibold(12.5))
+                                    .color(tokens.text),
+                            );
+                            ui.add_space(4.0);
+                            if board.nodes.is_empty() {
+                                ui.label(
+                                    RichText::new("No elements yet.")
+                                        .font(fonts::regular(11.0))
+                                        .color(tokens.text_faint),
+                                );
+                            }
+                            for (index, node) in board.nodes.iter().enumerate().rev() {
+                                ui.horizontal(|ui| {
+                                    let snippet: String = node
+                                        .text
+                                        .lines()
+                                        .next()
+                                        .unwrap_or("")
+                                        .chars()
+                                        .take(18)
+                                        .collect();
+                                    let label = if snippet.is_empty() {
+                                        node.kind.label().to_owned()
+                                    } else {
+                                        format!("{}: {snippet}", node.kind.label())
+                                    };
+                                    let is_selected =
+                                        self.selected.as_deref() == Some(node.id.as_str());
+                                    if ui
+                                        .selectable_label(is_selected, label)
+                                        .clicked()
+                                    {
+                                        select = Some(node.id.clone());
+                                    }
+                                    if ui
+                                        .small_button("↑")
+                                        .on_hover_text("Bring forward")
+                                        .clicked()
+                                        && index + 1 < board.nodes.len()
+                                    {
+                                        reorder = Some((index, 1));
+                                    }
+                                    if ui
+                                        .small_button("↓")
+                                        .on_hover_text("Send backward")
+                                        .clicked()
+                                        && index > 0
+                                    {
+                                        reorder = Some((index, -1));
+                                    }
+                                });
+                            }
+                            if self.selected.is_some() {
+                                ui.separator();
+                                ui.label(
+                                    RichText::new("Align selected")
+                                        .font(fonts::medium(11.0))
+                                        .color(tokens.text_muted),
+                                );
+                                ui.horizontal(|ui| {
+                                    for (label, mode) in [
+                                        ("Left", "left"),
+                                        ("Center", "center"),
+                                        ("Right", "right"),
+                                        ("Top", "top"),
+                                        ("Middle", "middle"),
+                                        ("Bottom", "bottom"),
+                                    ] {
+                                        if ui.small_button(label).clicked() {
+                                            align_mode = Some(mode);
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                });
+            if let Some(id) = select {
+                self.selected = Some(id);
+            }
+            if let Some((index, direction)) = reorder {
+                let target =
+                    (index as isize + direction).clamp(0, board.nodes.len() as isize - 1) as usize;
+                if target != index {
+                    board.nodes.swap(index, target);
+                    self.record_history(board);
+                    *save = true;
+                }
+            }
+            if let Some(mode) = align_mode {
+                if let Some(selected_id) = self.selected.clone() {
+                    let min_x = board.nodes.iter().map(|n| n.x).fold(f32::INFINITY, f32::min);
+                    let min_y = board.nodes.iter().map(|n| n.y).fold(f32::INFINITY, f32::min);
+                    let max_x = board
+                        .nodes
+                        .iter()
+                        .map(|n| n.x + n.w)
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let max_y = board
+                        .nodes
+                        .iter()
+                        .map(|n| n.y + n.h)
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    if let Some(node) =
+                        board.nodes.iter_mut().find(|node| node.id == selected_id)
+                    {
+                        match mode {
+                            "left" => node.x = min_x,
+                            "center" => node.x = (min_x + max_x - node.w) / 2.0,
+                            "right" => node.x = max_x - node.w,
+                            "top" => node.y = min_y,
+                            "middle" => node.y = (min_y + max_y - node.h) / 2.0,
+                            "bottom" => node.y = max_y - node.h,
+                            _ => {}
+                        }
+                        self.record_history(board);
+                        *save = true;
+                    }
+                }
+            }
         }
 
         // Color palette for the current tool or selection.
@@ -1048,6 +1232,10 @@ impl WhiteboardsPage {
                             origin: self.pan,
                         });
                     }
+                } else if self.tool == Tool::Pen {
+                    if let Some(pos) = pointer {
+                        self.stroke_draft = vec![self.screen_to_world(pos, canvas)];
+                    }
                 } else if self.tool == Tool::Select {
                     let resize_handle = self
                         .selected
@@ -1101,7 +1289,46 @@ impl WhiteboardsPage {
                     }
                 }
             }
+            if canvas_response.dragged() && self.tool == Tool::Pen {
+                if let Some(pos) = pointer {
+                    let world = self.screen_to_world(pos, canvas);
+                    let too_close = self
+                        .stroke_draft
+                        .last()
+                        .is_some_and(|last| (world - *last).length() < 2.0 / self.zoom);
+                    if !too_close {
+                        self.stroke_draft.push(world);
+                    }
+                }
+            }
             if canvas_response.drag_stopped() {
+                if self.tool == Tool::Pen && self.stroke_draft.len() >= 2 {
+                    let points = std::mem::take(&mut self.stroke_draft);
+                    let min_x = points.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+                    let min_y = points.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+                    let max_x = points.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
+                    let max_y = points.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+                    let id = next_node_id(board);
+                    let mut node = WhiteboardNode::new(
+                        id.clone(),
+                        WhiteboardNodeKind::Stroke,
+                        min_x,
+                        min_y,
+                        (max_x - min_x).max(1.0),
+                        (max_y - min_y).max(1.0),
+                    );
+                    node.color = self.color.clone();
+                    node.text = points
+                        .iter()
+                        .map(|p| format!("{:.1},{:.1}", p.x - min_x, p.y - min_y))
+                        .collect::<Vec<_>>()
+                        .join(";");
+                    board.nodes.push(node);
+                    self.record_history(board);
+                    self.selected = Some(id);
+                    *save = true;
+                }
+                self.stroke_draft.clear();
                 if self.resize_drag.take().is_some() {
                     self.record_history(board);
                     *save = true;
@@ -1197,6 +1424,7 @@ impl WhiteboardsPage {
             Tool::Ellipse,
             Tool::Text,
             Tool::Connector,
+            Tool::Pen,
         ]
         .into_iter()
         .enumerate()
@@ -1439,7 +1667,9 @@ fn default_color(kind: WhiteboardNodeKind) -> &'static str {
     match kind {
         WhiteboardNodeKind::Sticky => DEFAULT_STICKY,
         WhiteboardNodeKind::Text => DEFAULT_TEXT,
-        WhiteboardNodeKind::Rectangle | WhiteboardNodeKind::Ellipse => DEFAULT_SHAPE,
+        WhiteboardNodeKind::Rectangle
+        | WhiteboardNodeKind::Ellipse
+        | WhiteboardNodeKind::Stroke => DEFAULT_SHAPE,
     }
 }
 
@@ -1448,6 +1678,7 @@ fn default_size(kind: WhiteboardNodeKind) -> (f32, f32) {
         WhiteboardNodeKind::Sticky => (220.0, 170.0),
         WhiteboardNodeKind::Text => (240.0, 80.0),
         WhiteboardNodeKind::Rectangle | WhiteboardNodeKind::Ellipse => (240.0, 150.0),
+        WhiteboardNodeKind::Stroke => (120.0, 80.0),
     }
 }
 
@@ -1583,8 +1814,27 @@ fn paint_node(
             ));
         }
         WhiteboardNodeKind::Text => {}
+        WhiteboardNodeKind::Stroke => {
+            let points: Vec<egui::Pos2> = node
+                .text
+                .split(';')
+                .filter_map(|pair| {
+                    let (x, y) = pair.split_once(',')?;
+                    Some(egui::pos2(
+                        rect.left() + x.trim().parse::<f32>().ok()? * zoom,
+                        rect.top() + y.trim().parse::<f32>().ok()? * zoom,
+                    ))
+                })
+                .collect();
+            for pair in points.windows(2) {
+                painter.line_segment(
+                    [pair[0], pair[1]],
+                    Stroke::new((2.5 * zoom).clamp(1.0, 4.0), color),
+                );
+            }
+        }
     }
-    if !editing && !node.text.is_empty() {
+    if !editing && node.kind != WhiteboardNodeKind::Stroke && !node.text.is_empty() {
         let font_size = (14.0 * zoom).clamp(9.0, 22.0);
         let text_color = if node.kind == WhiteboardNodeKind::Sticky {
             text_on(color)

@@ -499,6 +499,7 @@ pub struct MahamApp {
     sidebar_visible_lists: Vec<String>,
     sidebar_search_focused: bool,
     sidebar_bulk_confirm_delete: bool,
+    people_sidebar_open: bool,
     workspace_page: Option<WorkspacePage>,
     home_view: bool,
     home_task_open: bool,
@@ -548,6 +549,8 @@ pub struct MahamApp {
     selected_doc: Option<String>,
     doc_title: String,
     doc_body: String,
+    sheet_rows: Vec<Vec<String>>,
+    sheet_loaded_for: Option<String>,
     doc_tag_input: String,
     doc_follower_input: String,
     doc_dirty: bool,
@@ -1429,6 +1432,7 @@ impl MahamApp {
             sidebar_visible_lists: Vec::new(),
             sidebar_search_focused: false,
             sidebar_bulk_confirm_delete: false,
+            people_sidebar_open: false,
             workspace_page: None,
             home_view: true,
             home_task_open: false,
@@ -1472,6 +1476,8 @@ impl MahamApp {
             selected_doc: None,
             doc_title: String::new(),
             doc_body: String::new(),
+            sheet_rows: Vec::new(),
+            sheet_loaded_for: None,
             doc_tag_input: String::new(),
             doc_follower_input: String::new(),
             doc_dirty: false,
@@ -7880,6 +7886,26 @@ impl MahamApp {
     /// ClickUp's Spaces sidebar: a hierarchy-only rail with a workspace-level
     /// "All Tasks" row, coloured Space tiles, folders, lists, and a New Space
     /// footer. It shares the tree rows and drag/drop with the Home sidebar.
+    /// Toggles an Assignee condition (used by the People popover/sidebar).
+    fn toggle_assignee_condition(&mut self, person: &str) {
+        let mut next = self.engine.conditions().to_vec();
+        if let Some(position) = next.iter().position(|condition| {
+            matches!(condition, FilterCondition::Assignee { person: existing } if existing.eq_ignore_ascii_case(person))
+        }) {
+            next.remove(position);
+        } else {
+            next.retain(|condition| !matches!(condition, FilterCondition::Assignee { .. }));
+            next.push(FilterCondition::Assignee {
+                person: person.to_owned(),
+            });
+        }
+        let match_any = self.engine.match_any_conditions();
+        let _ = self.engine.execute(Command::SetFilterConditions {
+            conditions: next,
+            match_any,
+        });
+    }
+
     /// Sidebar list click: plain click navigates and resets the multi-select,
     /// Cmd/Ctrl-click toggles, Shift-click selects the visible range.
     fn sidebar_list_click(&mut self, ui: &Ui, key: &str, visible: &[String]) {
@@ -11604,6 +11630,73 @@ impl MahamApp {
         self.create_doc_page_at(parent, None);
     }
 
+    /// Creates a Notepad note or Sheet and opens it.
+    fn create_doc_kind(&mut self, kind: maham_engine::DocKind) {
+        self.create_doc_page(None);
+        let Some(id) = self.selected_doc.clone() else {
+            return;
+        };
+        let (title, body) = match kind {
+            maham_engine::DocKind::Notepad => {
+                (Some("Untitled note".to_owned()), Some("- [ ] ".to_owned()))
+            }
+            maham_engine::DocKind::Sheet => (
+                Some("Untitled sheet".to_owned()),
+                Some("| A | B |\n| --- | --- |\n| | |\n".to_owned()),
+            ),
+            maham_engine::DocKind::Page => (None, None),
+        };
+        let _ = self.engine.execute(Command::UpdateDoc {
+            id: id.clone(),
+            patch: maham_engine::DocPatch {
+                kind: Some(kind),
+                title,
+                body,
+                ..Default::default()
+            },
+        });
+        self.sheet_loaded_for = None;
+        self.select_doc(&id);
+    }
+
+    /// Converts the selected Notepad note into a task and archives the note.
+    fn convert_note_to_task(&mut self) {
+        let Some(doc) = self
+            .selected_doc
+            .as_deref()
+            .and_then(|id| self.engine.doc(id).cloned())
+        else {
+            return;
+        };
+        let list = match self.engine.list_filter() {
+            ListFilter::List(key) => Some(key.clone()),
+            _ => None,
+        };
+        match self.engine.execute(Command::CreateTask {
+            title: doc.title.clone(),
+            list,
+        }) {
+            Ok(outcome) => {
+                if let Some(key) = outcome.created {
+                    let _ = self.engine.execute(Command::UpdateTask {
+                        key: key.clone(),
+                        patch: TaskPatch {
+                            body: Some(doc.body.clone()),
+                            ..Default::default()
+                        },
+                    });
+                    let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+                }
+                let _ = self.engine.execute(Command::SetDocArchived {
+                    doc_id: doc.id.clone(),
+                    archived: true,
+                });
+                self.toast.success("Note converted to a task");
+            }
+            Err(err) => self.toast.error(format!("Could not convert note: {err}")),
+        }
+    }
+
     /// Creates a Doc page in a location and opens its editor.
     fn create_doc_page_at(&mut self, parent: Option<String>, location: Option<String>) {
         match self.engine.execute(Command::CreateDoc {
@@ -12848,6 +12941,7 @@ impl MahamApp {
                 tags: doc.tags.clone(),
                 favorite: doc.favorite,
                 wiki: doc.wiki,
+                kind: doc.kind,
                 parent: doc.parent.clone(),
                 icon: doc.icon.clone(),
                 created_at: doc.created_at,
@@ -12888,6 +12982,29 @@ impl MahamApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if widgets::button(ui, tokens, "New Doc", ButtonStyle::Primary, false).clicked() {
                     self.create_doc_page(None);
+                }
+                if widgets::button(ui, tokens, "New sheet", ButtonStyle::Ghost, false)
+                    .accessible_name("New sheet")
+                    .clicked()
+                {
+                    self.create_doc_kind(maham_engine::DocKind::Sheet);
+                }
+                if widgets::button(ui, tokens, "New note", ButtonStyle::Ghost, false)
+                    .accessible_name("New note")
+                    .clicked()
+                {
+                    self.create_doc_kind(maham_engine::DocKind::Notepad);
+                }
+                if self
+                    .selected_doc
+                    .as_deref()
+                    .and_then(|id| self.engine.doc(id))
+                    .is_some_and(|doc| doc.kind == maham_engine::DocKind::Notepad)
+                    && widgets::button(ui, tokens, "Convert to task", ButtonStyle::Ghost, false)
+                        .accessible_name("Convert note to task")
+                        .clicked()
+                {
+                    self.convert_note_to_task();
                 }
                 let doc_templates = self.engine.config().doc_templates.clone();
                 let templates = widgets::button(ui, tokens, "Templates", ButtonStyle::Ghost, false);
@@ -14487,6 +14604,80 @@ impl MahamApp {
                                         self.apply_doc_format(ui.ctx(), action);
                                     }
                                     ui.add_space(6.0);
+                                    if self.selected_doc.as_deref().is_some_and(|id| {
+                                        self.engine
+                                            .doc(id)
+                                            .is_some_and(|doc| doc.kind == maham_engine::DocKind::Sheet)
+                                    }) {
+                                        if self.sheet_loaded_for != self.selected_doc {
+                                            self.sheet_rows = parse_sheet_rows(&self.doc_body);
+                                            self.sheet_loaded_for = self.selected_doc.clone();
+                                        }
+                                        ui.label(
+                                            RichText::new("Sheet")
+                                                .font(fonts::semibold(13.0))
+                                                .color(tokens.text),
+                                        );
+                                        ui.add_space(4.0);
+                                        let mut save_sheet = false;
+                                        egui::Grid::new("sheet-grid")
+                                            .striped(true)
+                                            .spacing([6.0, 4.0])
+                                            .show(ui, |ui| {
+                                                for (row_index, row) in
+                                                    self.sheet_rows.iter_mut().enumerate()
+                                                {
+                                                    for (col_index, cell) in
+                                                        row.iter_mut().enumerate()
+                                                    {
+                                                        ui.add(
+                                                            egui::TextEdit::singleline(cell)
+                                                                .desired_width(130.0)
+                                                                .id_salt(format!(
+                                                                    "sheet-{row_index}-{col_index}"
+                                                                )),
+                                                        );
+                                                    }
+                                                    ui.end_row();
+                                                }
+                                            });
+                                        ui.add_space(4.0);
+                                        ui.horizontal(|ui| {
+                                            if ui.small_button("Add row").clicked() {
+                                                let cols = self
+                                                    .sheet_rows
+                                                    .first()
+                                                    .map(|row| row.len())
+                                                    .unwrap_or(2);
+                                                self.sheet_rows
+                                                    .push(vec![String::new(); cols.max(1)]);
+                                            }
+                                            if ui.small_button("Add column").clicked() {
+                                                for row in &mut self.sheet_rows {
+                                                    row.push(String::new());
+                                                }
+                                            }
+                                            if widgets::button(
+                                                ui,
+                                                tokens,
+                                                "Save sheet",
+                                                ButtonStyle::Primary,
+                                                false,
+                                            )
+                                            .accessible_name("Save sheet")
+                                            .clicked()
+                                            {
+                                                save_sheet = true;
+                                            }
+                                        });
+                                        if save_sheet {
+                                            self.doc_body =
+                                                serialize_sheet_rows(&self.sheet_rows);
+                                            self.doc_dirty = true;
+                                            self.toast.success("Sheet saved");
+                                        }
+                                        ui.add_space(10.0);
+                                    }
                                     if self.doc_preview {
                                         let mentions: Vec<docs_slash::Mention> = self
                                             .engine
@@ -27314,6 +27505,31 @@ impl MahamApp {
                     self.view_search_field(ui, tokens);
                     let customize =
                         toolbar_pill(ui, tokens, Icon::Sliders, "Customize", false, false);
+                    if toolbar_pill(ui, tokens, Icon::Doc, "Print", false, false)
+                        .on_hover_text("Save this view as a printable/public HTML page")
+                        .accessible_name("Print view")
+                        .clicked()
+                        && self.platform.supports_file_export()
+                    {
+                        if let Some(destination) = self.platform.pick_export_folder() {
+                            let title = self.view_name();
+                            let kind = self.active_view_kind();
+                            match self.engine.execute(Command::ExportViewHtml {
+                                destination,
+                                title,
+                                kind,
+                            }) {
+                                Ok(outcome) => {
+                                    if let Some(notice) = outcome.notice {
+                                        self.toast.success(notice);
+                                    }
+                                }
+                                Err(err) => {
+                                    self.toast.error(format!("Could not print view: {err}"))
+                                }
+                            }
+                        }
+                    }
                     if customize.clicked() {
                         self.customize_view_open = !self.customize_view_open;
                         if self.customize_view_open {
@@ -27350,32 +27566,6 @@ impl MahamApp {
                         let _ = self.engine.execute(Command::SetMeMode { on: !me_on });
                     }
 
-                    if toolbar_pill(ui, tokens, Icon::Doc, "Print", false, false)
-                        .on_hover_text("Save this view as a printable/public HTML page")
-                        .accessible_name("Print view")
-                        .clicked()
-                        && self.platform.supports_file_export()
-                    {
-                        if let Some(destination) = self.platform.pick_export_folder() {
-                            let title = self.view_name();
-                            let kind = self.active_view_kind();
-                            match self.engine.execute(Command::ExportViewHtml {
-                                destination,
-                                title,
-                                kind,
-                            }) {
-                                Ok(outcome) => {
-                                    if let Some(notice) = outcome.notice {
-                                        self.toast.success(notice);
-                                    }
-                                }
-                                Err(err) => {
-                                    self.toast.error(format!("Could not print view: {err}"))
-                                }
-                            }
-                        }
-                    }
-
                     {
                         let has_assignee = self
                             .engine
@@ -27391,6 +27581,7 @@ impl MahamApp {
                             false,
                         );
                         let mut toggle_person: Option<String> = None;
+                        let mut toggle_sidebar = false;
                         egui::Popup::menu(&people_pill).show(|ui| {
                             widgets::menu_ui(ui, tokens);
                             ui.label(
@@ -27398,6 +27589,23 @@ impl MahamApp {
                                     .font(fonts::medium(10.5))
                                     .color(tokens.text_faint),
                             );
+                            if widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::Users,
+                                if self.people_sidebar_open {
+                                    "Hide people sidebar"
+                                } else {
+                                    "Show people sidebar"
+                                },
+                                tokens.text,
+                            )
+                            .clicked()
+                            {
+                                toggle_sidebar = true;
+                                ui.close();
+                            }
+                            widgets::menu_separator(ui, tokens);
                             let mut people: Vec<(String, String)> =
                                 vec![("Me".to_owned(), "me".to_owned())];
                             for person in self.engine.assignees() {
@@ -27427,23 +27635,11 @@ impl MahamApp {
                                 }
                             }
                         });
+                        if toggle_sidebar {
+                            self.people_sidebar_open = !self.people_sidebar_open;
+                        }
                         if let Some(person) = toggle_person {
-                            let mut next = self.engine.conditions().to_vec();
-                            if let Some(position) = next.iter().position(|condition| {
-                                matches!(condition, FilterCondition::Assignee { person: existing } if existing.eq_ignore_ascii_case(&person) || existing.eq_ignore_ascii_case("me") && person == "me")
-                            }) {
-                                next.remove(position);
-                            } else {
-                                next.retain(|condition| {
-                                    !matches!(condition, FilterCondition::Assignee { .. })
-                                });
-                                next.push(FilterCondition::Assignee { person });
-                            }
-                            let match_any = self.engine.match_any_conditions();
-                            let _ = self.engine.execute(Command::SetFilterConditions {
-                                conditions: next,
-                                match_any,
-                            });
+                            self.toggle_assignee_condition(&person);
                         }
                     }
 
@@ -30787,6 +30983,31 @@ impl MahamApp {
                     self.view_search_field(ui, tokens);
                     let customize =
                         toolbar_pill(ui, tokens, Icon::Sliders, "Customize", false, false);
+                    if toolbar_pill(ui, tokens, Icon::Doc, "Print", false, false)
+                        .on_hover_text("Save this view as a printable/public HTML page")
+                        .accessible_name("Print view")
+                        .clicked()
+                        && self.platform.supports_file_export()
+                    {
+                        if let Some(destination) = self.platform.pick_export_folder() {
+                            let title = self.view_name();
+                            let kind = self.active_view_kind();
+                            match self.engine.execute(Command::ExportViewHtml {
+                                destination,
+                                title,
+                                kind,
+                            }) {
+                                Ok(outcome) => {
+                                    if let Some(notice) = outcome.notice {
+                                        self.toast.success(notice);
+                                    }
+                                }
+                                Err(err) => {
+                                    self.toast.error(format!("Could not print view: {err}"))
+                                }
+                            }
+                        }
+                    }
                     if customize.clicked() {
                         self.customize_view_open = !self.customize_view_open;
                         if self.customize_view_open {
@@ -31585,6 +31806,31 @@ impl MahamApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let customize =
                         toolbar_pill(ui, tokens, Icon::Sliders, "Customize", false, false);
+                    if toolbar_pill(ui, tokens, Icon::Doc, "Print", false, false)
+                        .on_hover_text("Save this view as a printable/public HTML page")
+                        .accessible_name("Print view")
+                        .clicked()
+                        && self.platform.supports_file_export()
+                    {
+                        if let Some(destination) = self.platform.pick_export_folder() {
+                            let title = self.view_name();
+                            let kind = self.active_view_kind();
+                            match self.engine.execute(Command::ExportViewHtml {
+                                destination,
+                                title,
+                                kind,
+                            }) {
+                                Ok(outcome) => {
+                                    if let Some(notice) = outcome.notice {
+                                        self.toast.success(notice);
+                                    }
+                                }
+                                Err(err) => {
+                                    self.toast.error(format!("Could not print view: {err}"))
+                                }
+                            }
+                        }
+                    }
                     egui::Popup::menu(&customize).show(|ui| {
                         widgets::menu_ui(ui, tokens);
                         ui.checkbox(&mut self.calendar_show_weekends, "Show weekends");
@@ -31646,7 +31892,7 @@ impl MahamApp {
         let (grid, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
         let painter = ui.painter().clone();
         let mut chosen: Option<String> = None;
-        let mut pending_drop: Option<(String, NaiveDate)> = None;
+        let mut pending_drop: Option<(String, NaiveDate, Option<chrono::NaiveTime>)> = None;
         let dragging = egui::DragAndDrop::payload::<widgets::BoardDrag>(ui.ctx()).is_some();
 
         for (index, date) in days.iter().copied().enumerate() {
@@ -31707,7 +31953,24 @@ impl MahamApp {
                     if let Some(drag) =
                         egui::DragAndDrop::take_payload::<widgets::BoardDrag>(ui.ctx())
                     {
-                        pending_drop = Some((drag.key.clone(), date));
+                        // Planner: the drop height inside the day column maps
+                        // to a time of day (30-minute steps).
+                        let time = ui
+                            .ctx()
+                            .input(|input| input.pointer.interact_pos())
+                            .and_then(|pos| {
+                                let span = (cell.bottom() - (cell.top() + header_h)).max(1.0);
+                                let frac =
+                                    ((pos.y - (cell.top() + header_h)) / span).clamp(0.0, 0.999);
+                                let hour = (frac * 24.0).floor() as u32;
+                                let minute = if frac * 24.0 - hour as f32 >= 0.5 {
+                                    30
+                                } else {
+                                    0
+                                };
+                                chrono::NaiveTime::from_hms_opt(hour.min(23), minute, 0)
+                            });
+                        pending_drop = Some((drag.key.clone(), date, time));
                     }
                 }
             }
@@ -31822,12 +32085,13 @@ impl MahamApp {
         if let Some(key) = chosen {
             let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
         }
-        if let Some((key, date)) = pending_drop {
+        if let Some((key, date, time)) = pending_drop {
             let previous_due = self.engine.task(&key).and_then(|task| task.due_date);
             if let Err(err) = self.engine.execute(Command::UpdateTask {
                 key: key.clone(),
                 patch: TaskPatch {
                     due_date: Some(Some(date)),
+                    due_time: Some(time),
                     ..Default::default()
                 },
             }) {
@@ -36118,6 +36382,70 @@ impl eframe::App for MahamApp {
                 {
                     self.show_inspector(ui);
                 }
+                if self.people_sidebar_open
+                    && !self.home_view
+                    && !self.inbox_view
+                    && !self.dashboard_view
+                    && !self.docs_view
+                    && !self.goals_view
+                    && !self.people_view
+                    && !self.whiteboards_view
+                    && !self.automations_view
+                    && !self.forms_view
+                    && !self.chat_view
+                    && !self.sprints_view
+                    && self.comment_page.is_none()
+                    && self.workspace_page.is_none()
+                {
+                    let tokens = self.tokens;
+                    let mut toggle: Option<String> = None;
+                    egui::Panel::left("people-filter")
+                        .resizable(true)
+                        .default_size(200.0)
+                        .show(ui, |ui| {
+                            ui.add_space(10.0);
+                            ui.label(
+                                RichText::new("People")
+                                    .font(fonts::semibold(14.0))
+                                    .color(tokens.text),
+                            );
+                            ui.add_space(6.0);
+                            let mut people: Vec<(String, String)> =
+                                vec![("Me".to_owned(), "me".to_owned())];
+                            for person in self.engine.assignees() {
+                                people.push((person.clone(), person));
+                            }
+                            for (label, value) in &people {
+                                let active = self.engine.conditions().iter().any(|condition| {
+                                    matches!(condition, FilterCondition::Assignee { person } if person.eq_ignore_ascii_case(value) || person.eq_ignore_ascii_case(label))
+                                });
+                                let count = self.engine.count_with_condition(
+                                    &FilterCondition::Assignee {
+                                        person: value.clone(),
+                                    },
+                                );
+                                if ui
+                                    .selectable_label(
+                                        active,
+                                        RichText::new(format!("{label} ({count})"))
+                                            .font(fonts::regular(12.5)),
+                                    )
+                                    .clicked()
+                                {
+                                    toggle = Some(value.clone());
+                                }
+                            }
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new("Click a person to filter this view.")
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_faint),
+                            );
+                        });
+                    if let Some(person) = toggle {
+                        self.toggle_assignee_condition(&person);
+                    }
+                }
                 self.show_central(ui);
             }
         } else {
@@ -36919,6 +37247,7 @@ struct DocTreeItem {
     tags: Vec<String>,
     favorite: bool,
     wiki: bool,
+    kind: maham_engine::DocKind,
     parent: Option<String>,
     icon: Option<String>,
     created_at: DateTime<Utc>,
@@ -37011,7 +37340,11 @@ fn doc_tree_rows(
             if visible {
                 out.push(DocTreeRow {
                     id: doc.id.clone(),
-                    title: doc.title.clone(),
+                    title: match doc.kind {
+                        maham_engine::DocKind::Notepad => format!("{} · Note", doc.title),
+                        maham_engine::DocKind::Sheet => format!("{} · Sheet", doc.title),
+                        maham_engine::DocKind::Page => doc.title.clone(),
+                    },
                     favorite: doc.favorite,
                     icon: doc.icon.clone(),
                     depth,
@@ -37070,7 +37403,11 @@ fn doc_tree_rows(
             let has_children = !children_of(&visible_docs, &root.id).is_empty();
             out.push(DocTreeRow {
                 id: root.id.clone(),
-                title: root.title.clone(),
+                title: match root.kind {
+                    maham_engine::DocKind::Notepad => format!("{} · Note", root.title),
+                    maham_engine::DocKind::Sheet => format!("{} · Sheet", root.title),
+                    maham_engine::DocKind::Page => root.title.clone(),
+                },
                 favorite: root.favorite,
                 icon: root.icon.clone(),
                 depth: 0,
@@ -37626,6 +37963,53 @@ fn person_initials(name: &str) -> String {
         (Some(first), None) => first.to_uppercase().to_string(),
         _ => "?".to_owned(),
     }
+}
+
+/// Parses a Markdown table in a Sheet doc body into editable rows.
+fn parse_sheet_rows(body: &str) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for line in body.lines() {
+        let line = line.trim();
+        if !(line.starts_with('|') && line.ends_with('|')) {
+            continue;
+        }
+        let cells: Vec<String> = line
+            .trim_matches('|')
+            .split('|')
+            .map(|cell| cell.trim().to_owned())
+            .collect();
+        if cells.iter().all(|cell| cell.is_empty() || cell.chars().all(|ch| ch == '-')) {
+            continue;
+        }
+        rows.push(cells);
+    }
+    if rows.is_empty() {
+        rows.push(vec!["A".to_owned(), "B".to_owned()]);
+        rows.push(vec![String::new(), String::new()]);
+    }
+    rows
+}
+
+/// Serializes sheet rows back to a Markdown table.
+fn serialize_sheet_rows(rows: &[Vec<String>]) -> String {
+    if rows.is_empty() {
+        return String::new();
+    }
+    let clean = |cell: &str| cell.replace('|', "/").replace('\n', " ");
+    let mut out = String::new();
+    for (index, row) in rows.iter().enumerate() {
+        out.push_str("| ");
+        out.push_str(&row.iter().map(|cell| clean(cell)).collect::<Vec<_>>().join(" | "));
+        out.push_str(" |\n");
+        if index == 0 {
+            out.push_str("|");
+            for _ in row {
+                out.push_str(" --- |");
+            }
+            out.push('\n');
+        }
+    }
+    out
 }
 
 pub(crate) fn truncate_text(text: &str, limit: usize) -> String {
@@ -41008,6 +41392,7 @@ mod tests {
             tags: Vec::new(),
             favorite,
             wiki: false,
+            kind: Default::default(),
             parent: parent.map(str::to_owned),
             icon: None,
             created_at: doc_timestamp(1, 9),

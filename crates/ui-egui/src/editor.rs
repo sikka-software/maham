@@ -8500,6 +8500,18 @@ impl EditorState {
                         });
                     });
                     ui.separator();
+                    if let Some(att) = task.attachments.iter().find(|a| a.path == path) {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {}",
+                                attachment_kind_label(&att.name),
+                                format_size(att.size)
+                            ))
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                        );
+                        ui.add_space(SPACE_1);
+                    }
                     let current_stem = attachment_version_stem(&name);
                     let versions: Vec<(String, String)> = task
                         .attachments
@@ -11758,6 +11770,27 @@ fn attachment_version_stem(name: &str) -> String {
         }
     }
     stem.to_owned()
+}
+
+/// Human kind label for the attachment viewer header.
+fn attachment_kind_label(name: &str) -> String {
+    if is_image_name(name) {
+        return "Image".to_owned();
+    }
+    match attachment_extension(name).as_str() {
+        "pdf" => "PDF".to_owned(),
+        "mp4" | "mov" | "webm" | "mkv" => "Video".to_owned(),
+        "mp3" | "wav" | "ogg" | "m4a" => "Audio".to_owned(),
+        "doc" | "docx" => "Word document".to_owned(),
+        "xls" | "xlsx" => "Spreadsheet".to_owned(),
+        "ppt" | "pptx" => "Presentation".to_owned(),
+        "zip" => "Archive".to_owned(),
+        ext if is_text_name(name) => {
+            let _ = ext;
+            "Text".to_owned()
+        }
+        _ => "File".to_owned(),
+    }
 }
 
 fn is_image_name(name: &str) -> bool {

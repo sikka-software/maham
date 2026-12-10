@@ -32,8 +32,8 @@ pub use command::{Command, Outcome};
 pub use engine::{AttachmentUsage, AttachmentUsageFile, Engine, Theme, WorkspaceInfo};
 pub use error::EngineError;
 pub use filter::{
-    conditions_and_groups_match, conditions_match, Counts, DueFilter, Filter, FilterCondition,
-    ListFilter,
+    conditions_and_groups_match, conditions_match, query_tasks, Counts, DueFilter, Filter,
+    FilterCondition, ListFilter, TaskQuery,
 };
 pub use git::{GitRepoInfo, GitService, GitStatus, SyncReport};
 pub use location::{field_display as location_display, LocationError, LocationValue};
@@ -52,7 +52,8 @@ pub use model::{
     AutomationCondition, AutomationRun, AutomationTrigger, Checklist, ChecklistItem, Comment,
     PendingAutomationRun, MAX_PENDING_AUTOMATIONS,
     CompletionWarnings, Doc, MAX_AUTOMATION_ACTIONS, MAX_AUTOMATION_CONDITIONS,
-    DocExportFormat, DocPatch, DocTemplate, DocVersion, DocVersionContent, DuplicateOptions,
+    DocExportFormat, DocKind, DocPatch, DocTemplate, DocVersion, DocVersionContent,
+    DuplicateOptions,
     ChatChannel, ChatMessage, FieldValue, Form, FormField, FormSubmission, Goal, GoalPatch,
     GoalTarget, GoalTargetKind, GoalUpdate, MergeOptions, Person, Sprint, SprintReport,
     resolved_field_value, Priority, Reaction, Recurrence, RecurrenceFrequency, Reminder, Status,

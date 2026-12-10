@@ -395,6 +395,62 @@ pub fn conditions_and_groups_match(
     })
 }
 
+/// A declarative task query: conditions (+ OR groups), list scope, free-text
+/// search, visibility flags, and pagination. Evaluated by [`query_tasks`]
+/// and exposed on the engine as `query_task_keys`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TaskQuery {
+    pub conditions: Vec<FilterCondition>,
+    pub match_any: bool,
+    pub groups: Vec<Vec<FilterCondition>>,
+    pub list_filter: ListFilter,
+    pub search: String,
+    pub include_archived: bool,
+    pub include_subtasks: bool,
+    pub include_done: bool,
+    pub offset: usize,
+    pub limit: Option<usize>,
+}
+
+/// Runs a [`TaskQuery`] over `tasks`, returning matching task keys in input
+/// order (callers sort). Archived/subtask/done visibility follows the query.
+pub fn query_tasks(
+    tasks: &[Task],
+    fields: &[crate::view::FieldDef],
+    query: &TaskQuery,
+    today: NaiveDate,
+    me: &str,
+) -> Vec<String> {
+    let mut keys: Vec<String> = tasks
+        .iter()
+        .filter(|task| query.include_archived || !task.archived)
+        .filter(|task| query.include_subtasks || task.parent.is_none())
+        .filter(|task| query.include_done || !task.is_done())
+        .filter(|task| query.list_filter.matches(task))
+        .filter(|task| {
+            conditions_and_groups_match(
+                &query.conditions,
+                query.match_any,
+                &query.groups,
+                task,
+                today,
+                fields,
+                tasks,
+                me,
+            )
+        })
+        .filter(|task| task.matches_query(&query.search))
+        .map(|task| task.key())
+        .collect();
+    if query.offset > 0 {
+        keys.drain(..query.offset.min(keys.len()));
+    }
+    if let Some(limit) = query.limit {
+        keys.truncate(limit);
+    }
+    keys
+}
+
 /// Optional list scope applied on top of the status filter.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub enum ListFilter {
@@ -600,6 +656,41 @@ mod tests {
             &fields,
             &[],
         ));
+    }
+
+    #[test]
+    fn task_query_filters_paginates_and_respects_visibility() {
+        let mut done = Task::new("done", "Done needle", chrono::Utc::now());
+        done.status = "done".to_owned();
+        done.status_name = "Done".to_owned();
+        done.status_kind = crate::model::Status::Done;
+        let mut open = Task::new("open", "Open needle", chrono::Utc::now());
+        open.status = "todo".to_owned();
+        let mut archived = Task::new("arch", "Archived needle", chrono::Utc::now());
+        archived.archived = true;
+        let tasks = vec![done, open, archived];
+        let query = TaskQuery {
+            search: "needle".to_owned(),
+            limit: Some(1),
+            ..Default::default()
+        };
+        let keys = query_tasks(&tasks, &[], &query, date(10), "You");
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].contains("open"), true);
+        let with_done = TaskQuery {
+            include_done: true,
+            include_archived: true,
+            ..Default::default()
+        };
+        assert_eq!(query_tasks(&tasks, &[], &with_done, date(10), "You").len(), 3);
+        let paged = TaskQuery {
+            include_done: true,
+            include_archived: true,
+            offset: 2,
+            limit: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(query_tasks(&tasks, &[], &paged, date(10), "You").len(), 1);
     }
 
     #[test]

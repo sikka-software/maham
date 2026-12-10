@@ -197,6 +197,7 @@ pub struct Engine {
     manual_order: Vec<String>,
     everything_view: bool,
     integrity_issues: Vec<String>,
+    search_cache: std::cell::RefCell<Option<(u64, Vec<(String, String)>)>>,
     list_filter: ListFilter,
     show_closed: bool,
     query: String,
@@ -255,6 +256,7 @@ impl Engine {
             manual_order: Vec::new(),
             everything_view: false,
             integrity_issues: Vec::new(),
+            search_cache: std::cell::RefCell::new(None),
             list_filter: ListFilter::Any,
             show_closed: true,
             query: String::new(),
@@ -317,6 +319,7 @@ impl Engine {
             manual_order: Vec::new(),
             everything_view: false,
             integrity_issues: Vec::new(),
+            search_cache: std::cell::RefCell::new(None),
             list_filter: ListFilter::Any,
             show_closed: true,
             query: String::new(),
@@ -404,6 +407,7 @@ impl Engine {
             manual_order: Vec::new(),
             everything_view: false,
             integrity_issues: Vec::new(),
+            search_cache: std::cell::RefCell::new(None),
             list_filter: ListFilter::Any,
             show_closed: true,
             query: String::new(),
@@ -835,6 +839,17 @@ impl Engine {
     /// Data-integrity problems found when the workspace was loaded.
     pub fn integrity_issues(&self) -> &[String] {
         &self.integrity_issues
+    }
+
+    /// Runs a declarative [`crate::filter::TaskQuery`] over all tasks.
+    pub fn query_task_keys(&self, query: &crate::filter::TaskQuery) -> Vec<String> {
+        crate::filter::query_tasks(
+            &self.tasks,
+            &self.config.fields,
+            query,
+            self.today(),
+            &self.creator_name(),
+        )
     }
 
     /// How many tasks in the current list scope would match if `candidate`
@@ -1319,23 +1334,94 @@ impl Engine {
     }
 
     /// Workspace search restricted to tasks that match the given filters.
+    /// Cheap content fingerprint of the task corpus for cache invalidation.
+    fn search_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.tasks.len().hash(&mut hasher);
+        for task in &self.tasks {
+            task.key().hash(&mut hasher);
+            task.title.hash(&mut hasher);
+            task.custom_id.hash(&mut hasher);
+            task.body.hash(&mut hasher);
+            task.tags.hash(&mut hasher);
+            task.assignees.hash(&mut hasher);
+            task.watchers.hash(&mut hasher);
+            task.status_name.hash(&mut hasher);
+            task.comments.len().hash(&mut hasher);
+            for comment in &task.comments {
+                comment.body.hash(&mut hasher);
+                comment.author.hash(&mut hasher);
+            }
+            task.fields.len().hash(&mut hasher);
+            for (id, value) in &task.fields {
+                id.hash(&mut hasher);
+                match value {
+                    crate::model::FieldValue::Text(text) => text.hash(&mut hasher),
+                    crate::model::FieldValue::Number(number) => {
+                        number.to_bits().hash(&mut hasher)
+                    }
+                    crate::model::FieldValue::Bool(flag) => flag.hash(&mut hasher),
+                    crate::model::FieldValue::List(values) => values.hash(&mut hasher),
+                }
+            }
+        }
+        hasher.finish()
+    }
+
     pub fn search_filtered(
         &self,
         query: &str,
         filters: &crate::search::SearchFilters,
         limit: usize,
     ) -> crate::search::SearchResults {
-        let mut results = crate::search::search_workspace(
-            query,
-            &self.tasks,
-            &self.docs,
-            &self.lists,
-            &self.spaces,
-            &self.goals,
-            &self.config.whiteboards,
-            filters,
-            limit,
-        );
+        let mut results = if query.trim().is_empty() {
+            crate::search::search_workspace(
+                query,
+                &self.tasks,
+                &self.docs,
+                &self.lists,
+                &self.spaces,
+                &self.goals,
+                &self.config.whiteboards,
+                filters,
+                limit,
+            )
+        } else {
+            // Lazily built corpus: fingerprint-validated, so repeat searches
+            // (and the open path) never re-lowercase every task body.
+            let fingerprint = self.search_fingerprint();
+            {
+                let mut cache = self.search_cache.borrow_mut();
+                if cache.as_ref().is_none_or(|(cached, _)| *cached != fingerprint) {
+                    let corpus: Vec<(String, String)> = self
+                        .tasks
+                        .iter()
+                        .map(|task| {
+                            (
+                                task.title.to_lowercase(),
+                                crate::search::task_haystack(task),
+                            )
+                        })
+                        .collect();
+                    *cache = Some((fingerprint, corpus));
+                }
+            }
+            let cache = self.search_cache.borrow();
+            let corpus = &cache.as_ref().expect("corpus just built").1;
+            crate::search::search_workspace_cached(
+                query,
+                &self.tasks,
+                &self.docs,
+                &self.lists,
+                &self.spaces,
+                &self.goals,
+                &self.config.whiteboards,
+                filters,
+                limit,
+                corpus,
+            )
+        };
         if filters.is_empty() {
             let mut extra = crate::search::search_people(query, &self.config.people, limit);
             extra.extend(crate::search::search_views(
@@ -4173,12 +4259,37 @@ impl Engine {
         if !pending.snapshot.changed(self) {
             return;
         }
+        let changes = match &pending.snapshot {
+            AuditSnapshot::Task(before) => {
+                let after = pending
+                    .task_key
+                    .as_deref()
+                    .and_then(|key| self.task(key));
+                diff_task((**before).as_ref(), after)
+            }
+            AuditSnapshot::Tasks(before) => {
+                let changed = before
+                    .iter()
+                    .filter(|old| match self.task(&old.key()) {
+                        None => true,
+                        Some(new) => !diff_task(Some(old), Some(new)).is_empty(),
+                    })
+                    .count();
+                if changed > 0 {
+                    vec![format!("{changed} task(s) changed")]
+                } else {
+                    Vec::new()
+                }
+            }
+            _ => Vec::new(),
+        };
         let entry = AuditEntry {
             at: Utc::now(),
             command: pending.command.to_owned(),
             summary: pending.summary,
             task_key: pending.task_key,
             actor: pending.actor,
+            changes,
         };
         #[cfg(target_arch = "wasm32")]
         {
@@ -5354,6 +5465,9 @@ impl Engine {
         }
         if let Some(wiki) = patch.wiki {
             doc.wiki = wiki;
+        }
+        if let Some(kind) = patch.kind {
+            doc.kind = kind;
         }
         if let Some(tags) = patch.tags {
             doc.tags = crate::model::normalize_tags(tags);
@@ -7797,6 +7911,18 @@ impl Engine {
         let was_done = task.is_done();
         task.apply_patch(&patch);
         validate_title(&task.title)?;
+        if let (Some(start), Some(due)) = (task.start_date, task.due_date) {
+            let start_at = chrono::NaiveDateTime::new(
+                start,
+                task.start_time.unwrap_or_default(),
+            );
+            let due_at = chrono::NaiveDateTime::new(due, task.due_time.unwrap_or_default());
+            if start_at > due_at {
+                return Err(EngineError::InvalidTask(
+                    "Start must be at or before the due date and time".to_owned(),
+                ));
+            }
+        }
         if patch.recurrence.is_some() {
             let needs_series = task
                 .recurrence
@@ -14908,6 +15034,91 @@ fn compute_integrity_issues(tasks: &[Task], lists: &[String], docs: &[crate::mod
         }
     }
     issues
+}
+
+/// Field-level diff between a task snapshot and its current state, for the
+/// audit log's `changes` list.
+fn diff_task(before: Option<&Task>, after: Option<&Task>) -> Vec<String> {
+    let (Some(before), Some(after)) = (before, after) else {
+        return Vec::new();
+    };
+    let mut changes = Vec::new();
+    let mut push = |label: &str, old: String, new: String| {
+        if old != new {
+            changes.push(format!("{label}: {old} → {new}"));
+        }
+    };
+    push("title", before.title.clone(), after.title.clone());
+    push(
+        "status",
+        before.status_name.clone(),
+        after.status_name.clone(),
+    );
+    push(
+        "priority",
+        before.priority.label().to_owned(),
+        after.priority.label().to_owned(),
+    );
+    push(
+        "assignees",
+        before.assignees.join(", "),
+        after.assignees.join(", "),
+    );
+    push("tags", before.tags.join(", "), after.tags.join(", "));
+    let fmt_date = |date: Option<chrono::NaiveDate>| {
+        date.map(|d| d.format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|| "none".to_owned())
+    };
+    push(
+        "due_date",
+        fmt_date(before.due_date),
+        fmt_date(after.due_date),
+    );
+    push(
+        "start_date",
+        fmt_date(before.start_date),
+        fmt_date(after.start_date),
+    );
+    let fmt_time = |time: Option<chrono::NaiveTime>| {
+        time.map(|t| t.format("%H:%M").to_string())
+            .unwrap_or_else(|| "none".to_owned())
+    };
+    push("due_time", fmt_time(before.due_time), fmt_time(after.due_time));
+    push(
+        "start_time",
+        fmt_time(before.start_time),
+        fmt_time(after.start_time),
+    );
+    push(
+        "archived",
+        before.archived.to_string(),
+        after.archived.to_string(),
+    );
+    if before.body != after.body {
+        changes.push("body changed".to_owned());
+    }
+    if before.comments.len() != after.comments.len() {
+        changes.push(format!(
+            "comments: {} → {}",
+            before.comments.len(),
+            after.comments.len()
+        ));
+    }
+    if before.fields != after.fields {
+        let mut keys: Vec<&String> = before
+            .fields
+            .keys()
+            .chain(after.fields.keys())
+            .collect();
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            if before.fields.get(key) != after.fields.get(key) {
+                changes.push(format!("field {key} changed"));
+            }
+        }
+    }
+    changes
 }
 
 /// Converts an imported text cell to a typed custom-field value.
@@ -25861,17 +26072,99 @@ mod tests {
         let hits =
             engine.search_filtered("needle", &crate::search::SearchFilters::default(), 50);
         let search_elapsed = started.elapsed();
+        let started = std::time::Instant::now();
+        let cached_hits =
+            engine.search_filtered("needle", &crate::search::SearchFilters::default(), 50);
+        let cached_elapsed = started.elapsed();
         eprintln!(
-            "10k tasks: visible {} in {:?}, search {} hits in {:?}",
+            "10k tasks: visible {} in {:?}, search {} hits in {:?}, cached search {} hits in {:?}",
             visible.len(),
             visible_elapsed,
             hits.hits.len(),
-            search_elapsed
+            search_elapsed,
+            cached_hits.hits.len(),
+            cached_elapsed
         );
         assert_eq!(visible.len(), 10_000);
         assert!(!hits.hits.is_empty());
         assert!(visible_elapsed.as_secs() < 10, "visible_tasks too slow: {visible_elapsed:?}");
         assert!(search_elapsed.as_secs() < 10, "search too slow: {search_elapsed:?}");
+    }
+
+    #[test]
+    fn update_rejects_start_after_due_and_audit_records_changes() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Timed".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let bad = engine.execute(Command::UpdateTask {
+            key: key.clone(),
+            patch: TaskPatch {
+                start_date: Some(Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap())),
+                due_date: Some(Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap())),
+                ..Default::default()
+            },
+        });
+        assert!(bad.is_err());
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    priority: Some(crate::model::Priority::High),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let entries = engine.audit_entries(20, None);
+        let update = entries
+            .iter()
+            .rev()
+            .find(|entry| entry.command == "UpdateTask")
+            .expect("audit entry");
+        assert!(
+            update.changes.iter().any(|change| change.starts_with("priority:")),
+            "changes: {:?}",
+            update.changes
+        );
+    }
+
+    #[test]
+    #[ignore = "performance benchmark"]
+    fn perf_100k_tasks_search() {
+        let mut engine = Engine::sample();
+        engine.tasks.clear();
+        let now = Utc::now();
+        for i in 0..100_000 {
+            let mut task = Task::new(
+                format!("bench-{i}"),
+                format!("Benchmark task {i} needle"),
+                now,
+            );
+            task.list = Some("Work/Design".to_owned());
+            engine.tasks.push(task);
+        }
+        let started = std::time::Instant::now();
+        let hits = engine.search_filtered("needle", &crate::search::SearchFilters::default(), 50);
+        let first = started.elapsed();
+        let started = std::time::Instant::now();
+        let cached =
+            engine.search_filtered("needle", &crate::search::SearchFilters::default(), 50);
+        let second = started.elapsed();
+        eprintln!(
+            "100k tasks: first search {} hits in {:?}, cached search {} hits in {:?}",
+            hits.hits.len(),
+            first,
+            cached.hits.len(),
+            second
+        );
+        assert!(!hits.hits.is_empty());
+        assert!(first.as_secs() < 60, "first search too slow: {first:?}");
+        assert!(second.as_secs() < 60, "cached search too slow: {second:?}");
     }
 
     #[test]

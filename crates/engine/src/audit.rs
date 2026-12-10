@@ -43,6 +43,9 @@ pub struct AuditEntry {
     /// Current person's name, or `Local user` when the registry is empty.
     #[serde(default = "local_actor")]
     pub actor: String,
+    /// Field-level changes (`"status: To do → Done"`), when known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<String>,
 }
 
 fn local_actor() -> String {
@@ -436,6 +439,7 @@ mod tests {
             summary: "Created the old entry".to_owned(),
             task_key: None,
             actor: "You".to_owned(),
+            changes: Vec::new(),
         };
         let new = AuditEntry {
             at: Utc::now(),
@@ -443,6 +447,7 @@ mod tests {
             summary: "Updated the new entry".to_owned(),
             task_key: Some("Tasks/entry".to_owned()),
             actor: "You".to_owned(),
+            changes: Vec::new(),
         };
         fs::write(
             &path,
@@ -507,6 +512,7 @@ mod tests {
                 summary: "oldest".to_owned(),
                 task_key: None,
                 actor: "You".to_owned(),
+                changes: Vec::new(),
             };
             contents.push_str(&serde_json::to_string(&entry).unwrap());
             contents.push('\n');

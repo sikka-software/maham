@@ -600,6 +600,9 @@ pub enum WhiteboardNodeKind {
     Rectangle,
     Ellipse,
     Text,
+    /// Freehand pen stroke; `text` holds `x,y;x,y` points relative to the
+    /// node's origin.
+    Stroke,
 }
 
 impl WhiteboardNodeKind {
@@ -609,6 +612,7 @@ impl WhiteboardNodeKind {
             WhiteboardNodeKind::Rectangle => "Rectangle",
             WhiteboardNodeKind::Ellipse => "Ellipse",
             WhiteboardNodeKind::Text => "Text",
+            WhiteboardNodeKind::Stroke => "Stroke",
         }
     }
 }
@@ -3030,11 +3034,54 @@ impl TrashEntry {
     }
 }
 
-/// A Markdown document in the workspace Docs hub.
+/// What a Docs-hub page is: a regular page, a private-style Notepad note, or
+/// a Sheets spreadsheet (body holds a Markdown table).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocKind {
+    #[default]
+    Page,
+    Notepad,
+    Sheet,
+}
+
+impl DocKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DocKind::Page => "page",
+            DocKind::Notepad => "notepad",
+            DocKind::Sheet => "sheet",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_lowercase().as_str() {
+            "notepad" | "note" => DocKind::Notepad,
+            "sheet" | "spreadsheet" => DocKind::Sheet,
+            _ => DocKind::Page,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DocKind::Page => "Page",
+            DocKind::Notepad => "Notepad",
+            DocKind::Sheet => "Sheet",
+        }
+    }
+
+    pub fn is_page(&self) -> bool {
+        *self == DocKind::Page
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Doc {
     pub id: String,
     pub title: String,
+    /// Page, Notepad note, or Sheet.
+    #[serde(default, skip_serializing_if = "DocKind::is_page")]
+    pub kind: DocKind,
     #[serde(default)]
     pub parent: Option<String>,
     /// Optional Space, folder, or list view this page belongs to. Stored as a
@@ -3081,6 +3128,7 @@ impl Doc {
             favorite: false,
             wiki: false,
             archived: false,
+            kind: DocKind::Page,
             created_at: now,
             updated_at: now,
             body: String::new(),
@@ -3169,6 +3217,7 @@ pub struct DocPatch {
     pub cover: Option<Option<String>>,
     pub favorite: Option<bool>,
     pub wiki: Option<bool>,
+    pub kind: Option<DocKind>,
     pub tags: Option<Vec<String>>,
     pub watchers: Option<Vec<String>>,
 }

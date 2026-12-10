@@ -1,0 +1,28 @@
+# Accessibility smoke: assert the main screens expose their key controls by
+# accessible name (the same tree screen readers consume), navigating only by
+# clicking labelled widgets. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/accessibility-workspace `
+#       --script docs/ui-lab/accessibility-smoke.txt --out target/ui-lab/accessibility-smoke
+#   # Light theme variant: add --theme light before --out.
+resize 1600x1000
+assert_widget "Search"
+assert_widget "Create"
+click "Sprints"
+assert_widget "Create sprint"
+assert_widget "New sprint name"
+click "Spaces"
+assert_widget "Spaces Home"
+assert_widget "Sidebar search"
+click "Docs"
+assert_widget "New Doc"
+click "Dashboard"
+assert_widget "Manage cards"
+click "Forms"
+assert_widget "New form name"
+click "Chat"
+assert_widget "Chat message"
+click "Home"
+assert_widget "All Tasks"
+shot accessibility-home

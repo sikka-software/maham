@@ -471,6 +471,54 @@ pub fn search_workspace(
     filters: &SearchFilters,
     limit: usize,
 ) -> SearchResults {
+    search_workspace_inner(
+        query, tasks, docs, lists, spaces, goals, whiteboards, filters, limit, None,
+    )
+}
+
+/// Like [`search_workspace`], but task title/haystack texts come from a
+/// precomputed `(lowercase title, lowercase haystack)` corpus parallel to
+/// `tasks`, avoiding per-query re-lowercasing at scale.
+#[allow(clippy::too_many_arguments)]
+pub fn search_workspace_cached(
+    query: &str,
+    tasks: &[Task],
+    docs: &[Doc],
+    lists: &[String],
+    spaces: &[String],
+    goals: &[Goal],
+    whiteboards: &[Whiteboard],
+    filters: &SearchFilters,
+    limit: usize,
+    haystacks: &[(String, String)],
+) -> SearchResults {
+    search_workspace_inner(
+        query,
+        tasks,
+        docs,
+        lists,
+        spaces,
+        goals,
+        whiteboards,
+        filters,
+        limit,
+        Some(haystacks),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_workspace_inner(
+    query: &str,
+    tasks: &[Task],
+    docs: &[Doc],
+    lists: &[String],
+    spaces: &[String],
+    goals: &[Goal],
+    whiteboards: &[Whiteboard],
+    filters: &SearchFilters,
+    limit: usize,
+    haystacks: Option<&[(String, String)]>,
+) -> SearchResults {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         if filters.is_empty() || limit == 0 {
@@ -507,12 +555,21 @@ pub fn search_workspace(
     let terms: Vec<&str> = query.split_whitespace().collect();
     let mut hits = Vec::new();
 
-    for task in tasks {
+    for (index, task) in tasks.iter().enumerate() {
         if !filters.matches_task(task) {
             continue;
         }
-        let title = task.title.to_lowercase();
-        let body_haystack = task_haystack(task);
+        let (title, body_haystack): (std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>) =
+            match haystacks {
+                Some(entries) if index < entries.len() => (
+                    std::borrow::Cow::Borrowed(&entries[index].0),
+                    std::borrow::Cow::Borrowed(&entries[index].1),
+                ),
+                _ => (
+                    std::borrow::Cow::Owned(task.title.to_lowercase()),
+                    std::borrow::Cow::Owned(task_haystack(task)),
+                ),
+            };
         if !terms
             .iter()
             .all(|term| title.contains(term) || body_haystack.contains(term))
@@ -708,7 +765,7 @@ pub fn search_workspace(
     SearchResults { hits }
 }
 
-fn task_haystack(task: &Task) -> String {
+pub(crate) fn task_haystack(task: &Task) -> String {
     let mut text = String::new();
     text.push_str(&task.title);
     text.push('\n');

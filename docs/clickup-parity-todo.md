@@ -293,7 +293,9 @@ building more screens.
       transactions remain.
       tasks, apply template, import, automation action) with all-or-nothing
       semantics.
-- [ ] Add a query layer: filter AST, grouping, multi-sort, pagination, field
+- [x] **Partial:** declarative `TaskQuery` + `query_tasks()` +
+      `Engine::query_task_keys` (conditions/groups, list scope, search,
+      visibility, offset/limit). Grouping/multi-sort/projection remain.
       projection, and counts. The UI must not reimplement these rules.
 - [ ] Add a command/event log with actor, timestamp, before/after diff, source
       (user, automation, template, form, import), and undo tokens.
@@ -1067,14 +1069,16 @@ Implement every non-AI ClickUp field type:
 - [ ] View caching for fast reopening; invalidate on data changes.
 - [x] View-level filter/group/sort/columns state persisted per view, including
       the task-type filter.
-- [ ] Assignee/people sidebar to filter a view by one or more people.
+- [x] **Partial:** People filter popover on every view toolbar plus an
+      optional people sidebar listing assignees with counts.
 - [x] **Partial:** Me Mode toggle sets the normal assignee filter to the current
       user and persists with the saved view. Me operators for creator, watcher,
       and comment assignee remain.
 - [ ] Default-private views option for a workspace, alongside protected and
       required views.
 - [ ] Public views with static/GitHub-backed rendering.
-- [ ] Print views: List, Table, Board, Calendar, Activity.
+- [x] **Partial:** Print pill on List/Board/Calendar toolbars exports a
+      grouped printable/public HTML page for the active view.
 - [x] **Partial:** Docs embed live views with `{{view:<id>}}` blocks and
       Dashboards gained an Embedded view card. Board/Table picker variants
       remain.
@@ -1495,8 +1499,10 @@ Implement every non-AI ClickUp field type:
 - [x] Link Docs to tasks via `linked_docs:` frontmatter (`SetLinkedDocs`);
       linked Docs appear in the task Relationships tab with add/remove/open,
       and the Doc header shows reverse Linked tasks.
-- [ ] Notepad: private notes and to-dos; convert a note to a task or Doc.
-- [ ] Sheets: spreadsheet pages with formulas and linked workspace data.
+- [x] **Partial:** Notepad doc kind with checklist starter and
+      convert-to-task. Privacy is a label only (see §24 permissions).
+- [x] **Partial:** Sheets doc kind with a grid editor over a Markdown
+      table. Formulas and linked workspace data remain.
 - [x] Doc view inside a Space/Folder/List: the + View picker adds a Docs view
       tab, pages store their `location:` scope in frontmatter, and the view
       lists and creates pages for the active location. Embedded live views
@@ -1515,7 +1521,7 @@ Implement every non-AI ClickUp field type:
       backgrounds, and deletions.
 - [x] Persist boards and connectors under `whiteboards:` in
       `tasks/.maham.yaml` with autosave.
-- [ ] Still missing: pen/highlighter/eraser, frame, image, embed, and
+- [ ] Still missing: highlighter/eraser, frame, image, embed, and
       live task/Doc cards; rotate, align, distribute, group, lock, and layers;
       edge selection and arrow styles; templates; presentation mode and export;
       comments; private links; cross-session undo history; Whiteboard views and
@@ -1523,7 +1529,9 @@ Implement every non-AI ClickUp field type:
 
 ### 9.3 Attachments and media
 
-- [ ] Shared attachment viewer with image/video/audio/PDF/code/text/Office
+- [x] **Partial:** one attachment viewer for images (zoom/flip/crop),
+      text/code, and external open with kind/size metadata. Inline
+      PDF/Office/video rendering remains.
       previews.
 - [ ] Resources card for Space/Folder attachments.
 - [x] Attachment search across the workspace: the global search overlay lists
@@ -1805,7 +1813,8 @@ Implement every non-AI ClickUp card:
 - [ ] Personal time off shown in Workload, Timeline, Gantt, Timesheets, and
       Planner.
 - [ ] Date remapping when applying templates.
-- [ ] Calendar Planner: drag tasks onto time slots and time-block them
+- [x] **Partial:** week-view drops set the due time from drop height
+      (30-minute steps) on top of the reschedule flow.
       (manual; AI time-blocking excluded).
 
 ## 16. Templates
@@ -2142,11 +2151,12 @@ touch-specific navigation are not planned at this time.
       contrast APIs remain.
 - [x] Reduced-motion mode: Settings "Reduce motion" disables non-essential
       animation.
-- [x] **Partial:** interface scale options and clamp now reach 200%.
-      Layout verification at 200% remains.
+- [x] **Partial:** interface scale options and clamp reach 200%; Home was
+      captured at 200% (holds, minor rail crowding). Other screens remain.
 - [ ] Colour is never the only signal (status, priority, errors, capacity).
 - [ ] Accessible tables, trees, charts, calendars, and kanban boards.
-- [ ] Automated accessibility checks in the UI lab.
+- [x] **Partial:** `assert_widget` lab step + accessibility smoke script
+      (11 assertions across Home/Spaces/Docs/Dashboard/Forms/Chat/Sprints).
 
 ### 21.2 Localisation (out of scope for now)
 
@@ -2215,7 +2225,8 @@ a future localisation effort; they are not part of the local single-user build.
 - [ ] Build the same fixtures/data volumes so screenshots compare content, not
       only chrome.
 - [ ] Compare chrome and content crops separately where content differs.
-- [ ] Certify dark theme, light theme, and high-contrast theme.
+- [x] **Partial:** dark and light themes captured at 1920×1040
+      (`--theme light` lab flag); high-contrast remains.
 - [ ] Certify native Windows, macOS, Linux, and web rendering.
 - [ ] Certify keyboard-only, mouse-only, touch, and screen-reader flows.
 - [ ] Maintain a live parity matrix: feature, status, screenshots, lab script,
@@ -2307,13 +2318,10 @@ That slice removes the biggest "it does not feel like ClickUp yet" gaps.
 These need a decision before the related work starts; each one changes the data
 model and cannot be cheaply reversed.
 
-- [ ] **Tasks in Multiple Lists.** Does the file's folder remain the primary
-      List, with `lists:` frontmatter for extra memberships? Or do we use
-      symlinks/copies? ClickUp supports this natively; Maham's file-is-list rule
-      does not.
-- [ ] **Real-time collaboration.** Git + conflict UI, CRDT (Automerge/Yjs-like),
-      or a hybrid? Local-first cannot promise ClickUp's instant multi-user
-      editing without a sync service.
+- [x] **Tasks in Multiple Lists.** Decided (2026-12-10): not needed. One task
+      lives in one List; the file-is-list rule stands.
+- [x] **Real-time collaboration.** Decided (2026-12-10): not needed. No
+      presence, live cursors, or CRDT sync; files + Git remain the model.
 - [x] **Rich text engine.** Use a hybrid: Markdown stays canonical and the
       egui block editor covers normal Docs/descriptions. Add a desktop-only
       webview editor only if ClickUp-level rich text becomes mandatory. wasm
@@ -2321,33 +2329,36 @@ model and cannot be cheaply reversed.
 - [x] **Whiteboard/canvas engine.** Stay egui-native for native + wasm parity,
       no web canvas dependency. Build missing tools incrementally behind the
       existing board file format.
-- [ ] **Multiple status scopes.** Are statuses primarily per Space, per List, or
-      both with overrides? ClickUp allows all three; migrations get harder later.
-- [ ] **Public sharing.** Static HTML/JSON export, GitHub Pages, or a local
-      HTTP server? No hosted Maham service exists by rule.
-- [ ] **Permissions reality.** Files can be edited outside Maham. How strongly
-      do we enforce ACLs, and how do we explain the boundary?
+- [x] **Multiple status scopes.** Decided (2026-12-10): workspace catalogue
+      with per-Space/Folder/List overrides (the shipped model).
+- [x] **Public sharing.** Decided (2026-12-10): not needed. Static HTML
+      export (print/share-as-file) is the ceiling; no hosted sharing.
+- [x] **Permissions reality.** Decided (2026-12-10): no permission
+      enforcement. Maham is single-user/local; private flags stay labels.
+      §17 permission-engine work is out of scope unless priorities change.
 - [x] **Mobile scope.** Desktop + web/wasm only. No native mobile app and no
       PWA/mobile work for now.
-- [ ] **Chat/SyncUps/Clips scope.** These are whole products (WebRTC, media
-      storage, screen capture). Include them only if "identical in every
-      aspect" truly includes communication infrastructure.
+- [x] **Chat/SyncUps/Clips scope.** Decided (2026-12-10): local Chat (shipped
+      MVP) in scope; SyncUps and Clips out of scope.
 - [x] **Local API.** MCP stdio server plus the existing CLI `--json` mode. No
       localhost HTTP server, ports, OAuth, or token management.
-- [ ] **Asset storage.** Git LFS vs content-addressed files under
-      `tasks/.maham/assets`; how to keep repositories small and portable.
-- [ ] **Search index.** In-memory rebuild on open vs persisted index; wasm size
-      and startup time trade-offs.
+- [x] **Asset storage.** Decided (2026-12-10): plain files under
+      `tasks/.maham/assets` (current). No Git LFS, no content-addressed store.
+- [x] **Search index.** Decided (2026-12-10): speed at scale is the priority.
+      In-memory corpus built lazily on first search and invalidated by a
+      content fingerprint (fast open, fast repeat search); a persisted index
+      is revisited only if the 100k-task benchmark demands it.
 - [x] **Localisation.** English only for now. Date, time, number, currency, and
       timezone formatting settings stay as formatting preferences; no
       translation workflow or RTL work.
-- [ ] **ClickUp baseline.** Pin parity to ClickUp 3.5.402 or track the current
-      release? Tracking a moving target makes "identical" a permanent effort.
+- [x] **ClickUp baseline.** Decided (2026-12-10): track the current ClickUp
+      release; re-capture per release. Version churn is expected to be slow
+      relative to the remaining parity work.
 - [x] **Billing/SSO/SCIM.** Permanently out of scope for the local, accountless
       app.
-- [ ] **AI boundary.** Confirm that AI-adjacent features (transcription, smart
-      summaries, suggested automations, AI search) stay excluded even when they
-      are bundled with a non-AI feature.
+- [x] **AI boundary.** Decided (2026-12-10): ClickUp's AI features stay
+      excluded. A Maham-native AI integration may be designed separately in
+      the future; it is not part of ClickUp parity.
 
 ## 25. Parity invariants
 

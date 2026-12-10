@@ -183,6 +183,8 @@ struct DocFrontmatter {
     #[serde(default)]
     wiki: bool,
     #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
     archived: bool,
     #[serde(default)]
     tags: Vec<String>,
@@ -238,6 +240,7 @@ pub fn parse_doc(source: &str, fallback_id: &str) -> Result<Doc, MarkdownError> 
         cover: normalize_doc_value(frontmatter.cover),
         favorite: frontmatter.favorite,
         wiki: frontmatter.wiki,
+        kind: crate::model::DocKind::parse(frontmatter.kind.as_deref().unwrap_or("page")),
         archived: frontmatter.archived,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
         updated_at: frontmatter
@@ -278,6 +281,9 @@ pub fn serialize_doc(doc: &Doc) -> String {
     }
     if doc.wiki {
         out.push_str("wiki: true\n");
+    }
+    if !doc.kind.is_page() {
+        let _ = writeln!(out, "kind: {}", yaml_string(doc.kind.as_str()));
     }
     if doc.archived {
         out.push_str("archived: true\n");
