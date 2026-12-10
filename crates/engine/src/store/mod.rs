@@ -7,7 +7,7 @@ use crate::model::{Task, TrashEntry};
 use crate::view::WorkspaceConfig;
 
 #[cfg(not(target_arch = "wasm32"))]
-mod fs;
+pub(crate) mod fs;
 mod memory;
 
 #[cfg(not(target_arch = "wasm32"))]

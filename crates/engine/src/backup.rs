@@ -814,6 +814,13 @@ fn parse_task_import_csv(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
     let Some((header, rows)) = records.split_first() else {
         return Err("The CSV file is empty".to_owned());
     };
+    rows_to_import(header, rows)
+}
+
+fn rows_to_import(
+    header: &[String],
+    rows: &[Vec<String>],
+) -> Result<Vec<ImportedTaskRow>, String> {
     let columns: Vec<String> = header
         .iter()
         .map(|name| name.trim().to_lowercase())
@@ -856,8 +863,8 @@ fn parse_task_import_csv(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
             list: get(row, &["list"]),
             status: get(row, &["status"]),
             priority: get(row, &["priority"]),
-            due: parse_import_date(&get(row, &["due", "due date", "deadline"])),
-            start: parse_import_date(&get(row, &["start", "start date"])),
+            due: parse_import_date_flexible(&get(row, &["due", "due date", "deadline"])),
+            start: parse_import_date_flexible(&get(row, &["start", "start date"])),
             due_time: None,
             start_time: None,
             assignees: split_import_list(&get(row, &["assignees", "assignee"])),
@@ -1011,6 +1018,19 @@ fn parse_import_bool(value: &str) -> bool {
         value.trim().to_lowercase().as_str(),
         "true" | "1" | "yes" | "y" | "x" | "✓"
     )
+}
+
+/// Like [`parse_import_date`], but also accepts Excel serial day numbers.
+fn parse_import_date_flexible(value: &str) -> Option<NaiveDate> {
+    if let Some(date) = parse_import_date(value) {
+        return Some(date);
+    }
+    let serial: f64 = value.trim().parse().ok()?;
+    if serial < 20000.0 {
+        return None;
+    }
+    NaiveDate::from_ymd_opt(1899, 12, 30)
+        .map(|epoch| epoch + chrono::Duration::days(serial.floor() as i64))
 }
 
 fn parse_import_date(value: &str) -> Option<NaiveDate> {
@@ -1572,6 +1592,522 @@ pub fn restore_backup(root: &Path, name: &str, stamp: &str) -> Result<usize, Sto
     Ok(count_task_files(&tasks_dir))
 }
 
+/// Unescapes the five predefined XML entities plus numeric references.
+fn xml_unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        let tail = &rest[start..];
+        let Some(end) = tail.find(';') else {
+            out.push_str(tail);
+            break;
+        };
+        let entity = &tail[1..end];
+        match entity {
+            "amp" => out.push('&'),
+            "lt" => out.push('<'),
+            "gt" => out.push('>'),
+            "quot" => out.push('"'),
+            "apos" => out.push('\''),
+            _ => {
+                let code = entity
+                    .strip_prefix("#x")
+                    .or_else(|| entity.strip_prefix("#X"))
+                    .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                    .or_else(|| entity.strip_prefix('#').and_then(|dec| dec.parse().ok()));
+                match code.and_then(char::from_u32) {
+                    Some(ch) => out.push(ch),
+                    None => {
+                        out.push('&');
+                        out.push_str(entity);
+                        out.push(';');
+                    }
+                }
+            }
+        }
+        rest = &tail[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// All text contents of `<tag>...</tag>` elements (including namespaced
+/// variants like `<w:t>` when `tag` is "t" and the tag has a prefix handled
+/// by callers via segment splitting). Plain hand-rolled scanning: enough for
+/// sharedStrings/sheet/docx payloads, with no XML dependency.
+fn xml_texts(xml: &str, tag: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut rest = xml;
+    while let Some(start) = rest.find(&open) {
+        let after = &rest[start + open.len()..];
+        let Some(open_end) = after.find('>') else { break };
+        let content_start = start + open.len() + open_end + 1;
+        let Some(close_at) = rest[content_start..].find(&close) else {
+            break;
+        };
+        let inner = &rest[content_start..content_start + close_at];
+        // Strip any nested tags (e.g. rich-text runs) but keep their text.
+        let mut text = String::new();
+        let mut chars = inner.chars();
+        let mut in_tag = false;
+        for ch in chars.by_ref() {
+            if ch == '<' {
+                in_tag = true;
+            } else if ch == '>' {
+                in_tag = false;
+            } else if !in_tag {
+                text.push(ch);
+            }
+        }
+        out.push(xml_unescape(&text));
+        rest = &rest[content_start + close_at + close.len()..];
+    }
+    out
+}
+
+/// Parses the first worksheet of an `.xlsx` workbook into task rows using
+/// the CSV header mapping (Title column required, Excel serial dates ok).
+pub fn parse_xlsx_import(bytes: &[u8]) -> Result<Vec<ImportedTaskRow>, String> {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|err| format!("That Excel file could not be read: {err}"))?;
+    let read_entry = |archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>, name: &str| -> String {
+        let Ok(mut entry) = archive.by_name(name) else {
+            return String::new();
+        };
+        let mut text = String::new();
+        let _ = entry.read_to_string(&mut text);
+        text
+    };
+    let shared_xml = read_entry(&mut archive, "xl/sharedStrings.xml");
+    let shared: Vec<String> = if shared_xml.is_empty() {
+        Vec::new()
+    } else {
+        // Each <si> joins its <t> runs.
+        let mut items = Vec::new();
+        let mut rest = shared_xml.as_str();
+        while let Some(start) = rest.find("<si") {
+            let Some(end) = rest[start..].find("</si>") else { break };
+            let segment = &rest[start..start + end];
+            items.push(xml_texts(segment, "t").join(""));
+            rest = &rest[start + end + 5..];
+        }
+        items
+    };
+    let sheet_name = (0..archive.len())
+        .filter_map(|index| {
+            let entry = archive.by_index(index).ok()?;
+            let name = entry.name().to_string();
+            (name.starts_with("xl/worksheets/") && name.ends_with(".xml")).then_some(name)
+        })
+        .min();
+    let Some(sheet_name) = sheet_name else {
+        return Err("The Excel file has no worksheet".to_owned());
+    };
+    let sheet_xml = read_entry(&mut archive, &sheet_name);
+    if sheet_xml.is_empty() {
+        return Err("The Excel worksheet is empty".to_owned());
+    }
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut rest = sheet_xml.as_str();
+    while let Some(start) = rest.find("<row") {
+        let Some(end) = rest[start..].find("</row>") else { break };
+        let segment = &rest[start..start + end];
+        rest = &rest[start + end + 6..];
+        let mut row: Vec<String> = Vec::new();
+        let mut cells = segment;
+        while let Some(cell_start) = cells.find("<c") {
+            let after = &cells[cell_start + 2..];
+            let Some(tag_end) = after.find('>') else { break };
+            let attrs = &after[..tag_end];
+            let cell_ref = attrs
+                .split_whitespace()
+                .find_map(|attr| attr.strip_prefix("r=\""))
+                .map(|value| value.trim_end_matches('"').to_owned())
+                .unwrap_or_default();
+            let cell_type = attrs
+                .split_whitespace()
+                .find_map(|attr| attr.strip_prefix("t=\""))
+                .map(|value| value.trim_end_matches('"').to_owned())
+                .unwrap_or_default();
+            let column = cell_ref
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphabetic())
+                .fold(0usize, |acc, ch| acc * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1));
+            let column = column.saturating_sub(1);
+            let body = &after[tag_end + 1..];
+            let value_text = if cell_type == "s" {
+                let raw = body
+                    .split("</v>")
+                    .next()
+                    .and_then(|part| part.rsplit("<v>").next())
+                    .unwrap_or("")
+                    .trim();
+                raw.parse::<usize>()
+                    .ok()
+                    .and_then(|index| shared.get(index).cloned())
+                    .unwrap_or_default()
+            } else if cell_type == "inlineStr" {
+                xml_texts(body, "t").join("")
+            } else {
+                body.split("</v>")
+                    .next()
+                    .and_then(|part| part.rsplit("<v>").next())
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned()
+            };
+            if row.len() <= column {
+                row.resize(column + 1, String::new());
+            }
+            row[column] = xml_unescape(value_text.trim());
+            cells = &after[tag_end + 1..];
+        }
+        if !row.is_empty() {
+            rows.push(row);
+        }
+    }
+    let Some((header, data)) = rows.split_first() else {
+        return Err("The Excel worksheet is empty".to_owned());
+    };
+    rows_to_import(header, data)
+}
+
+/// Todoist backup CSV: Type/Content rows with project/section context rows.
+pub fn parse_todoist_csv(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
+    let records = parse_csv_records(text);
+    let Some((header, rows)) = records.split_first() else {
+        return Err("The CSV file is empty".to_owned());
+    };
+    let columns: Vec<String> = header.iter().map(|h| h.trim().to_lowercase()).collect();
+    let get = |row: &[String], name: &str| -> String {
+        columns
+            .iter()
+            .position(|column| column == name)
+            .and_then(|index| row.get(index))
+            .map(|value| value.trim().to_owned())
+            .unwrap_or_default()
+    };
+    let mut current_list = "Todoist".to_owned();
+    let mut imported = Vec::new();
+    for row in rows {
+        let kind = get(row, "type").to_lowercase();
+        let content = get(row, "content");
+        if content.is_empty() && kind != "project" && kind != "section" {
+            continue;
+        }
+        match kind.as_str() {
+            "project" | "section" => {
+                if !content.is_empty() {
+                    current_list = content;
+                }
+            }
+            "task" | "" => {
+                if content.is_empty() {
+                    continue;
+                }
+                let priority = match get(row, "priority").as_str() {
+                    "4" | "p1" => "urgent",
+                    "3" | "p2" => "high",
+                    "2" | "p3" => "normal",
+                    _ => "low",
+                };
+                imported.push(ImportedTaskRow {
+                    title: content,
+                    list: current_list.clone(),
+                    priority: priority.to_owned(),
+                    due: parse_import_date_flexible(&get(row, "date")),
+                    assignees: {
+                        let responsible = get(row, "responsible");
+                        if responsible.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![responsible]
+                        }
+                    },
+                    body: get(row, "description"),
+                    ..Default::default()
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(imported)
+}
+
+/// Trello board JSON export: lists + cards.
+pub fn parse_trello_json(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
+    let value: Value =
+        serde_json::from_str(text).map_err(|err| format!("That JSON file could not be read: {err}"))?;
+    let board_name = value
+        .as_object()
+        .and_then(|map| map.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("Trello")
+        .to_owned();
+    let mut list_names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if let Some(lists) = value.as_object().and_then(|map| map.get("lists")).and_then(Value::as_array) {
+        for list in lists {
+            if let (Some(id), Some(name)) = (
+                list.as_object().and_then(|m| m.get("id")).and_then(Value::as_str),
+                list.as_object().and_then(|m| m.get("name")).and_then(Value::as_str),
+            ) {
+                list_names.insert(id.to_owned(), name.to_owned());
+            }
+        }
+    }
+    let cards = value
+        .as_object()
+        .and_then(|map| map.get("cards"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut imported = Vec::new();
+    for card in &cards {
+        if card.as_object().and_then(|m| m.get("closed")).and_then(Value::as_bool) == Some(true) {
+            continue;
+        }
+        let title = card
+            .as_object()
+            .and_then(|m| m.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        if title.is_empty() {
+            continue;
+        }
+        let list_id = card
+            .as_object()
+            .and_then(|m| m.get("idList"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let tags: Vec<String> = card
+            .as_object()
+            .and_then(|m| m.get("labels"))
+            .and_then(Value::as_array)
+            .map(|labels| {
+                labels
+                    .iter()
+                    .filter_map(|label| {
+                        label
+                            .as_object()
+                            .and_then(|m| m.get("name"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .filter(|label| !label.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        imported.push(ImportedTaskRow {
+            title,
+            space: board_name.clone(),
+            list: list_names.get(list_id).cloned().unwrap_or_default(),
+            due: parse_import_date_flexible(
+                card.as_object()
+                    .and_then(|m| m.get("due"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+            ),
+            tags,
+            body: card
+                .as_object()
+                .and_then(|m| m.get("desc"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            status: if card
+                .as_object()
+                .and_then(|m| m.get("dueComplete"))
+                .and_then(Value::as_bool)
+                == Some(true)
+            {
+                "done".to_owned()
+            } else {
+                String::new()
+            },
+            ..Default::default()
+        });
+    }
+    Ok(imported)
+}
+
+/// Asana CSV export: skips preamble lines until the Task header row.
+pub fn parse_asana_csv(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
+    let header_start = text
+        .lines()
+        .position(|line| {
+            line.to_lowercase().contains("task") && line.contains(',')
+        })
+        .ok_or_else(|| "No Task header row found in that CSV".to_owned())?;
+    let sliced: String = text
+        .lines()
+        .skip(header_start)
+        .collect::<Vec<_>>()
+        .join("\n");
+    parse_task_import_csv(&sliced)
+}
+
+/// Converts an HTML document (or Word .doc pseudo-HTML) to `(title, body)`.
+pub fn html_to_doc(content: &str) -> (String, String) {
+    let title = extract_tag_inner(content, "title")
+        .unwrap_or_default();
+    let mut out = String::new();
+    let mut rest = content;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let Some(end) = rest[start..].find('>') else {
+            out.push_str(&rest[start..]);
+            break;
+        };
+        let tag = rest[start + 1..start + end].trim().to_lowercase();
+        let name = tag
+            .trim_start_matches('/')
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_owned();
+        let closing = tag.starts_with('/');
+        match name.as_str() {
+            "br" => out.push('\n'),
+            "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "section" | "article" => {
+                if closing {
+                    out.push_str("\n\n");
+                }
+            }
+            _ => {}
+        }
+        if name == "li" && !closing {
+            out.push_str("- ");
+        }
+        if (name == "h1" || name == "h2" || name == "h3") && !closing {
+            out.push_str(&"#".repeat(name[1..].parse::<usize>().unwrap_or(1)));
+            out.push(' ');
+        }
+        rest = &rest[start + end + 1..];
+    }
+    let text = xml_unescape(&out);
+    let mut body = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !body.ends_with("\n\n") {
+                body.push('\n');
+            }
+        } else {
+            body.push_str(trimmed);
+            body.push('\n');
+        }
+    }
+    let title = if title.trim().is_empty() {
+        body.lines()
+            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim().trim_start_matches('#').trim().to_owned())
+            .unwrap_or_else(|| "Imported document".to_owned())
+    } else {
+        title.trim().to_owned()
+    };
+    (title, body.trim().to_owned())
+}
+
+fn extract_tag_inner(content: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = content.find(&open)? + open.len();
+    let end = content[start..].find(&close)? + start;
+    Some(content[start..end].to_owned())
+}
+
+/// Extracts plain text from a `.docx` (zip of `word/document.xml`).
+pub fn docx_to_doc(bytes: &[u8]) -> Result<(String, String), String> {
+    use std::io::Read;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|err| format!("That Word file could not be read: {err}"))?;
+    let mut entry = archive
+        .by_name("word/document.xml")
+        .map_err(|err| format!("That Word file has no document body: {err}"))?;
+    let mut xml = String::new();
+    entry
+        .read_to_string(&mut xml)
+        .map_err(|err| format!("That Word file could not be read: {err}"))?;
+    let mut paragraphs: Vec<String> = Vec::new();
+    let mut rest = xml.as_str();
+    while let Some(start) = rest.find("<w:p") {
+        let Some(end) = rest[start..].find("</w:p>") else { break };
+        let segment = &rest[start..start + end];
+        let text: String = xml_texts(segment, "w:t").join("");
+        let text = xml_unescape(&text);
+        if !text.trim().is_empty() {
+            paragraphs.push(text.trim().to_owned());
+        }
+        rest = &rest[start + end + 6..];
+    }
+    let body = paragraphs.join("\n\n");
+    let title = paragraphs
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "Imported document".to_owned());
+    let title: String = title.chars().take(80).collect();
+    Ok((title, body))
+}
+
+/// Imports a workspace ZIP (as produced by [`export_workspace_zip`]) into
+/// `root`, replacing files under `tasks/`. Returns the file count.
+pub fn import_workspace_zip(root: &Path, zip_path: &Path) -> Result<usize, StoreError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (root, zip_path);
+        return Err(StoreError::Unsupported(
+            "Workspace ZIP import is only available in the desktop app".to_owned(),
+        ));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        import_workspace_zip_native(root, zip_path)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn import_workspace_zip_native(root: &Path, zip_path: &Path) -> Result<usize, StoreError> {
+    use std::io::Read;
+    let file = fs::File::open(zip_path)
+        .map_err(|err| StoreError::io(zip_path.display().to_string(), err))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|err| StoreError::Parse {
+            path: zip_path.display().to_string(),
+            message: err.to_string(),
+        })?;
+    let mut count = 0usize;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|err| StoreError::Parse {
+                path: zip_path.display().to_string(),
+                message: err.to_string(),
+            })?;
+        let name = entry.name().to_string();
+        if entry.is_dir() || !name.starts_with("tasks/") || name.contains("..") {
+            continue;
+        }
+        let destination = root.join(&name);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| StoreError::io(parent.display().to_string(), err))?;
+        }
+        let mut bytes = Vec::new();
+        entry
+            .read_to_end(&mut bytes)
+            .map_err(|err| StoreError::io(name.clone(), err))?;
+        crate::store::fs::write_atomic(&destination, &bytes)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1922,5 +2458,74 @@ mod tests {
         assert_eq!(count, 1);
         assert!(dir.path().join("tasks/Work/a.md").is_file());
         assert!(!dir.path().join("tasks/Work/b.md").exists());
+    }
+
+    fn make_zip(entries: &[(&str, &str)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options =
+            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, content) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(content.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn parses_xlsx_todoist_trello_asana_html_and_docx() {
+        let shared = "<sst><si><t>Ship it</t></si><si><t>2026-01-05</t></si></sst>";
+        let sheet = "<worksheet><sheetData>\
+            <row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\"><v>46110</v></c></row>\
+            <row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>Second</t></is></c><c r=\"B2\" t=\"s\"><v>1</v></c></row>\
+            </sheetData></worksheet>";
+        let bytes = make_zip(&[
+            ("xl/sharedStrings.xml", shared),
+            ("xl/worksheets/sheet1.xml", sheet),
+        ]);
+        // No Title header in the first fixture: mapping must refuse it.
+        assert!(parse_xlsx_import(&bytes).is_err());
+
+        let xlsx2 = make_zip(&[
+            ("xl/sharedStrings.xml", "<sst><si><t>Title</t></si><si><t>Due</t></si><si><t>Ship it</t></si></sst>"),
+            ("xl/worksheets/sheet1.xml", "<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row><row r=\"2\"><c r=\"A2\" t=\"s\"><v>2</v></c><c r=\"B2\"><v>46110</v></c></row></sheetData></worksheet>"),
+        ]);
+        let rows = parse_xlsx_import(&xlsx2).unwrap();
+        assert_eq!(rows[0].title, "Ship it");
+        assert!(rows[0].due.is_some());
+
+        let todoist = "TYPE,CONTENT,PRIORITY,DATE\nproject,Inbox,,2026-01-01\ntask,Buy milk,4,2026-01-05\nsection,Errands,,\ntask,Water plants,2,2026-01-06\n";
+        let rows = parse_todoist_csv(todoist).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].title, "Buy milk");
+        assert_eq!(rows[0].priority, "urgent");
+        assert_eq!(rows[1].list, "Errands");
+
+        let trello = r#"{"name":"Roadmap","lists":[{"id":"l1","name":"To Do"}],"cards":[{"name":"Launch","idList":"l1","due":"2026-02-01T00:00:00.000Z","desc":"Ship it","labels":[{"name":"release"}]}]}"#;
+        let rows = parse_trello_json(trello).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].space, "Roadmap");
+        assert_eq!(rows[0].list, "To Do");
+        assert_eq!(rows[0].tags, vec!["release"]);
+
+        let asana = "***\nExport\nTask,Assignee,Due Date\nWrite docs,Layla,2026-03-01\n";
+        let rows = parse_asana_csv(asana).unwrap();
+        assert_eq!(rows[0].title, "Write docs");
+        assert_eq!(rows[0].assignees, vec!["Layla"]);
+
+        let (title, body) = html_to_doc(
+            "<html><head><title>My Page</title></head><body><h1>Hello</h1><p>World</p><ul><li>One</li></ul></body></html>",
+        );
+        assert_eq!(title, "My Page");
+        assert!(body.contains("Hello"), "{body}");
+        assert!(body.contains("- One"), "{body}");
+
+        let docx = make_zip(&[(
+            "word/document.xml",
+            "<w:document><w:body><w:p><w:r><w:t>First para</w:t></w:r></w:p><w:p><w:r><w:t>Second para</w:t></w:r></w:p></w:body></w:document>",
+        )]);
+        let (title, body) = docx_to_doc(&docx).unwrap();
+        assert_eq!(title, "First para");
+        assert!(body.contains("Second para"));
     }
 }

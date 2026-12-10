@@ -8675,10 +8675,22 @@ impl EditorState {
                     });
                     ui.separator();
                     if let Some(att) = task.attachments.iter().find(|a| a.path == path) {
+                        let pages = if att.name.to_lowercase().ends_with(".pdf") {
+                            engine
+                                .read_asset(&att.path)
+                                .ok()
+                                .map(|bytes| pdf_page_count(&bytes))
+                                .filter(|count| *count > 0)
+                        } else {
+                            None
+                        };
                         ui.label(
                             RichText::new(format!(
-                                "{} · {}",
+                                "{}{} · {}",
                                 attachment_kind_label(&att.name),
+                                pages
+                                    .map(|count| format!(" · {count} pages"))
+                                    .unwrap_or_default(),
                                 format_size(att.size)
                             ))
                             .font(fonts::regular(10.5))
@@ -9801,7 +9813,8 @@ impl EditorState {
                             crate::docs_media::PreviewAction::OpenAsset(path) => {
                                 self.open_asset_request = Some(path);
                             }
-                            crate::docs_media::PreviewAction::OpenView(_) => {}
+                            crate::docs_media::PreviewAction::OpenView(_)
+                            | crate::docs_media::PreviewAction::OpenTask(_) => {}
                         }
                     }
                 } else {
@@ -11944,6 +11957,29 @@ fn attachment_version_stem(name: &str) -> String {
         }
     }
     stem.to_owned()
+}
+
+/// Approximate PDF page count by scanning for `/Type/Page` objects that are
+/// not `/Type/Pages` containers.
+fn pdf_page_count(bytes: &[u8]) -> usize {
+    let needle = b"/Type/Page";
+    let mut count = 0usize;
+    let mut start = 0usize;
+    while start + needle.len() <= bytes.len() {
+        if let Some(pos) = bytes[start..]
+            .windows(needle.len())
+            .position(|window| window == needle)
+        {
+            let at = start + pos;
+            if bytes.get(at + needle.len()) != Some(&b's') {
+                count += 1;
+            }
+            start = at + needle.len();
+        } else {
+            break;
+        }
+    }
+    count
 }
 
 /// Human kind label for the attachment viewer header.

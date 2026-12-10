@@ -1999,6 +1999,30 @@ impl Engine {
             } => self.export_space(space, destination, format),
             Command::ImportTasks { content, format } => self.import_tasks(&content, format),
             Command::ImportMarkdownFiles { files } => self.import_markdown_files(files),
+            Command::ImportXlsx { bytes } => {
+                self.require_store()?;
+                let rows = crate::backup::parse_xlsx_import(&bytes)
+                    .map_err(EngineError::InvalidTask)?;
+                self.import_rows(rows)
+            }
+            Command::ImportTasksNamed { content, kind } => {
+                self.require_store()?;
+                let rows = match kind.to_lowercase().as_str() {
+                    "todoist" => crate::backup::parse_todoist_csv(&content),
+                    "trello" => crate::backup::parse_trello_json(&content),
+                    "asana" => crate::backup::parse_asana_csv(&content),
+                    other => {
+                        return Err(EngineError::InvalidTask(format!(
+                            "Unknown import kind '{other}' (todoist, trello, or asana)"
+                        )))
+                    }
+                }
+                .map_err(EngineError::InvalidTask)?;
+                self.import_rows(rows)
+            }
+            Command::ImportHtmlDocs { files } => self.import_html_docs(files),
+            Command::ImportDocxFiles { files } => self.import_docx_files(files),
+            Command::ImportWorkspaceZip { path } => self.import_workspace_zip(path),
             Command::ExportCalendarIcs { destination } => {
                 self.export_calendar_ics(destination)
             }
@@ -2167,6 +2191,30 @@ impl Engine {
                         .position(|candidate| candidate.eq_ignore_ascii_case(name))
                         .unwrap_or(usize::MAX)
                 });
+                Ok(Outcome::none())
+            }
+            Command::SetViewIcon { view_id, icon } => {
+                self.require_store()?;
+                let mut next = self.config.clone();
+                let Some(view) = next.views.iter_mut().find(|view| view.id == view_id) else {
+                    return Err(EngineError::InvalidView(
+                        "That view no longer exists".to_owned(),
+                    ));
+                };
+                view.icon = icon.filter(|icon| !icon.trim().is_empty());
+                self.replace_config(next)?;
+                Ok(Outcome::none())
+            }
+            Command::SetViewColor { view_id, color } => {
+                self.require_store()?;
+                let mut next = self.config.clone();
+                let Some(view) = next.views.iter_mut().find(|view| view.id == view_id) else {
+                    return Err(EngineError::InvalidView(
+                        "That view no longer exists".to_owned(),
+                    ));
+                };
+                view.color = color.filter(|color| !color.trim().is_empty());
+                self.replace_config(next)?;
                 Ok(Outcome::none())
             }
             Command::SetViewLinkedLists { view_id, lists } => {
@@ -14339,6 +14387,69 @@ impl Engine {
             self.create_list(canonical_space, folder_name, list.to_owned())?;
         }
         Ok(Some(identity))
+    }
+
+    fn import_html_docs(
+        &mut self,
+        files: Vec<(String, String)>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut imported = 0usize;
+        for (_name, content) in &files {
+            let (title, body) = crate::backup::html_to_doc(content);
+            let outcome = self.create_doc(title, None, None)?;
+            if let Some(id) = outcome.doc {
+                self.update_doc(
+                    &id.clone(),
+                    DocPatch {
+                        body: Some(body),
+                        ..Default::default()
+                    },
+                )?;
+                imported += 1;
+            }
+        }
+        Ok(Outcome::notice(format!(
+            "Imported {imported} {} as Docs",
+            if imported == 1 { "document" } else { "documents" }
+        )))
+    }
+
+    fn import_docx_files(
+        &mut self,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut imported = 0usize;
+        for (_name, bytes) in &files {
+            let (title, body) =
+                crate::backup::docx_to_doc(bytes).map_err(EngineError::InvalidTask)?;
+            let outcome = self.create_doc(title, None, None)?;
+            if let Some(id) = outcome.doc {
+                self.update_doc(
+                    &id.clone(),
+                    DocPatch {
+                        body: Some(body),
+                        ..Default::default()
+                    },
+                )?;
+                imported += 1;
+            }
+        }
+        Ok(Outcome::notice(format!(
+            "Imported {imported} {} as Docs",
+            if imported == 1 { "document" } else { "documents" }
+        )))
+    }
+
+    fn import_workspace_zip(&mut self, path: PathBuf) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let root = self.local_workspace_root()?;
+        let count = crate::backup::import_workspace_zip(&root, &path)?;
+        self.open_workspace(root)?;
+        Ok(Outcome::notice(format!(
+            "Imported workspace ZIP ({count} files)"
+        )))
     }
 
     fn import_markdown_files(

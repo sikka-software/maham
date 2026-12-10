@@ -1276,21 +1276,29 @@ impl MediaHost for DocsMediaHost<'_> {
                     },
                     None => "No due date".to_owned(),
                 };
-                (task.title.clone(), task.status_name.clone(), due)
+                (
+                    task.key(),
+                    task.title.clone(),
+                    task.status_name.clone(),
+                    due,
+                )
             })
             .collect();
         let board_columns = if view.kind == maham_engine::ViewKind::Board {
-            let mut columns: Vec<(String, Vec<String>)> = Vec::new();
+            let mut columns: Vec<(String, Vec<(String, String)>)> = Vec::new();
             for task in &matched {
                 if let Some(column) = columns
                     .iter_mut()
                     .find(|column| column.0 == task.status_name)
                 {
                     if column.1.len() < 4 {
-                        column.1.push(task.title.clone());
+                        column.1.push((task.key(), task.title.clone()));
                     }
                 } else {
-                    columns.push((task.status_name.clone(), vec![task.title.clone()]));
+                    columns.push((
+                        task.status_name.clone(),
+                        vec![(task.key(), task.title.clone())],
+                    ));
                 }
             }
             columns
@@ -12939,6 +12947,12 @@ impl MahamApp {
                 }
             }
             PreviewAction::OpenView(view_id) => self.open_saved_view(&view_id),
+            PreviewAction::OpenTask(key) => {
+                self.docs_view = false;
+                let _ = self
+                    .engine
+                    .execute(Command::SelectTask { key: Some(key) });
+            }
             PreviewAction::OpenAsset(path) => {
                 let Some(root) = self
                     .engine
@@ -14653,6 +14667,7 @@ impl MahamApp {
                                         );
                                         ui.add_space(4.0);
                                         let mut save_sheet = false;
+                                        let computed = eval_sheet_rows(&self.sheet_rows);
                                         egui::Grid::new("sheet-grid")
                                             .striped(true)
                                             .spacing([6.0, 4.0])
@@ -14663,13 +14678,33 @@ impl MahamApp {
                                                     for (col_index, cell) in
                                                         row.iter_mut().enumerate()
                                                     {
-                                                        ui.add(
-                                                            egui::TextEdit::singleline(cell)
-                                                                .desired_width(130.0)
-                                                                .id_salt(format!(
-                                                                    "sheet-{row_index}-{col_index}"
-                                                                )),
-                                                        );
+                                                        ui.vertical(|ui| {
+                                                            ui.add(
+                                                                egui::TextEdit::singleline(cell)
+                                                                    .desired_width(130.0)
+                                                                    .id_salt(format!(
+                                                                        "sheet-{row_index}-{col_index}"
+                                                                    )),
+                                                            );
+                                                            if cell.trim().starts_with('=') {
+                                                                if let Some(value) = computed
+                                                                    .get(row_index)
+                                                                    .and_then(|r| r.get(col_index))
+                                                                {
+                                                                    if value != cell {
+                                                                        ui.label(
+                                                                            RichText::new(
+                                                                                value,
+                                                                            )
+                                                                            .font(
+                                                                                fonts::regular(9.5),
+                                                                            )
+                                                                            .color(tokens.accent),
+                                                                        );
+                                                                    }
+                                                                }
+                                                            }
+                                                        });
                                                     }
                                                     ui.end_row();
                                                 }
@@ -30195,6 +30230,17 @@ impl MahamApp {
                         ViewKind::Table => (Icon::Grid, Some(Color32::from_rgb(74, 158, 255))),
                         ViewKind::List => (Icon::List, None),
                     };
+                    let icon = view
+                        .icon
+                        .as_deref()
+                        .filter(|icon| !icon.trim().is_empty())
+                        .map(widgets::task_type_icon)
+                        .unwrap_or(icon);
+                    let color = view
+                        .color
+                        .as_deref()
+                        .and_then(crate::theme::parse_color)
+                        .or(color);
                     let active = active_id.as_deref() == Some(view.id.as_str());
                     let response = view_tab(
                         ui,
@@ -30521,6 +30567,62 @@ impl MahamApp {
                         .clicked()
                         {
                             pin_request = Some((view.id.clone(), !view.pinned));
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Star,
+                            "Change view icon",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            const VIEW_ICONS: [Option<&str>; 7] = [
+                                None,
+                                Some("list"),
+                                Some("board"),
+                                Some("calendar"),
+                                Some("chart"),
+                                Some("flag"),
+                                Some("star"),
+                            ];
+                            let current = VIEW_ICONS
+                                .iter()
+                                .position(|icon| *icon == view.icon.as_deref());
+                            let next = VIEW_ICONS[(current.unwrap_or(0) + 1) % VIEW_ICONS.len()];
+                            let _ = self.engine.execute(Command::SetViewIcon {
+                                view_id: view.id.clone(),
+                                icon: next.map(str::to_owned),
+                            });
+                            ui.close();
+                        }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Flag,
+                            "Change view colour",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            const VIEW_COLORS: [Option<&str>; 6] = [
+                                None,
+                                Some("#7B68EE"),
+                                Some("#4A9EFF"),
+                                Some("#2ECC71"),
+                                Some("#FF7A45"),
+                                Some("#E5484D"),
+                            ];
+                            let current = VIEW_COLORS
+                                .iter()
+                                .position(|color| *color == view.color.as_deref());
+                            let next =
+                                VIEW_COLORS[(current.unwrap_or(0) + 1) % VIEW_COLORS.len()];
+                            let _ = self.engine.execute(Command::SetViewColor {
+                                view_id: view.id.clone(),
+                                color: next.map(str::to_owned),
+                            });
                             ui.close();
                         }
                         if widgets::menu_item(
@@ -31836,6 +31938,42 @@ impl MahamApp {
                     .font(fonts::semibold(13.0))
                     .color(tokens.text),
                 );
+                let mini_button = widgets::button(
+                    ui,
+                    tokens,
+                    "Mini calendar",
+                    ButtonStyle::Ghost,
+                    false,
+                )
+                .accessible_name("Mini calendar");
+                let mut chosen_day: Option<NaiveDate> = None;
+                egui::Popup::menu(&mini_button).show(|ui| {
+                    let first = month_start(self.calendar_month);
+                    let grid_start = self.prefs.week_start_day().start_of_week(first);
+                    egui::Grid::new("mini-calendar-grid")
+                        .spacing([4.0, 2.0])
+                        .show(ui, |ui| {
+                            for index in 0..42 {
+                                let date = grid_start + chrono::Duration::days(index);
+                                if ui
+                                    .selectable_label(
+                                        date == self.calendar_anchor,
+                                        date.day().to_string(),
+                                    )
+                                    .clicked()
+                                {
+                                    chosen_day = Some(date);
+                                }
+                                if index % 7 == 6 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+                if let Some(date) = chosen_day {
+                    self.calendar_anchor = date;
+                    self.calendar_month = month_start(date);
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let customize =
                         toolbar_pill(ui, tokens, Icon::Sliders, "Customize", false, false);
@@ -35204,6 +35342,131 @@ impl MahamApp {
                     }
                 }
             }
+            SettingsAction::ImportXlsx => {
+                if !self.platform.supports_file_export() {
+                    self.toast.info("Importing is only available in the desktop app");
+                    return;
+                }
+                let Some(path) = self.platform.pick_files().into_iter().next() else {
+                    return;
+                };
+                match std::fs::read(&path) {
+                    Ok(bytes) => match self.engine.execute(Command::ImportXlsx { bytes }) {
+                        Ok(outcome) => {
+                            if let Some(notice) = outcome.notice {
+                                self.toast.success(notice);
+                            }
+                        }
+                        Err(err) => self.toast.error(format!("Could not import Excel: {err}")),
+                    },
+                    Err(err) => self.toast.error(format!("Could not read the import file: {err}")),
+                }
+            }
+            SettingsAction::ImportTasksNamed(kind) => {
+                if !self.platform.supports_file_export() {
+                    self.toast.info("Importing is only available in the desktop app");
+                    return;
+                }
+                let Some(path) = self.platform.pick_files().into_iter().next() else {
+                    return;
+                };
+                match std::fs::read_to_string(&path) {
+                    Ok(content) => {
+                        match self.engine.execute(Command::ImportTasksNamed { content, kind }) {
+                            Ok(outcome) => {
+                                if let Some(notice) = outcome.notice {
+                                    self.toast.success(notice);
+                                }
+                            }
+                            Err(err) => self.toast.error(format!("Could not import tasks: {err}")),
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not read the import file: {err}")),
+                }
+            }
+            SettingsAction::ImportHtmlDocs => {
+                if !self.platform.supports_file_export() {
+                    self.toast.info("Importing is only available in the desktop app");
+                    return;
+                }
+                let paths = self.platform.pick_files();
+                if paths.is_empty() {
+                    return;
+                }
+                let mut files: Vec<(String, String)> = Vec::new();
+                for path in paths {
+                    match std::fs::read_to_string(&path) {
+                        Ok(content) => files.push((
+                            path.file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "doc.html".to_owned()),
+                            content,
+                        )),
+                        Err(err) => {
+                            self.toast.error(format!("Could not read the import file: {err}"));
+                            return;
+                        }
+                    }
+                }
+                match self.engine.execute(Command::ImportHtmlDocs { files }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not import docs: {err}")),
+                }
+            }
+            SettingsAction::ImportDocxFiles => {
+                if !self.platform.supports_file_export() {
+                    self.toast.info("Importing is only available in the desktop app");
+                    return;
+                }
+                let paths = self.platform.pick_files();
+                if paths.is_empty() {
+                    return;
+                }
+                let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+                for path in paths {
+                    match std::fs::read(&path) {
+                        Ok(bytes) => files.push((
+                            path.file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "doc.docx".to_owned()),
+                            bytes,
+                        )),
+                        Err(err) => {
+                            self.toast.error(format!("Could not read the import file: {err}"));
+                            return;
+                        }
+                    }
+                }
+                match self.engine.execute(Command::ImportDocxFiles { files }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not import docs: {err}")),
+                }
+            }
+            SettingsAction::ImportWorkspaceZip => {
+                if !self.platform.supports_file_export() {
+                    self.toast.info("Importing is only available in the desktop app");
+                    return;
+                }
+                let Some(path) = self.platform.pick_files().into_iter().next() else {
+                    return;
+                };
+                match self.engine.execute(Command::ImportWorkspaceZip { path }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
+                    }
+                    Err(err) => self.toast.error(format!("Could not import workspace ZIP: {err}")),
+                }
+            }
             SettingsAction::CreateBackup => match self.engine.execute(Command::CreateBackup) {
                 Ok(outcome) => {
                     self.settings.refresh_backups(&self.engine);
@@ -38031,6 +38294,215 @@ fn parse_sheet_rows(body: &str) -> Vec<Vec<String>> {
         rows.push(vec![String::new(), String::new()]);
     }
     rows
+}
+
+/// Evaluates `=FORMULA` cells (arithmetic, cell refs, SUM/AVG over ranges)
+/// for display; non-formula cells pass through unchanged.
+fn eval_sheet_rows(rows: &[Vec<String>]) -> Vec<Vec<String>> {
+    fn col_index(letters: &str) -> usize {
+        letters.chars().fold(0usize, |acc, ch| {
+            acc * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1)
+        })
+    }
+    fn cell_value(
+        rows: &[Vec<String>],
+        expr: &str,
+        visiting: &mut std::collections::HashSet<(usize, usize)>,
+        depth: usize,
+    ) -> Option<f64> {
+        if depth > 16 {
+            return None;
+        }
+        struct Parser<'a> {
+            chars: Vec<char>,
+            pos: usize,
+            rows: &'a [Vec<String>],
+            visiting: &'a mut std::collections::HashSet<(usize, usize)>,
+            depth: usize,
+        }
+        impl Parser<'_> {
+            fn peek(&self) -> Option<char> {
+                self.chars.get(self.pos).copied()
+            }
+            fn eat(&mut self, ch: char) -> bool {
+                if self.peek() == Some(ch) {
+                    self.pos += 1;
+                    true
+                } else {
+                    false
+                }
+            }
+            fn expr(&mut self) -> Option<f64> {
+                let mut value = self.term()?;
+                loop {
+                    if self.eat('+') {
+                        value += self.term()?;
+                    } else if self.eat('-') {
+                        value -= self.term()?;
+                    } else {
+                        return Some(value);
+                    }
+                }
+            }
+            fn term(&mut self) -> Option<f64> {
+                let mut value = self.factor()?;
+                loop {
+                    if self.eat('*') {
+                        value *= self.factor()?;
+                    } else if self.eat('/') {
+                        let divisor = self.factor()?;
+                        if divisor == 0.0 {
+                            return None;
+                        }
+                        value /= divisor;
+                    } else {
+                        return Some(value);
+                    }
+                }
+            }
+            fn factor(&mut self) -> Option<f64> {
+                if self.eat('(') {
+                    let value = self.expr()?;
+                    if !self.eat(')') {
+                        return None;
+                    }
+                    return Some(value);
+                }
+                if self.eat('-') {
+                    return Some(-self.factor()?);
+                }
+                let start = self.pos;
+                while self.peek().is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '.') {
+                    self.pos += 1;
+                }
+                if start == self.pos {
+                    return None;
+                }
+                let token: String = self.chars[start..self.pos].iter().collect();
+                if let Ok(number) = token.parse::<f64>() {
+                    return Some(number);
+                }
+                // Cell reference like B12.
+                let letters: String = token.chars().take_while(|ch| ch.is_ascii_alphabetic()).collect();
+                let digits: String = token.chars().skip(letters.len()).collect();
+                if letters.is_empty() || digits.is_empty() {
+                    return None;
+                }
+                let col = col_index(&letters).checked_sub(1)?;
+                let row = digits.parse::<usize>().ok()?.checked_sub(1)?;
+                computed_cell(self.rows, row, col, self.visiting, self.depth + 1)
+            }
+        }
+        // Expand SUM(A1:B2)/AVG(...) textually into arithmetic on cell values.
+        let expanded = expand_sheet_functions(expr, rows, visiting, depth)?;
+        let mut parser = Parser {
+            chars: expanded.chars().collect(),
+            pos: 0,
+            rows,
+            visiting,
+            depth,
+        };
+        parser.expr()
+    }
+    fn expand_sheet_functions(
+        expr: &str,
+        rows: &[Vec<String>],
+        visiting: &mut std::collections::HashSet<(usize, usize)>,
+        depth: usize,
+    ) -> Option<String> {
+        let upper = expr.to_ascii_uppercase();
+        for func in ["SUM(", "AVG("] {
+            if let Some(start) = upper.find(func) {
+                let inner_start = start + func.len();
+                let Some(close) = expr[inner_start..].find(')') else {
+                    return None;
+                };
+                let inner = &expr[inner_start..inner_start + close];
+                let (range_start, range_end) = inner.split_once(':')?;
+                let parse_ref = |reference: &str| -> Option<(usize, usize)> {
+                    let letters: String =
+                        reference.chars().take_while(|ch| ch.is_ascii_alphabetic()).collect();
+                    let digits: String =
+                        reference.chars().skip(letters.len()).collect();
+                    Some((
+                        digits.parse::<usize>().ok()?.checked_sub(1)?,
+                        col_index(&letters).checked_sub(1)?,
+                    ))
+                };
+                let (r1, c1) = parse_ref(range_start.trim())?;
+                let (r2, c2) = parse_ref(range_end.trim())?;
+                let mut values = Vec::new();
+                for r in r1.min(r2)..=r1.max(r2) {
+                    for c in c1.min(c2)..=c1.max(c2) {
+                        values.push(computed_cell(rows, r, c, visiting, depth + 1)?);
+                    }
+                }
+                if values.is_empty() {
+                    return None;
+                }
+                let joined = if func == "SUM(" {
+                    values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("+")
+                } else {
+                    format!(
+                        "({})/{}",
+                        values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("+"),
+                        values.len()
+                    )
+                };
+                let mut out = String::new();
+                out.push_str(&expr[..start]);
+                out.push_str(&joined);
+                out.push_str(&expr[inner_start + close + 1..]);
+                return expand_sheet_functions(&out, rows, visiting, depth + 1);
+            }
+        }
+        Some(expr.to_owned())
+    }
+    fn computed_cell(
+        rows: &[Vec<String>],
+        row: usize,
+        col: usize,
+        visiting: &mut std::collections::HashSet<(usize, usize)>,
+        depth: usize,
+    ) -> Option<f64> {
+        let raw = rows.get(row)?.get(col)?.trim();
+        if !visiting.insert((row, col)) {
+            return None;
+        }
+        let result = if let Some(formula) = raw.strip_prefix('=') {
+            cell_value(rows, formula, visiting, depth)
+        } else {
+            raw.parse::<f64>().ok()
+        };
+        visiting.remove(&(row, col));
+        result
+    }
+    let mut visiting = std::collections::HashSet::new();
+    rows.iter()
+        .enumerate()
+        .map(|(_r, row)| {
+            row.iter()
+                .enumerate()
+                .map(|(_c, cell)| {
+                    let trimmed = cell.trim();
+                    if let Some(formula) = trimmed.strip_prefix('=') {
+                        match cell_value(rows, formula, &mut visiting, 0) {
+                            Some(value) => {
+                                if value.fract() == 0.0 && value.abs() < 1e15 {
+                                    format!("{}", value as i64)
+                                } else {
+                                    format!("{value:.2}").trim_end_matches('0').trim_end_matches('.').to_owned()
+                                }
+                            }
+                            None => cell.clone(),
+                        }
+                    } else {
+                        cell.clone()
+                    }
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// Serializes sheet rows back to a Markdown table.

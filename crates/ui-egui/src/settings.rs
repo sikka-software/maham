@@ -1347,6 +1347,16 @@ pub enum SettingsAction {
     ExportWorkspaceZip,
     /// Restores a named backup over the workspace (safety backup first).
     RestoreBackup(String),
+    /// Picks an `.xlsx` file and imports its first worksheet as tasks.
+    ImportXlsx,
+    /// Picks a Todoist/Trello/Asana export and imports its tasks.
+    ImportTasksNamed(String),
+    /// Picks HTML documents and imports them as Docs pages.
+    ImportHtmlDocs,
+    /// Picks Word `.docx` documents and imports them as Docs pages.
+    ImportDocxFiles,
+    /// Picks a workspace ZIP archive and imports it over this workspace.
+    ImportWorkspaceZip,
     /// Empties the local audit log after confirmation.
     ClearAuditLog,
     /// Saves the local audit log as JSONL through the host shell.
@@ -6924,6 +6934,48 @@ fn backups_and_export(
                         .clicked()
                     {
                         *action = Some(SettingsAction::ExportWorkspaceZip);
+                    }
+                    if widgets::button(ui, tokens, "Import Excel (.xlsx)", ButtonStyle::Secondary, false)
+                        .accessible_name("Import Excel")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportXlsx);
+                    }
+                    if widgets::button(ui, tokens, "Import Todoist CSV", ButtonStyle::Secondary, false)
+                        .accessible_name("Import Todoist CSV")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportTasksNamed("todoist".to_owned()));
+                    }
+                    if widgets::button(ui, tokens, "Import Trello JSON", ButtonStyle::Secondary, false)
+                        .accessible_name("Import Trello JSON")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportTasksNamed("trello".to_owned()));
+                    }
+                    if widgets::button(ui, tokens, "Import Asana CSV", ButtonStyle::Secondary, false)
+                        .accessible_name("Import Asana CSV")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportTasksNamed("asana".to_owned()));
+                    }
+                    if widgets::button(ui, tokens, "Import HTML docs", ButtonStyle::Secondary, false)
+                        .accessible_name("Import HTML docs")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportHtmlDocs);
+                    }
+                    if widgets::button(ui, tokens, "Import Word docs", ButtonStyle::Secondary, false)
+                        .accessible_name("Import Word docs")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportDocxFiles);
+                    }
+                    if widgets::button(ui, tokens, "Import workspace ZIP", ButtonStyle::Secondary, false)
+                        .accessible_name("Import workspace ZIP")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportWorkspaceZip);
                     }
                 });
             });

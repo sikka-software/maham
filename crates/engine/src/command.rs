@@ -687,6 +687,16 @@ pub enum Command {
     SetSpaceOrder {
         spaces: Vec<String>,
     },
+    /// Sets a view's tab icon (None clears it back to the kind icon).
+    SetViewIcon {
+        view_id: String,
+        icon: Option<String>,
+    },
+    /// Sets a view's tab colour (None clears the tint).
+    SetViewColor {
+        view_id: String,
+        color: Option<String>,
+    },
     /// Restricts a view to the given Lists (empty = shown everywhere).
     SetViewLinkedLists {
         view_id: String,
@@ -1186,6 +1196,28 @@ pub enum Command {
     ImportTasks {
         content: String,
         format: ImportFormat,
+    },
+    /// Imports tasks from an Excel `.xlsx` workbook's first worksheet.
+    ImportXlsx {
+        bytes: Vec<u8>,
+    },
+    /// Imports tasks from a named third-party export (`todoist`, `trello`,
+    /// or `asana`).
+    ImportTasksNamed {
+        content: String,
+        kind: String,
+    },
+    /// Imports HTML documents as Docs pages.
+    ImportHtmlDocs {
+        files: Vec<(String, String)>,
+    },
+    /// Imports Word `.docx` documents as Docs pages.
+    ImportDocxFiles {
+        files: Vec<(String, Vec<u8>)>,
+    },
+    /// Imports a workspace ZIP archive over the current workspace (native).
+    ImportWorkspaceZip {
+        path: PathBuf,
     },
     /// Imports Markdown files (Obsidian-style vaults) as tasks. Each entry is
     /// `(file name, file content)`; frontmatter supplies title/tags/due.

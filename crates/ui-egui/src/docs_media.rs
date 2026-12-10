@@ -600,10 +600,10 @@ pub trait MediaHost {
 pub struct ViewEmbed {
     pub title: String,
     pub kind_label: String,
-    /// `(title, status, due label)` rows, already limited for display.
-    pub rows: Vec<(String, String, String)>,
-    /// For Board views: `(status name, task titles)` columns.
-    pub board_columns: Vec<(String, Vec<String>)>,
+    /// `(task key, title, status, due label)` rows, already limited.
+    pub rows: Vec<(String, String, String, String)>,
+    /// For Board views: `(status name, [(task key, title)])` columns.
+    pub board_columns: Vec<(String, Vec<(String, String)>)>,
     pub total: usize,
 }
 
@@ -631,6 +631,7 @@ pub enum PreviewAction {
     OpenUrl(String),
     OpenAsset(String),
     OpenView(String),
+    OpenTask(String),
 }
 
 pub fn render_target(

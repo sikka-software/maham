@@ -554,6 +554,10 @@ fn search_workspace_inner(
     }
     let terms: Vec<&str> = query.split_whitespace().collect();
     let mut hits = Vec::new();
+    // Bounded retention: once enough hits are collected, prune to the limit
+    // and skip later hits that cannot displace them. This keeps all-match
+    // queries at 100k tasks from cloning/sorting every hit.
+    let mut threshold: Option<u32> = None;
 
     for (index, task) in tasks.iter().enumerate() {
         if !filters.matches_task(task) {
@@ -589,6 +593,11 @@ fn search_workspace_inner(
         } else {
             (45, snippet(&body_haystack, &query, &task.body))
         };
+        if let Some(min_score) = threshold {
+            if score < min_score || (score == min_score && hits.len() >= limit) {
+                continue;
+            }
+        }
         hits.push(SearchHit {
             kind: SearchKind::Task,
             id: task.key(),
@@ -601,6 +610,15 @@ fn search_workspace_inner(
             snippet,
             score,
         });
+        if limit > 0 && hits.len() >= limit.saturating_mul(4) {
+            hits.sort_by(|a, b| {
+                b.score
+                    .cmp(&a.score)
+                    .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            });
+            hits.truncate(limit);
+            threshold = hits.last().map(|hit| hit.score);
+        }
     }
 
     // Assignee, status, tag, and list are task filters; other result types

@@ -204,6 +204,12 @@ pub struct ViewConfig {
     /// Lists (linked views). Empty means it appears everywhere.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_lists: Vec<String>,
+    /// Optional custom tab icon id (overrides the kind icon).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Optional custom tab colour (hex), tinting the tab icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     #[serde(default)]
     pub settings: ViewSettings,
 }
@@ -218,6 +224,8 @@ impl ViewConfig {
             pinned: false,
             protected: false,
             linked_lists: Vec::new(),
+            icon: None,
+            color: None,
             settings: ViewSettings::default(),
         }
     }

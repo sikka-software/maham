@@ -43,7 +43,7 @@ const LOCK_TTL_SECS: i64 = 30;
 
 /// Writes `bytes` to `path` atomically via a sibling temp file + rename, so
 /// a crash mid-write never leaves a torn task/config file.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQUENCE: AtomicU64 = AtomicU64::new(1);
     let temp_name = format!(

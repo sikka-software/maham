@@ -398,6 +398,16 @@ pub fn conditions_and_groups_match(
 /// A declarative task query: conditions (+ OR groups), list scope, free-text
 /// search, visibility flags, and pagination. Evaluated by [`query_tasks`]
 /// and exposed on the engine as `query_task_keys`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum QuerySort {
+    #[default]
+    WorkspaceOrder,
+    Title,
+    DueDate,
+    CreatedAt,
+    Status,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TaskQuery {
     pub conditions: Vec<FilterCondition>,
@@ -408,6 +418,8 @@ pub struct TaskQuery {
     pub include_archived: bool,
     pub include_subtasks: bool,
     pub include_done: bool,
+    pub sort: QuerySort,
+    pub sort_descending: bool,
     pub offset: usize,
     pub limit: Option<usize>,
 }
@@ -421,7 +433,7 @@ pub fn query_tasks(
     today: NaiveDate,
     me: &str,
 ) -> Vec<String> {
-    let mut keys: Vec<String> = tasks
+    let mut matched: Vec<&Task> = tasks
         .iter()
         .filter(|task| query.include_archived || !task.archived)
         .filter(|task| query.include_subtasks || task.parent.is_none())
@@ -440,8 +452,34 @@ pub fn query_tasks(
             )
         })
         .filter(|task| task.matches_query(&query.search))
-        .map(|task| task.key())
         .collect();
+    let descending = query.sort_descending;
+    match query.sort {
+        QuerySort::WorkspaceOrder => {}
+        QuerySort::Title => matched.sort_by(|a, b| {
+            let cmp = a.title.to_lowercase().cmp(&b.title.to_lowercase());
+            if descending { cmp.reverse() } else { cmp }
+        }),
+        QuerySort::DueDate => matched.sort_by(|a, b| {
+            let cmp = (a.due_date, a.due_time)
+                .cmp(&(b.due_date, b.due_time))
+                .then_with(|| a.created_at.cmp(&b.created_at));
+            if descending { cmp.reverse() } else { cmp }
+        }),
+        QuerySort::CreatedAt => matched.sort_by(|a, b| {
+            let cmp = a.created_at.cmp(&b.created_at);
+            if descending { cmp.reverse() } else { cmp }
+        }),
+        QuerySort::Status => matched.sort_by(|a, b| {
+            let cmp = a
+                .status_name
+                .to_lowercase()
+                .cmp(&b.status_name.to_lowercase())
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+            if descending { cmp.reverse() } else { cmp }
+        }),
+    }
+    let mut keys: Vec<String> = matched.iter().map(|task| task.key()).collect();
     if query.offset > 0 {
         keys.drain(..query.offset.min(keys.len()));
     }
@@ -691,6 +729,16 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(query_tasks(&tasks, &[], &paged, date(10), "You").len(), 1);
+        let sorted = TaskQuery {
+            include_done: true,
+            include_archived: true,
+            sort: QuerySort::Title,
+            sort_descending: true,
+            ..Default::default()
+        };
+        let keys = query_tasks(&tasks, &[], &sorted, date(10), "You");
+        assert!(keys[0].contains("open"), "{keys:?}");
+        assert!(keys[2].contains("arch"), "{keys:?}");
     }
 
     #[test]

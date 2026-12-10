@@ -83,6 +83,11 @@ pub enum Command {
     },
     /// Create a timestamped workspace backup.
     Backup,
+    /// List, create, and read Docs pages.
+    Docs {
+        #[command(subcommand)]
+        command: DocCommand,
+    },
     /// List, create, and submit local-first Forms.
     Forms {
         #[command(subcommand)]
@@ -100,6 +105,22 @@ pub enum Command {
     },
     /// Print machine-readable command definitions as JSON.
     Tools,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DocCommand {
+    /// List Docs pages.
+    List,
+    /// Create a Doc page.
+    Create {
+        /// Page title.
+        title: String,
+    },
+    /// Read one Doc page by id.
+    Get {
+        /// Doc id.
+        id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

@@ -271,8 +271,8 @@ building more screens.
       (`SCHEMA_VERSION`); per-release forward migrations remain.
       released version.
 - [x] **Partial:** atomic temp-file+rename writes for tasks, config, and
-      Docs. Backup-on-write and crash recovery remain.
-      from a partially written file.
+      Docs, with `.bak` backup-on-write and corrupt-file recovery.
+      Broader crash recovery remains.
 - [ ] Add deterministic serialization so Git diffs stay small and reviewable.
 - [x] **Partial:** advisory workspace lock (pid + timestamp, refreshed on
       writes, stale takeover) blocks a second live window. Merge/conflict
@@ -1502,7 +1502,8 @@ Implement every non-AI ClickUp field type:
 - [x] **Partial:** Notepad doc kind with checklist starter and
       convert-to-task. Privacy is a label only (see §24 permissions).
 - [x] **Partial:** Sheets doc kind with a grid editor over a Markdown
-      table. Formulas and linked workspace data remain.
+      table; basic formulas (arithmetic, cell refs, SUM/AVG ranges)
+      evaluate in-grid. Linked workspace data remains.
 - [x] Doc view inside a Space/Folder/List: the + View picker adds a Docs view
       tab, pages store their `location:` scope in frontmatter, and the view
       lists and creates pages for the active location. Embedded live views
@@ -1521,11 +1522,11 @@ Implement every non-AI ClickUp field type:
       backgrounds, and deletions.
 - [x] Persist boards and connectors under `whiteboards:` in
       `tasks/.maham.yaml` with autosave.
-- [ ] Still missing: highlighter/eraser, frame, image, embed, and
-      live task/Doc cards; rotate, align, distribute, group, lock, and layers;
-      edge selection and arrow styles; templates; presentation mode and export;
-      comments; private links; cross-session undo history; Whiteboard views and
-      Doc embeds.
+- [ ] Still missing: embed and live task/Doc cards; rotate, distribute,
+      group, edge selection and arrow styles; templates; presentation mode
+      and export; comments; private links; cross-session undo history;
+      Whiteboard views and Doc embeds. (Pen, highlighter, eraser, frame,
+      image, align, lock, layers, and minimap shipped.)
 
 ### 9.3 Attachments and media
 
@@ -1953,15 +1954,18 @@ Implement every non-AI ClickUp card:
 - [x] **Partial:** CSV/JSON task importer (`ImportTasks`) that round-trips
       Maham exports, creates missing Spaces/Folders/Lists, maps status,
       priority, dates, assignees, tags, body, and typed custom fields, with
-      a preview-before-import modal. Excel files and import history remain.
+      a preview-before-import modal, plus an Excel (.xlsx) importer.
+      Import history remains.
 - [x] **Partial:** Markdown/Obsidian importer (files with optional
       frontmatter become tasks).
 - [x] **Partial:** ClickUp JSON export importer (Spaces/Folders/Lists/tasks
       with status/priority/assignees/tags/dates). Comments, attachments, and
       time remain.
-- [ ] Todoist, Trello, Asana, Jira, Monday, Notion, Basecamp, Wrike, Confluence,
-      Slack importers.
-- [ ] Word/HTML/Markdown Doc importer.
+- [x] **Partial:** Todoist CSV, Trello JSON, and Asana CSV importers
+      shipped. Jira, Monday, Notion, Basecamp, Wrike, Confluence, and Slack
+      importers remain.
+- [x] **Partial:** HTML and Word (.docx) document importers create Docs
+      pages. Legacy binary .doc remains.
 - [ ] Map statuses, fields, users, tags, and dates; report skipped items.
 - [ ] Import attachments and preserve links.
 - [x] **Partial:** import skips rows whose title already exists in the target
@@ -2030,7 +2034,8 @@ Implement every non-AI ClickUp card:
       permissions.
 - [ ] Webhook subscriptions with signing, retries, and delivery logs.
 - [ ] OpenAPI/JSON schema and generated examples.
-- [ ] Keep the existing CLI; add commands for every new entity.
+- [x] **Partial:** CLI gained import/export/backup plus Docs, Forms, Chat,
+      and Sprints commands. Remaining entities keep expanding coverage.
 - [ ] CLI `--json` stability and error contract.
 - [x] **Partial:** MCP server exposing the same engine capabilities used by the
       core task, list, search, Doc, checklist, dependency, custom field, time,
@@ -2177,8 +2182,8 @@ a future localisation effort; they are not part of the local single-user build.
 - [ ] Unit tests for every engine module and command.
 - [ ] Round-trip tests for every Markdown/frontmatter shape.
 - [ ] Migration tests from every released schema.
-- [ ] Property/fuzz tests for paths, YAML, dates, recurrence, formulas, and
-      imports.
+- [x] **Partial:** deterministic fuzz round-trip for task
+      serialization (30 generated tasks). Broader property tests remain.
 - [ ] Store conformance tests for native, memory, and GitHub stores.
 - [ ] Command invariant tests: no duplicate ids, valid hierarchy, consistent
       dependencies, no orphan attachments.

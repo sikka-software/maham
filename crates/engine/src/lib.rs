@@ -33,7 +33,7 @@ pub use engine::{AttachmentUsage, AttachmentUsageFile, Engine, Theme, WorkspaceI
 pub use error::EngineError;
 pub use filter::{
     conditions_and_groups_match, conditions_match, query_tasks, Counts, DueFilter, Filter,
-    FilterCondition, ListFilter, TaskQuery,
+    FilterCondition, ListFilter, QuerySort, TaskQuery,
 };
 pub use git::{GitRepoInfo, GitService, GitStatus, SyncReport};
 pub use location::{field_display as location_display, LocationError, LocationValue};

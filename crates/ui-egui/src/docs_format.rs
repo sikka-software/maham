@@ -340,6 +340,30 @@ pub fn render_with_media(
             ui.add_space(SPACE_2);
             continue;
         }
+        if trimmed.starts_with("|| ") && !trimmed.ends_with('|') {
+            // Two-column block: `|| left || right`.
+            let segments: Vec<&str> = trimmed[3..].split(" || ").collect();
+            if segments.len() >= 2 {
+                ui.horizontal_top(|ui| {
+                    for segment in &segments {
+                        ui.vertical(|ui| {
+                            inline_label(
+                                ui,
+                                tokens,
+                                segment.trim(),
+                                12.5,
+                                tokens.text_muted,
+                                false,
+                                mentions,
+                            );
+                        });
+                        ui.add_space(16.0);
+                    }
+                });
+                ui.add_space(SPACE_2);
+                continue;
+            }
+        }
         if let Some(view_id) = trimmed
             .strip_prefix("{{view:")
             .and_then(|rest| rest.strip_suffix("}}"))
@@ -391,12 +415,20 @@ pub fn render_with_media(
                                                     .font(fonts::semibold(11.0))
                                                     .color(tokens.text_muted),
                                             );
-                                            for entry in titles {
-                                                ui.label(
-                                                    RichText::new(entry)
-                                                        .font(fonts::regular(11.5))
-                                                        .color(tokens.text),
-                                                );
+                                            for (entry_key, entry) in titles {
+                                                if ui
+                                                    .selectable_label(
+                                                        false,
+                                                        RichText::new(entry)
+                                                            .font(fonts::regular(11.5))
+                                                            .color(tokens.text),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    actions.push(PreviewAction::OpenTask(
+                                                        entry_key.clone(),
+                                                    ));
+                                                }
                                             }
                                             ui.add_space(10.0);
                                         });
@@ -404,13 +436,21 @@ pub fn render_with_media(
                                     }
                                 });
                             }
-                            for (title, status, due) in &embed.rows {
+                            for (key, title, status, due) in &embed.rows {
                                 ui.add_space(2.0);
-                                ui.label(
-                                    RichText::new(format!("{title} · {status} · {due}"))
+                                if ui
+                                    .selectable_label(
+                                        false,
+                                        RichText::new(format!(
+                                            "{title} · {status} · {due}"
+                                        ))
                                         .font(fonts::regular(11.5))
                                         .color(tokens.text_muted),
-                                );
+                                    )
+                                    .clicked()
+                                {
+                                    actions.push(PreviewAction::OpenTask(key.clone()));
+                                }
                             }
                             if embed.total > embed.rows.len() {
                                 ui.add_space(2.0);

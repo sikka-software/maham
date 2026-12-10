@@ -13,9 +13,9 @@ use maham_engine::{
 use serde_json::{json, Value};
 
 use crate::args::{
-    AuditCommand, ChatCommand, Cli, Command as CliCommand, CreateTaskArgs, FolderCommand,
-    FormCommand, ListCommand, MoveTaskArgs, SpaceCommand, SprintCommand, TaskCommand,
-    TaskListArgs, UpdateTaskArgs,
+    AuditCommand, ChatCommand, Cli, Command as CliCommand, CreateTaskArgs, DocCommand,
+    FolderCommand, FormCommand, ListCommand, MoveTaskArgs, SpaceCommand, SprintCommand,
+    TaskCommand, TaskListArgs, UpdateTaskArgs,
 };
 use crate::error::{CliError, Result};
 use crate::output;
@@ -55,6 +55,7 @@ pub fn run(cli: Cli) -> Result<()> {
             let outcome = engine.execute(Command::CreateBackup)?;
             print_notice(outcome.notice.as_deref(), "Backup created", json)
         }
+        CliCommand::Docs { command } => run_docs(&mut engine, command, json),
         CliCommand::Forms { command } => run_forms(&mut engine, command, json),
         CliCommand::Chat { command } => run_chat(&mut engine, command, json),
         CliCommand::Sprints { command } => run_sprints(&mut engine, command, json),
@@ -134,6 +135,46 @@ fn run_export(
         format,
     })?;
     print_notice(outcome.notice.as_deref(), "Exported", json_output)
+}
+
+fn run_docs(engine: &mut Engine, command: DocCommand, json_output: bool) -> Result<()> {
+    match command {
+        DocCommand::List => {
+            let docs: Vec<Value> = engine
+                .docs()
+                .iter()
+                .map(|doc| json!({ "id": doc.id, "title": doc.title, "kind": doc.kind.as_str() }))
+                .collect();
+            if json_output {
+                return output::print_json(&json!({ "ok": true, "docs": docs }));
+            }
+            for doc in engine.docs() {
+                println!("{}\t{}\t{}", doc.id, doc.title, doc.kind.label());
+            }
+            Ok(())
+        }
+        DocCommand::Create { title } => {
+            let outcome = engine.execute(Command::CreateDoc {
+                title,
+                parent: None,
+                location: None,
+            })?;
+            print_notice(outcome.notice.as_deref(), "Doc created", json_output)
+        }
+        DocCommand::Get { id } => {
+            let doc = engine
+                .doc(&id)
+                .ok_or_else(|| crate::error::CliError::new(format!("No Doc with id '{id}'")))?;
+            if json_output {
+                return output::print_json(&json!({
+                    "ok": true,
+                    "doc": { "id": doc.id, "title": doc.title, "body": doc.body },
+                }));
+            }
+            println!("{}", doc.body);
+            Ok(())
+        }
+    }
 }
 
 fn run_forms(engine: &mut Engine, command: FormCommand, json_output: bool) -> Result<()> {

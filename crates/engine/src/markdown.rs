@@ -1539,6 +1539,75 @@ mod tests {
         assert_eq!(parsed, original);
     }
 
+    /// Deterministic pseudo-random round-trip fuzz: serialize → parse must
+    /// reproduce the task exactly across varied titles, bodies, and fields.
+    #[test]
+    fn fuzz_round_trip_varied_tasks() {
+        let fragments = [
+            "plain",
+            "with \"quotes\"",
+            "café ☕",
+            "colon: value",
+            "#hashtag",
+            "[bracket]",
+            "back\\slash",
+            "emoji 🚀",
+            "a/b/c",
+            "trailing spaces   ",
+        ];
+        let mut state: u64 = 0x1234_5678_9abc_def0;
+        let mut next = move || {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) as usize
+        };
+        for iteration in 0..30 {
+            let mut task = sample();
+            task.id = format!("fuzz-{iteration}");
+            let title = format!(
+                "{} {}",
+                fragments[next() % fragments.len()],
+                fragments[next() % fragments.len()]
+            );
+            task.title = title.trim().to_owned();
+            task.body = format!(
+                "# Heading {iteration}\n\n{}\n\n- [ ] item {}",
+                fragments[next() % fragments.len()],
+                fragments[next() % fragments.len()]
+            );
+            task.tags = vec![
+                format!("tag{}", next() % 5),
+                format!("tag{}", 5 + next() % 5),
+            ];
+            task.tags.sort();
+            task.tags.dedup();
+            task.assignees =
+                vec![fragments[next() % fragments.len()].trim().to_owned()];
+            task.due_date = NaiveDate::from_ymd_opt(2026, 1 + (next() % 12) as u32, 1 + (next() % 28) as u32);
+            task.due_time = (next() % 3 == 0)
+                .then(|| chrono::NaiveTime::from_hms_opt((next() % 24) as u32, (next() % 60) as u32, 0).unwrap());
+            task.fields.insert(
+                "note".to_owned(),
+                crate::model::FieldValue::Text(fragments[next() % fragments.len()].to_owned()),
+            );
+            task.fields.insert(
+                "score".to_owned(),
+                crate::model::FieldValue::Number((next() % 1000) as f64 / 8.0),
+            );
+            task.fields.insert(
+                "flag".to_owned(),
+                crate::model::FieldValue::Bool(next() % 2 == 0),
+            );
+            task.fields.insert(
+                "labels".to_owned(),
+                crate::model::FieldValue::List(vec![fragments[next() % fragments.len()].to_owned()]),
+            );
+            let text = serialize_task(&task);
+            let parsed = parse_task(&text, &task.id)
+                .unwrap_or_else(|err| panic!("iteration {iteration} failed to parse: {err}\n{text}"));
+            assert_eq!(parsed, task, "iteration {iteration}\n{text}");
+        }
+    }
+
     #[test]
     fn round_trips_full_recurrence_rule() {
         let mut task = sample();
