@@ -42,7 +42,7 @@ use crate::palette::{
     PaletteState, TaskAction,
 };
 use crate::people::{PeoplePage, PeoplePageAction};
-use crate::platform::{Platform, WebPlatform};
+use crate::platform::{Platform, TrayAction, WebPlatform};
 use crate::settings::{
     display_local_path, CustomCommandKind, DashboardCardConfig, Preferences, SettingsAction,
     SettingsCapabilities, SettingsPage, WeekStart, WhatsNewDialog, RELEASE_NOTES_URL,
@@ -620,6 +620,8 @@ pub struct MahamApp {
     doc_comments: DocCommentsState,
     doc_history: DocHistoryState,
     last_reminder_check: Option<Instant>,
+    /// A tray-menu Quit bypasses the close-to-tray interception once.
+    tray_force_quit: bool,
     comment_page: Option<CommentPage>,
     goals_view: bool,
     whiteboards_view: bool,
@@ -1544,6 +1546,7 @@ impl MahamApp {
             doc_comments: DocCommentsState::default(),
             doc_history: DocHistoryState::default(),
             last_reminder_check: None,
+            tray_force_quit: false,
             comment_page: None,
             goals_view: false,
             whiteboards_view: false,
@@ -1638,6 +1641,9 @@ impl MahamApp {
         }
         if app.platform.initial_dashboard() {
             app.open_dashboard();
+        }
+        if app.platform.initial_quick_add() {
+            app.open_new_task_in(None);
         }
         app
     }
@@ -8090,15 +8096,28 @@ impl MahamApp {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.add_space(12.0);
-            let search_response = ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.sidebar_query)
-                        .hint_text("Search spaces, folders, lists")
-                        .desired_width((ui.available_width() - 24.0).max(80.0))
-                        .id_salt("spaces-sidebar-search"),
-                )
+            let search_response = widgets::search_input(
+                ui,
+                tokens,
+                &mut self.sidebar_query,
+                widgets::SearchInput {
+                    width: (ui.available_width() - 24.0).max(80.0),
+                    height: 30.0,
+                    text_size: 12.0,
+                    icon_size: 14.0,
+                    placeholder: "Search spaces, folders, lists",
+                    hint: None,
+                    hint_tooltip: None,
+                    id_salt: "spaces-sidebar-search",
+                    focus_ring: true,
+                    background: None,
+                },
+            );
+            search_response
+                .text
+                .clone()
                 .accessible_name("Sidebar search");
-            self.sidebar_search_focused = search_response.has_focus();
+            self.sidebar_search_focused = search_response.text.has_focus();
         });
         ui.add_space(4.0);
 
@@ -18496,6 +18515,41 @@ impl MahamApp {
                 "Pasted {pasted} task{}",
                 if pasted == 1 { "" } else { "s" }
             ));
+        }
+    }
+
+    /// Polls tray/hotkey actions and intercepts window close when the
+    /// close-to-tray preference is on.
+    fn handle_tray_and_close(&mut self, ctx: &egui::Context) {
+        if !self.tray_force_quit
+            && self.prefs.close_to_tray
+            && self.platform.supports_tray()
+            && ctx.input(|input| input.viewport().close_requested())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.toast.info("Maham is running in the tray");
+            return;
+        }
+        match self.platform.tray_action() {
+            Some(TrayAction::Open) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            Some(TrayAction::QuickAdd) => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                let list = match self.engine.list_filter() {
+                    ListFilter::List(key) => Some(key.clone()),
+                    _ => None,
+                };
+                self.open_new_task_in(list);
+            }
+            Some(TrayAction::Quit) => {
+                self.tray_force_quit = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            None => {}
         }
     }
 
@@ -34958,6 +35012,8 @@ impl MahamApp {
                 can_export: self.platform.supports_file_export(),
                 can_save_text: self.platform.supports_text_save(),
                 preferences_path: self.platform.preferences_path(),
+                can_close_to_tray: self.platform.supports_tray(),
+                launch_at_login: self.platform.launch_at_login(),
             },
         );
         if let Some(action) = action {
@@ -35541,6 +35597,30 @@ impl MahamApp {
                     Err(err) => self
                         .toast
                         .error(format!("Could not update trash retention: {err}")),
+                }
+            }
+            SettingsAction::SetLaunchAtLogin(enabled) => {
+                if self.platform.set_launch_at_login(enabled) {
+                    self.toast.success(if enabled {
+                        "Maham will launch at login"
+                    } else {
+                        "Launch at login removed"
+                    });
+                } else {
+                    self.toast.error("Could not change launch-at-login setting");
+                }
+            }
+            SettingsAction::CheckForUpdates => {
+                self.toast.info("Checking for updates…");
+                match self.platform.check_for_updates() {
+                    Ok(Some(tag)) => {
+                        self.toast.success(format!("Maham {tag} is available"));
+                        let _ = self.platform.open_external_url(&format!(
+                            "https://github.com/sikka-software/maham/releases/tag/{tag}"
+                        ));
+                    }
+                    Ok(None) => self.toast.success("Maham is up to date"),
+                    Err(err) => self.toast.error(format!("Update check failed: {err}")),
                 }
             }
             SettingsAction::ImportXlsx => {
@@ -36819,6 +36899,7 @@ impl eframe::App for MahamApp {
         self.record_recent_task();
         self.handle_task_clipboard_shortcuts(&ctx);
         self.check_reminders(&ctx);
+        self.handle_tray_and_close(&ctx);
         self.handle_git_transition();
         self.sync_preferences(&ctx);
 

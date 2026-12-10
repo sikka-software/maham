@@ -44,6 +44,10 @@ jobs:
       - name: Engine tests
         run: cargo test -p maham-engine
 
+      - name: Performance smoke (10k tasks)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo test -p maham-engine perf_10k_tasks_visible_and_search -- --ignored --nocapture
+
       - name: CLI tests
         run: cargo test -p maham-cli
 

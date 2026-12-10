@@ -17,6 +17,7 @@ maham-ui.workspace = true
 eframe.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.18"
+tray-icon = "0.28"
 
 [build-dependencies]
 winresource = "0.1"

@@ -1,0 +1,20 @@
+# Keyboard smoke: drive the shell by keyboard only after entering a list --
+# Ctrl+K opens the command palette, Escape closes it, Ctrl+J opens workspace
+# search, typing filters results, Escape returns. Run from the repository
+# root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/space-overview-workspace `
+#       --script docs/ui-lab/keyboard-smoke.txt --out target/ui-lab/keyboard-smoke
+resize 1600x1000
+click "Spaces"
+click "Errands"
+hotkey ctrl+k
+shot keyboard-palette
+key Escape
+hotkey ctrl+j
+type dentist
+shot keyboard-search
+key Escape
+assert_widget "Search"
+shot keyboard-back

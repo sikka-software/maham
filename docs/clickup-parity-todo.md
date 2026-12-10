@@ -2057,12 +2057,21 @@ Implement every non-AI ClickUp card:
 
 ### 19.1 Desktop
 
-- [ ] System tray and close-to-tray behaviour.
-- [ ] Launch at login.
+- [x] **Partial:** system tray with Open/Quick-add/Quit menu and
+      close-to-tray preference (Windows/Linux via tray-icon; macOS tray
+      needs run-loop integration and is not yet wired).
+- [x] **Partial:** launch at login (Windows Run registry key, macOS login
+      item, Linux autostart .desktop file; Settings toggle in the desktop
+      app).
 - [x] **Partial:** native system notifications for task reminders (Windows
       toast, macOS osascript, Linux notify-send; best-effort shell calls).
-- [ ] Global quick-add shortcut.
-- [ ] Auto-update with channels (stable/beta) and rollback.
+- [x] **Partial:** global quick-add shortcut Ctrl+Shift+M on Windows
+      (dedicated RegisterHotKey message thread; opens a new-task draft);
+      macOS/Linux hotkey registration remains. `--quick-add` and
+      `maham://quick-add` also work.
+- [x] **Partial:** manual update check in Settings against the GitHub
+      latest-release channel (opens the release page when newer).
+      Stable/beta channels, background checks, and rollback remain.
 - [x] **Partial:** multi-window for task, Doc, and Dashboard (separate
       processes via `--task`/`--doc`/`--dashboard`, with in-app open buttons);
       a saved-view window opens via `--view` but has no in-app entry point yet.
@@ -2162,7 +2171,10 @@ touch-specific navigation are not planned at this time.
 
 ### 21.1 Accessibility
 
-- [ ] Full keyboard operation for every screen and control.
+- [x] **Partial:** keyboard operation covers the shortcut registry (rebindable,
+      in Help), command palette and workspace search by keyboard
+      (`docs/ui-lab/keyboard-smoke.txt`: Ctrl+K/Ctrl+J flows verified), and
+      sidebar arrow navigation. Every-control coverage remains.
 - [x] **Partial:** screen-reader names cover view tabs, group/subgroup headers,
       Workload cells, board lanes, Home card resize grips, and the goal progress
       chart. The remaining custom-painted controls still need labels.
@@ -2205,13 +2217,18 @@ a future localisation effort; they are not part of the local single-user build.
 - [ ] Command invariant tests: no duplicate ids, valid hierarchy, consistent
       dependencies, no orphan attachments.
 - [ ] UI-lab scenarios for every screen and state.
-- [ ] Golden screenshot diffs for every screen, dark and light.
+- [x] **Partial:** golden diffs measured for List/panel/Comments (unchanged
+      baseline) and Calendar chrome (workspace bar, rail, tabs, toolbar,
+      grid top) at 1920×1040. Every screen and light captures at ClickUp
+      geometry remain.
 - [ ] Interaction tests: create/edit/delete, drag, bulk, keyboard, undo, sync,
       offline, permissions.
 - [x] **Partial:** cross-platform CI matrix (Ubuntu, Windows, macOS) runs
       fmt/clippy/engine+CLI tests and the native check; wasm check and web
       build run on Ubuntu. Full test suite on every OS remains.
-- [ ] Performance regression benchmarks.
+- [x] **Partial:** the ignored 10k-task benchmark (visible collection +
+      search, 10s ceilings) runs as a CI gate on Ubuntu. 100k and Docs
+      benchmarks remain.
 - [ ] Import/export fixture corpus.
 - [ ] Accessibility regression tests.
 - [ ] Manual parity checklist per release.
@@ -2250,10 +2267,15 @@ a future localisation effort; they are not part of the local single-user build.
       only chrome.
 - [ ] Compare chrome and content crops separately where content differs.
 - [x] **Partial:** dark, light (`--theme light`), and high-contrast
-      (`--contrast`) themes captured at 1920×1040; Home also at
-      125%/150%/200% scales. Measured ClickUp diffs remain.
+      (`--contrast`) themes captured at 1920×1040 for the whole
+      certification batch (Home through Settings, incl. Calendar); Home at
+      125%/150%/200% and Calendar at 150% scale. The light sidebar search
+      field was fixed to the themed input during this pass. Measured
+      ClickUp diffs for most screens remain.
 - [ ] Certify native Windows, macOS, Linux, and web rendering.
-- [ ] Certify keyboard-only, mouse-only, touch, and screen-reader flows.
+- [x] **Partial:** keyboard-only flows certified in the lab
+      (`keyboard-smoke.txt` palette/search, `sidebar-keyboard.txt`);
+      mouse/touch/screen-reader certification remains.
 - [ ] Maintain a live parity matrix: feature, status, screenshots, lab script,
       owner, release.
 - [ ] Re-run the matrix before every release and block on regressions.

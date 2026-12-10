@@ -2,6 +2,17 @@
 
 use std::path::{Path, PathBuf};
 
+/// An action requested from the system tray menu or a global hotkey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayAction {
+    /// Show/focus the main window.
+    Open,
+    /// Open a new-task draft (quick-add).
+    QuickAdd,
+    /// Quit the application.
+    Quit,
+}
+
 /// Things only a host shell can do. The UI never links against `rfd` or browser
 /// APIs directly.
 pub trait Platform: 'static {
@@ -111,6 +122,39 @@ pub trait Platform: 'static {
 
     /// Shows a native OS notification (best effort; shells without one no-op).
     fn notify(&mut self, _title: &str, _body: &str) {}
+
+    /// Whether this shell provides a system-tray icon.
+    fn supports_tray(&self) -> bool {
+        false
+    }
+
+    /// Polls for a tray-menu or global-hotkey action since the last frame.
+    fn tray_action(&mut self) -> Option<TrayAction> {
+        None
+    }
+
+    /// Whether the app is registered to launch at login; `None` when the
+    /// shell cannot manage autostart.
+    fn launch_at_login(&self) -> Option<bool> {
+        None
+    }
+
+    /// Registers or removes the login autostart entry. Returns success.
+    fn set_launch_at_login(&mut self, _enabled: bool) -> bool {
+        false
+    }
+
+    /// Checks the release channel for a newer version. `Ok(Some(tag))` when
+    /// a newer release exists, `Ok(None)` when current, `Err` on failure.
+    fn check_for_updates(&self) -> Result<Option<String>, String> {
+        Err("Update checks are only available in the desktop app".to_owned())
+    }
+
+    /// True when the shell was started for quick-add (`--quick-add` or the
+    /// global hotkey), so the app opens a new-task draft.
+    fn initial_quick_add(&mut self) -> bool {
+        false
+    }
 
     /// Loaded at startup so theme and layout choices survive a restart.
     fn load_preferences(&mut self) -> Option<String> {

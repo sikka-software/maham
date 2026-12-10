@@ -219,11 +219,7 @@ fn is_dashboard_false(value: &bool) -> bool {
 impl DashboardCardConfig {
     pub fn new(kind: &str) -> Self {
         Self {
-            id: format!(
-                "{}-{}",
-                kind,
-                chrono::Utc::now().timestamp_millis()
-            ),
+            id: format!("{}-{}", kind, chrono::Utc::now().timestamp_millis()),
             kind: kind.to_owned(),
             status: None,
             priority: None,
@@ -336,6 +332,10 @@ pub struct Preferences {
     /// Disable non-essential UI animation for motion sensitivity.
     #[serde(default)]
     pub reduce_motion: bool,
+    /// Keep the app running in the system tray when the window is closed
+    /// (desktop only; no-op where the shell has no tray).
+    #[serde(default)]
+    pub close_to_tray: bool,
     /// Local presence shown on the workspace avatar: online, away, or focus.
     #[serde(default = "default_presence")]
     pub presence: String,
@@ -726,6 +726,7 @@ impl Default for Preferences {
             gallery_size: default_gallery_size(),
             high_contrast: false,
             reduce_motion: false,
+            close_to_tray: false,
             presence: default_presence(),
             show_subtasks: true,
             new_tasks_in_current_list: true,
@@ -952,19 +953,15 @@ impl Preferences {
         normalize_inbox_ids(&mut self.inbox_cleared_entries);
         normalize_inbox_ids(&mut self.inbox_high_priority_entries);
         normalize_inbox_ids(&mut self.followed_comment_threads);
-        let followed: std::collections::BTreeSet<String> = self
-            .followed_comment_threads
-            .iter()
-            .cloned()
-            .collect();
+        let followed: std::collections::BTreeSet<String> =
+            self.followed_comment_threads.iter().cloned().collect();
         self.comment_thread_last_seen
             .retain(|id, seen| !id.trim().is_empty() && *seen > 0 && followed.contains(id));
         let cleared: std::collections::BTreeSet<String> =
             self.inbox_cleared_entries.iter().cloned().collect();
         self.inbox_snoozed_entries
             .retain(|id, until| !id.trim().is_empty() && *until > 0 && !cleared.contains(id));
-        self.inbox_read_entries
-            .retain(|id| !cleared.contains(id));
+        self.inbox_read_entries.retain(|id| !cleared.contains(id));
         self.workspace_display_name = self.workspace_display_name.trim().to_owned();
         self.workspace_description = self.workspace_description.trim().to_owned();
         if !self.workspace_slug.is_empty() && !is_valid_workspace_slug(&self.workspace_slug) {
@@ -986,10 +983,26 @@ impl Preferences {
         let mut seen = std::collections::BTreeSet::new();
         for (index, card) in self.dashboard_cards.iter_mut().enumerate() {
             card.kind = card.kind.trim().to_owned();
-            card.status = card.status.take().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
-            card.priority = card.priority.take().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
-            card.assignee = card.assignee.take().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
-            card.list = card.list.take().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
+            card.status = card
+                .status
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            card.priority = card
+                .priority
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            card.assignee = card
+                .assignee
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            card.list = card
+                .list
+                .take()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
             if let Some(height) = card.height {
                 card.height = Some(height.clamp(120.0, 900.0));
             }
@@ -1279,12 +1292,20 @@ pub struct SettingsCapabilities {
     pub can_save_text: bool,
     /// Where the shell stores `preferences.json`, when it has a file.
     pub preferences_path: Option<PathBuf>,
+    /// The shell has a system tray (close-to-tray is offered).
+    pub can_close_to_tray: bool,
+    /// Current launch-at-login state, when the shell manages autostart.
+    pub launch_at_login: Option<bool>,
 }
 
 /// Actions the settings page asks the app to perform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingsAction {
     Close,
+    /// Registers or removes login autostart (desktop shell).
+    SetLaunchAtLogin(bool),
+    /// Asks the shell to check the release channel for a newer version.
+    CheckForUpdates,
     OpenWorkspace,
     Refresh,
     SyncGit,
@@ -2101,6 +2122,8 @@ impl SettingsPage {
             can_export,
             can_save_text,
             preferences_path,
+            can_close_to_tray,
+            launch_at_login,
         } = capabilities;
         let mut action = None;
         self.load_backups(engine);
@@ -2213,7 +2236,14 @@ impl SettingsPage {
                                 self.scroll_to_lists = false;
                             }
                             personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
-                            appearance(ui, tokens, prefs);
+                            appearance(
+                                ui,
+                                tokens,
+                                prefs,
+                                can_close_to_tray,
+                                launch_at_login,
+                                &mut action,
+                            );
                             custom_commands(ui, tokens, prefs, &mut self.custom_command);
                             app_lock(
                                 ui,
@@ -4662,7 +4692,14 @@ fn custom_commands(
     );
 }
 
-fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
+fn appearance(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    prefs: &mut Preferences,
+    can_close_to_tray: bool,
+    launch_at_login: Option<bool>,
+    action: &mut Option<SettingsAction>,
+) {
     section(
         ui,
         tokens,
@@ -4716,6 +4753,59 @@ fn appearance(ui: &mut Ui, tokens: &Tokens, prefs: &mut Preferences) {
                 "Disable non-essential menu, popover, and panel animation.",
                 &mut prefs.reduce_motion,
             );
+            if can_close_to_tray {
+                ui.add_space(SPACE_4);
+                toggle_row(
+                    ui,
+                    tokens,
+                    "Close to tray",
+                    "Keep Maham running in the system tray when the window is closed. Use the tray icon to reopen or quit.",
+                    &mut prefs.close_to_tray,
+                );
+            }
+            match launch_at_login {
+                Some(enabled) => {
+                    ui.add_space(SPACE_4);
+                    setting_label(
+                        ui,
+                        tokens,
+                        "Launch at login",
+                        "Start Maham automatically when you sign in.",
+                    );
+                    ui.add_space(SPACE_2);
+                    let mut value = enabled;
+                    if ui
+                        .checkbox(&mut value, "Launch at login")
+                        .accessible_name("Launch at login")
+                        .changed()
+                    {
+                        *action = Some(SettingsAction::SetLaunchAtLogin(value));
+                    }
+                }
+                None => {
+                    ui.add_space(SPACE_4);
+                    ui.label(
+                        RichText::new(
+                            "Launch at login and the Ctrl+Shift+M quick-add shortcut are available in the desktop app.",
+                        )
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                    );
+                }
+            }
+            ui.add_space(SPACE_4);
+            if widgets::button(
+                ui,
+                tokens,
+                "Check for updates",
+                ButtonStyle::Secondary,
+                false,
+            )
+            .accessible_name("Check for updates")
+            .clicked()
+            {
+                *action = Some(SettingsAction::CheckForUpdates);
+            }
 
             ui.add_space(SPACE_4);
             setting_label(
@@ -6536,7 +6626,8 @@ fn trash(
                     *confirm_empty = false;
                     *action = Some(SettingsAction::RestoreAllTrash);
                 }
-                if widgets::button(ui, tokens, "Empty trash", ButtonStyle::Danger, false).clicked() {
+                if widgets::button(ui, tokens, "Empty trash", ButtonStyle::Danger, false).clicked()
+                {
                     *confirm_delete = None;
                     *confirm_empty = true;
                 }
@@ -6809,15 +6900,9 @@ fn backups_and_export(
                             {
                                 *action = Some(SettingsAction::RevealBackup(backup.path.clone()));
                             }
-                            if widgets::button(
-                                ui,
-                                tokens,
-                                "Restore",
-                                ButtonStyle::Ghost,
-                                false,
-                            )
-                            .accessible_name(format!("Restore backup {}", backup.name))
-                            .clicked()
+                            if widgets::button(ui, tokens, "Restore", ButtonStyle::Ghost, false)
+                                .accessible_name(format!("Restore backup {}", backup.name))
+                                .clicked()
                             {
                                 *action = Some(SettingsAction::RestoreBackup(backup.name.clone()));
                             }
@@ -6911,69 +6996,135 @@ fn backups_and_export(
             ui.add_space(SPACE_2);
             ui.horizontal_wrapped(|ui| {
                 ui.add_enabled_ui(can_export && local, |ui| {
-                    if widgets::button(ui, tokens, "Import Markdown files", ButtonStyle::Secondary, false)
-                        .accessible_name("Import Markdown files")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Import Markdown files",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Import Markdown files")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ImportMarkdownFiles);
                     }
-                    if widgets::button(ui, tokens, "Export calendar (.ics)", ButtonStyle::Secondary, false)
-                        .accessible_name("Export calendar ICS")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Export calendar (.ics)",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Export calendar ICS")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ExportCalendarIcs);
                     }
-                    if widgets::button(ui, tokens, "Import calendar (.ics)", ButtonStyle::Secondary, false)
-                        .accessible_name("Import calendar ICS")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Import calendar (.ics)",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Import calendar ICS")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ImportCalendarIcs);
                     }
-                    if widgets::button(ui, tokens, "Export workspace ZIP", ButtonStyle::Secondary, false)
-                        .accessible_name("Export workspace ZIP")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Export workspace ZIP",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Export workspace ZIP")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ExportWorkspaceZip);
                     }
-                    if widgets::button(ui, tokens, "Import Excel (.xlsx)", ButtonStyle::Secondary, false)
-                        .accessible_name("Import Excel")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Import Excel (.xlsx)",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Import Excel")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ImportXlsx);
                     }
-                    if widgets::button(ui, tokens, "Import Todoist CSV", ButtonStyle::Secondary, false)
-                        .accessible_name("Import Todoist CSV")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Import Todoist CSV",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Import Todoist CSV")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ImportTasksNamed("todoist".to_owned()));
                     }
-                    if widgets::button(ui, tokens, "Import Trello JSON", ButtonStyle::Secondary, false)
-                        .accessible_name("Import Trello JSON")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Import Trello JSON",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Import Trello JSON")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ImportTasksNamed("trello".to_owned()));
                     }
-                    if widgets::button(ui, tokens, "Import Asana CSV", ButtonStyle::Secondary, false)
-                        .accessible_name("Import Asana CSV")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Import Asana CSV",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Import Asana CSV")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ImportTasksNamed("asana".to_owned()));
                     }
-                    if widgets::button(ui, tokens, "Import HTML docs", ButtonStyle::Secondary, false)
-                        .accessible_name("Import HTML docs")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Import HTML docs",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Import HTML docs")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ImportHtmlDocs);
                     }
-                    if widgets::button(ui, tokens, "Import Word docs", ButtonStyle::Secondary, false)
-                        .accessible_name("Import Word docs")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Import Word docs",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Import Word docs")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ImportDocxFiles);
                     }
-                    if widgets::button(ui, tokens, "Import workspace ZIP", ButtonStyle::Secondary, false)
-                        .accessible_name("Import workspace ZIP")
-                        .clicked()
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Import workspace ZIP",
+                        ButtonStyle::Secondary,
+                        false,
+                    )
+                    .accessible_name("Import workspace ZIP")
+                    .clicked()
                     {
                         *action = Some(SettingsAction::ImportWorkspaceZip);
                     }
@@ -8169,6 +8320,7 @@ mod tests {
             gallery_size: "small".to_owned(),
             high_contrast: true,
             reduce_motion: true,
+            close_to_tray: true,
             presence: "focus".to_owned(),
             show_subtasks: false,
             new_tasks_in_current_list: false,
@@ -8998,8 +9150,11 @@ mod tests {
                 "default dashboard cards are missing {id}"
             );
         }
-        let mut unique: Vec<String> =
-            prefs.dashboard_cards.iter().map(|card| card.id.clone()).collect();
+        let mut unique: Vec<String> = prefs
+            .dashboard_cards
+            .iter()
+            .map(|card| card.id.clone())
+            .collect();
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), prefs.dashboard_cards.len());

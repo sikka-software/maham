@@ -13,7 +13,273 @@ struct DesktopPlatform {
     initial_view: Option<String>,
     initial_location: Option<String>,
     initial_dashboard: bool,
+    initial_quick_add: bool,
     active_workspace: Option<PathBuf>,
+    /// Kept alive for the process lifetime; `None` where tray creation failed
+    /// or is unsupported (macOS needs run-loop integration).
+    tray: Option<tray_icon::TrayIcon>,
+    tray_actions: std::sync::mpsc::Receiver<String>,
+}
+
+/// Creates the tray icon and menu, forwarding menu ids to `sender`.
+#[cfg(not(target_os = "macos"))]
+fn create_tray(_sender: std::sync::mpsc::Sender<String>) -> Option<tray_icon::TrayIcon> {
+    use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tray_icon::{Icon, TrayIconBuilder};
+    // Menu events are polled via `MenuEvent::receiver()` in `tray_action`.
+    let open = MenuItem::with_id("maham-open", "Open Maham", true, None);
+    let quick = MenuItem::with_id("maham-quick-add", "Quick add (Ctrl+Shift+M)", true, None);
+    let quit = MenuItem::with_id("maham-quit", "Quit Maham", true, None);
+    let menu = Menu::new();
+    let _ = menu.append(&open);
+    let _ = menu.append(&quick);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&quit);
+    let icon_data = app_icon();
+    let icon = Icon::from_rgba(icon_data.rgba, icon_data.width, icon_data.height).ok()?;
+    TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_tooltip("Maham")
+        .with_icon(icon)
+        .build()
+        .ok()
+}
+
+#[cfg(target_os = "macos")]
+fn create_tray(_sender: std::sync::mpsc::Sender<String>) -> Option<tray_icon::TrayIcon> {
+    None
+}
+
+/// Windows global quick-add hotkey (Ctrl+Shift+M) on its own message thread.
+#[cfg(target_os = "windows")]
+fn spawn_hotkey_thread(sender: std::sync::mpsc::Sender<String>) {
+    std::thread::spawn(move || {
+        #[repr(C)]
+        struct Msg {
+            hwnd: *mut std::ffi::c_void,
+            message: u32,
+            wparam: usize,
+            lparam: isize,
+            time: u32,
+            pt: (i32, i32),
+        }
+        extern "system" {
+            fn RegisterHotKey(hwnd: *mut std::ffi::c_void, id: i32, modifiers: u32, vk: u32)
+                -> i32;
+            fn GetMessageW(msg: *mut Msg, hwnd: *mut std::ffi::c_void, min: u32, max: u32) -> i32;
+            fn TranslateMessage(msg: *const Msg) -> i32;
+            fn DispatchMessageW(msg: *const Msg) -> isize;
+        }
+        const MOD_CONTROL: u32 = 0x0002;
+        const MOD_SHIFT: u32 = 0x0001;
+        const MOD_NOSAVE: u32 = 0x0004;
+        const VK_M: u32 = 0x4D;
+        const WM_HOTKEY: u32 = 0x0312;
+        unsafe {
+            if RegisterHotKey(
+                std::ptr::null_mut(),
+                1,
+                MOD_CONTROL | MOD_SHIFT | MOD_NOSAVE,
+                VK_M,
+            ) == 0
+            {
+                return;
+            }
+            let mut msg = Msg {
+                hwnd: std::ptr::null_mut(),
+                message: 0,
+                wparam: 0,
+                lparam: 0,
+                time: 0,
+                pt: (0, 0),
+            };
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                if msg.message == WM_HOTKEY {
+                    let _ = sender.send("maham-quick-add".to_owned());
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn spawn_hotkey_thread(_sender: std::sync::mpsc::Sender<String>) {}
+
+/// Current login-autostart state; `None` where unsupported.
+fn launch_at_login_state() -> Option<bool> {
+    #[cfg(target_os = "windows")]
+    {
+        let ok = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "Maham",
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        Some(ok)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let output = std::process::Command::new("osascript")
+            .args([
+                "-e",
+                "tell application \"System Events\" to get the name of every login item",
+            ])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        Some(text.split(',').any(|name| name.trim() == "Maham"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let path = autostart_desktop_path()?;
+        Some(path.is_file())
+    }
+    #[cfg(not(any(target_os = "windows", unix)))]
+    {
+        None
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn autostart_desktop_path() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/autostart/maham.desktop"))
+}
+
+/// Registers or removes login autostart; false on failure/unsupported.
+fn set_launch_at_login_state(enabled: bool) -> bool {
+    let Ok(executable) = std::env::current_exe() else {
+        return false;
+    };
+    #[cfg(target_os = "windows")]
+    {
+        if enabled {
+            std::process::Command::new("reg")
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "Maham",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &format!("\"{}\"", executable.display()),
+                    "/f",
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
+        } else {
+            std::process::Command::new("reg")
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "Maham",
+                    "/f",
+                ])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let path = executable
+            .display()
+            .to_string()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let script = if enabled {
+            format!(
+                "tell application \"System Events\" to make login item at end with properties {{name:\"Maham\", path:\"{path}\", hidden:false}}"
+            )
+        } else {
+            "tell application \"System Events\" to delete (every login item whose name is \"Maham\")"
+                .to_owned()
+        };
+        std::process::Command::new("osascript")
+            .args(["-e", &script])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let Some(path) = autostart_desktop_path() else {
+            return false;
+        };
+        if enabled {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(
+                &path,
+                format!(
+                    "[Desktop Entry]\nType=Application\nName=Maham\nExec=\"{}\"\nTerminal=false\n",
+                    executable.display()
+                ),
+            )
+            .is_ok()
+        } else {
+            std::fs::remove_file(&path).is_ok() || !path.exists()
+        }
+    }
+    #[cfg(not(any(target_os = "windows", unix)))]
+    {
+        let _ = enabled;
+        false
+    }
+}
+
+/// Extracts the first `"tag_name": "…"` value from a GitHub release payload.
+fn latest_release_tag(payload: &str) -> Option<String> {
+    let start = payload.find("\"tag_name\"")? + "\"tag_name\"".len();
+    let rest = &payload[start..];
+    let value_start = rest.find('"')? + 1;
+    let rest = &rest[value_start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_owned())
+}
+
+fn check_for_updates_inner() -> Result<Option<String>, String> {
+    let url = "https://api.github.com/repos/sikka-software/maham/releases/latest";
+    let output = std::process::Command::new("curl")
+        .args([
+            "-s",
+            "--max-time",
+            "10",
+            "-H",
+            "Accept: application/vnd.github+json",
+            url,
+        ])
+        .output()
+        .map_err(|err| format!("could not run curl: {err}"))?;
+    if !output.status.success() {
+        return Err("the update server could not be reached".to_owned());
+    }
+    let payload = String::from_utf8_lossy(&output.stdout);
+    let tag = latest_release_tag(&payload)
+        .ok_or_else(|| "unexpected response from the update server".to_owned())?;
+    let current = format!("v{}", env!("CARGO_PKG_VERSION"));
+    if tag == current {
+        Ok(None)
+    } else {
+        Ok(Some(tag))
+    }
 }
 
 impl DesktopPlatform {
@@ -273,6 +539,46 @@ impl Platform for DesktopPlatform {
         notify_desktop(title, body);
     }
 
+    fn supports_tray(&self) -> bool {
+        self.tray.is_some()
+    }
+
+    fn tray_action(&mut self) -> Option<maham_ui::TrayAction> {
+        use tray_icon::menu::MenuEvent;
+        // Hotkey thread first, then tray-menu events.
+        if let Ok(id) = self.tray_actions.try_recv() {
+            return match id.as_str() {
+                "maham-open" => Some(maham_ui::TrayAction::Open),
+                "maham-quit" => Some(maham_ui::TrayAction::Quit),
+                _ => Some(maham_ui::TrayAction::QuickAdd),
+            };
+        }
+        match MenuEvent::receiver().try_recv() {
+            Ok(event) => match event.id.0.as_str() {
+                "maham-open" => Some(maham_ui::TrayAction::Open),
+                "maham-quit" => Some(maham_ui::TrayAction::Quit),
+                _ => Some(maham_ui::TrayAction::QuickAdd),
+            },
+            Err(_) => None,
+        }
+    }
+
+    fn launch_at_login(&self) -> Option<bool> {
+        launch_at_login_state()
+    }
+
+    fn set_launch_at_login(&mut self, enabled: bool) -> bool {
+        set_launch_at_login_state(enabled)
+    }
+
+    fn check_for_updates(&self) -> Result<Option<String>, String> {
+        check_for_updates_inner()
+    }
+
+    fn initial_quick_add(&mut self) -> bool {
+        std::mem::take(&mut self.initial_quick_add)
+    }
+
     fn open_task_window(&mut self, workspace: Option<&Path>, key: &str) -> bool {
         self.spawn_window(workspace, "--task", key)
     }
@@ -347,6 +653,7 @@ struct Startup {
     view: Option<String>,
     location: Option<String>,
     dashboard: bool,
+    quick_add: bool,
 }
 
 /// Parses a `maham://` deep link into startup fields.
@@ -365,6 +672,8 @@ fn apply_deep_link(startup: &mut Startup, url: &str) {
         startup.location = Some(format!("space:{name}"));
     } else if rest == "dashboard" {
         startup.dashboard = true;
+    } else if rest == "quick-add" || rest == "new-task" {
+        startup.quick_add = true;
     }
 }
 
@@ -406,6 +715,7 @@ fn parse_startup_args<I: Iterator<Item = String>>(args: I) -> Startup {
             "--doc" => startup.doc = iter.next(),
             "--view" => startup.view = iter.next(),
             "--dashboard" => startup.dashboard = true,
+            "--quick-add" => startup.quick_add = true,
             other if other.starts_with("maham://") => {
                 apply_deep_link(&mut startup, other);
             }
@@ -463,11 +773,16 @@ fn main() -> eframe::Result<()> {
         view: initial_view,
         location: initial_location,
         dashboard: initial_dashboard,
+        quick_add: initial_quick_add,
     } = startup;
     let task_window = initial_task.is_some()
         || initial_doc.is_some()
         || initial_view.is_some()
-        || initial_dashboard;
+        || initial_dashboard
+        || initial_quick_add;
+    let (tray_tx, tray_rx) = std::sync::mpsc::channel::<String>();
+    spawn_hotkey_thread(tray_tx.clone());
+    let tray = create_tray(tray_tx);
 
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -503,7 +818,10 @@ fn main() -> eframe::Result<()> {
                     initial_view,
                     initial_location,
                     initial_dashboard,
+                    initial_quick_add,
                     active_workspace: None,
+                    tray,
+                    tray_actions: tray_rx,
                 }),
             )))
         }),
@@ -531,6 +849,12 @@ mod tests {
         assert_eq!(linked.location.as_deref(), Some("list:Work/Design"));
         apply_deep_link(&mut linked, "maham://view/abc-123");
         assert_eq!(linked.view.as_deref(), Some("abc-123"));
+        apply_deep_link(&mut linked, "maham://quick-add");
+        assert!(linked.quick_add);
+        assert_eq!(
+            latest_release_tag("{\"tag_name\":\"v0.6.0\",\"name\":\"x\"}").as_deref(),
+            Some("v0.6.0")
+        );
     }
 
     #[test]

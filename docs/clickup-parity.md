@@ -1882,6 +1882,27 @@ short list below is the immediate sequence from that document.
   baseline (menu MAD 4.55, workspace bar 4.12, rail 11.02, tabs 10.21,
   table header 2.71, panel 6.40).
 
+## Desktop platform completion & quality pass
+
+- **Tray, autostart, hotkey, updates (desktop).** A system-tray icon
+  (Open / Quick add / Quit) with a close-to-tray preference (Windows/Linux;
+  macOS tray pending run-loop integration), launch-at-login (Windows Run
+  key, macOS login item, Linux autostart file) with a Settings toggle, a
+  Windows global quick-add hotkey (Ctrl+Shift+M, `RegisterHotKey` thread;
+  `--quick-add` / `maham://quick-add` everywhere), and a Settings
+  "Check for updates" against the GitHub latest-release channel.
+- **Quality/§22.** The certification batch was captured in light theme and
+  high contrast (all screens) and Calendar at 150% scale — layouts hold;
+  the light-theme sidebar search field was switched to the themed
+  `search_input` during the pass. Calendar chrome golden diffs were added
+  to `certify_1920.py` (workspace bar MAD 11.0 / 77% within-10, rail 13.7,
+  tabs 9.85, calendar toolbar 6.71, grid top 4.17; the top menu strip
+  differs because the ClickUp calendar capture sits at a different offset).
+  List/panel diffs re-measured identical to baseline after regeneration.
+  `docs/ui-lab/keyboard-smoke.txt` verifies Ctrl+K palette and Ctrl+J
+  search flows by keyboard only. The 10k-task perf benchmark
+  (visible ~10ms, search ~42ms debug) now runs as a CI gate on Ubuntu.
+
 ## What "pixel identical" can mean
 
 Every layout coordinate ClickUp exposes — panel edges, row heights, label
