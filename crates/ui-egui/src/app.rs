@@ -343,6 +343,8 @@ enum InboxFilter {
     All,
     Assigned,
     Comments,
+    Mentions,
+    Reminders,
     Updates,
 }
 
@@ -560,6 +562,10 @@ pub struct MahamApp {
     inbox_view: bool,
     inbox_task_open: bool,
     inbox_filter: InboxFilter,
+    personal_reminder_title: String,
+    personal_reminder_date: String,
+    personal_reminder_time: String,
+    personal_reminder_recurrence: String,
     inbox_selected_entries: HashSet<String>,
     dashboard_view: bool,
     docs_view: bool,
@@ -1491,6 +1497,13 @@ impl MahamApp {
             inbox_view: false,
             inbox_task_open: false,
             inbox_filter: InboxFilter::All,
+            personal_reminder_title: String::new(),
+            personal_reminder_date: chrono::Local::now()
+                .date_naive()
+                .format("%Y-%m-%d")
+                .to_string(),
+            personal_reminder_time: "09:00".to_owned(),
+            personal_reminder_recurrence: String::new(),
             inbox_selected_entries: HashSet::new(),
             dashboard_view: false,
             docs_view: false,
@@ -18597,7 +18610,7 @@ impl MahamApp {
                 }
             }
             if let Err(err) = self.engine.execute(Command::UpdateTask {
-                key,
+                key: key.clone(),
                 patch: TaskPatch {
                     reminders: Some(reminders),
                     ..Default::default()
@@ -18609,10 +18622,54 @@ impl MahamApp {
             let due_label = due
                 .map(|due| format!(" is due {}", due.format("%b %-d")))
                 .unwrap_or_default();
-            self.toast.info(format!("Reminder · {title}{due_label}"));
-            self.platform
-                .notify("Maham reminder", &format!("{title}{due_label}"));
+            let body = format!("{title}{due_label}");
+            self.deliver_reminder_alert(&body, Some(key));
         }
+        // Personal reminders due now fire on the same gated path.
+        let now_utc = chrono::Utc::now();
+        let due_personal: Vec<maham_engine::PersonalReminder> = self
+            .engine
+            .personal_reminders()
+            .iter()
+            .filter(|reminder| !reminder.done && !reminder.fired && reminder.at <= now_utc)
+            .cloned()
+            .collect();
+        for reminder in due_personal {
+            if let Err(err) = self.engine.execute(Command::FirePersonalReminder {
+                id: reminder.id.clone(),
+            }) {
+                self.toast
+                    .error(format!("Could not mark reminder as fired: {err}"));
+                continue;
+            }
+            self.deliver_reminder_alert(&reminder.title, None);
+        }
+    }
+
+    /// Delivers one reminder alert honoring focus mode and the desktop-alert
+    /// preference, and records it in the notification log either way.
+    fn deliver_reminder_alert(&mut self, body: &str, task_key: Option<String>) {
+        let focus = self.prefs.focus_active_now();
+        let channel = if focus {
+            "Muted (focus)".to_owned()
+        } else if self.prefs.notify_desktop {
+            "Desktop".to_owned()
+        } else {
+            "In-app".to_owned()
+        };
+        if !focus {
+            self.toast.info(format!("Reminder · {body}"));
+            if self.prefs.notify_desktop {
+                self.platform.notify("Maham reminder", body);
+            }
+        }
+        self.prefs
+            .record_notification(crate::settings::NotificationLogEntry {
+                at_ms: chrono::Utc::now().timestamp_millis(),
+                title: body.to_owned(),
+                channel,
+                task_key,
+            });
     }
 
     fn inbox_items(&self) -> Vec<InboxItem> {
@@ -18644,8 +18701,28 @@ impl MahamApp {
             .count()
     }
 
-    /// Unread badge value. Quiet hours hide the badge without hiding items.
+    /// Unread badge value. Quiet hours hide the badge without hiding items;
+    /// focus mode keeps only unread mentions badged.
     fn inbox_badge_count(&self) -> usize {
+        if self.prefs.focus_active_now() {
+            let since = self.prefs.last_inbox_seen;
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            return self
+                .inbox_items()
+                .iter()
+                .filter(|item| {
+                    item.mentions_me
+                        && !self.prefs.inbox_cleared_entries.contains(&item.entry.id)
+                        && self
+                            .prefs
+                            .inbox_snoozed_entries
+                            .get(&item.entry.id)
+                            .is_none_or(|until| *until <= now_ms)
+                        && !self.prefs.inbox_read_entries.contains(&item.entry.id)
+                        && item.entry.created_at.timestamp_millis() > since
+                })
+                .count();
+        }
         if self.prefs.quiet_hours_active_now() {
             0
         } else {
@@ -18840,6 +18917,392 @@ impl MahamApp {
         let _ = self.engine.execute(Command::SelectTask { key: None });
     }
 
+    /// The Inbox Reminders tab: personal reminders (create/snooze/complete/
+    /// delete), upcoming task reminders, and the notification log.
+    fn show_inbox_reminders(&mut self, ui: &mut Ui, tokens: &Tokens) {
+        let mut complete_personal: Vec<String> = Vec::new();
+        let mut delete_personal: Vec<String> = Vec::new();
+        let mut snooze_personal: Vec<String> = Vec::new();
+        let mut create_personal = false;
+        let mut task_snooze: Vec<(String, Vec<maham_engine::Reminder>, String)> = Vec::new();
+        let mut task_dismiss: Vec<(String, Vec<maham_engine::Reminder>, String)> = Vec::new();
+        let mut clear_log = false;
+        let now_utc = chrono::Utc::now();
+        let now_local = chrono::Local::now().naive_local();
+
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("Personal reminders")
+                .font(fonts::semibold(14.0))
+                .color(tokens.text),
+        );
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.personal_reminder_title)
+                    .hint_text("Reminder title")
+                    .desired_width(220.0)
+                    .id_salt("personal-reminder-title"),
+            )
+            .accessible_name("Personal reminder title");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.personal_reminder_date)
+                    .hint_text("YYYY-MM-DD")
+                    .desired_width(110.0)
+                    .id_salt("personal-reminder-date"),
+            )
+            .accessible_name("Personal reminder date");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.personal_reminder_time)
+                    .hint_text("HH:MM")
+                    .desired_width(70.0)
+                    .id_salt("personal-reminder-time"),
+            )
+            .accessible_name("Personal reminder time");
+            let recurrence_label = match self.personal_reminder_recurrence.as_str() {
+                "daily" => "Daily",
+                "weekly" => "Weekly",
+                _ => "Once",
+            };
+            if widgets::button(ui, tokens, recurrence_label, ButtonStyle::Ghost, false)
+                .accessible_name("Reminder recurrence")
+                .on_hover_text("Cycle recurrence: once, daily, weekly")
+                .clicked()
+            {
+                self.personal_reminder_recurrence = match self.personal_reminder_recurrence.as_str()
+                {
+                    "daily" => "weekly".to_owned(),
+                    "weekly" => String::new(),
+                    _ => "daily".to_owned(),
+                };
+            }
+            if widgets::button(ui, tokens, "Create reminder", ButtonStyle::Secondary, false)
+                .accessible_name("Create personal reminder")
+                .clicked()
+            {
+                create_personal = true;
+            }
+        });
+        ui.add_space(8.0);
+
+        let mut personal: Vec<maham_engine::PersonalReminder> = self
+            .engine
+            .personal_reminders()
+            .iter()
+            .filter(|reminder| !reminder.done)
+            .cloned()
+            .collect();
+        personal.sort_by_key(|reminder| reminder.at);
+        if personal.is_empty() {
+            ui.label(
+                RichText::new("No personal reminders. Create one above.")
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+            );
+        }
+        for reminder in &personal {
+            let when = reminder
+                .at
+                .with_timezone(&chrono::Local)
+                .format("%b %-d, %H:%M")
+                .to_string();
+            let overdue = reminder.at <= now_utc;
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(&reminder.title)
+                        .font(fonts::medium(12.5))
+                        .color(tokens.text),
+                );
+                ui.label(
+                    RichText::new(when)
+                        .font(fonts::regular(11.5))
+                        .color(if overdue {
+                            tokens.danger
+                        } else {
+                            tokens.text_muted
+                        }),
+                );
+                if overdue {
+                    ui.label(
+                        RichText::new("Overdue")
+                            .font(fonts::semibold(10.5))
+                            .color(tokens.danger),
+                    );
+                }
+                if reminder.fired {
+                    ui.label(
+                        RichText::new("Fired")
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                    );
+                }
+                if !reminder.recurrence.is_empty() {
+                    ui.label(
+                        RichText::new(reminder.recurrence.clone())
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_muted),
+                    );
+                }
+                if !reminder.assignee.is_empty() {
+                    ui.label(
+                        RichText::new(format!("for {}", reminder.assignee))
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_muted),
+                    );
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .small_button("Delete")
+                        .accessible_name(format!("Delete reminder {}", reminder.title))
+                        .clicked()
+                    {
+                        delete_personal.push(reminder.id.clone());
+                    }
+                    if ui
+                        .small_button("Done")
+                        .accessible_name(format!("Complete reminder {}", reminder.title))
+                        .clicked()
+                    {
+                        complete_personal.push(reminder.id.clone());
+                    }
+                    if ui
+                        .small_button("Snooze 1h")
+                        .accessible_name(format!("Snooze reminder {}", reminder.title))
+                        .clicked()
+                    {
+                        snooze_personal.push(reminder.id.clone());
+                    }
+                });
+            });
+            ui.add_space(2.0);
+        }
+
+        ui.add_space(14.0);
+        ui.label(
+            RichText::new("Task reminders")
+                .font(fonts::semibold(14.0))
+                .color(tokens.text),
+        );
+        ui.add_space(6.0);
+        let mut task_rows: Vec<(String, String, String, Vec<maham_engine::Reminder>, String)> =
+            Vec::new();
+        for task in self.engine.tasks() {
+            if task.is_done() || task.archived {
+                continue;
+            }
+            for reminder in &task.reminders {
+                if reminder.fired {
+                    continue;
+                }
+                let fire = reminder
+                    .fire_at(task.due_date)
+                    .map(|time| time.format("%b %-d, %H:%M").to_string())
+                    .unwrap_or_else(|| reminder.label());
+                task_rows.push((
+                    task.key(),
+                    task.title.clone(),
+                    fire,
+                    task.reminders.clone(),
+                    reminder.id.clone(),
+                ));
+            }
+        }
+        task_rows.sort_by(|a, b| a.2.cmp(&b.2));
+        if task_rows.is_empty() {
+            ui.label(
+                RichText::new("No upcoming task reminders.")
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+            );
+        }
+        for (key, title, fire, reminders, reminder_id) in &task_rows {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(title)
+                        .font(fonts::medium(12.5))
+                        .color(tokens.text),
+                );
+                ui.label(
+                    RichText::new(fire)
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .small_button("Dismiss")
+                        .accessible_name(format!("Dismiss reminder for {title}"))
+                        .clicked()
+                    {
+                        task_dismiss.push((key.clone(), reminders.clone(), reminder_id.clone()));
+                    }
+                    if ui
+                        .small_button("Snooze 1h")
+                        .accessible_name(format!("Snooze reminder for {title}"))
+                        .clicked()
+                    {
+                        task_snooze.push((key.clone(), reminders.clone(), reminder_id.clone()));
+                    }
+                });
+            });
+            ui.add_space(2.0);
+        }
+
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Recent notifications")
+                    .font(fonts::semibold(14.0))
+                    .color(tokens.text),
+            );
+            if !self.prefs.notification_log.is_empty() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Clear notification log",
+                        ButtonStyle::Ghost,
+                        false,
+                    )
+                    .accessible_name("Clear notification log")
+                    .clicked()
+                    {
+                        clear_log = true;
+                    }
+                });
+            }
+        });
+        ui.add_space(6.0);
+        if self.prefs.notification_log.is_empty() {
+            ui.label(
+                RichText::new("No notifications delivered yet.")
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_faint),
+            );
+        }
+        for entry in self.prefs.notification_log.iter().rev().take(10) {
+            let when = chrono::DateTime::from_timestamp_millis(entry.at_ms)
+                .map(|time| {
+                    time.with_timezone(&chrono::Local)
+                        .format("%b %-d, %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(entry.title.clone())
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text),
+                );
+                ui.label(
+                    RichText::new(format!("{when} · {}", entry.channel))
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            });
+            ui.add_space(2.0);
+        }
+
+        if clear_log {
+            self.prefs.notification_log.clear();
+        }
+        if create_personal {
+            let title = self.personal_reminder_title.trim().to_owned();
+            let date =
+                chrono::NaiveDate::parse_from_str(self.personal_reminder_date.trim(), "%Y-%m-%d")
+                    .unwrap_or_else(|_| now_local.date());
+            let time =
+                chrono::NaiveTime::parse_from_str(self.personal_reminder_time.trim(), "%H:%M")
+                    .unwrap_or_else(|_| {
+                        chrono::NaiveTime::from_hms_opt(9, 0, 0).expect("valid time")
+                    });
+            let local = date.and_time(time);
+            use chrono::TimeZone;
+            let at = chrono::Local
+                .from_local_datetime(&local)
+                .earliest()
+                .map(|time| time.with_timezone(&chrono::Utc))
+                .unwrap_or_else(|| chrono::Utc::now());
+            if title.is_empty() {
+                self.toast.error("A reminder needs a title");
+            } else {
+                let mut reminder = maham_engine::PersonalReminder::new(title, at);
+                reminder.recurrence = self.personal_reminder_recurrence.clone();
+                match self
+                    .engine
+                    .execute(Command::CreatePersonalReminder { reminder })
+                {
+                    Ok(_) => {
+                        self.personal_reminder_title.clear();
+                        self.toast.success("Reminder created");
+                    }
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not create reminder: {err}")),
+                }
+            }
+        }
+        for id in snooze_personal {
+            let at = chrono::Utc::now() + chrono::Duration::hours(1);
+            if let Err(err) = self
+                .engine
+                .execute(Command::ReschedulePersonalReminder { id, at })
+            {
+                self.toast
+                    .error(format!("Could not snooze reminder: {err}"));
+            }
+        }
+        for id in complete_personal {
+            if let Err(err) = self
+                .engine
+                .execute(Command::CompletePersonalReminder { id })
+            {
+                self.toast
+                    .error(format!("Could not complete reminder: {err}"));
+            }
+        }
+        for id in delete_personal {
+            if let Err(err) = self.engine.execute(Command::DeletePersonalReminder { id }) {
+                self.toast
+                    .error(format!("Could not delete reminder: {err}"));
+            }
+        }
+        for (key, mut reminders, reminder_id) in task_snooze {
+            for reminder in &mut reminders {
+                if reminder.id == reminder_id {
+                    reminder.at = Some(chrono::Utc::now() + chrono::Duration::hours(1));
+                    reminder.fired = false;
+                }
+            }
+            if let Err(err) = self.engine.execute(Command::UpdateTask {
+                key,
+                patch: TaskPatch {
+                    reminders: Some(reminders),
+                    ..Default::default()
+                },
+            }) {
+                self.toast
+                    .error(format!("Could not snooze reminder: {err}"));
+            }
+        }
+        for (key, mut reminders, reminder_id) in task_dismiss {
+            for reminder in &mut reminders {
+                if reminder.id == reminder_id {
+                    reminder.fired = true;
+                }
+            }
+            if let Err(err) = self.engine.execute(Command::UpdateTask {
+                key,
+                patch: TaskPatch {
+                    reminders: Some(reminders),
+                    ..Default::default()
+                },
+            }) {
+                self.toast
+                    .error(format!("Could not dismiss reminder: {err}"));
+            }
+        }
+    }
+
     fn show_inbox(&mut self, ui: &mut Ui, tokens: &Tokens) {
         // Prune expired snoozes; cleared/expired items leave the list.
         let now_ms = chrono::Utc::now().timestamp_millis();
@@ -18866,6 +19329,7 @@ impl MahamApp {
             .collect();
         let enabled = self.prefs.notify_inapp;
         let quiet = enabled && self.prefs.quiet_hours_active_now();
+        let focus = enabled && self.prefs.focus_active_now();
         let unread = self.unread_inbox_count();
         let marked = self.prefs.last_inbox_seen;
         let hidden_by_settings = !self.prefs.notify_assignments
@@ -18891,6 +19355,15 @@ impl MahamApp {
                 let noun = if unread == 1 { "update" } else { "updates" };
                 let summary = if !enabled {
                     "In-app notifications are off".to_owned()
+                } else if focus {
+                    let until = chrono::DateTime::from_timestamp_millis(self.prefs.focus_until_ms)
+                        .map(|time| {
+                            time.with_timezone(&chrono::Local)
+                                .format("%H:%M")
+                                .to_string()
+                        })
+                        .unwrap_or_default();
+                    format!("Focus mode until {until} · only mentions highlight")
                 } else if unread == 0 {
                     if quiet {
                         format!("Quiet hours until {}", self.prefs.quiet_end)
@@ -18971,8 +19444,67 @@ impl MahamApp {
             ui.add_space(10.0);
         }
 
+        if focus {
+            Frame::NONE
+                .fill(tokens.panel_alt)
+                .stroke(Stroke::new(1.0, tokens.border))
+                .corner_radius(CornerRadius::same(RADIUS_SM))
+                .inner_margin(Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (icon, _) =
+                            ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
+                        widgets::paint_icon(
+                            ui.painter(),
+                            icon,
+                            Icon::Bell,
+                            tokens.text_faint,
+                            tokens.panel_alt,
+                        );
+                        ui.label(
+                            RichText::new(
+                                "Focus mode is on. Reminder alerts are muted and kept in the notification log; mentions still highlight.",
+                            )
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::button(
+                                ui,
+                                tokens,
+                                "Turn off focus",
+                                ButtonStyle::Ghost,
+                                false,
+                            )
+                            .accessible_name("Turn off focus mode")
+                            .clicked()
+                            {
+                                self.prefs.focus_until_ms = 0;
+                            }
+                        });
+                    });
+                });
+            ui.add_space(10.0);
+        }
+
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
+            let reminder_count = self
+                .engine
+                .personal_reminders()
+                .iter()
+                .filter(|reminder| !reminder.done)
+                .count()
+                + self
+                    .engine
+                    .tasks()
+                    .iter()
+                    .filter(|task| {
+                        !task.is_done()
+                            && !task.archived
+                            && task.reminders.iter().any(|reminder| !reminder.fired)
+                    })
+                    .count();
             let counts = [
                 items.len(),
                 items
@@ -18983,6 +19515,8 @@ impl MahamApp {
                     .iter()
                     .filter(|item| item.entry.kind == "comment")
                     .count(),
+                items.iter().filter(|item| item.mentions_me).count(),
+                reminder_count,
                 items
                     .iter()
                     .filter(|item| item.entry.kind != "assignees" && item.entry.kind != "comment")
@@ -18992,6 +19526,8 @@ impl MahamApp {
                 (InboxFilter::All, "All"),
                 (InboxFilter::Assigned, "Assigned"),
                 (InboxFilter::Comments, "Comments"),
+                (InboxFilter::Mentions, "Mentions"),
+                (InboxFilter::Reminders, "Reminders"),
                 (InboxFilter::Updates, "Updates"),
             ]
             .into_iter()
@@ -19045,12 +19581,17 @@ impl MahamApp {
         ui.add_space(2.0);
 
         let visible_total = items.len();
+        if self.inbox_filter == InboxFilter::Reminders {
+            self.show_inbox_reminders(ui, tokens);
+            return;
+        }
         let mut filtered: Vec<InboxItem> = items
             .into_iter()
             .filter(|item| match self.inbox_filter {
-                InboxFilter::All => true,
+                InboxFilter::All | InboxFilter::Reminders => true,
                 InboxFilter::Assigned => item.entry.kind == "assignees",
                 InboxFilter::Comments => item.entry.kind == "comment",
+                InboxFilter::Mentions => item.mentions_me,
                 InboxFilter::Updates => {
                     item.entry.kind != "assignees" && item.entry.kind != "comment"
                 }

@@ -1369,8 +1369,9 @@ Implement every non-AI ClickUp field type:
       and read/unread via a persisted last-seen timestamp, with per-item
       Mark read, Snooze (1 day, persisted), Clear, and Priority hover
       actions. High-priority entries sort first and show a flag.
-- [ ] **Partial:** All/Assigned/Comments/Updates tabs are implemented. Mentions,
-      reminders, and requests remain.
+- [x] **Partial:** All/Assigned/Comments/Mentions/Reminders/Updates tabs are
+      implemented. The Requests tab remains (permission requests are out
+      per §24).
 - [x] **Partial:** Mark all read, per-item read/unread, snooze (1 day),
       clear, Restore cleared, Unsnooze all, checkbox bulk selection, and
       bulk read/unread/snooze/clear/priority actions are implemented
@@ -1379,9 +1380,14 @@ Implement every non-AI ClickUp field type:
       follower list from the header popover (`watchers:` frontmatter,
       ToggleDocWatcher for registry people and typed names).
 - [x] In-app notification settings per event with mentions and quiet hours.
-- [ ] Desktop, browser, and email notification channels.
-- [ ] Focus mode / mute status with expiry; urgent-DM exceptions.
-- [ ] Desktop and browser push notifications.
+- [x] **Partial:** in-app and desktop notification channels (desktop alerts
+      are a real Settings toggle, gated and logged). Browser/email channels
+      remain.
+- [x] **Partial:** focus mode with expiry (1h/4h presets in Settings,
+      Inbox banner, badge keeps mentions only). Urgent-DM exceptions are
+      out of scope with Chat.
+- [x] **Partial:** desktop native notifications while the app is open
+      (Windows/macOS/Linux shells). Browser push remains.
 - [ ] Email notifications and reply-by-email.
 - [ ] Request access notifications and approvals.
 - [x] Unread badges on the rail, Inbox, and sidebar Inbox row.
@@ -1416,10 +1422,18 @@ Implement every non-AI ClickUp field type:
 
 ### 8.3 Reminders
 
-- [ ] Personal reminders with date, time, notes, attachments, and recurrence.
-- [ ] Delegate a reminder to a teammate.
-- [ ] Reminder list/home card; complete, snooze, edit, delete.
-- [ ] Notification delivery and missed-reminder handling.
+- [x] **Partial:** personal reminders with date/time and daily/weekly
+      recurrence live in the Inbox Reminders tab (engine
+      `PersonalReminder` in workspace config; notes/attachments remain).
+- [x] **Partial:** a reminder can carry an assignee label (delegation is
+      local-only; no delivery to the person).
+- [x] **Partial:** reminder list in the Inbox Reminders tab with complete,
+      snooze (1h), reschedule, and delete for personal reminders, plus
+      snooze/dismiss for task reminders. The Home reminders card still
+      covers task reminders only.
+- [x] **Partial:** every reminder delivery is recorded in a capped
+      notification log (In-app/Desktop/Muted channel) shown in the
+      Reminders tab; muted entries are the missed-reminder record.
 
 ### 8.4 Presence and collaboration
 
@@ -2189,7 +2203,7 @@ touch-specific navigation are not planned at this time.
 - [ ] Colour is never the only signal (status, priority, errors, capacity).
 - [ ] Accessible tables, trees, charts, calendars, and kanban boards.
 - [x] **Partial:** `assert_widget` lab step + accessibility smoke script
-      (13 assertions across Home/Spaces/Docs/Dashboard/Forms/Chat/Sprints/
+      (16 assertions across Home/Spaces/Docs/Dashboard/Forms/Chat/Sprints/
       Calendar Glance).
 
 ### 21.2 Localisation (out of scope for now)

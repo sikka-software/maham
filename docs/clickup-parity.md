@@ -1903,6 +1903,31 @@ short list below is the immediate sequence from that document.
   search flows by keyboard only. The 10k-task perf benchmark
   (visible ~10ms, search ~42ms debug) now runs as a CI gate on Ubuntu.
 
+## Communication: Inbox tabs, focus mode, personal reminders
+
+(Chat was explicitly skipped this round.)
+
+- **Inbox tabs.** Mentions (entries whose comment mentions the current
+  person) and Reminders tabs join All/Assigned/Comments/Updates. The
+  Reminders tab lists personal reminders (create with date/time/recurrence,
+  snooze 1h, complete, delete; overdue/fired states), upcoming task
+  reminders (snooze 1h / dismiss), and the recent-notification log.
+- **Personal reminders (engine).** `PersonalReminder` records (title,
+  absolute instant, daily/weekly recurrence, optional assignee label)
+  live in workspace config with Create/Reschedule/Complete/Fire/Delete
+  commands; completing a recurring reminder advances it to the next future
+  slot. Personal reminders fire through the same per-frame check as task
+  reminders.
+- **Focus mode & delivery.** Settings gained focus presets (1h/4h) with an
+  Inbox banner; while active, reminder toasts/native alerts are muted, the
+  badge counts mentions only, and every delivery (in-app/desktop/muted) is
+  recorded in a capped 200-entry notification log in preferences. The
+  previously force-disabled "Desktop alerts" preference is now a real,
+  gated toggle for the native notification path.
+- **§22.** `docs/ui-lab/inbox-reminders.txt` drives the Mentions/Reminders
+  tabs, creates and snoozes a personal reminder, and toggles focus mode —
+  all screenshot-verified. `accessibility-smoke.txt` passes 16 assertions.
+
 ## What "pixel identical" can mean
 
 Every layout coordinate ClickUp exposes — panel edges, row heights, label

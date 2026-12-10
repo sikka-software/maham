@@ -1,0 +1,25 @@
+# Inbox Communication pass: Mentions tab, Reminders tab with personal-reminder
+# create/snooze, and the Settings focus-mode control. Run from the repo root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/space-overview-workspace `
+#       --script docs/ui-lab/inbox-reminders.txt --out target/ui-lab/inbox-reminders
+resize 1600x1000
+click "Inbox"
+assert_widget "Mentions"
+assert_widget "Reminders"
+click "Mentions"
+shot inbox-mentions
+click "Reminders"
+focus "Personal reminder title"
+type "Water the plants"
+click "Create personal reminder"
+shot inbox-reminder-created
+click "Snooze reminder Water the plants"
+shot inbox-reminder-snoozed
+click "Labs"
+click "Notifications"
+assert_widget "Focus mode for 1 hour"
+click "Focus mode for 1 hour"
+shot settings-focus
+click "Turn off focus mode"

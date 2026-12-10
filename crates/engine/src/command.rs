@@ -1272,6 +1272,27 @@ pub enum Command {
     DeleteSprint {
         id: String,
     },
+    /// Creates a personal (non-task) reminder.
+    CreatePersonalReminder {
+        reminder: crate::model::PersonalReminder,
+    },
+    /// Moves a personal reminder to a new instant (snooze/edit).
+    ReschedulePersonalReminder {
+        id: String,
+        at: chrono::DateTime<chrono::Utc>,
+    },
+    /// Completes a personal reminder; recurring ones advance instead.
+    CompletePersonalReminder {
+        id: String,
+    },
+    /// Marks a personal reminder as fired (delivery acknowledgement).
+    FirePersonalReminder {
+        id: String,
+    },
+    /// Deletes a personal reminder.
+    DeletePersonalReminder {
+        id: String,
+    },
     /// Moves a task into or out of a Sprint.
     SetTaskSprint {
         key: TaskKey,

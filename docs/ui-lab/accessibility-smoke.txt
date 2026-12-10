@@ -29,6 +29,11 @@ click "Errands"
 click_nth "Calendar" 1
 assert_widget "Calendar Glance"
 assert_widget "Mini calendar"
+click "Inbox"
+assert_widget "Mentions"
+assert_widget "Reminders"
+click "Reminders"
+assert_widget "Create personal reminder"
 click "Home"
 assert_widget "All Tasks"
 shot accessibility-home

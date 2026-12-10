@@ -30,8 +30,7 @@ use crate::model::{
     ChecklistItem, Comment, CompletionWarnings, Doc, DocExportFormat, DocPatch, DocTemplate,
     DocVersion, DocVersionContent, DuplicateOptions, FieldValue, Goal, GoalPatch, GoalTarget,
     GoalTargetKind, GoalUpdate, MergeOptions, Person, Recurrence, Status, StatusDef, Task, TaskKey,
-    TaskPatch,
-    TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
+    TaskPatch, TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
 };
 use crate::rollup::{
     direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, ParentBreadcrumb,
@@ -46,12 +45,9 @@ use crate::view::{
     column_id_for_field, next_field_id, next_view_id, next_view_name, ChecklistTemplate,
     ColumnConfig, FieldDef, FieldKind, FieldSpec, FolderMeta, FolderTemplate, ListMeta,
     ListTemplate, SavedFilter, SortSpec, SpaceMeta, SpaceTemplate, ViewConfig, ViewKind,
-    ViewSettings, WorkspaceConfig, COL_CLOSED_AT, COL_CREATED_AT, COL_CREATED_BY, COL_DUE_DATE,
-    COL_LIST, COL_PRIORITY,
-    COL_CUSTOM_ID, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE,
-    COL_TITLE,
-    COL_TRACKED_TIME,
-    COL_UPDATED_AT,
+    ViewSettings, WorkspaceConfig, COL_CLOSED_AT, COL_CREATED_AT, COL_CREATED_BY, COL_CUSTOM_ID,
+    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS, COL_TASK_TYPE,
+    COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME, COL_UPDATED_AT,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -480,6 +476,10 @@ impl Engine {
         &self.config.sprints
     }
 
+    pub fn personal_reminders(&self) -> &[crate::model::PersonalReminder] {
+        &self.config.personal_reminders
+    }
+
     pub fn chat_channels(&self) -> &[crate::model::ChatChannel] {
         &self.config.chat_channels
     }
@@ -891,10 +891,12 @@ impl Engine {
     }
 
     pub fn status_filter(&self) -> Option<&str> {
-        self.conditions.iter().find_map(|condition| match condition {
-            crate::filter::FilterCondition::Status { status } => Some(status.as_str()),
-            _ => None,
-        })
+        self.conditions
+            .iter()
+            .find_map(|condition| match condition {
+                crate::filter::FilterCondition::Status { status } => Some(status.as_str()),
+                _ => None,
+            })
     }
 
     pub fn list_filter(&self) -> &ListFilter {
@@ -906,40 +908,48 @@ impl Engine {
     }
 
     pub fn tag_filter(&self) -> Option<&str> {
-        self.conditions.iter().find_map(|condition| match condition {
-            crate::filter::FilterCondition::Tag { tag } => Some(tag.as_str()),
-            _ => None,
-        })
+        self.conditions
+            .iter()
+            .find_map(|condition| match condition {
+                crate::filter::FilterCondition::Tag { tag } => Some(tag.as_str()),
+                _ => None,
+            })
     }
 
     pub fn task_type_filter(&self) -> Option<&str> {
-        self.conditions.iter().find_map(|condition| match condition {
-            crate::filter::FilterCondition::TaskType { task_type } => {
-                Some(task_type.as_str())
-            }
-            _ => None,
-        })
+        self.conditions
+            .iter()
+            .find_map(|condition| match condition {
+                crate::filter::FilterCondition::TaskType { task_type } => Some(task_type.as_str()),
+                _ => None,
+            })
     }
 
     pub fn assignee_filter(&self) -> Option<&str> {
-        self.conditions.iter().find_map(|condition| match condition {
-            crate::filter::FilterCondition::Assignee { person } => Some(person.as_str()),
-            _ => None,
-        })
+        self.conditions
+            .iter()
+            .find_map(|condition| match condition {
+                crate::filter::FilterCondition::Assignee { person } => Some(person.as_str()),
+                _ => None,
+            })
     }
 
     pub fn priority_filter(&self) -> Option<crate::model::Priority> {
-        self.conditions.iter().find_map(|condition| match condition {
-            crate::filter::FilterCondition::Priority { priority } => Some(*priority),
-            _ => None,
-        })
+        self.conditions
+            .iter()
+            .find_map(|condition| match condition {
+                crate::filter::FilterCondition::Priority { priority } => Some(*priority),
+                _ => None,
+            })
     }
 
     pub fn due_filter(&self) -> Option<crate::filter::DueFilter> {
-        self.conditions.iter().find_map(|condition| match condition {
-            crate::filter::FilterCondition::Due { due } => Some(*due),
-            _ => None,
-        })
+        self.conditions
+            .iter()
+            .find_map(|condition| match condition {
+                crate::filter::FilterCondition::Due { due } => Some(*due),
+                _ => None,
+            })
     }
 
     pub fn show_closed(&self) -> bool {
@@ -1142,13 +1152,15 @@ impl Engine {
     /// Effective prefix for new tasks in `list`: the List's own prefix,
     /// else its Space's, else the workspace default `MAHAM`.
     fn id_prefix_for(&self, list: Option<&str>) -> String {
-        let list_prefix = list.and_then(|list| {
-            self.config
-                .list_meta
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case(list))
-                .map(|(_, meta)| meta)
-        }).and_then(|meta| meta.id_prefix.clone());
+        let list_prefix = list
+            .and_then(|list| {
+                self.config
+                    .list_meta
+                    .iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(list))
+                    .map(|(_, meta)| meta)
+            })
+            .and_then(|meta| meta.id_prefix.clone());
         list_prefix
             .or_else(|| {
                 list.and_then(list_space).and_then(|space| {
@@ -1181,11 +1193,7 @@ impl Engine {
             .find(|candidate| candidate.eq_ignore_ascii_case(&key))
             .cloned()
             .unwrap_or_else(|| key.to_owned());
-        let next = self
-            .config
-            .id_sequences
-            .entry(existing_key)
-            .or_insert(0);
+        let next = self.config.id_sequences.entry(existing_key).or_insert(0);
         *next += 1;
         let sequence = *next;
         task.custom_id = format!("{prefix}-{sequence}");
@@ -1276,9 +1284,9 @@ impl Engine {
             .filter(|task| self.show_closed || !task.is_done())
             .collect();
         match &self.config.sort {
-            Some(sort) => tasks.sort_by(|a, b| {
-                compare_by_column(a, b, sort, &self.config, &self.tasks)
-            }),
+            Some(sort) => {
+                tasks.sort_by(|a, b| compare_by_column(a, b, sort, &self.config, &self.tasks))
+            }
             None => tasks.sort_by(|a, b| compare_tasks(a, b)),
         }
         if !self.manual_order.is_empty() {
@@ -1288,7 +1296,11 @@ impl Engine {
                     .position(|key| key == &task.key())
                     .unwrap_or(usize::MAX)
             };
-            tasks.sort_by(|a, b| position(a).cmp(&position(b)).then_with(|| compare_tasks(a, b)));
+            tasks.sort_by(|a, b| {
+                position(a)
+                    .cmp(&position(b))
+                    .then_with(|| compare_tasks(a, b))
+            });
         }
         tasks
     }
@@ -1302,9 +1314,7 @@ impl Engine {
             .filter(|task| task.parent.as_deref() == Some(parent))
             .collect();
         children.sort_by(|a, b| match (a.order, b.order) {
-            (Some(left), Some(right)) => left
-                .total_cmp(&right)
-                .then_with(|| compare_tasks(a, b)),
+            (Some(left), Some(right)) => left.total_cmp(&right).then_with(|| compare_tasks(a, b)),
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => compare_tasks(a, b),
@@ -1358,9 +1368,7 @@ impl Engine {
                 id.hash(&mut hasher);
                 match value {
                     crate::model::FieldValue::Text(text) => text.hash(&mut hasher),
-                    crate::model::FieldValue::Number(number) => {
-                        number.to_bits().hash(&mut hasher)
-                    }
+                    crate::model::FieldValue::Number(number) => number.to_bits().hash(&mut hasher),
                     crate::model::FieldValue::Bool(flag) => flag.hash(&mut hasher),
                     crate::model::FieldValue::List(values) => values.hash(&mut hasher),
                 }
@@ -1393,7 +1401,10 @@ impl Engine {
             let fingerprint = self.search_fingerprint();
             {
                 let mut cache = self.search_cache.borrow_mut();
-                if cache.as_ref().is_none_or(|(cached, _)| *cached != fingerprint) {
+                if cache
+                    .as_ref()
+                    .is_none_or(|(cached, _)| *cached != fingerprint)
+                {
                     let corpus: Vec<(String, String)> = self
                         .tasks
                         .iter()
@@ -1615,8 +1626,7 @@ impl Engine {
             self.archived_spaces = archived_spaces;
             self.archived_lists = archived_lists;
             self.archived_folders = archived_folders;
-            self.integrity_issues =
-                compute_integrity_issues(&self.tasks, &self.lists, &self.docs);
+            self.integrity_issues = compute_integrity_issues(&self.tasks, &self.lists, &self.docs);
             self.config = config;
             self.config_error = config_error;
             self.apply_status_catalog();
@@ -1771,9 +1781,7 @@ impl Engine {
                 template_id,
                 parent,
             } => self.create_doc_from_template(&template_id, parent),
-            Command::AddDocComment { doc_id, body } => {
-                self.add_doc_comment(&doc_id, &body, None)
-            }
+            Command::AddDocComment { doc_id, body } => self.add_doc_comment(&doc_id, &body, None),
             Command::AddAnchoredDocComment {
                 doc_id,
                 body,
@@ -1806,9 +1814,7 @@ impl Engine {
             Command::CreateSubtask { parent, title } => self.create_subtask(&parent, title),
             Command::SetDependencies { key, waiting_on } => self.set_dependencies(&key, waiting_on),
             Command::SetRelated { key, related } => self.set_related(&key, related),
-            Command::SetLinkedDocs { key, linked_docs } => {
-                self.set_linked_docs(&key, linked_docs)
-            }
+            Command::SetLinkedDocs { key, linked_docs } => self.set_linked_docs(&key, linked_docs),
             Command::UndoTaskEdit => self.undo_task_edit(),
             Command::RedoTaskEdit => self.redo_task_edit(),
             Command::UndoLastCreate => self.undo_last_create(),
@@ -2001,8 +2007,8 @@ impl Engine {
             Command::ImportMarkdownFiles { files } => self.import_markdown_files(files),
             Command::ImportXlsx { bytes } => {
                 self.require_store()?;
-                let rows = crate::backup::parse_xlsx_import(&bytes)
-                    .map_err(EngineError::InvalidTask)?;
+                let rows =
+                    crate::backup::parse_xlsx_import(&bytes).map_err(EngineError::InvalidTask)?;
                 self.import_rows(rows)
             }
             Command::ImportTasksNamed { content, kind } => {
@@ -2023,28 +2029,30 @@ impl Engine {
             Command::ImportHtmlDocs { files } => self.import_html_docs(files),
             Command::ImportDocxFiles { files } => self.import_docx_files(files),
             Command::ImportWorkspaceZip { path } => self.import_workspace_zip(path),
-            Command::ExportCalendarIcs { destination } => {
-                self.export_calendar_ics(destination)
-            }
+            Command::ExportCalendarIcs { destination } => self.export_calendar_ics(destination),
             Command::ImportCalendarIcs { content } => self.import_calendar_ics(&content),
-            Command::ExportWorkspaceZip { destination } => {
-                self.export_workspace_zip(destination)
-            }
+            Command::ExportWorkspaceZip { destination } => self.export_workspace_zip(destination),
             Command::RestoreBackup { name } => self.restore_backup(name),
             Command::CreateForm { form } => self.create_form(form),
             Command::UpdateForm { form } => self.update_form(form),
             Command::DeleteForm { id } => self.delete_form(&id),
             Command::SubmitForm { form_id, values } => self.submit_form(&form_id, values),
-            Command::ExportFormHtml { form_id, destination } => {
-                self.export_form_html(&form_id, destination)
-            }
+            Command::ExportFormHtml {
+                form_id,
+                destination,
+            } => self.export_form_html(&form_id, destination),
             Command::CreateSprint { sprint } => self.create_sprint(sprint),
+            Command::CreatePersonalReminder { reminder } => self.create_personal_reminder(reminder),
+            Command::ReschedulePersonalReminder { id, at } => {
+                self.reschedule_personal_reminder(&id, at)
+            }
+            Command::CompletePersonalReminder { id } => self.complete_personal_reminder(&id),
+            Command::FirePersonalReminder { id } => self.fire_personal_reminder(&id),
+            Command::DeletePersonalReminder { id } => self.delete_personal_reminder(&id),
             Command::UpdateSprint { sprint } => self.update_sprint(sprint),
             Command::DeleteSprint { id } => self.delete_sprint(&id),
             Command::SetTaskSprint { key, sprint } => self.set_task_sprint(&key, sprint),
-            Command::CreateChatChannel { name, private } => {
-                self.create_chat_channel(name, private)
-            }
+            Command::CreateChatChannel { name, private } => self.create_chat_channel(name, private),
             Command::SendChatMessage {
                 channel,
                 body,
@@ -2094,9 +2102,9 @@ impl Engine {
             }
             Command::SetStatusFilter { status } => {
                 match status {
-                    Some(status) => self.upsert_condition(crate::filter::FilterCondition::Status {
-                        status,
-                    }),
+                    Some(status) => {
+                        self.upsert_condition(crate::filter::FilterCondition::Status { status })
+                    }
                     None => self.clear_condition_kind("status"),
                 }
                 Ok(Outcome::none())
@@ -2127,27 +2135,24 @@ impl Engine {
             }
             Command::SetPriorityFilter { priority } => {
                 match priority {
-                    Some(priority) => self.upsert_condition(
-                        crate::filter::FilterCondition::Priority { priority },
-                    ),
+                    Some(priority) => {
+                        self.upsert_condition(crate::filter::FilterCondition::Priority { priority })
+                    }
                     None => self.clear_condition_kind("priority"),
                 }
                 Ok(Outcome::none())
             }
             Command::SetDueFilter { due } => {
                 match due {
-                    Some(due) => {
-                        self.upsert_condition(crate::filter::FilterCondition::Due { due })
-                    }
+                    Some(due) => self.upsert_condition(crate::filter::FilterCondition::Due { due }),
                     None => self.clear_condition_kind("due"),
                 }
                 Ok(Outcome::none())
             }
             Command::SetTaskTypeFilter { task_type } => {
                 match task_type {
-                    Some(task_type) => self.upsert_condition(
-                        crate::filter::FilterCondition::TaskType { task_type },
-                    ),
+                    Some(task_type) => self
+                        .upsert_condition(crate::filter::FilterCondition::TaskType { task_type }),
                     None => self.clear_condition_kind("task_type"),
                 }
                 Ok(Outcome::none())
@@ -3633,6 +3638,36 @@ impl Engine {
                 None,
                 AuditSnapshot::Always,
             )),
+            Command::CreatePersonalReminder { reminder } => Some(make(
+                "CreatePersonalReminder",
+                format!("Created reminder \"{}\"", reminder.title),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::ReschedulePersonalReminder { .. } => Some(make(
+                "ReschedulePersonalReminder",
+                "Rescheduled a reminder".to_owned(),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::CompletePersonalReminder { .. } => Some(make(
+                "CompletePersonalReminder",
+                "Completed a reminder".to_owned(),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::FirePersonalReminder { .. } => Some(make(
+                "FirePersonalReminder",
+                "Fired a reminder".to_owned(),
+                None,
+                AuditSnapshot::Always,
+            )),
+            Command::DeletePersonalReminder { .. } => Some(make(
+                "DeletePersonalReminder",
+                "Deleted a reminder".to_owned(),
+                None,
+                AuditSnapshot::Always,
+            )),
             Command::SetTaskSprint { key, .. } => Some(make(
                 "SetTaskSprint",
                 format!("Changed the sprint of \"{}\"", title(key)),
@@ -4267,10 +4302,7 @@ impl Engine {
             )),
             Command::RemoveCommentAttachment { key, .. } => Some(make(
                 "RemoveCommentAttachment",
-                format!(
-                    "Removed a comment attachment from \"{}\"",
-                    title(key)
-                ),
+                format!("Removed a comment attachment from \"{}\"", title(key)),
                 Some(key.clone()),
                 AuditSnapshot::task(self.task(key).cloned()),
             )),
@@ -4313,10 +4345,7 @@ impl Engine {
         }
         let changes = match &pending.snapshot {
             AuditSnapshot::Task(before) => {
-                let after = pending
-                    .task_key
-                    .as_deref()
-                    .and_then(|key| self.task(key));
+                let after = pending.task_key.as_deref().and_then(|key| self.task(key));
                 diff_task((**before).as_ref(), after)
             }
             AuditSnapshot::Tasks(before) => {
@@ -5563,8 +5592,12 @@ impl Engine {
             doc.watchers
                 .retain(|existing| !existing.eq_ignore_ascii_case(&name));
         } else {
-            doc.watchers
-                .push(crate::model::normalize_assignees([name.clone()]).into_iter().next().unwrap_or(name.clone()));
+            doc.watchers.push(
+                crate::model::normalize_assignees([name.clone()])
+                    .into_iter()
+                    .next()
+                    .unwrap_or(name.clone()),
+            );
         }
         let now_watching = !watching;
         self.write_doc(&doc)?;
@@ -5675,8 +5708,12 @@ impl Engine {
                 .iter()
                 .any(|watcher| watcher.eq_ignore_ascii_case(&follower))
             {
-                doc.watchers
-                    .push(crate::model::normalize_assignees([follower.clone()]).into_iter().next().unwrap_or(follower));
+                doc.watchers.push(
+                    crate::model::normalize_assignees([follower.clone()])
+                        .into_iter()
+                        .next()
+                        .unwrap_or(follower),
+                );
             }
         }
         doc.updated_at = Utc::now();
@@ -6129,8 +6166,9 @@ impl Engine {
             std::fs::rename(&source, trash_dir.join(format!("{entry_id}.md"))).map_err(|err| {
                 EngineError::InvalidTask(format!("Could not move the Doc to the trash: {err}"))
             })?;
-            let sidecar = serde_yaml_ng::to_string(&entry)
-                .map_err(|err| EngineError::InvalidTask(format!("Could not write trash metadata: {err}")))?;
+            let sidecar = serde_yaml_ng::to_string(&entry).map_err(|err| {
+                EngineError::InvalidTask(format!("Could not write trash metadata: {err}"))
+            })?;
             std::fs::write(trash_dir.join(format!("{entry_id}.json")), sidecar).map_err(|err| {
                 EngineError::InvalidTask(format!("Could not write trash metadata: {err}"))
             })?;
@@ -7068,8 +7106,7 @@ impl Engine {
                     .as_ref()
                     .and_then(|rule| rule.series.as_deref())
                     .is_some_and(|id| id.eq_ignore_ascii_case(series))
-                    && from_due
-                        .is_none_or(|from| task.due_date.is_some_and(|due| due >= from))
+                    && from_due.is_none_or(|from| task.due_date.is_some_and(|due| due >= from))
             })
             .map(|(index, _)| index)
             .collect();
@@ -7147,10 +7184,7 @@ impl Engine {
                 .filter(|task| {
                     !task.archived
                         && !task.is_done()
-                        && task
-                            .waiting_on
-                            .iter()
-                            .any(|waiting| waiting == &done_key)
+                        && task.waiting_on.iter().any(|waiting| waiting == &done_key)
                 })
                 .map(|task| task.key())
                 .collect();
@@ -7166,7 +7200,8 @@ impl Engine {
                     let task = &self.tasks[index];
                     !task.waiting_on.is_empty()
                         && task.waiting_on.iter().all(|waiting| {
-                            self.task(waiting).is_some_and(|dependency| dependency.is_done())
+                            self.task(waiting)
+                                .is_some_and(|dependency| dependency.is_done())
                         })
                 };
                 if !unblocked {
@@ -7209,8 +7244,7 @@ impl Engine {
                     .as_ref()
                     .and_then(|rule| rule.series.as_deref())
                     .is_some_and(|id| id.eq_ignore_ascii_case(series))
-                    && from_due
-                        .is_none_or(|from| task.due_date.is_some_and(|due| due >= from))
+                    && from_due.is_none_or(|from| task.due_date.is_some_and(|due| due >= from))
             })
             .map(|task| task.key())
             .collect();
@@ -7836,7 +7870,12 @@ impl Engine {
                     .config
                     .field(field_id)
                     .and_then(|def| {
-                        crate::model::resolved_field_value(task, def, &self.config.fields, &self.tasks)
+                        crate::model::resolved_field_value(
+                            task,
+                            def,
+                            &self.config.fields,
+                            &self.tasks,
+                        )
                     })
                     .or_else(|| task.fields.get(**field_id).cloned());
                 value.is_none_or(|value| match value {
@@ -7906,7 +7945,10 @@ impl Engine {
                 .cloned()
                 .ok_or_else(|| EngineError::TaskNotFound(key.clone()))?;
             if let Some(status) = &patch.status {
-                if self.status_definition(task.list.as_deref(), status).is_none() {
+                if self
+                    .status_definition(task.list.as_deref(), status)
+                    .is_none()
+                {
                     return Err(EngineError::InvalidTask(format!(
                         "Unknown status \"{status}\" for \"{}\"",
                         task.title
@@ -7944,10 +7986,7 @@ impl Engine {
                 return Err(err);
             }
         }
-        Ok(Outcome::notice(format!(
-            "Updated {} tasks",
-            keys.len()
-        )))
+        Ok(Outcome::notice(format!("Updated {} tasks", keys.len())))
     }
 
     fn update_task(&mut self, key: &str, patch: TaskPatch) -> Result<Outcome, EngineError> {
@@ -7964,10 +8003,7 @@ impl Engine {
         task.apply_patch(&patch);
         validate_title(&task.title)?;
         if let (Some(start), Some(due)) = (task.start_date, task.due_date) {
-            let start_at = chrono::NaiveDateTime::new(
-                start,
-                task.start_time.unwrap_or_default(),
-            );
+            let start_at = chrono::NaiveDateTime::new(start, task.start_time.unwrap_or_default());
             let due_at = chrono::NaiveDateTime::new(due, task.due_time.unwrap_or_default());
             if start_at > due_at {
                 return Err(EngineError::InvalidTask(
@@ -8978,11 +9014,9 @@ impl Engine {
             .iter_mut()
             .find(|comment| comment.id == comment_id)
         {
-            comment.attachments.push(Attachment::new(
-                name.to_owned(),
-                stored,
-                bytes.len() as u64,
-            ));
+            comment
+                .attachments
+                .push(Attachment::new(name.to_owned(), stored, bytes.len() as u64));
         }
         self.remember_undo(previous);
         let task_key = task.key();
@@ -9019,7 +9053,9 @@ impl Engine {
             .attachments
             .iter()
             .position(|attachment| attachment.id == attachment_id)
-            .ok_or_else(|| EngineError::InvalidTask("That attachment no longer exists".to_owned()))?;
+            .ok_or_else(|| {
+                EngineError::InvalidTask("That attachment no longer exists".to_owned())
+            })?;
         let removed = comment.attachments.remove(position);
         self.remember_undo(previous);
         let task_key = task.key();
@@ -9363,7 +9399,11 @@ impl Engine {
                 status.name.eq_ignore_ascii_case(&task.status_name)
                     || status.id.eq_ignore_ascii_case(&task.status)
             })
-            .or_else(|| statuses.iter().find(|status| status.kind == task.status_kind))
+            .or_else(|| {
+                statuses
+                    .iter()
+                    .find(|status| status.kind == task.status_kind)
+            })
             .or_else(|| statuses.first());
         if let Some(definition) = found.cloned() {
             task.status = definition.id;
@@ -9371,8 +9411,12 @@ impl Engine {
             task.status_name = definition.name;
             task.status_color = definition.color;
         }
-        let workspace_ids: std::collections::HashSet<&str> =
-            self.config.fields.iter().map(|field| field.id.as_str()).collect();
+        let workspace_ids: std::collections::HashSet<&str> = self
+            .config
+            .fields
+            .iter()
+            .map(|field| field.id.as_str())
+            .collect();
         let target_ids: std::collections::HashSet<String> = self
             .config
             .fields_for_list(target)
@@ -9464,9 +9508,12 @@ impl Engine {
             .filter(|task| task.list.as_deref() == Some(identity.as_str()))
             .cloned()
             .collect();
-        let key = self.create_task(title.clone(), None)?.created.ok_or_else(|| {
-            EngineError::InvalidList("The converted task could not be created".to_owned())
-        })?;
+        let key = self
+            .create_task(title.clone(), None)?
+            .created
+            .ok_or_else(|| {
+                EngineError::InvalidList("The converted task could not be created".to_owned())
+            })?;
         if !members.is_empty() {
             let items: Vec<crate::model::ChecklistItem> = members
                 .iter()
@@ -12830,11 +12877,9 @@ impl Engine {
             .is_some_and(|tag| tag.eq_ignore_ascii_case(source))
         {
             match target {
-                Some(target) => {
-                    self.upsert_condition(crate::filter::FilterCondition::Tag {
-                        tag: target.to_owned(),
-                    })
-                }
+                Some(target) => self.upsert_condition(crate::filter::FilterCondition::Tag {
+                    tag: target.to_owned(),
+                }),
                 None => self.clear_condition_kind("tag"),
             }
         }
@@ -12928,7 +12973,14 @@ impl Engine {
             suffix += 1;
         }
         validate_schedule_trigger(&trigger)?;
-        let mut automation = Automation::new(id.clone(), name.clone(), trigger, AutomationAction::AddComment { body: String::new() });
+        let mut automation = Automation::new(
+            id.clone(),
+            name.clone(),
+            trigger,
+            AutomationAction::AddComment {
+                body: String::new(),
+            },
+        );
         automation.actions = actions;
         automation.conditions = conditions;
         automation.match_all_conditions = match_all_conditions;
@@ -12950,18 +13002,12 @@ impl Engine {
             .iter()
             .find(|automation| automation.id == id)
             .cloned()
-            .ok_or_else(|| {
-                EngineError::InvalidField(format!("Automation '{id}' was not found"))
-            })?;
+            .ok_or_else(|| EngineError::InvalidField(format!("Automation '{id}' was not found")))?;
         let mut copy = source.clone();
         copy.name = format!("{} copy", source.name);
         // Name length is capped at 80 on save; trim the copy name to fit.
         if copy.name.chars().count() > 80 {
-            copy.name = copy
-                .name
-                .chars()
-                .take(80)
-                .collect();
+            copy.name = copy.name.chars().take(80).collect();
             copy.name = copy.name.trim().to_owned();
         }
         let mut new_id = slugify(&copy.name);
@@ -13085,28 +13131,28 @@ impl Engine {
         Vec<String>,
         Option<crate::model::PendingAutomationRun>,
     ) {
-            let mut applied_labels: Vec<String> = Vec::new();
-            let mut errors: Vec<String> = Vec::new();
-            let mut scheduled: Option<crate::model::PendingAutomationRun> = None;
-            for (action_index, action) in actions.iter().enumerate() {
-                if let AutomationAction::DelayMinutes { minutes } = action {
-                    if *minutes > 0 {
-                        applied_labels.push(action.label());
-                        if action_index + 1 < actions.len() {
-                            scheduled = Some(crate::model::PendingAutomationRun {
-                                automation_id: automation.id.clone(),
-                                automation_name: automation.name.clone(),
-                                task_key: task.key(),
-                                trigger: automation.trigger.label(),
-                                actions: actions[action_index + 1..].to_vec(),
-                                run_at: Utc::now() + chrono::Duration::minutes(*minutes),
-                            });
-                        }
-                        break;
+        let mut applied_labels: Vec<String> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
+        let mut scheduled: Option<crate::model::PendingAutomationRun> = None;
+        for (action_index, action) in actions.iter().enumerate() {
+            if let AutomationAction::DelayMinutes { minutes } = action {
+                if *minutes > 0 {
+                    applied_labels.push(action.label());
+                    if action_index + 1 < actions.len() {
+                        scheduled = Some(crate::model::PendingAutomationRun {
+                            automation_id: automation.id.clone(),
+                            automation_name: automation.name.clone(),
+                            task_key: task.key(),
+                            trigger: automation.trigger.label(),
+                            actions: actions[action_index + 1..].to_vec(),
+                            run_at: Utc::now() + chrono::Duration::minutes(*minutes),
+                        });
                     }
-                    continue;
+                    break;
                 }
-                let (applied, error) = match action {
+                continue;
+            }
+            let (applied, error) = match action {
                 AutomationAction::SetStatus { status } => {
                     let next = self
                         .config
@@ -13217,10 +13263,8 @@ impl Engine {
                     });
                     match resolved {
                         Some(def) => {
-                            match normalize_field_value(
-                                def,
-                                Some(FieldValue::Text(value.clone())),
-                            ) {
+                            match normalize_field_value(def, Some(FieldValue::Text(value.clone())))
+                            {
                                 Ok(Some(normalized)) => {
                                     let changed = task.fields.get(&def.id) != Some(&normalized);
                                     task.fields.insert(def.id.clone(), normalized);
@@ -13246,15 +13290,15 @@ impl Engine {
                     task.comments.push(comment);
                     (true, None)
                 }
-                };
-                if applied {
-                    applied_labels.push(action.label());
-                }
-                if let Some(error) = error {
-                    errors.push(error);
-                }
+            };
+            if applied {
+                applied_labels.push(action.label());
             }
-            (applied_labels, errors, scheduled)
+            if let Some(error) = error {
+                errors.push(error);
+            }
+        }
+        (applied_labels, errors, scheduled)
     }
 
     fn run_automations(
@@ -13416,19 +13460,13 @@ impl Engine {
             if !summary.is_empty() {
                 task.activity.push(ActivityEntry::new(
                     "automation",
-                    format!(
-                        "Automation '{}': {}",
-                        pending.automation_name, summary
-                    ),
+                    format!("Automation '{}': {}", pending.automation_name, summary),
                 ));
             }
             if let Some(error) = &error {
                 task.activity.push(ActivityEntry::new(
                     "automation",
-                    format!(
-                        "Automation '{}' failed: {error}",
-                        pending.automation_name
-                    ),
+                    format!("Automation '{}' failed: {error}", pending.automation_name),
                 ));
             }
             recorded.push((
@@ -14209,8 +14247,8 @@ impl Engine {
         format: crate::backup::ImportFormat,
     ) -> Result<Outcome, EngineError> {
         self.require_store()?;
-        let rows = crate::backup::parse_task_import(content, format)
-            .map_err(EngineError::InvalidTask)?;
+        let rows =
+            crate::backup::parse_task_import(content, format).map_err(EngineError::InvalidTask)?;
         self.import_rows(rows)
     }
 
@@ -14377,8 +14415,7 @@ impl Engine {
             }
             Some(folder_input.to_owned())
         };
-        let identity =
-            crate::model::list_key_in(&canonical_space, folder_name.as_deref(), list);
+        let identity = crate::model::list_key_in(&canonical_space, folder_name.as_deref(), list);
         if !self
             .lists
             .iter()
@@ -14389,10 +14426,7 @@ impl Engine {
         Ok(Some(identity))
     }
 
-    fn import_html_docs(
-        &mut self,
-        files: Vec<(String, String)>,
-    ) -> Result<Outcome, EngineError> {
+    fn import_html_docs(&mut self, files: Vec<(String, String)>) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let mut imported = 0usize;
         for (_name, content) in &files {
@@ -14411,14 +14445,15 @@ impl Engine {
         }
         Ok(Outcome::notice(format!(
             "Imported {imported} {} as Docs",
-            if imported == 1 { "document" } else { "documents" }
+            if imported == 1 {
+                "document"
+            } else {
+                "documents"
+            }
         )))
     }
 
-    fn import_docx_files(
-        &mut self,
-        files: Vec<(String, Vec<u8>)>,
-    ) -> Result<Outcome, EngineError> {
+    fn import_docx_files(&mut self, files: Vec<(String, Vec<u8>)>) -> Result<Outcome, EngineError> {
         self.require_store()?;
         let mut imported = 0usize;
         for (_name, bytes) in &files {
@@ -14438,7 +14473,11 @@ impl Engine {
         }
         Ok(Outcome::notice(format!(
             "Imported {imported} {} as Docs",
-            if imported == 1 { "document" } else { "documents" }
+            if imported == 1 {
+                "document"
+            } else {
+                "documents"
+            }
         )))
     }
 
@@ -14536,7 +14575,9 @@ impl Engine {
         self.require_store()?;
         let mut next = self.config.clone();
         let Some(existing) = next.forms.iter_mut().find(|f| f.id == form.id) else {
-            return Err(EngineError::InvalidTask("That form no longer exists".to_owned()));
+            return Err(EngineError::InvalidTask(
+                "That form no longer exists".to_owned(),
+            ));
         };
         *existing = form;
         self.replace_config(next)?;
@@ -14577,7 +14618,11 @@ impl Engine {
             if field.required && value.trim().is_empty() {
                 return Err(EngineError::InvalidTask(format!(
                     "\"{}\" is required",
-                    if field.label.is_empty() { &field.field } else { &field.label }
+                    if field.label.is_empty() {
+                        &field.field
+                    } else {
+                        &field.label
+                    }
                 )));
             }
             merged.insert(field.field.clone(), value);
@@ -14637,7 +14682,11 @@ impl Engine {
         }
         let mut next = self.config.clone();
         next.form_submissions.push(crate::model::FormSubmission {
-            id: format!("sub{}-{}", Utc::now().timestamp_millis(), next.form_submissions.len()),
+            id: format!(
+                "sub{}-{}",
+                Utc::now().timestamp_millis(),
+                next.form_submissions.len()
+            ),
             form_id: form_id.to_owned(),
             task_key: Some(key.clone()),
             submitted_at: Utc::now(),
@@ -14649,7 +14698,11 @@ impl Engine {
         Ok(outcome)
     }
 
-    fn export_form_html(&mut self, form_id: &str, destination: PathBuf) -> Result<Outcome, EngineError> {
+    fn export_form_html(
+        &mut self,
+        form_id: &str,
+        destination: PathBuf,
+    ) -> Result<Outcome, EngineError> {
         self.require_store()?;
         self.local_workspace_root()?;
         let form = self
@@ -14668,7 +14721,11 @@ impl Engine {
             EngineError::InvalidTask(format!("Could not create {}: {err}", destination.display()))
         })?;
         let slug = crate::model::slugify(&form.name);
-        let slug = if slug.is_empty() { "form".to_owned() } else { slug };
+        let slug = if slug.is_empty() {
+            "form".to_owned()
+        } else {
+            slug
+        };
         let path = destination.join(format!("{slug}.html"));
         std::fs::write(&path, form_static_html(&form)).map_err(|err| {
             EngineError::InvalidTask(format!("Could not write {}: {err}", path.display()))
@@ -14701,11 +14758,113 @@ impl Engine {
         self.require_store()?;
         let mut next = self.config.clone();
         let Some(existing) = next.sprints.iter_mut().find(|s| s.id == sprint.id) else {
-            return Err(EngineError::InvalidTask("That sprint no longer exists".to_owned()));
+            return Err(EngineError::InvalidTask(
+                "That sprint no longer exists".to_owned(),
+            ));
         };
         *existing = sprint;
         self.replace_config(next)?;
         Ok(Outcome::notice("Sprint updated"))
+    }
+
+    fn create_personal_reminder(
+        &mut self,
+        reminder: crate::model::PersonalReminder,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut reminder = reminder;
+        reminder.title = reminder.title.trim().to_owned();
+        if reminder.title.is_empty() {
+            return Err(EngineError::InvalidTask(
+                "A reminder needs a title".to_owned(),
+            ));
+        }
+        reminder.recurrence = match reminder.recurrence.trim() {
+            "daily" => "daily".to_owned(),
+            "weekly" => "weekly".to_owned(),
+            _ => String::new(),
+        };
+        if reminder.id.trim().is_empty()
+            || self
+                .config
+                .personal_reminders
+                .iter()
+                .any(|existing| existing.id == reminder.id)
+        {
+            reminder.id = crate::model::PersonalReminder::new("", chrono::Utc::now()).id;
+        }
+        let mut next = self.config.clone();
+        next.personal_reminders.push(reminder);
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Reminder created"))
+    }
+
+    fn reschedule_personal_reminder(
+        &mut self,
+        id: &str,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let Some(existing) = next
+            .personal_reminders
+            .iter_mut()
+            .find(|reminder| reminder.id == id)
+        else {
+            return Err(EngineError::InvalidTask(
+                "That reminder no longer exists".to_owned(),
+            ));
+        };
+        existing.at = at;
+        existing.fired = false;
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Reminder rescheduled"))
+    }
+
+    fn complete_personal_reminder(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let Some(existing) = next
+            .personal_reminders
+            .iter_mut()
+            .find(|reminder| reminder.id == id)
+        else {
+            return Err(EngineError::InvalidTask(
+                "That reminder no longer exists".to_owned(),
+            ));
+        };
+        if existing.recurrence.is_empty() {
+            existing.done = true;
+        } else {
+            existing.advance_after_completion(chrono::Utc::now());
+        }
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Reminder completed"))
+    }
+
+    fn fire_personal_reminder(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        let Some(existing) = next
+            .personal_reminders
+            .iter_mut()
+            .find(|reminder| reminder.id == id)
+        else {
+            return Err(EngineError::InvalidTask(
+                "That reminder no longer exists".to_owned(),
+            ));
+        };
+        existing.fired = true;
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Reminder fired"))
+    }
+
+    fn delete_personal_reminder(&mut self, id: &str) -> Result<Outcome, EngineError> {
+        self.require_store()?;
+        let mut next = self.config.clone();
+        next.personal_reminders.retain(|reminder| reminder.id != id);
+        self.replace_config(next)?;
+        Ok(Outcome::notice("Reminder deleted"))
     }
 
     fn delete_sprint(&mut self, id: &str) -> Result<Outcome, EngineError> {
@@ -15135,7 +15294,11 @@ var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='s
 /// keys, empty titles, dangling/cyclic parents, tasks in unknown lists, and
 /// Docs with missing parents. Empty means the workspace is consistent.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-fn compute_integrity_issues(tasks: &[Task], lists: &[String], docs: &[crate::model::Doc]) -> Vec<String> {
+fn compute_integrity_issues(
+    tasks: &[Task],
+    lists: &[String],
+    docs: &[crate::model::Doc],
+) -> Vec<String> {
     let mut issues = Vec::new();
     let mut seen_keys = std::collections::BTreeSet::new();
     let known_lists: std::collections::HashSet<&str> = lists.iter().map(String::as_str).collect();
@@ -15242,7 +15405,11 @@ fn diff_task(before: Option<&Task>, after: Option<&Task>) -> Vec<String> {
         time.map(|t| t.format("%H:%M").to_string())
             .unwrap_or_else(|| "none".to_owned())
     };
-    push("due_time", fmt_time(before.due_time), fmt_time(after.due_time));
+    push(
+        "due_time",
+        fmt_time(before.due_time),
+        fmt_time(after.due_time),
+    );
     push(
         "start_time",
         fmt_time(before.start_time),
@@ -15264,11 +15431,7 @@ fn diff_task(before: Option<&Task>, after: Option<&Task>) -> Vec<String> {
         ));
     }
     if before.fields != after.fields {
-        let mut keys: Vec<&String> = before
-            .fields
-            .keys()
-            .chain(after.fields.keys())
-            .collect();
+        let mut keys: Vec<&String> = before.fields.keys().chain(after.fields.keys()).collect();
         keys.sort();
         keys.dedup();
         for key in keys {
@@ -15292,15 +15455,13 @@ fn import_field_value(kind: &FieldKind, value: &str) -> Option<FieldValue> {
             value.trim().to_lowercase().as_str(),
             "true" | "1" | "yes" | "x"
         ))),
-        FieldKind::Labels | FieldKind::People | FieldKind::Relationship => {
-            Some(FieldValue::List(
-                value
-                    .split([',', ';', '|'])
-                    .map(|part| part.trim().to_owned())
-                    .filter(|part| !part.is_empty())
-                    .collect(),
-            ))
-        }
+        FieldKind::Labels | FieldKind::People | FieldKind::Relationship => Some(FieldValue::List(
+            value
+                .split([',', ';', '|'])
+                .map(|part| part.trim().to_owned())
+                .filter(|part| !part.is_empty())
+                .collect(),
+        )),
         FieldKind::Formula | FieldKind::Rollup => None,
         _ => Some(FieldValue::Text(value.to_owned())),
     }
@@ -15642,9 +15803,7 @@ fn automation_matches(automation: &Automation, task: &Task, events: &[Automation
         AutomationTrigger::CommentAdded => contains(AutomationEvent::CommentAdded),
         AutomationTrigger::TaskUpdated => contains(AutomationEvent::Updated),
         AutomationTrigger::AttachmentAdded => contains(AutomationEvent::AttachmentAdded),
-        AutomationTrigger::ChecklistCompleted => {
-            contains(AutomationEvent::ChecklistCompleted)
-        }
+        AutomationTrigger::ChecklistCompleted => contains(AutomationEvent::ChecklistCompleted),
         AutomationTrigger::TaskArchived => contains(AutomationEvent::Archived),
         AutomationTrigger::TaskRestored => contains(AutomationEvent::Restored),
         // Scheduled triggers are time-driven, never event-driven.
@@ -15690,8 +15849,7 @@ fn validate_automation_recipe(
     }
     let field_known = |field_ref: &str| {
         fields.iter().any(|field| {
-            field.id.eq_ignore_ascii_case(field_ref)
-                || field.name.eq_ignore_ascii_case(field_ref)
+            field.id.eq_ignore_ascii_case(field_ref) || field.name.eq_ignore_ascii_case(field_ref)
         })
     };
     for action in actions {
@@ -16093,9 +16251,7 @@ fn normalize_field_value(
                 FieldKind::Rating if !(0.0..=5.0).contains(number) => {
                     return Err(invalid_field_value(field, &value));
                 }
-                FieldKind::Progress | FieldKind::Percent
-                    if !(0.0..=100.0).contains(number) =>
-                {
+                FieldKind::Progress | FieldKind::Percent if !(0.0..=100.0).contains(number) => {
                     return Err(invalid_field_value(field, &value));
                 }
                 _ => {}
@@ -16273,7 +16429,11 @@ fn compare_single_column(
         return match (parse(a), parse(b)) {
             (Some(a_key), Some(b_key)) => {
                 let ordering = a_key.cmp(&b_key);
-                if descending { ordering.reverse() } else { ordering }
+                if descending {
+                    ordering.reverse()
+                } else {
+                    ordering
+                }
             }
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
@@ -21362,12 +21522,21 @@ mod tests {
         assert_eq!(next.title, "Water the plants");
         assert_eq!(next.due_date, NaiveDate::from_ymd_opt(2026, 12, 12));
         assert!(!next.is_done());
-        let next_rule = next.recurrence.clone().expect("next occurrence keeps the rule");
+        let next_rule = next
+            .recurrence
+            .clone()
+            .expect("next occurrence keeps the rule");
         assert_eq!(next_rule.frequency, RecurrenceFrequency::Weekly);
         assert_eq!(next_rule.interval, 1);
         let series = next_rule.series.clone().expect("series is stamped");
         assert_eq!(
-            engine.task(&key).unwrap().recurrence.as_ref().unwrap().series,
+            engine
+                .task(&key)
+                .unwrap()
+                .recurrence
+                .as_ref()
+                .unwrap()
+                .series,
             Some(series.clone())
         );
         let next_key = next.key();
@@ -21439,8 +21608,14 @@ mod tests {
         // Ends-on stops the series after the cutoff.
         let mut ending = Recurrence::new(RecurrenceFrequency::Weekly);
         ending.ends_on = NaiveDate::from_ymd_opt(2026, 1, 31);
-        assert_eq!(ending.next_after(monday), Some(NaiveDate::from_ymd_opt(2026, 1, 12).unwrap()));
-        assert_eq!(ending.next_after(NaiveDate::from_ymd_opt(2026, 1, 26).unwrap()), None);
+        assert_eq!(
+            ending.next_after(monday),
+            Some(NaiveDate::from_ymd_opt(2026, 1, 12).unwrap())
+        );
+        assert_eq!(
+            ending.next_after(NaiveDate::from_ymd_opt(2026, 1, 26).unwrap()),
+            None
+        );
 
         // Occurrence-count ends decrement along the chain.
         let mut counted = Recurrence::new(RecurrenceFrequency::Weekly);
@@ -21485,14 +21660,24 @@ mod tests {
             .unwrap()
             .key();
         assert_eq!(
-            engine.task(&last_key).unwrap().recurrence.as_ref().unwrap().occurrences_left,
+            engine
+                .task(&last_key)
+                .unwrap()
+                .recurrence
+                .as_ref()
+                .unwrap()
+                .occurrences_left,
             Some(0)
         );
 
         engine
             .execute(Command::ToggleStatus { key: last_key })
             .unwrap();
-        assert_eq!(engine.tasks().len(), 2, "the series must not spawn a third task");
+        assert_eq!(
+            engine.tasks().len(),
+            2,
+            "the series must not spawn a third task"
+        );
     }
 
     #[test]
@@ -21539,7 +21724,9 @@ mod tests {
             .unwrap()
             .key();
         engine
-            .execute(Command::ToggleStatus { key: second.clone() })
+            .execute(Command::ToggleStatus {
+                key: second.clone(),
+            })
             .unwrap();
         assert_eq!(engine.tasks().len(), 3);
         for task in engine.tasks() {
@@ -21562,7 +21749,13 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            engine.task(&key).unwrap().recurrence.as_ref().unwrap().frequency,
+            engine
+                .task(&key)
+                .unwrap()
+                .recurrence
+                .as_ref()
+                .unwrap()
+                .frequency,
             RecurrenceFrequency::Weekly
         );
         let second_rule = engine.task(&second).unwrap().recurrence.clone().unwrap();
@@ -21582,7 +21775,10 @@ mod tests {
 
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
-        assert!(reopened.tasks().iter().all(|task| task.recurrence.is_none()));
+        assert!(reopened
+            .tasks()
+            .iter()
+            .all(|task| task.recurrence.is_none()));
     }
 
     #[test]
@@ -21745,11 +21941,7 @@ mod tests {
             .execute(Command::UpdateTask {
                 key: parent.clone(),
                 patch: TaskPatch {
-                    assignees: Some(vec![
-                        "Ada".to_owned(),
-                        "Lin".to_owned(),
-                        "Moe".to_owned(),
-                    ]),
+                    assignees: Some(vec!["Ada".to_owned(), "Lin".to_owned(), "Moe".to_owned()]),
                     time_estimate: Some(Some(7200)),
                     ..Default::default()
                 },
@@ -21781,8 +21973,14 @@ mod tests {
                 },
             })
             .unwrap();
-        assert_eq!(engine.task(&child).unwrap().effective_time_estimate(), Some(5400));
-        assert_eq!(engine.task(&child).unwrap().assignee_estimate("Ada"), Some(1800));
+        assert_eq!(
+            engine.task(&child).unwrap().effective_time_estimate(),
+            Some(5400)
+        );
+        assert_eq!(
+            engine.task(&child).unwrap().assignee_estimate("Ada"),
+            Some(1800)
+        );
 
         // Grandchild: plain total.
         engine
@@ -21803,7 +22001,10 @@ mod tests {
         // Shares persist across reload; clearing returns to the total.
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
-        assert_eq!(reopened.task(&child).unwrap().effective_time_estimate(), Some(5400));
+        assert_eq!(
+            reopened.task(&child).unwrap().effective_time_estimate(),
+            Some(5400)
+        );
 
         engine
             .execute(Command::UpdateTask {
@@ -21846,11 +22047,7 @@ mod tests {
             .execute(Command::UpdateTask {
                 key: parent.clone(),
                 patch: TaskPatch {
-                    assignees: Some(vec![
-                        "Ada".to_owned(),
-                        "Lin".to_owned(),
-                        "Moe".to_owned(),
-                    ]),
+                    assignees: Some(vec!["Ada".to_owned(), "Lin".to_owned(), "Moe".to_owned()]),
                     sprint_points: Some(Some(8)),
                     ..Default::default()
                 },
@@ -21883,7 +22080,10 @@ mod tests {
                 },
             })
             .unwrap();
-        assert_eq!(engine.task(&child).unwrap().effective_sprint_points(), Some(5));
+        assert_eq!(
+            engine.task(&child).unwrap().effective_sprint_points(),
+            Some(5)
+        );
         assert_eq!(engine.task(&child).unwrap().assignee_points("Ada"), Some(0));
 
         // Rollup sums parent + descendants; unpointed tasks report None.
@@ -21893,8 +22093,14 @@ mod tests {
         // Persisted across reload.
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
-        assert_eq!(reopened.task(&parent).unwrap().effective_sprint_points(), Some(8));
-        assert_eq!(reopened.task(&child).unwrap().effective_sprint_points(), Some(5));
+        assert_eq!(
+            reopened.task(&parent).unwrap().effective_sprint_points(),
+            Some(8)
+        );
+        assert_eq!(
+            reopened.task(&child).unwrap().effective_sprint_points(),
+            Some(5)
+        );
 
         // Clearing the total falls back to the shares; clearing shares
         // with no total leaves the task unpointed.
@@ -21911,7 +22117,10 @@ mod tests {
                 },
             })
             .unwrap();
-        assert_eq!(engine.task(&parent).unwrap().effective_sprint_points(), Some(2));
+        assert_eq!(
+            engine.task(&parent).unwrap().effective_sprint_points(),
+            Some(2)
+        );
         assert_eq!(engine.points_with_subtasks(&parent), Some(7));
     }
 
@@ -22168,7 +22377,10 @@ mod tests {
             })
             .unwrap();
         assert_eq!(outcome.notice.as_deref(), Some("Following this Doc"));
-        assert_eq!(engine.doc(&doc_id).unwrap().watchers, vec!["You".to_owned()]);
+        assert_eq!(
+            engine.doc(&doc_id).unwrap().watchers,
+            vec!["You".to_owned()]
+        );
         engine
             .execute(Command::ToggleDocWatcher {
                 doc_id: doc_id.clone(),
@@ -22186,12 +22398,18 @@ mod tests {
             })
             .unwrap();
         assert_eq!(outcome.notice.as_deref(), Some("Unfollowed this Doc"));
-        assert_eq!(engine.doc(&doc_id).unwrap().watchers, vec!["Ada".to_owned()]);
+        assert_eq!(
+            engine.doc(&doc_id).unwrap().watchers,
+            vec!["Ada".to_owned()]
+        );
 
         // Persisted across reload; unknown docs error.
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
-        assert_eq!(reopened.doc(&doc_id).unwrap().watchers, vec!["Ada".to_owned()]);
+        assert_eq!(
+            reopened.doc(&doc_id).unwrap().watchers,
+            vec!["Ada".to_owned()]
+        );
         assert!(reopened
             .execute(Command::ToggleDocWatcher {
                 doc_id: "nope".to_owned(),
@@ -22312,21 +22530,41 @@ mod tests {
                 },
             })
             .unwrap();
-        let series = engine.task(&key).unwrap().recurrence.as_ref().unwrap().series.clone();
+        let series = engine
+            .task(&key)
+            .unwrap()
+            .recurrence
+            .as_ref()
+            .unwrap()
+            .series
+            .clone();
         assert!(series.is_some());
         engine
             .execute(Command::ToggleStatus { key: key.clone() })
             .unwrap();
-        let second = engine.tasks().iter().find(|t| t.key() != key).unwrap().key();
+        let second = engine
+            .tasks()
+            .iter()
+            .find(|t| t.key() != key)
+            .unwrap()
+            .key();
 
         engine
-            .execute(Command::DetachRecurrence { key: second.clone() })
+            .execute(Command::DetachRecurrence {
+                key: second.clone(),
+            })
             .unwrap();
         let second_rule = engine.task(&second).unwrap().recurrence.clone().unwrap();
         assert_eq!(second_rule.series, None);
         assert_eq!(second_rule.frequency, RecurrenceFrequency::Weekly);
         assert_eq!(
-            engine.task(&key).unwrap().recurrence.as_ref().unwrap().series,
+            engine
+                .task(&key)
+                .unwrap()
+                .recurrence
+                .as_ref()
+                .unwrap()
+                .series,
             series
         );
     }
@@ -22356,13 +22594,28 @@ mod tests {
                 },
             })
             .unwrap();
-        let series = engine.task(&key).unwrap().recurrence.as_ref().unwrap().series.clone().unwrap();
+        let series = engine
+            .task(&key)
+            .unwrap()
+            .recurrence
+            .as_ref()
+            .unwrap()
+            .series
+            .clone()
+            .unwrap();
         engine
             .execute(Command::ToggleStatus { key: key.clone() })
             .unwrap();
-        let second = engine.tasks().iter().find(|t| t.key() != key).unwrap().key();
+        let second = engine
+            .tasks()
+            .iter()
+            .find(|t| t.key() != key)
+            .unwrap()
+            .key();
         engine
-            .execute(Command::ToggleStatus { key: second.clone() })
+            .execute(Command::ToggleStatus {
+                key: second.clone(),
+            })
             .unwrap();
         assert_eq!(engine.tasks().len(), 3);
         let second_due = engine.task(&second).unwrap().due_date;
@@ -25954,7 +26207,10 @@ mod tests {
         assert_eq!(shipped.priority, crate::model::Priority::High);
         assert_eq!(shipped.assignees, vec!["Layla", "Omar"]);
         assert_eq!(shipped.tags, vec!["release"]);
-        assert!(engine.lists().iter().any(|list| list == "Work/Projects/Design"));
+        assert!(engine
+            .lists()
+            .iter()
+            .any(|list| list == "Work/Projects/Design"));
 
         // Re-importing the same file is idempotent via title+list dedupe.
         let outcome = engine
@@ -26020,9 +26276,7 @@ mod tests {
                 key: key.clone(),
                 patch: TaskPatch {
                     due_date: Some(Some(chrono::NaiveDate::from_ymd_opt(2026, 12, 9).unwrap())),
-                    due_time: Some(Some(
-                        chrono::NaiveTime::from_hms_opt(17, 30, 0).unwrap(),
-                    )),
+                    due_time: Some(Some(chrono::NaiveTime::from_hms_opt(17, 30, 0).unwrap())),
                     sprint_points: Some(Some(5)),
                     ..Default::default()
                 },
@@ -26130,7 +26384,9 @@ mod tests {
 
         // Convert the parent task into a list holding its subtask.
         engine
-            .execute(Command::ConvertTaskToList { key: parent.clone() })
+            .execute(Command::ConvertTaskToList {
+                key: parent.clone(),
+            })
             .unwrap();
         assert!(engine.task(&parent).is_none());
         let converted_child = engine
@@ -26138,10 +26394,7 @@ mod tests {
             .iter()
             .find(|task| task.title == "Step one")
             .expect("child survives as a list task");
-        assert_eq!(
-            converted_child.list.as_deref(),
-            Some("Work/Launch plan")
-        );
+        assert_eq!(converted_child.list.as_deref(), Some("Work/Launch plan"));
         assert!(converted_child.parent.is_none());
 
         // And back: list becomes a task with a checklist.
@@ -26207,6 +26460,41 @@ mod tests {
         assert_eq!(engine.task(&first).unwrap().status, before);
     }
 
+    #[test]
+    fn personal_reminder_lifecycle_and_recurrence() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let at = Utc::now() - chrono::Duration::hours(2);
+        let mut reminder = crate::model::PersonalReminder::new("Call Layla", at);
+        reminder.recurrence = "daily".to_owned();
+        engine
+            .execute(Command::CreatePersonalReminder { reminder })
+            .unwrap();
+        assert_eq!(engine.personal_reminders().len(), 1);
+        let id = engine.personal_reminders()[0].id.clone();
+        engine
+            .execute(Command::FirePersonalReminder { id: id.clone() })
+            .unwrap();
+        assert!(engine.personal_reminders()[0].fired);
+        // Completing a daily reminder advances it past now instead of done.
+        engine
+            .execute(Command::CompletePersonalReminder { id: id.clone() })
+            .unwrap();
+        let advanced = &engine.personal_reminders()[0];
+        assert!(!advanced.done);
+        assert!(!advanced.fired);
+        assert!(advanced.at > Utc::now());
+        // Empty titles are rejected.
+        let mut empty = crate::model::PersonalReminder::new("   ", Utc::now());
+        empty.title = "   ".to_owned();
+        assert!(engine
+            .execute(Command::CreatePersonalReminder { reminder: empty })
+            .is_err());
+        engine
+            .execute(Command::DeletePersonalReminder { id })
+            .unwrap();
+        assert!(engine.personal_reminders().is_empty());
+    }
+
     /// Performance smoke at 10k tasks (ignored in normal runs):
     /// `cargo test -p maham-engine perf_10k -- --ignored --nocapture`
     #[test]
@@ -26228,8 +26516,7 @@ mod tests {
         let visible = engine.visible_tasks();
         let visible_elapsed = started.elapsed();
         let started = std::time::Instant::now();
-        let hits =
-            engine.search_filtered("needle", &crate::search::SearchFilters::default(), 50);
+        let hits = engine.search_filtered("needle", &crate::search::SearchFilters::default(), 50);
         let search_elapsed = started.elapsed();
         let started = std::time::Instant::now();
         let cached_hits =
@@ -26246,8 +26533,14 @@ mod tests {
         );
         assert_eq!(visible.len(), 10_000);
         assert!(!hits.hits.is_empty());
-        assert!(visible_elapsed.as_secs() < 10, "visible_tasks too slow: {visible_elapsed:?}");
-        assert!(search_elapsed.as_secs() < 10, "search too slow: {search_elapsed:?}");
+        assert!(
+            visible_elapsed.as_secs() < 10,
+            "visible_tasks too slow: {visible_elapsed:?}"
+        );
+        assert!(
+            search_elapsed.as_secs() < 10,
+            "search too slow: {search_elapsed:?}"
+        );
     }
 
     #[test]
@@ -26286,7 +26579,10 @@ mod tests {
             .find(|entry| entry.command == "UpdateTask")
             .expect("audit entry");
         assert!(
-            update.changes.iter().any(|change| change.starts_with("priority:")),
+            update
+                .changes
+                .iter()
+                .any(|change| change.starts_with("priority:")),
             "changes: {:?}",
             update.changes
         );
@@ -26311,8 +26607,7 @@ mod tests {
         let hits = engine.search_filtered("needle", &crate::search::SearchFilters::default(), 50);
         let first = started.elapsed();
         let started = std::time::Instant::now();
-        let cached =
-            engine.search_filtered("needle", &crate::search::SearchFilters::default(), 50);
+        let cached = engine.search_filtered("needle", &crate::search::SearchFilters::default(), 50);
         let second = started.elapsed();
         eprintln!(
             "100k tasks: first search {} hits in {:?}, cached search {} hits in {:?}",
@@ -26751,7 +27046,11 @@ mod tests {
         assert!(automation.runs[0].action.contains("Set priority to Urgent"));
         assert!(automation.runs[0].action.contains("Add tag #triaged"));
         assert!(automation.runs[0].error.is_none());
-        assert!(engine.automation("low-priority-note").unwrap().runs.is_empty());
+        assert!(engine
+            .automation("low-priority-note")
+            .unwrap()
+            .runs
+            .is_empty());
 
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
@@ -26763,7 +27062,10 @@ mod tests {
     #[test]
     fn automation_new_triggers_and_delayed_actions() {
         let (mut engine, dir) = engine_with_temp_workspace();
-        let add = |engine: &mut Engine, name: &str, trigger: AutomationTrigger, actions: Vec<AutomationAction>| {
+        let add = |engine: &mut Engine,
+                   name: &str,
+                   trigger: AutomationTrigger,
+                   actions: Vec<AutomationAction>| {
             engine
                 .execute(Command::AddAutomation {
                     name: name.to_owned(),
@@ -26845,8 +27147,7 @@ mod tests {
         assert_eq!(reopened.config().pending_automations.len(), 1);
 
         // Force the pending run due; the next command processes it.
-        reopened.config.pending_automations[0].run_at =
-            Utc::now() - chrono::Duration::minutes(1);
+        reopened.config.pending_automations[0].run_at = Utc::now() - chrono::Duration::minutes(1);
         reopened
             .execute(Command::SetShowClosed { show: false })
             .unwrap();
@@ -26854,7 +27155,10 @@ mod tests {
         assert_eq!(task.priority, Priority::Urgent);
         assert!(task.tags.iter().any(|tag| tag == "escalated"));
         assert!(reopened.config().pending_automations.is_empty());
-        assert_eq!(reopened.automation("delayed-priority").unwrap().runs.len(), 2);
+        assert_eq!(
+            reopened.automation("delayed-priority").unwrap().runs.len(),
+            2
+        );
 
         // TaskUpdated fires on a plain title change.
         reopened
@@ -26903,7 +27207,9 @@ mod tests {
                 text: "Only step".to_owned(),
             })
             .unwrap();
-        let item_id = reopened.task(&key).unwrap().checklists[0].items[0].id.clone();
+        let item_id = reopened.task(&key).unwrap().checklists[0].items[0]
+            .id
+            .clone();
         reopened
             .execute(Command::SetChecklistItemDone {
                 key: key.clone(),
@@ -27000,7 +27306,11 @@ mod tests {
         // The clock persists across reload.
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
-        assert!(reopened.automation("hourly-tag").unwrap().last_scheduled_run.is_some());
+        assert!(reopened
+            .automation("hourly-tag")
+            .unwrap()
+            .last_scheduled_run
+            .is_some());
         assert_eq!(reopened.automation("hourly-tag").unwrap().runs.len(), 2);
 
         // Out-of-range intervals are rejected.
@@ -27047,12 +27357,19 @@ mod tests {
         let copy = engine.automation("high-new-tasks-copy").unwrap();
         assert_eq!(copy.name, "High new tasks copy");
         assert!(copy.runs.is_empty());
-        assert_eq!(copy.actions, engine.automation("high-new-tasks").unwrap().actions);
+        assert_eq!(
+            copy.actions,
+            engine.automation("high-new-tasks").unwrap().actions
+        );
         assert_eq!(engine.automations().len(), 2);
 
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
-        assert!(reopened.automation("high-new-tasks-copy").unwrap().runs.is_empty());
+        assert!(reopened
+            .automation("high-new-tasks-copy")
+            .unwrap()
+            .runs
+            .is_empty());
         assert_eq!(reopened.automations().len(), 2);
     }
 
@@ -27992,9 +28309,7 @@ conditions:
         assert_eq!(entry.title, "Page");
         assert_eq!(entry.deleted_by, "You");
         engine
-            .execute(Command::PurgeTask {
-                trash_id: entry.id,
-            })
+            .execute(Command::PurgeTask { trash_id: entry.id })
             .unwrap();
         assert!(!dir
             .path()
@@ -28016,9 +28331,7 @@ conditions:
         engine.execute(Command::ListTrash).unwrap();
         let entry_id = engine.trash_entries()[0].id.clone();
         engine
-            .execute(Command::RestoreTask {
-                trash_id: entry_id,
-            })
+            .execute(Command::RestoreTask { trash_id: entry_id })
             .unwrap();
         let restored = engine.doc(&id).expect("restored doc");
         assert_eq!(restored.body, "Body");

@@ -262,6 +262,17 @@ where
         .collect())
 }
 
+/// One delivered (or muted) notification, kept in the local log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationLogEntry {
+    pub at_ms: i64,
+    pub title: String,
+    /// "In-app", "Desktop", or "Muted (focus)".
+    pub channel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_key: Option<String>,
+}
+
 /// User-configurable presentation settings, stored by the host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -413,10 +424,18 @@ pub struct Preferences {
     /// Hide comments that do not mention the current person.
     #[serde(default)]
     pub notify_only_mentions: bool,
-    /// Reserved for native alerts. Normalization keeps this false because a
-    /// local build has no notification service to deliver them.
+    /// Deliver reminder alerts through the native desktop shell when the
+    /// platform supports notifications.
     #[serde(default)]
     pub notify_desktop: bool,
+    /// Focus mode until this millisecond timestamp (0 = off). While active,
+    /// reminder toasts/native alerts are muted (but logged) and only
+    /// mentions keep the Inbox badge.
+    #[serde(default)]
+    pub focus_until_ms: i64,
+    /// Recent delivered/muted notification records, newest last (capped).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notification_log: Vec<NotificationLogEntry>,
     /// Pause unread emphasis during a daily local-time window.
     #[serde(default)]
     pub quiet_hours_enabled: bool,
@@ -755,6 +774,8 @@ impl Default for Preferences {
             notify_due_soon: true,
             notify_only_mentions: false,
             notify_desktop: false,
+            focus_until_ms: 0,
+            notification_log: Vec::new(),
             quiet_hours_enabled: false,
             quiet_start: default_quiet_start(),
             quiet_end: default_quiet_end(),
@@ -857,6 +878,24 @@ impl Preferences {
         self.quiet_hours_active_at(now.hour(), now.minute())
     }
 
+    /// Whether focus mode is active at `now_ms` (epoch milliseconds).
+    pub fn focus_active_at(&self, now_ms: i64) -> bool {
+        self.focus_until_ms > now_ms
+    }
+
+    pub fn focus_active_now(&self) -> bool {
+        self.focus_active_at(chrono::Utc::now().timestamp_millis())
+    }
+
+    /// Records a delivered/muted notification, keeping the newest 200.
+    pub fn record_notification(&mut self, entry: NotificationLogEntry) {
+        self.notification_log.push(entry);
+        if self.notification_log.len() > 200 {
+            let excess = self.notification_log.len() - 200;
+            self.notification_log.drain(..excess);
+        }
+    }
+
     /// Whether one Inbox activity kind should be visible.
     ///
     /// Event toggles only cover the categories they name; every other activity
@@ -939,9 +978,15 @@ impl Preferences {
         self.quiet_start =
             normalize_clock_time(&self.quiet_start).unwrap_or_else(default_quiet_start);
         self.quiet_end = normalize_clock_time(&self.quiet_end).unwrap_or_else(default_quiet_end);
-        // There is no native or server delivery path in a local Maham build,
-        // so a stored "on" value must never imply alerts are being sent.
-        self.notify_desktop = false;
+        // Expired focus windows clear themselves; the log keeps the newest 200.
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        if self.focus_until_ms <= now_ms {
+            self.focus_until_ms = 0;
+        }
+        if self.notification_log.len() > 200 {
+            let excess = self.notification_log.len() - 200;
+            self.notification_log.drain(..excess);
+        }
         fn normalize_inbox_ids(ids: &mut Vec<String>) {
             let mut seen = std::collections::BTreeSet::new();
             ids.retain_mut(|id| {
@@ -5802,7 +5847,7 @@ fn notifications(
         ui,
         tokens,
         "Notifications",
-        "Choose what appears in your Inbox. Maham is local, so nothing is sent by email, push, or the operating system.",
+        "Choose what appears in your Inbox. Maham is local: nothing is sent by email or push; desktop alerts only appear while Maham is open.",
         |ui| {
             toggle_row(
                 ui,
@@ -5865,24 +5910,56 @@ fn notifications(
             }
 
             ui.add_space(SPACE_4);
-            let mut desktop = prefs.notify_desktop;
-            ui.add_enabled_ui(false, |ui| {
-                toggle_row(
-                    ui,
-                    tokens,
-                    "Desktop alerts",
-                    "Unavailable in this local build. Maham has no notification service, so alerts never leave the app.",
-                    &mut desktop,
-                );
-            });
-            ui.add_space(SPACE_1);
-            ui.label(
-                RichText::new(
-                    "This switch stays off: native alerts need background delivery, which Maham does not include.",
-                )
-                .font(fonts::regular(11.0))
-                .color(tokens.text_faint),
+            toggle_row(
+                ui,
+                tokens,
+                "Desktop alerts",
+                "Also show reminder alerts as native system notifications while Maham is open.",
+                &mut prefs.notify_desktop,
             );
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Focus mode",
+                "Mute reminder alerts for a while. Mentions still highlight in the Inbox, and muted alerts are kept in the notification log.",
+            );
+            ui.add_space(SPACE_2);
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "Focus for 1 hour", ButtonStyle::Secondary, false)
+                    .accessible_name("Focus mode for 1 hour")
+                    .clicked()
+                {
+                    prefs.focus_until_ms = now_ms + 60 * 60 * 1000;
+                }
+                if widgets::button(ui, tokens, "Focus for 4 hours", ButtonStyle::Secondary, false)
+                    .accessible_name("Focus mode for 4 hours")
+                    .clicked()
+                {
+                    prefs.focus_until_ms = now_ms + 4 * 60 * 60 * 1000;
+                }
+                if prefs.focus_until_ms > 0 {
+                    if widgets::button(ui, tokens, "Turn off focus", ButtonStyle::Ghost, false)
+                        .accessible_name("Turn off focus mode")
+                        .clicked()
+                    {
+                        prefs.focus_until_ms = 0;
+                    }
+                }
+            });
+            if prefs.focus_active_at(now_ms) {
+                ui.add_space(SPACE_1);
+                let until = chrono::DateTime::from_timestamp_millis(prefs.focus_until_ms)
+                    .map(|time| time.with_timezone(&Local).format("%H:%M").to_string())
+                    .unwrap_or_default();
+                ui.label(
+                    RichText::new(format!("Focus mode is on until {until}"))
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            }
 
             ui.add_space(SPACE_4);
             let quiet_was_enabled = prefs.quiet_hours_enabled;
@@ -8349,6 +8426,8 @@ mod tests {
             notify_due_soon: true,
             notify_only_mentions: true,
             notify_desktop: false,
+            focus_until_ms: 0,
+            notification_log: Vec::new(),
             quiet_hours_enabled: true,
             quiet_start: "21:30".to_owned(),
             quiet_end: "06:45".to_owned(),
@@ -8791,10 +8870,29 @@ mod tests {
     }
 
     #[test]
-    fn desktop_alerts_stay_off_without_a_delivery_service() {
+    fn desktop_alerts_preference_round_trips() {
         let prefs =
             Preferences::from_json(r#"{"notify_desktop": true}"#).expect("preferences load");
-        assert!(!prefs.notify_desktop);
+        assert!(prefs.notify_desktop);
+    }
+
+    #[test]
+    fn focus_mode_window_and_notification_log_cap() {
+        let mut prefs = Preferences::default();
+        assert!(!prefs.focus_active_at(1_000));
+        prefs.focus_until_ms = 2_000;
+        assert!(prefs.focus_active_at(1_500));
+        assert!(!prefs.focus_active_at(2_500));
+        for index in 0..205 {
+            prefs.record_notification(NotificationLogEntry {
+                at_ms: index,
+                title: format!("n{index}"),
+                channel: "In-app".to_owned(),
+                task_key: None,
+            });
+        }
+        assert_eq!(prefs.notification_log.len(), 200);
+        assert_eq!(prefs.notification_log[0].title, "n5");
     }
 
     #[test]

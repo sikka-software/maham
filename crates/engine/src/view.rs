@@ -168,9 +168,7 @@ impl SavedFilter {
             });
         }
         if let Some(tag) = &self.tag_filter {
-            conditions.push(crate::filter::FilterCondition::Tag {
-                tag: tag.clone(),
-            });
+            conditions.push(crate::filter::FilterCondition::Tag { tag: tag.clone() });
         }
         if let Some(task_type) = &self.task_type_filter {
             conditions.push(crate::filter::FilterCondition::TaskType {
@@ -1031,6 +1029,9 @@ pub struct WorkspaceConfig {
     /// Sprints over Lists (backlogs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sprints: Vec<crate::model::Sprint>,
+    /// Personal (non-task) reminders.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub personal_reminders: Vec<crate::model::PersonalReminder>,
     /// Local Chat channels and messages.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_channels: Vec<crate::model::ChatChannel>,
@@ -1116,6 +1117,7 @@ impl Default for WorkspaceConfig {
             forms: Vec::new(),
             form_submissions: Vec::new(),
             sprints: Vec::new(),
+            personal_reminders: Vec::new(),
             chat_channels: Vec::new(),
             chat_messages: Vec::new(),
             chat_last_read: BTreeMap::new(),

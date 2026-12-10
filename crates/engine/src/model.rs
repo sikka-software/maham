@@ -462,9 +462,7 @@ fn resolved_inner(
                         candidate.id.eq_ignore_ascii_case(&name)
                             || candidate.name.eq_ignore_ascii_case(&name)
                     })
-                    .and_then(|def| {
-                        resolved_inner(task, def, fields, tasks, visiting, depth + 1)
-                    })
+                    .and_then(|def| resolved_inner(task, def, fields, tasks, visiting, depth + 1))
                     .and_then(|value| value.as_number_coerced());
                 match resolved {
                     Some(number) => {
@@ -478,9 +476,9 @@ fn resolved_inner(
             }
             visiting.pop();
             crate::formula::evaluate(&field.formula, &|name: &str| values.get(name).copied())
-            .ok()
-            .flatten()
-            .map(FieldValue::Number)
+                .ok()
+                .flatten()
+                .map(FieldValue::Number)
         }
         FieldKind::Rollup => {
             let related: Vec<&Task> = if field.rollup_over.eq_ignore_ascii_case("relationship") {
@@ -490,8 +488,7 @@ fn resolved_inner(
                 tasks
                     .iter()
                     .filter(|candidate| {
-                        !candidate.archived
-                            && candidate.parent.as_deref() == Some(key.as_str())
+                        !candidate.archived && candidate.parent.as_deref() == Some(key.as_str())
                     })
                     .collect()
             };
@@ -529,9 +526,8 @@ fn resolved_inner(
             } else {
                 numbers.iter().sum()
             };
-            Some(FieldValue::Number(result)).filter(|value| {
-                !matches!(value, FieldValue::Number(number) if !number.is_finite())
-            })
+            Some(FieldValue::Number(result))
+                .filter(|value| !matches!(value, FieldValue::Number(number) if !number.is_finite()))
         }
         _ => task.fields.get(&field.id).cloned(),
     }
@@ -784,7 +780,9 @@ pub struct Automation {
     pub runs: Vec<AutomationRun>,
 }
 
-fn deserialize_automation_actions<'de, D>(deserializer: D) -> Result<Vec<AutomationAction>, D::Error>
+fn deserialize_automation_actions<'de, D>(
+    deserializer: D,
+) -> Result<Vec<AutomationAction>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -832,7 +830,9 @@ pub enum AutomationTrigger {
     TaskRestored,
     /// Fires every `minutes` minutes against each task passing the
     /// automation's conditions. Processed by the engine between commands.
-    Schedule { minutes: i64 },
+    Schedule {
+        minutes: i64,
+    },
     /// Fires on a task when its last waiting-on dependency completes.
     DependencyResolved,
 }
@@ -868,20 +868,45 @@ impl AutomationTrigger {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AutomationAction {
-    SetStatus { status: String },
-    SetPriority { priority: Priority },
-    AddAssignee { person: String },
-    RemoveAssignee { person: String },
-    AddTag { tag: String },
-    RemoveTag { tag: String },
-    AddWatcher { person: String },
-    SetDueDate { offset_days: i64 },
-    SetStartDate { offset_days: i64 },
-    SetField { field: String, value: String },
-    AddComment { body: String },
+    SetStatus {
+        status: String,
+    },
+    SetPriority {
+        priority: Priority,
+    },
+    AddAssignee {
+        person: String,
+    },
+    RemoveAssignee {
+        person: String,
+    },
+    AddTag {
+        tag: String,
+    },
+    RemoveTag {
+        tag: String,
+    },
+    AddWatcher {
+        person: String,
+    },
+    SetDueDate {
+        offset_days: i64,
+    },
+    SetStartDate {
+        offset_days: i64,
+    },
+    SetField {
+        field: String,
+        value: String,
+    },
+    AddComment {
+        body: String,
+    },
     /// Pauses the rule: remaining actions are scheduled to run after the
     /// delay and persisted until then.
-    DelayMinutes { minutes: i64 },
+    DelayMinutes {
+        minutes: i64,
+    },
 }
 
 impl AutomationAction {
@@ -940,21 +965,50 @@ pub struct PendingAutomationRun {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AutomationCondition {
-    StatusIs { status: String },
-    StatusGroupIs { kind: Status },
-    PriorityIs { priority: Priority },
-    AssigneeIncludes { person: String },
-    CreatorIs { person: String },
-    TagIncludes { tag: String },
-    TaskTypeIs { task_type: String },
+    StatusIs {
+        status: String,
+    },
+    StatusGroupIs {
+        kind: Status,
+    },
+    PriorityIs {
+        priority: Priority,
+    },
+    AssigneeIncludes {
+        person: String,
+    },
+    CreatorIs {
+        person: String,
+    },
+    TagIncludes {
+        tag: String,
+    },
+    TaskTypeIs {
+        task_type: String,
+    },
     /// Due date exists and falls within `days` days from today (inclusive).
     /// A negative `days` window means overdue by up to that many days.
-    DueWithinDays { days: i64 },
-    FieldIsEmpty { field: String },
-    FieldIsNotEmpty { field: String },
-    FieldEquals { field: String, value: String },
-    FieldNotEquals { field: String, value: String },
-    FieldContains { field: String, value: String },
+    DueWithinDays {
+        days: i64,
+    },
+    FieldIsEmpty {
+        field: String,
+    },
+    FieldIsNotEmpty {
+        field: String,
+    },
+    FieldEquals {
+        field: String,
+        value: String,
+    },
+    FieldNotEquals {
+        field: String,
+        value: String,
+    },
+    FieldContains {
+        field: String,
+        value: String,
+    },
 }
 
 impl AutomationCondition {
@@ -1009,12 +1063,7 @@ impl AutomationCondition {
         }
     }
 
-    pub fn matches(
-        &self,
-        task: &Task,
-        today: NaiveDate,
-        fields: &[crate::view::FieldDef],
-    ) -> bool {
+    pub fn matches(&self, task: &Task, today: NaiveDate, fields: &[crate::view::FieldDef]) -> bool {
         let field_value = |field_ref: &str| {
             let id = fields
                 .iter()
@@ -1051,9 +1100,7 @@ impl AutomationCondition {
                     let delta = (due - today).num_days();
                     (0..=*days).contains(&delta)
                 }
-                (Some(due), days) => {
-                    !task.is_done() && (due - today).num_days() >= *days
-                }
+                (Some(due), days) => !task.is_done() && (due - today).num_days() >= *days,
                 (None, _) => false,
             },
             AutomationCondition::FieldIsEmpty { field } => {
@@ -1062,16 +1109,10 @@ impl AutomationCondition {
             AutomationCondition::FieldIsNotEmpty { field } => {
                 field_value(field).is_some_and(|value| !value.display_text().is_empty())
             }
-            AutomationCondition::FieldEquals { field, value } => {
-                field_value(field).is_some_and(|current| {
-                    current.display_text().eq_ignore_ascii_case(value)
-                })
-            }
-            AutomationCondition::FieldNotEquals { field, value } => {
-                field_value(field).is_none_or(|current| {
-                    !current.display_text().eq_ignore_ascii_case(value)
-                })
-            }
+            AutomationCondition::FieldEquals { field, value } => field_value(field)
+                .is_some_and(|current| current.display_text().eq_ignore_ascii_case(value)),
+            AutomationCondition::FieldNotEquals { field, value } => field_value(field)
+                .is_none_or(|current| !current.display_text().eq_ignore_ascii_case(value)),
             AutomationCondition::FieldContains { field, value } => {
                 field_value(field).is_some_and(|current| {
                     current
@@ -1597,9 +1638,7 @@ impl Recurrence {
     /// occurrence left to create.
     pub fn advanced_rule(&self) -> Self {
         let mut next = self.clone();
-        next.occurrences_left = self
-            .occurrences_left
-            .map(|left| left.saturating_sub(1));
+        next.occurrences_left = self.occurrences_left.map(|left| left.saturating_sub(1));
         next
     }
 
@@ -1630,9 +1669,12 @@ impl Recurrence {
         let interval = i32::try_from(self.interval.max(1)).unwrap_or(999);
         for step in 0..480 {
             let shifted = add_months_clamped(date, step * interval);
-            if let Some(candidate) =
-                nth_weekday_of_month(shifted.year(), shifted.month(), self.monthly_week, self.monthly_weekday)
-            {
+            if let Some(candidate) = nth_weekday_of_month(
+                shifted.year(),
+                shifted.month(),
+                self.monthly_week,
+                self.monthly_weekday,
+            ) {
                 if candidate > date {
                     return candidate;
                 }
@@ -1674,7 +1716,9 @@ fn relationship_targets<'a>(
 ) -> Vec<&'a Task> {
     let Some(link_def) = fields.iter().find(|candidate| {
         candidate.id.eq_ignore_ascii_case(&field.rollup_link_field)
-            || candidate.name.eq_ignore_ascii_case(&field.rollup_link_field)
+            || candidate
+                .name
+                .eq_ignore_ascii_case(&field.rollup_link_field)
     }) else {
         return Vec::new();
     };
@@ -2275,6 +2319,69 @@ impl Sprint {
     }
 }
 
+/// A personal (non-task) reminder stored in the workspace config. Fires at
+/// an absolute instant; `recurrence` is "", "daily", or "weekly" and
+/// advances `at` when the reminder is completed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonalReminder {
+    #[serde(default)]
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    pub at: DateTime<Utc>,
+    /// "", "daily", or "weekly".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub recurrence: String,
+    /// Optional person the reminder is delegated to (a label; no delivery).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub assignee: String,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default)]
+    pub fired: bool,
+    #[serde(default = "Utc::now")]
+    pub created_at: DateTime<Utc>,
+}
+
+impl PersonalReminder {
+    pub fn new(title: impl Into<String>, at: DateTime<Utc>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "prm{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            title: title.into().trim().to_owned(),
+            notes: String::new(),
+            at,
+            recurrence: String::new(),
+            assignee: String::new(),
+            done: false,
+            fired: false,
+            created_at: Utc::now(),
+        }
+    }
+
+    /// Advances a completed recurring reminder to its next future slot.
+    pub fn advance_after_completion(&mut self, now: DateTime<Utc>) {
+        let period = match self.recurrence.as_str() {
+            "daily" => chrono::Duration::days(1),
+            "weekly" => chrono::Duration::days(7),
+            _ => return,
+        };
+        let mut next = self.at + period;
+        while next <= now {
+            next += period;
+        }
+        self.at = next;
+        self.done = false;
+        self.fired = false;
+    }
+}
+
 /// Computed sprint progress for reports (burndown/velocity inputs).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SprintReport {
@@ -2342,7 +2449,11 @@ pub struct ChatMessage {
 }
 
 impl ChatMessage {
-    pub fn new(channel: impl Into<String>, author: impl Into<String>, body: impl Into<String>) -> Self {
+    pub fn new(
+        channel: impl Into<String>,
+        author: impl Into<String>,
+        body: impl Into<String>,
+    ) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static SEQUENCE: AtomicU64 = AtomicU64::new(1);
         Self {
@@ -2540,11 +2651,7 @@ impl Task {
     /// of the per-assignee shares.
     pub fn effective_sprint_points(&self) -> Option<u32> {
         self.sprint_points.or_else(|| {
-            let total: u32 = self
-                .assignee_points
-                .iter()
-                .map(|share| share.points)
-                .sum();
+            let total: u32 = self.assignee_points.iter().map(|share| share.points).sum();
             (!self.assignee_points.is_empty()).then_some(total)
         })
     }
@@ -3486,9 +3593,7 @@ impl TaskPatch {
 
 /// Sorts per-assignee shares by person, drops zero or blank entries, and
 /// merges case-insensitive duplicates (last value wins).
-pub fn normalize_assignee_estimates(
-    shares: Vec<AssigneeEstimate>,
-) -> Vec<AssigneeEstimate> {
+pub fn normalize_assignee_estimates(shares: Vec<AssigneeEstimate>) -> Vec<AssigneeEstimate> {
     let mut normalized: Vec<AssigneeEstimate> = Vec::new();
     for share in shares {
         let person = share.person.trim().to_owned();
@@ -3501,7 +3606,10 @@ pub fn normalize_assignee_estimates(
         {
             existing.seconds = share.seconds;
         } else {
-            normalized.push(AssigneeEstimate { person, seconds: share.seconds });
+            normalized.push(AssigneeEstimate {
+                person,
+                seconds: share.seconds,
+            });
         }
     }
     normalized.sort_by(|a, b| a.person.to_lowercase().cmp(&b.person.to_lowercase()));
@@ -3524,7 +3632,10 @@ pub fn normalize_assignee_points(shares: Vec<AssigneePoints>) -> Vec<AssigneePoi
         {
             existing.points = share.points;
         } else {
-            normalized.push(AssigneePoints { person, points: share.points });
+            normalized.push(AssigneePoints {
+                person,
+                points: share.points,
+            });
         }
     }
     normalized.sort_by(|a, b| a.person.to_lowercase().cmp(&b.person.to_lowercase()));
