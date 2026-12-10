@@ -589,6 +589,20 @@ pub trait MediaHost {
     fn has_asset(&self, path: &str) -> bool;
     fn asset_size(&mut self, path: &str) -> Option<u64>;
     fn texture(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle>;
+    /// Live preview rows for an embedded saved view (`{{view:id}}` blocks).
+    fn view_embed(&self, _view_id: &str) -> Option<ViewEmbed> {
+        None
+    }
+}
+
+/// A saved view rendered live inside a Doc.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewEmbed {
+    pub title: String,
+    pub kind_label: String,
+    /// `(title, status, due label)` rows, already limited for display.
+    pub rows: Vec<(String, String, String)>,
+    pub total: usize,
 }
 
 /// A host for contexts without an asset store, such as version history.
@@ -614,6 +628,7 @@ impl MediaHost for NoMediaHost {
 pub enum PreviewAction {
     OpenUrl(String),
     OpenAsset(String),
+    OpenView(String),
 }
 
 pub fn render_target(

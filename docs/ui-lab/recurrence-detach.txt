@@ -1,0 +1,16 @@
+# Detaching a single occurrence from its recurrence series.
+# Uses the seeded workspace under target/ui-lab/field-kinds-ws, whose showcase
+# task repeats monthly and belongs to a series (re-seed the series if a prior
+# run detached it). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/field-kinds-ws \
+#       --script docs/ui-lab/recurrence-detach.txt --out target/ui-lab/recurrence-detach
+resize 1600x1500
+click "All Tasks - field-kinds-ws"
+click "Kind showcase"
+click "Tue · Every month"
+click "Every month"
+shot recurrence-detach-before
+click "Detach this occurrence"
+shot recurrence-detach-after

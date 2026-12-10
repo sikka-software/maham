@@ -932,6 +932,19 @@ impl Server {
             description,
             required,
             default_value: None,
+            formula: optional_string(args, "formula").unwrap_or_default().to_owned(),
+            rollup_field: optional_string(args, "rollup_field")
+                .unwrap_or_default()
+                .to_owned(),
+            rollup_op: optional_string(args, "rollup_op")
+                .unwrap_or_default()
+                .to_owned(),
+            rollup_over: optional_string(args, "rollup_over")
+                .unwrap_or_default()
+                .to_owned(),
+            rollup_link_field: optional_string(args, "rollup_link_field")
+                .unwrap_or_default()
+                .to_owned(),
             space: optional_string(args, "space").map(str::to_owned),
             folder: optional_string(args, "folder").map(str::to_owned),
             list: optional_string(args, "list").map(str::to_owned),

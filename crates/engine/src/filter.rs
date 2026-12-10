@@ -78,6 +78,26 @@ impl DueFilter {
         }
     }
 
+    /// Stable storage key used in view settings.
+    pub fn key(self) -> &'static str {
+        match self {
+            DueFilter::Today => "today",
+            DueFilter::Overdue => "overdue",
+            DueFilter::ThisWeek => "this_week",
+            DueFilter::NoDate => "no_date",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "today" => Some(DueFilter::Today),
+            "overdue" => Some(DueFilter::Overdue),
+            "this_week" => Some(DueFilter::ThisWeek),
+            "no_date" => Some(DueFilter::NoDate),
+            _ => None,
+        }
+    }
+
     pub fn matches(self, task: &Task, today: NaiveDate) -> bool {
         match self {
             DueFilter::Today => task.due_date == Some(today),
@@ -88,6 +108,291 @@ impl DueFilter {
             DueFilter::NoDate => task.due_date.is_none(),
         }
     }
+}
+
+/// One filter condition in a view's condition list. The single-value
+/// accessors on `Engine` (`status_filter`, `tag_filter`, …) are derived from
+/// the first condition of each kind so existing chips and prefill keep
+/// working while the panel can stack several conditions, including
+/// custom-field ones, combined with match-all or match-any.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FilterCondition {
+    Status { status: String },
+    Priority { priority: crate::model::Priority },
+    Due { due: DueFilter },
+    Assignee { person: String },
+    Watcher { person: String },
+    /// Tasks created by this person; `"me"` resolves to the current user.
+    Creator { person: String },
+    /// Tasks with a comment assigned to this person.
+    CommentAssignee { person: String },
+    Tag { tag: String },
+    TaskType { task_type: String },
+    FieldEquals { field: String, value: String },
+    FieldNotEquals { field: String, value: String },
+    FieldContains { field: String, value: String },
+    FieldIsEmpty { field: String },
+    FieldIsNotEmpty { field: String },
+}
+
+impl FilterCondition {
+    /// Short label for chips and panel rows. `field_name` resolves a custom
+    /// field id to its display name when the catalogue is available.
+    pub fn label(&self) -> String {
+        match self {
+            FilterCondition::Status { status } => format!("Status: {status}"),
+            FilterCondition::Priority { priority } => {
+                format!("Priority: {}", priority.label())
+            }
+            FilterCondition::Due { due } => format!("Due: {}", due.label()),
+            FilterCondition::Assignee { person } => format!("Assignee: {person}"),
+            FilterCondition::Watcher { person } => format!("Watcher: {person}"),
+            FilterCondition::Creator { person } => format!("Creator: {person}"),
+            FilterCondition::CommentAssignee { person } => {
+                format!("Comment assignee: {person}")
+            }
+            FilterCondition::Tag { tag } => format!("Tag: #{tag}"),
+            FilterCondition::TaskType { task_type } => format!("Type: {task_type}"),
+            FilterCondition::FieldEquals { field, value } => format!("{field} is {value}"),
+            FilterCondition::FieldNotEquals { field, value } => {
+                format!("{field} is not {value}")
+            }
+            FilterCondition::FieldContains { field, value } => {
+                format!("{field} contains {value}")
+            }
+            FilterCondition::FieldIsEmpty { field } => format!("{field} is empty"),
+            FilterCondition::FieldIsNotEmpty { field } => format!("{field} is not empty"),
+        }
+    }
+
+    /// Discriminant key used to replace same-kind conditions.
+    pub fn kind_key(&self) -> &'static str {
+        match self {
+            FilterCondition::Status { .. } => "status",
+            FilterCondition::Priority { .. } => "priority",
+            FilterCondition::Due { .. } => "due",
+            FilterCondition::Assignee { .. } => "assignee",
+            FilterCondition::Watcher { .. } => "watcher",
+            FilterCondition::Creator { .. } => "creator",
+            FilterCondition::CommentAssignee { .. } => "comment_assignee",
+            FilterCondition::Tag { .. } => "tag",
+            FilterCondition::TaskType { .. } => "task_type",
+            FilterCondition::FieldEquals { field, .. } => {
+                let _ = field;
+                "field"
+            }
+            FilterCondition::FieldNotEquals { .. } => "field",
+            FilterCondition::FieldContains { .. } => "field",
+            FilterCondition::FieldIsEmpty { .. } => "field",
+            FilterCondition::FieldIsNotEmpty { .. } => "field",
+        }
+    }
+
+    /// Whether two conditions belong to the same replaceable group: same
+    /// kind, and for custom-field conditions, the same field.
+    pub fn is_same_group(&self, other: &FilterCondition) -> bool {
+        if self.kind_key() != other.kind_key() {
+            return false;
+        }
+        fn field_of<'a>(condition: &'a FilterCondition) -> Option<&'a str> {
+            match condition {
+                FilterCondition::FieldEquals { field, .. }
+                | FilterCondition::FieldNotEquals { field, .. }
+                | FilterCondition::FieldContains { field, .. }
+                | FilterCondition::FieldIsEmpty { field }
+                | FilterCondition::FieldIsNotEmpty { field } => Some(field.as_str()),
+                _ => None,
+            }
+        }
+        match (field_of(self), field_of(other)) {
+            (Some(left), Some(right)) => left.eq_ignore_ascii_case(right),
+            _ => true,
+        }
+    }
+
+    /// Replaces a `"me"` person value with the current user's name.
+    pub fn resolved_me(&self, me: &str) -> FilterCondition {
+        let resolve = |person: &str| {
+            if person.eq_ignore_ascii_case("me") {
+                me.to_owned()
+            } else {
+                person.to_owned()
+            }
+        };
+        match self {
+            FilterCondition::Assignee { person } => FilterCondition::Assignee {
+                person: resolve(person),
+            },
+            FilterCondition::Watcher { person } => FilterCondition::Watcher {
+                person: resolve(person),
+            },
+            FilterCondition::Creator { person } => FilterCondition::Creator {
+                person: resolve(person),
+            },
+            FilterCondition::CommentAssignee { person } => FilterCondition::CommentAssignee {
+                person: resolve(person),
+            },
+            other => other.clone(),
+        }
+    }
+
+    pub fn matches(
+        &self,
+        task: &Task,
+        today: NaiveDate,
+        fields: &[crate::view::FieldDef],
+        tasks: &[Task],
+    ) -> bool {
+        match self {
+            FilterCondition::Status { status } => {
+                task.status.eq_ignore_ascii_case(status)
+                    || task.status_name.eq_ignore_ascii_case(status)
+            }
+            FilterCondition::Priority { priority } => task.priority == *priority,
+            FilterCondition::Due { due } => due.matches(task, today),
+            FilterCondition::Assignee { person } => task
+                .assignees
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(person)),
+            FilterCondition::Watcher { person } => task
+                .watchers
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(person)),
+            FilterCondition::Creator { person } => {
+                task.created_by.eq_ignore_ascii_case(person)
+            }
+            FilterCondition::CommentAssignee { person } => task.comments.iter().any(|comment| {
+                comment
+                    .assigned_to
+                    .as_deref()
+                    .is_some_and(|assignee| assignee.eq_ignore_ascii_case(person))
+            }),
+            FilterCondition::Tag { tag } => task
+                .tags
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(tag.trim_start_matches('#'))),
+            FilterCondition::TaskType { task_type } => {
+                task.task_type.eq_ignore_ascii_case(task_type)
+            }
+            FilterCondition::FieldEquals { field, value } => {
+                field_display(task, fields, tasks, field)
+                    .is_some_and(|current| current.eq_ignore_ascii_case(value))
+            }
+            FilterCondition::FieldNotEquals { field, value } => {
+                field_display(task, fields, tasks, field)
+                    .is_none_or(|current| !current.eq_ignore_ascii_case(value))
+            }
+            FilterCondition::FieldContains { field, value } => {
+                field_display(task, fields, tasks, field)
+            }
+                .is_some_and(|current| {
+                    current.to_lowercase().contains(&value.to_lowercase())
+                }),
+            FilterCondition::FieldIsEmpty { field } => {
+                field_display(task, fields, tasks, field)
+                    .is_none_or(|current| current.trim().is_empty())
+            }
+            FilterCondition::FieldIsNotEmpty { field } => {
+                field_display(task, fields, tasks, field)
+                    .is_some_and(|current| !current.trim().is_empty())
+            }
+        }
+    }
+}
+
+fn field_display(
+    task: &Task,
+    fields: &[crate::view::FieldDef],
+    tasks: &[Task],
+    field_ref: &str,
+) -> Option<String> {
+    let def = fields.iter().find(|field| {
+        field.id.eq_ignore_ascii_case(field_ref)
+            || field.name.eq_ignore_ascii_case(field_ref)
+    });
+    match def {
+        Some(def) if def.kind == crate::view::FieldKind::Relationship => {
+            let keys = match task.fields.get(&def.id) {
+                Some(crate::model::FieldValue::List(values)) => values.clone(),
+                Some(crate::model::FieldValue::Text(text)) => text
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let titles: Vec<String> = keys
+                .iter()
+                .filter_map(|key| {
+                    tasks
+                        .iter()
+                        .find(|candidate| candidate.key() == *key)
+                        .map(|candidate| candidate.title.clone())
+                })
+                .collect();
+            (!titles.is_empty()).then(|| titles.join(", "))
+        }
+        Some(def) => crate::model::resolved_field_value(task, def, fields, tasks)
+            .map(|value| value.display_text()),
+        None => task
+            .fields
+            .get(field_ref)
+            .map(|value| value.display_text()),
+    }
+}
+
+/// Whether a task passes a condition list: every condition when
+/// `match_any` is false, at least one when true. An empty list passes.
+pub fn conditions_match(
+    conditions: &[FilterCondition],
+    match_any: bool,
+    task: &Task,
+    today: NaiveDate,
+    fields: &[crate::view::FieldDef],
+    tasks: &[Task],
+) -> bool {
+    if conditions.is_empty() {
+        return true;
+    }
+    if match_any {
+        conditions
+            .iter()
+            .any(|condition| condition.matches(task, today, fields, tasks))
+    } else {
+        conditions
+            .iter()
+            .all(|condition| condition.matches(task, today, fields, tasks))
+    }
+}
+
+/// Full view-condition evaluation: the flat condition list (match-all or
+/// match-any) ANDed with each OR group (a task passes a group when any of
+/// its conditions matches). `"me"` person values resolve against `me`.
+pub fn conditions_and_groups_match(
+    conditions: &[FilterCondition],
+    match_any: bool,
+    groups: &[Vec<FilterCondition>],
+    task: &Task,
+    today: NaiveDate,
+    fields: &[crate::view::FieldDef],
+    tasks: &[Task],
+    me: &str,
+) -> bool {
+    let resolved: Vec<FilterCondition> =
+        conditions.iter().map(|c| c.resolved_me(me)).collect();
+    if !conditions_match(&resolved, match_any, task, today, fields, tasks) {
+        return false;
+    }
+    groups.iter().all(|group| {
+        group.is_empty()
+            || group.iter().any(|condition| {
+                condition
+                    .resolved_me(me)
+                    .matches(task, today, fields, tasks)
+            })
+    })
 }
 
 /// Optional list scope applied on top of the status filter.
@@ -223,6 +528,116 @@ mod tests {
 
     fn date(day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
+    }
+
+    #[test]
+    fn legacy_view_settings_singles_become_conditions() {
+        let mut settings = crate::view::ViewSettings {
+            status_filter: Some("todo".to_owned()),
+            priority_filter: Some(crate::model::Priority::High),
+            due_filter: Some("overdue".to_owned()),
+            tag_filter: Some("bug".to_owned()),
+            ..Default::default()
+        };
+        let conditions = settings.effective_conditions();
+        assert_eq!(conditions.len(), 4);
+        assert!(matches!(
+            conditions[0],
+            FilterCondition::Status { .. }
+        ));
+        assert!(matches!(
+            conditions[1],
+            FilterCondition::Priority {
+                priority: crate::model::Priority::High
+            }
+        ));
+        assert!(matches!(conditions[2], FilterCondition::Due { .. }));
+        assert!(matches!(conditions[3], FilterCondition::Tag { .. }));
+
+        // Normalization folds the singles into the stored list.
+        settings.conditions = settings.effective_conditions();
+        assert_eq!(settings.effective_conditions().len(), 4);
+    }
+
+    #[test]
+    fn conditions_match_field_and_watcher() {
+        use crate::model::FieldValue;
+        use std::collections::BTreeMap;
+        let mut task = Task::new("a", "A", chrono::Utc::now());
+        task.watchers = vec!["Ada".to_owned()];
+        task.fields = BTreeMap::from([("stage".to_owned(), FieldValue::Text("build".into()))]);
+        let today = date(10);
+        let fields = vec![crate::view::FieldDef::new(
+            "stage",
+            "Stage",
+            crate::view::FieldKind::Text,
+        )];
+        assert!(FilterCondition::Watcher {
+            person: "ada".into()
+        }
+        .matches(&task, today, &fields, &[]));
+        assert!(FilterCondition::FieldContains {
+            field: "Stage".into(),
+            value: "BUIL".into()
+        }
+        .matches(&task, today, &fields, &[]));
+        assert!(!FilterCondition::FieldIsEmpty {
+            field: "stage".into()
+        }
+        .matches(&task, today, &fields, &[]));
+        assert!(conditions_match(
+            &[
+                FilterCondition::Watcher {
+                    person: "Ada".into()
+                },
+                FilterCondition::FieldIsEmpty {
+                    field: "stage".into()
+                },
+            ],
+            true,
+            &task,
+            today,
+            &fields,
+            &[],
+        ));
+    }
+
+    #[test]
+    fn creator_comment_assignee_me_and_or_groups() {
+        let mut task = Task::new("a", "A", chrono::Utc::now());
+        task.created_by = "Ada".to_owned();
+        task.comments.push(crate::model::Comment {
+            assigned_to: Some("Ada".to_owned()),
+            ..crate::model::Comment::new("note")
+        });
+        let today = date(10);
+        assert!(FilterCondition::Creator {
+            person: "me".into()
+        }
+        .resolved_me("Ada")
+        .matches(&task, today, &[], &[]));
+        assert!(FilterCondition::CommentAssignee {
+            person: "Ada".into()
+        }
+        .matches(&task, today, &[], &[]));
+        // Flat list empty, one OR group: status matches OR priority matches.
+        let groups = vec![vec![
+            FilterCondition::Status {
+                status: "done".into(),
+            },
+            FilterCondition::Creator {
+                person: "me".into(),
+            },
+        ]];
+        assert!(conditions_and_groups_match(
+            &[], false, &groups, &task, today, &[], &[], "Ada",
+        ));
+        let miss = vec![vec![FilterCondition::Status {
+            status: "done".into(),
+        }]];
+        assert!(!conditions_and_groups_match(
+            &[], false, &miss, &task, today, &[], &[], "Ada",
+        ));
     }
 
     #[test]

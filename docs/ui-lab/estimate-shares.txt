@@ -1,0 +1,23 @@
+# Per-assignee estimate shares in the Time estimate popup, and the
+# "Estimate incl. subtasks" rollup line in the time section.
+# Uses a scratch copy of the field-kinds seed under target/ui-lab/estimate-ws
+# re-seeded with assignees ["Ada", "Lin"] and time_estimate 7200 on Kind
+# showcase, and time_estimate 1800 on Child A (the script applies shares, so
+# re-seed before rerunning). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/estimate-ws \
+#       --script docs/ui-lab/estimate-shares.txt --out target/ui-lab/estimate-shares
+resize 1600x1500
+click "All Tasks - estimate-ws"
+click "Kind showcase"
+click "2h"
+shot estimate-popup-shares
+click "Estimate @Ada"
+type "1h"
+click "Estimate @Lin"
+type "45m"
+click "Apply"
+shot estimate-after-apply
+click "Time tab"
+shot estimate-time-section

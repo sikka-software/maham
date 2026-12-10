@@ -1,0 +1,13 @@
+# Relationship field and rollup over linked tasks.
+# Uses the seeded workspace under target/ui-lab/field-kinds-ws: the showcase
+# task links Child A (estimate 3), so Linked estimate sums to 3. Run from the
+# repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/field-kinds-ws \
+#       --script docs/ui-lab/relationship-rollup.txt --out target/ui-lab/relationship-rollup
+resize 1600x1500
+click "All Tasks - field-kinds-ws"
+shot relationship-rollup-list
+click "Kind showcase"
+shot relationship-rollup-panel

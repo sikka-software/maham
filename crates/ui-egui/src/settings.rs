@@ -15,7 +15,8 @@ use egui::{
 };
 use maham_engine::{
     slugify, AttachmentUsage, AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine,
-    ExportFormat, FieldDef, ListMeta, Person, StoreKind, TaskTypeDef, Theme, MAX_AUDIT_ENTRIES,
+    ExportFormat, FieldDef, ImportFormat, ListMeta, Person, StoreKind, TaskTypeDef, Theme,
+    MAX_AUDIT_ENTRIES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -173,6 +174,91 @@ pub struct RecentItem {
     pub title: String,
 }
 
+/// One Dashboard card instance: a card kind plus its own filter, height,
+/// and span. Several instances of the same kind may appear on one
+/// dashboard with different filters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DashboardCardConfig {
+    /// Stable instance id; migration assigns one when missing.
+    #[serde(default)]
+    pub id: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Priority key (`urgent`, `high`, `normal`, `low`, `none`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    /// Encoded list scope: `inbox`, `space:<name>`, `list:<key>`, or
+    /// `folder:<space>/<folder>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
+    /// Minimum card height in points, set by dragging the card grip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    /// Span both grid columns instead of pairing with a neighbour.
+    #[serde(default, skip_serializing_if = "is_dashboard_false")]
+    pub wide: bool,
+    /// Saved view id for `view_embed` cards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<String>,
+}
+
+fn is_dashboard_false(value: &bool) -> bool {
+    !*value
+}
+
+impl DashboardCardConfig {
+    pub fn new(kind: &str) -> Self {
+        Self {
+            id: format!(
+                "{}-{}",
+                kind,
+                chrono::Utc::now().timestamp_millis()
+            ),
+            kind: kind.to_owned(),
+            status: None,
+            priority: None,
+            assignee: None,
+            list: None,
+            height: None,
+            wide: false,
+            view_id: None,
+        }
+    }
+
+    pub fn has_filter(&self) -> bool {
+        self.status.is_some()
+            || self.priority.is_some()
+            || self.assignee.is_some()
+            || self.list.is_some()
+    }
+}
+
+/// Legacy preferences stored plain kind strings; accept both shapes.
+fn deserialize_dashboard_cards<'de, D>(
+    deserializer: D,
+) -> Result<Vec<DashboardCardConfig>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Legacy(String),
+        Current(DashboardCardConfig),
+    }
+    let stored = Vec::<Stored>::deserialize(deserializer)?;
+    Ok(stored
+        .into_iter()
+        .map(|entry| match entry {
+            Stored::Legacy(kind) => DashboardCardConfig::new(&kind),
+            Stored::Current(config) => config,
+        })
+        .collect())
+}
+
 /// User-configurable presentation settings, stored by the host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -282,6 +368,26 @@ pub struct Preferences {
     pub spaces_sidebar: bool,
     /// Millisecond timestamp of the last time the Inbox was marked read.
     pub last_inbox_seen: i64,
+    /// Activity entry ids the user marked read individually.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox_read_entries: Vec<String>,
+    /// Activity entry ids cleared from the Inbox (hidden, not deleted).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox_cleared_entries: Vec<String>,
+    /// Activity entry id → millisecond timestamp until which it is snoozed
+    /// (hidden from the Inbox until then).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub inbox_snoozed_entries: std::collections::BTreeMap<String, i64>,
+    /// Activity entry ids marked high priority in the Inbox. Entries not
+    /// listed are normal priority; high priority entries sort first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox_high_priority_entries: Vec<String>,
+    /// Root comment ids the user explicitly follows for thread updates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub followed_comment_threads: Vec<String>,
+    /// Last-seen millisecond timestamps by followed comment thread root id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub comment_thread_last_seen: std::collections::BTreeMap<String, i64>,
     /// Show task activity in the Inbox and count unread updates.
     #[serde(default = "default_true")]
     pub notify_inapp: bool,
@@ -318,9 +424,12 @@ pub struct Preferences {
     /// Custom Home card heights in points, keyed by card id.
     #[serde(default)]
     pub home_card_heights: BTreeMap<String, f32>,
-    /// Enabled Dashboard cards in display order.
-    #[serde(default = "default_dashboard_cards")]
-    pub dashboard_cards: Vec<String>,
+    /// Enabled Dashboard card instances in display order.
+    #[serde(
+        default = "default_dashboard_cards",
+        deserialize_with = "deserialize_dashboard_cards"
+    )]
+    pub dashboard_cards: Vec<DashboardCardConfig>,
     /// Per-status board WIP limits keyed by status id.
     #[serde(default)]
     pub wip_limits: BTreeMap<String, usize>,
@@ -401,9 +510,14 @@ pub struct Preferences {
     /// Experimental: tint weekend columns in the calendar week view.
     #[serde(default)]
     pub labs_highlight_weekends: bool,
+    /// Unsent new-task draft kept across launches (crash recovery).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub new_task_draft_title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub new_task_draft_notes: String,
 }
 
-fn default_dashboard_cards() -> Vec<String> {
+fn default_dashboard_cards() -> Vec<DashboardCardConfig> {
     [
         "stats",
         "status_donut",
@@ -414,7 +528,7 @@ fn default_dashboard_cards() -> Vec<String> {
         "goals",
     ]
     .into_iter()
-    .map(str::to_owned)
+    .map(DashboardCardConfig::new)
     .collect()
 }
 
@@ -617,6 +731,12 @@ impl Default for Preferences {
             hidden_spaces: Vec::new(),
             spaces_sidebar: false,
             last_inbox_seen: 0,
+            inbox_read_entries: Vec::new(),
+            inbox_cleared_entries: Vec::new(),
+            inbox_snoozed_entries: std::collections::BTreeMap::new(),
+            inbox_high_priority_entries: Vec::new(),
+            followed_comment_threads: Vec::new(),
+            comment_thread_last_seen: std::collections::BTreeMap::new(),
             notify_inapp: true,
             notify_assignments: true,
             notify_comments: true,
@@ -661,6 +781,8 @@ impl Default for Preferences {
             labs_natural_language_dates: false,
             labs_wide_task_panel: false,
             labs_highlight_weekends: false,
+            new_task_draft_title: String::new(),
+            new_task_draft_notes: String::new(),
         }
     }
 }
@@ -808,6 +930,30 @@ impl Preferences {
         // There is no native or server delivery path in a local Maham build,
         // so a stored "on" value must never imply alerts are being sent.
         self.notify_desktop = false;
+        fn normalize_inbox_ids(ids: &mut Vec<String>) {
+            let mut seen = std::collections::BTreeSet::new();
+            ids.retain_mut(|id| {
+                *id = id.trim().to_owned();
+                !id.is_empty() && seen.insert(id.clone())
+            });
+        }
+        normalize_inbox_ids(&mut self.inbox_read_entries);
+        normalize_inbox_ids(&mut self.inbox_cleared_entries);
+        normalize_inbox_ids(&mut self.inbox_high_priority_entries);
+        normalize_inbox_ids(&mut self.followed_comment_threads);
+        let followed: std::collections::BTreeSet<String> = self
+            .followed_comment_threads
+            .iter()
+            .cloned()
+            .collect();
+        self.comment_thread_last_seen
+            .retain(|id, seen| !id.trim().is_empty() && *seen > 0 && followed.contains(id));
+        let cleared: std::collections::BTreeSet<String> =
+            self.inbox_cleared_entries.iter().cloned().collect();
+        self.inbox_snoozed_entries
+            .retain(|id, until| !id.trim().is_empty() && *until > 0 && !cleared.contains(id));
+        self.inbox_read_entries
+            .retain(|id| !cleared.contains(id));
         self.workspace_display_name = self.workspace_display_name.trim().to_owned();
         self.workspace_description = self.workspace_description.trim().to_owned();
         if !self.workspace_slug.is_empty() && !is_valid_workspace_slug(&self.workspace_slug) {
@@ -827,12 +973,26 @@ impl Preferences {
             self.home_cards = Self::default().home_cards;
         }
         let mut seen = std::collections::BTreeSet::new();
-        self.dashboard_cards = self
-            .dashboard_cards
-            .into_iter()
-            .map(|card| card.trim().to_owned())
-            .filter(|card| !card.is_empty() && seen.insert(card.clone()))
-            .collect();
+        for (index, card) in self.dashboard_cards.iter_mut().enumerate() {
+            card.kind = card.kind.trim().to_owned();
+            card.status = card.status.take().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
+            card.priority = card.priority.take().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
+            card.assignee = card.assignee.take().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
+            card.list = card.list.take().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
+            if let Some(height) = card.height {
+                card.height = Some(height.clamp(120.0, 900.0));
+            }
+            if card.id.trim().is_empty() {
+                card.id = format!("{}-{}", card.kind, index + 1);
+            }
+            let base = card.id.clone();
+            let mut suffix = 2;
+            while !seen.insert(card.id.clone()) {
+                card.id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+        }
+        self.dashboard_cards.retain(|card| !card.kind.is_empty());
         self.recent_searches = normalize_recent_searches(self.recent_searches);
         self.recent_lists = normalize_recent_lists(self.recent_lists, MAX_RECENT_LISTS);
         self.pinned_recents = normalize_recent_lists(self.pinned_recents, MAX_RECENT_LISTS);
@@ -1152,6 +1312,10 @@ pub enum SettingsAction {
     PurgeTask(String),
     /// Permanently deletes everything in the trash.
     EmptyTrash,
+    /// Restores every item in the trash.
+    RestoreAllTrash,
+    /// Sets the trash retention window in days (`None` keeps items forever).
+    SetTrashRetention(Option<u32>),
     /// Creates a timestamped copy of the workspace tasks.
     CreateBackup,
     /// Deletes stored attachments that no task or Doc references.
@@ -1160,6 +1324,18 @@ pub enum SettingsAction {
     RevealBackup(PathBuf),
     /// Picks a destination and exports tasks in the chosen format.
     ExportTasks(ExportFormat),
+    /// Picks a CSV/JSON file and imports its tasks.
+    ImportTasks(ImportFormat),
+    /// Picks Markdown files and imports them as tasks.
+    ImportMarkdownFiles,
+    /// Exports the calendar as an `.ics` file.
+    ExportCalendarIcs,
+    /// Picks an `.ics` file and imports its events as tasks.
+    ImportCalendarIcs,
+    /// Exports the whole workspace as a ZIP archive.
+    ExportWorkspaceZip,
+    /// Restores a named backup over the workspace (safety backup first).
+    RestoreBackup(String),
     /// Empties the local audit log after confirmation.
     ClearAuditLog,
     /// Saves the local audit log as JSONL through the host shell.
@@ -6173,7 +6349,7 @@ fn trash(
         ui,
         tokens,
         "Trash",
-        "Deleted tasks wait here until you restore them or delete them permanently.",
+        "Deleted tasks and Docs wait here until you restore them or delete them permanently.",
         |ui| {
             if !engine.has_workspace() {
                 ui.label(
@@ -6184,11 +6360,44 @@ fn trash(
                 return;
             }
 
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Keep trashed items for")
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+                for (label, days) in [
+                    ("Never", None),
+                    ("7 days", Some(7)),
+                    ("30 days", Some(30)),
+                    ("90 days", Some(90)),
+                ] {
+                    let selected = engine.trash_retention_days() == days;
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        label,
+                        if selected {
+                            ButtonStyle::Primary
+                        } else {
+                            ButtonStyle::Ghost
+                        },
+                        false,
+                    )
+                    .accessible_name(format!("Keep trash for {label}"))
+                    .clicked()
+                    {
+                        *action = Some(SettingsAction::SetTrashRetention(days));
+                    }
+                }
+            });
+            ui.add_space(SPACE_2);
+
             let entries = engine.trash_entries();
             if entries.is_empty() {
                 ui.label(
                     RichText::new(
-                        "Trash is empty. Tasks you delete land here so you can restore them later.",
+                        "Trash is empty. Tasks and Docs you delete land here so you can restore them later.",
                     )
                     .font(fonts::regular(11.5))
                     .color(tokens.text_faint),
@@ -6218,10 +6427,12 @@ fn trash(
                                 .font(fonts::medium(12.5))
                                 .color(tokens.text),
                         );
+                        let kind = if entry.is_doc() { "Doc" } else { "Task" };
                         let deleted = format!(
-                            "{} · deleted {}",
+                            "{kind} · {} · deleted {} by {}",
                             entry.list_label(),
-                            relative_time(entry.deleted_at)
+                            relative_time(entry.deleted_at),
+                            entry.deleted_by
                         );
                         ui.label(
                             RichText::new(deleted)
@@ -6295,13 +6506,23 @@ fn trash(
             }
 
             ui.add_space(SPACE_1);
-            if widgets::button(ui, tokens, "Empty trash", ButtonStyle::Danger, false).clicked() {
-                *confirm_delete = None;
-                *confirm_empty = true;
-            }
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tokens, "Restore all", ButtonStyle::Secondary, false)
+                    .accessible_name("Restore all trash")
+                    .clicked()
+                {
+                    *confirm_delete = None;
+                    *confirm_empty = false;
+                    *action = Some(SettingsAction::RestoreAllTrash);
+                }
+                if widgets::button(ui, tokens, "Empty trash", ButtonStyle::Danger, false).clicked() {
+                    *confirm_delete = None;
+                    *confirm_empty = true;
+                }
+            });
             if *confirm_empty {
                 ui.add_space(SPACE_2);
-                let noun = if entries.len() == 1 { "task" } else { "tasks" };
+                let noun = if entries.len() == 1 { "item" } else { "items" };
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!(
@@ -6567,6 +6788,18 @@ fn backups_and_export(
                             {
                                 *action = Some(SettingsAction::RevealBackup(backup.path.clone()));
                             }
+                            if widgets::button(
+                                ui,
+                                tokens,
+                                "Restore",
+                                ButtonStyle::Ghost,
+                                false,
+                            )
+                            .accessible_name(format!("Restore backup {}", backup.name))
+                            .clicked()
+                            {
+                                *action = Some(SettingsAction::RestoreBackup(backup.name.clone()));
+                            }
                         });
                     });
                     ui.add_space(SPACE_2);
@@ -6621,6 +6854,67 @@ fn backups_and_export(
                             .color(tokens.text_faint),
                     );
                 }
+            });
+
+            ui.add_space(SPACE_4);
+            setting_label(
+                ui,
+                tokens,
+                "Import tasks",
+                "CSV or JSON with a Title column. Space, Folder, and List are created when missing; tasks with the same title in the same list are skipped.",
+            );
+            ui.add_space(SPACE_2);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(can_export && local, |ui| {
+                    if widgets::button(ui, tokens, "Import CSV", ButtonStyle::Secondary, false)
+                        .accessible_name("Import tasks from CSV")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportTasks(ImportFormat::Csv));
+                    }
+                    if widgets::button(ui, tokens, "Import JSON", ButtonStyle::Secondary, false)
+                        .accessible_name("Import tasks from JSON")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportTasks(ImportFormat::Json));
+                    }
+                });
+                if !(can_export && local) {
+                    ui.label(
+                        RichText::new("Importing is only available in the desktop app with a local workspace.")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+            });
+            ui.add_space(SPACE_2);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(can_export && local, |ui| {
+                    if widgets::button(ui, tokens, "Import Markdown files", ButtonStyle::Secondary, false)
+                        .accessible_name("Import Markdown files")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportMarkdownFiles);
+                    }
+                    if widgets::button(ui, tokens, "Export calendar (.ics)", ButtonStyle::Secondary, false)
+                        .accessible_name("Export calendar ICS")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ExportCalendarIcs);
+                    }
+                    if widgets::button(ui, tokens, "Import calendar (.ics)", ButtonStyle::Secondary, false)
+                        .accessible_name("Import calendar ICS")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ImportCalendarIcs);
+                    }
+                    if widgets::button(ui, tokens, "Export workspace ZIP", ButtonStyle::Secondary, false)
+                        .accessible_name("Export workspace ZIP")
+                        .clicked()
+                    {
+                        *action = Some(SettingsAction::ExportWorkspaceZip);
+                    }
+                });
             });
         },
     );
@@ -7804,6 +8098,12 @@ mod tests {
             hidden_spaces: vec!["Archive".to_owned()],
             spaces_sidebar: true,
             last_inbox_seen: 1_234_567,
+            inbox_read_entries: vec!["e1".to_owned()],
+            inbox_cleared_entries: vec!["e2".to_owned()],
+            inbox_snoozed_entries: BTreeMap::from([("e3".to_owned(), 42)]),
+            inbox_high_priority_entries: vec!["e1".to_owned()],
+            followed_comment_threads: vec!["root-1".to_owned()],
+            comment_thread_last_seen: BTreeMap::from([("root-1".to_owned(), 123)]),
             notify_inapp: true,
             notify_assignments: false,
             notify_comments: true,
@@ -7816,7 +8116,10 @@ mod tests {
             quiet_end: "06:45".to_owned(),
             home_cards: vec!["recents".to_owned(), "goals".to_owned()],
             home_card_heights: BTreeMap::from([("recents".to_owned(), 360.0)]),
-            dashboard_cards: vec!["stats".to_owned(), "goals".to_owned()],
+            dashboard_cards: vec![
+                DashboardCardConfig::new("stats"),
+                DashboardCardConfig::new("goals"),
+            ],
             wip_limits: BTreeMap::from([("todo".to_owned(), 2)]),
             dashboard_note: "Review the roadmap".to_owned(),
             dashboard_bookmark: DashboardBookmark {
@@ -7862,9 +8165,51 @@ mod tests {
             labs_natural_language_dates: true,
             labs_wide_task_panel: true,
             labs_highlight_weekends: true,
+            new_task_draft_title: "Draft".to_owned(),
+            new_task_draft_notes: String::new(),
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));
+    }
+
+    #[test]
+    fn inbox_priority_ids_are_trimmed_deduplicated_and_cleared_entries_win() {
+        let prefs = Preferences::from_json(
+            r#"{
+                "inbox_read_entries": [" e1 ", "e1", "", "e2"],
+                "inbox_cleared_entries": ["e2", "e2"],
+                "inbox_high_priority_entries": [" e3 ", "e3", ""],
+                "inbox_snoozed_entries": {"e2": 9999999999999, "e4": 9999999999999}
+            }"#,
+        )
+        .expect("preferences load");
+
+        assert_eq!(prefs.inbox_read_entries, vec!["e1".to_owned()]);
+        assert_eq!(prefs.inbox_cleared_entries, vec!["e2".to_owned()]);
+        assert_eq!(prefs.inbox_high_priority_entries, vec!["e3".to_owned()]);
+        assert!(!prefs.inbox_snoozed_entries.contains_key("e2"));
+        assert!(prefs.inbox_snoozed_entries.contains_key("e4"));
+    }
+
+    #[test]
+    fn followed_comment_threads_are_trimmed_and_last_seen_is_pruned() {
+        let prefs = Preferences::from_json(
+            r#"{
+                "followed_comment_threads": [" root-1 ", "root-1", ""],
+                "comment_thread_last_seen": {
+                    "root-1": 123,
+                    "orphan": 456,
+                    "zero": 0
+                }
+            }"#,
+        )
+        .expect("preferences load");
+
+        assert_eq!(prefs.followed_comment_threads, vec!["root-1".to_owned()]);
+        assert_eq!(
+            prefs.comment_thread_last_seen,
+            BTreeMap::from([("root-1".to_owned(), 123)])
+        );
     }
 
     #[test]
@@ -8562,11 +8907,12 @@ mod tests {
             "time_tracked",
         ] {
             assert!(
-                prefs.dashboard_cards.iter().any(|card| card == id),
+                prefs.dashboard_cards.iter().any(|card| card.kind == id),
                 "default dashboard cards are missing {id}"
             );
         }
-        let mut unique = prefs.dashboard_cards.clone();
+        let mut unique: Vec<String> =
+            prefs.dashboard_cards.iter().map(|card| card.id.clone()).collect();
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), prefs.dashboard_cards.len());
@@ -8583,9 +8929,16 @@ mod tests {
         ];
         let json = serde_json::json!({ "dashboard_cards": cards }).to_string();
         let prefs = Preferences::from_json(&json).expect("chart card preferences load");
+        // Legacy string lists migrate to per-instance configs.
+        let kinds: Vec<&str> = prefs
+            .dashboard_cards
+            .iter()
+            .map(|card| card.kind.as_str())
+            .collect();
+        assert_eq!(kinds, cards.iter().map(String::as_str).collect::<Vec<_>>());
         let round_trip = Preferences::from_json(&prefs.to_json().expect("preferences serialize"))
             .expect("round-trip preferences load");
-        assert_eq!(round_trip.dashboard_cards, cards);
+        assert_eq!(round_trip.dashboard_cards, prefs.dashboard_cards);
     }
 
     #[test]

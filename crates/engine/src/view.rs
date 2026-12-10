@@ -28,7 +28,12 @@ pub const COL_DUE_DATE: &str = "due_date";
 pub const COL_TAGS: &str = "tags";
 pub const COL_LIST: &str = "list";
 pub const COL_CREATED_AT: &str = "created_at";
+pub const COL_CREATED_BY: &str = "created_by";
+pub const COL_UPDATED_AT: &str = "updated_at";
+pub const COL_CLOSED_AT: &str = "closed_at";
 pub const COL_TIME_ESTIMATE: &str = "time_estimate";
+pub const COL_SPRINT_POINTS: &str = "sprint_points";
+pub const COL_CUSTOM_ID: &str = "custom_id";
 pub const COL_TRACKED_TIME: &str = "tracked_time";
 
 const FIELD_PREFIX: &str = "field:";
@@ -118,17 +123,61 @@ pub struct SavedFilter {
     pub tag_filter: Option<String>,
     #[serde(default)]
     pub task_type_filter: Option<String>,
+    /// Full condition list (watcher/custom-field conditions included).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<crate::filter::FilterCondition>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub match_any_conditions: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub condition_groups: Vec<Vec<crate::filter::FilterCondition>>,
 }
 
 impl SavedFilter {
     pub fn is_active(&self) -> bool {
         self.filter != Filter::All
+            || !self.conditions.is_empty()
             || self.status_filter.is_some()
             || self.priority_filter.is_some()
             || self.due_filter.is_some()
             || self.assignee_filter.is_some()
             || self.tag_filter.is_some()
             || self.task_type_filter.is_some()
+    }
+
+    /// The condition list to apply: the stored list when present, otherwise
+    /// built from the legacy single-value fields.
+    pub fn effective_conditions(&self) -> Vec<crate::filter::FilterCondition> {
+        if !self.conditions.is_empty() {
+            return self.conditions.clone();
+        }
+        let mut conditions = Vec::new();
+        if let Some(status) = &self.status_filter {
+            conditions.push(crate::filter::FilterCondition::Status {
+                status: status.clone(),
+            });
+        }
+        if let Some(priority) = self.priority_filter {
+            conditions.push(crate::filter::FilterCondition::Priority { priority });
+        }
+        if let Some(due) = self.due_filter {
+            conditions.push(crate::filter::FilterCondition::Due { due });
+        }
+        if let Some(person) = &self.assignee_filter {
+            conditions.push(crate::filter::FilterCondition::Assignee {
+                person: person.clone(),
+            });
+        }
+        if let Some(tag) = &self.tag_filter {
+            conditions.push(crate::filter::FilterCondition::Tag {
+                tag: tag.clone(),
+            });
+        }
+        if let Some(task_type) = &self.task_type_filter {
+            conditions.push(crate::filter::FilterCondition::TaskType {
+                task_type: task_type.clone(),
+            });
+        }
+        conditions
     }
 }
 
@@ -151,6 +200,10 @@ pub struct ViewConfig {
     /// Protected views cannot be renamed or deleted from the UI.
     #[serde(default, skip_serializing_if = "is_false")]
     pub protected: bool,
+    /// When non-empty, this view only appears in the tab strips of these
+    /// Lists (linked views). Empty means it appears everywhere.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_lists: Vec<String>,
     #[serde(default)]
     pub settings: ViewSettings,
 }
@@ -164,6 +217,7 @@ impl ViewConfig {
             private: false,
             pinned: false,
             protected: false,
+            linked_lists: Vec::new(),
             settings: ViewSettings::default(),
         }
     }
@@ -206,6 +260,23 @@ pub struct ViewSettings {
     pub tag_filter: Option<String>,
     #[serde(default)]
     pub task_type_filter: Option<String>,
+    /// Full condition list; legacy single-value fields above are converted
+    /// into it during normalization when this is empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<crate::filter::FilterCondition>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub match_any_conditions: bool,
+    /// Nested OR groups: a task must match at least one condition in each
+    /// group (groups are ANDed with the flat condition list above).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub condition_groups: Vec<Vec<crate::filter::FilterCondition>>,
+    /// Per-view manual task order (task keys), applied ahead of the
+    /// workspace sort when non-empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_order: Vec<String>,
+    /// Everything views ignore the current List scope.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub everything: bool,
     pub sort: Option<SortSpec>,
     /// Empty means the view has not captured its own column snapshot yet.
     pub columns: Vec<ColumnConfig>,
@@ -234,10 +305,43 @@ impl Default for ViewSettings {
             assignee_filter: None,
             tag_filter: None,
             task_type_filter: None,
+            conditions: Vec::new(),
+            match_any_conditions: false,
+            condition_groups: Vec::new(),
+            manual_order: Vec::new(),
+            everything: false,
             sort: None,
             columns: Vec::new(),
             wip_limits: BTreeMap::new(),
         }
+    }
+}
+
+impl ViewSettings {
+    /// The condition list to apply: the stored list when present, otherwise
+    /// built from the legacy single-value fields.
+    pub fn effective_conditions(&self) -> Vec<crate::filter::FilterCondition> {
+        if !self.conditions.is_empty() {
+            return self.conditions.clone();
+        }
+        let saved = SavedFilter {
+            id: String::new(),
+            name: String::new(),
+            filter: crate::filter::Filter::All,
+            status_filter: self.status_filter.clone(),
+            priority_filter: self.priority_filter,
+            due_filter: self
+                .due_filter
+                .as_deref()
+                .and_then(crate::filter::DueFilter::from_key),
+            assignee_filter: self.assignee_filter.clone(),
+            tag_filter: self.tag_filter.clone(),
+            task_type_filter: self.task_type_filter.clone(),
+            conditions: Vec::new(),
+            match_any_conditions: false,
+            condition_groups: Vec::new(),
+        };
+        saved.effective_conditions()
     }
 }
 
@@ -260,10 +364,16 @@ pub enum FieldKind {
     Rating,
     Progress,
     Location,
+    Percent,
+    DateRange,
+    People,
+    Formula,
+    Rollup,
+    Relationship,
 }
 
 impl FieldKind {
-    pub const ALL: [FieldKind; 14] = [
+    pub const ALL: [FieldKind; 20] = [
         FieldKind::Text,
         FieldKind::LongText,
         FieldKind::Number,
@@ -278,6 +388,12 @@ impl FieldKind {
         FieldKind::Rating,
         FieldKind::Progress,
         FieldKind::Location,
+        FieldKind::Percent,
+        FieldKind::DateRange,
+        FieldKind::People,
+        FieldKind::Formula,
+        FieldKind::Rollup,
+        FieldKind::Relationship,
     ];
 
     pub fn label(self) -> &'static str {
@@ -296,6 +412,12 @@ impl FieldKind {
             FieldKind::Rating => "Rating",
             FieldKind::Progress => "Progress",
             FieldKind::Location => "Location",
+            FieldKind::Percent => "Percent",
+            FieldKind::DateRange => "Date range",
+            FieldKind::People => "People",
+            FieldKind::Formula => "Formula",
+            FieldKind::Rollup => "Rollup",
+            FieldKind::Relationship => "Relationship",
         }
     }
 
@@ -315,13 +437,25 @@ impl FieldKind {
             FieldKind::Rating => 110.0,
             FieldKind::Progress => 150.0,
             FieldKind::Location => 180.0,
+            FieldKind::Percent => 110.0,
+            FieldKind::DateRange => 190.0,
+            FieldKind::People => 170.0,
+            FieldKind::Formula => 130.0,
+            FieldKind::Rollup => 130.0,
+            FieldKind::Relationship => 180.0,
         }
     }
 
     pub fn is_numeric(self) -> bool {
         matches!(
             self,
-            FieldKind::Number | FieldKind::Currency | FieldKind::Rating | FieldKind::Progress
+            FieldKind::Number
+                | FieldKind::Currency
+                | FieldKind::Rating
+                | FieldKind::Progress
+                | FieldKind::Percent
+                | FieldKind::Formula
+                | FieldKind::Rollup
         )
     }
 
@@ -340,6 +474,7 @@ impl FieldKind {
                 | FieldKind::Phone
                 | FieldKind::Url
                 | FieldKind::Location
+                | FieldKind::DateRange
         )
     }
 }
@@ -365,6 +500,24 @@ pub struct FieldDef {
     /// Applied to new tasks when the task does not set the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_value: Option<FieldValue>,
+    /// Formula expression for [`FieldKind::Formula`], referencing other
+    /// fields by id in braces, for example `{estimate} * {rate}`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub formula: String,
+    /// Source field id rolled up from direct subtasks for
+    /// [`FieldKind::Rollup`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rollup_field: String,
+    /// Rollup operation: `sum`, `average`, `min`, `max`, or `count`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rollup_op: String,
+    /// Rollup traversal: empty/`subtasks` aggregates direct subtasks;
+    /// `relationship` aggregates tasks linked in `rollup_link_field`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rollup_over: String,
+    /// Relationship field whose links a `relationship` rollup traverses.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rollup_link_field: String,
     /// Optional Space scope. `None` keeps the field workspace-wide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
@@ -387,6 +540,11 @@ impl FieldDef {
             description: String::new(),
             required: false,
             default_value: None,
+            formula: String::new(),
+            rollup_field: String::new(),
+            rollup_op: String::new(),
+            rollup_over: String::new(),
+            rollup_link_field: String::new(),
             space: None,
             folder: None,
             list: None,
@@ -472,6 +630,16 @@ pub struct FieldSpec {
     pub description: String,
     pub required: bool,
     pub default_value: Option<FieldValue>,
+    /// Formula expression for a Formula field.
+    pub formula: String,
+    /// Source subtask field id for a Rollup field.
+    pub rollup_field: String,
+    /// Rollup operation (`sum`, `average`, `min`, `max`, `count`).
+    pub rollup_op: String,
+    /// Rollup traversal: empty/`subtasks` or `relationship`.
+    pub rollup_over: String,
+    /// Relationship field traversed by a `relationship` rollup.
+    pub rollup_link_field: String,
     /// Optional Space scope for a new field.
     pub space: Option<String>,
     /// Optional folder identity (`Space/Folder`) scope for a new field.
@@ -842,8 +1010,28 @@ pub struct WorkspaceConfig {
     pub people: Vec<Person>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub whiteboards: Vec<Whiteboard>,
+    /// Local-first Forms and their submissions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<crate::model::Form>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub form_submissions: Vec<crate::model::FormSubmission>,
+    /// Sprints over Lists (backlogs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sprints: Vec<crate::model::Sprint>,
+    /// Local Chat channels and messages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_channels: Vec<crate::model::ChatChannel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_messages: Vec<crate::model::ChatMessage>,
+    /// Last-read timestamp per Chat channel for the local user.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub chat_last_read: BTreeMap<String, chrono::DateTime<chrono::Utc>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automations: Vec<Automation>,
+    /// Delayed automation actions waiting for their run time. Processed by
+    /// the engine at the start of the next command after they come due.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_automations: Vec<crate::model::PendingAutomationRun>,
     /// List keys starred in the sidebar Favorites section.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub favorite_lists: Vec<String>,
@@ -867,6 +1055,22 @@ pub struct WorkspaceConfig {
     /// Local List Info metadata keyed by list identity.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub list_meta: BTreeMap<String, ListMeta>,
+    /// Next custom-id sequence per Space (keyed by Space name, case
+    /// preserved as first written). Counters only move forward so ids are
+    /// never reused after deletes or moves.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub id_sequences: BTreeMap<String, u64>,
+    /// Trash retention in whole days. `None` keeps trashed items until the
+    /// user purges them; `Some(0)` purges expired entries on the next trash
+    /// listing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trash_retention_days: Option<u32>,
+    /// Me Mode: restrict every view to tasks involving the current user.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub me_mode: bool,
+    /// Manual Space order from sidebar drag-reorder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub space_order: Vec<String>,
     /// Local Folder settings keyed by `Space/Folder`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub folder_meta: BTreeMap<String, FolderMeta>,
@@ -896,7 +1100,14 @@ impl Default for WorkspaceConfig {
             status_templates: Vec::new(),
             people: default_people(),
             whiteboards: Vec::new(),
+            forms: Vec::new(),
+            form_submissions: Vec::new(),
+            sprints: Vec::new(),
+            chat_channels: Vec::new(),
+            chat_messages: Vec::new(),
+            chat_last_read: BTreeMap::new(),
             automations: Vec::new(),
+            pending_automations: Vec::new(),
             favorite_lists: Vec::new(),
             task_templates: Vec::new(),
             list_templates: Vec::new(),
@@ -905,6 +1116,10 @@ impl Default for WorkspaceConfig {
             doc_templates: Vec::new(),
             space_meta: BTreeMap::new(),
             list_meta: BTreeMap::new(),
+            id_sequences: BTreeMap::new(),
+            trash_retention_days: None,
+            me_mode: false,
+            space_order: Vec::new(),
             folder_meta: BTreeMap::new(),
             checklist_templates: Vec::new(),
             fields: Vec::new(),
@@ -1463,6 +1678,11 @@ impl WorkspaceConfig {
                     *value = (!text.is_empty()).then_some(text);
                 }
             }
+            // Legacy single-value filters become the condition list so older
+            // workspace files keep filtering after the upgrade.
+            if settings.conditions.is_empty() {
+                settings.conditions = settings.effective_conditions();
+            }
             settings
                 .wip_limits
                 .retain(|status, limit| !status.trim().is_empty() && *limit > 0);
@@ -1614,36 +1834,101 @@ impl WorkspaceConfig {
                 | AutomationTrigger::TaskCreated
                 | AutomationTrigger::AssigneeAdded
                 | AutomationTrigger::DueDateSet
-                | AutomationTrigger::CommentAdded => {}
+                | AutomationTrigger::CommentAdded
+                | AutomationTrigger::TaskUpdated
+                | AutomationTrigger::AttachmentAdded
+                | AutomationTrigger::ChecklistCompleted
+                | AutomationTrigger::TaskArchived
+                | AutomationTrigger::TaskRestored
+                | AutomationTrigger::DependencyResolved => {}
+                AutomationTrigger::Schedule { minutes } => {
+                    *minutes = (*minutes).clamp(1, 525_600);
+                }
             }
-            match &mut automation.action {
-                AutomationAction::SetStatus { status } => {
-                    *status = status.trim().to_owned();
-                    if status.is_empty() {
-                        return false;
+            if automation.actions.is_empty()
+                || automation.actions.len() > crate::model::MAX_AUTOMATION_ACTIONS
+            {
+                return false;
+            }
+            for action in &mut automation.actions {
+                match action {
+                    AutomationAction::SetStatus { status } => {
+                        *status = status.trim().to_owned();
+                        if status.is_empty() {
+                            return false;
+                        }
+                    }
+                    AutomationAction::SetPriority { .. } => {}
+                    AutomationAction::AddAssignee { person }
+                    | AutomationAction::RemoveAssignee { person }
+                    | AutomationAction::AddWatcher { person } => {
+                        *person = person.trim().to_owned();
+                        if person.is_empty() {
+                            return false;
+                        }
+                    }
+                    AutomationAction::AddTag { tag } | AutomationAction::RemoveTag { tag } => {
+                        *tag = tag.trim().trim_start_matches('#').trim().to_owned();
+                        if tag.is_empty() {
+                            return false;
+                        }
+                    }
+                    AutomationAction::SetDueDate { offset_days }
+                    | AutomationAction::SetStartDate { offset_days } => {
+                        *offset_days = (*offset_days).clamp(-365, 365);
+                    }
+                    AutomationAction::SetField { field, value } => {
+                        *field = field.trim().to_owned();
+                        *value = value.trim().to_owned();
+                        if field.is_empty() {
+                            return false;
+                        }
+                    }
+                    AutomationAction::AddComment { body } => {
+                        *body = body.trim().to_owned();
+                        if body.is_empty() {
+                            return false;
+                        }
+                    }
+                    AutomationAction::DelayMinutes { minutes } => {
+                        *minutes = (*minutes).clamp(0, 43_200);
                     }
                 }
-                AutomationAction::SetPriority { .. } => {}
-                AutomationAction::AddAssignee { person } => {
-                    *person = person.trim().to_owned();
-                    if person.is_empty() {
-                        return false;
+            }
+            if automation.conditions.len() > crate::model::MAX_AUTOMATION_CONDITIONS {
+                return false;
+            }
+            for condition in &mut automation.conditions {
+                use crate::model::AutomationCondition;
+                // Trim every string payload; an empty payload invalidates
+                // the automation rather than silently dropping the gate.
+                let payloads: Vec<&mut String> = match condition {
+                    AutomationCondition::StatusIs { status } => vec![status],
+                    AutomationCondition::AssigneeIncludes { person } => vec![person],
+                    AutomationCondition::CreatorIs { person } => vec![person],
+                    AutomationCondition::TaskTypeIs { task_type } => vec![task_type],
+                    AutomationCondition::TagIncludes { tag } => vec![tag],
+                    AutomationCondition::FieldIsEmpty { field }
+                    | AutomationCondition::FieldIsNotEmpty { field } => vec![field],
+                    AutomationCondition::FieldEquals { field, value }
+                    | AutomationCondition::FieldNotEquals { field, value } => {
+                        vec![field, value]
+                    }
+                    AutomationCondition::FieldContains { field, value } => vec![field, value],
+                    AutomationCondition::StatusGroupIs { .. }
+                    | AutomationCondition::PriorityIs { .. }
+                    | AutomationCondition::DueWithinDays { .. } => Vec::new(),
+                };
+                let mut invalid = false;
+                for payload in payloads {
+                    let trimmed = payload.trim().trim_start_matches('#').trim().to_owned();
+                    *payload = trimmed;
+                    if payload.is_empty() {
+                        invalid = true;
                     }
                 }
-                AutomationAction::AddTag { tag } => {
-                    *tag = tag.trim().trim_start_matches('#').trim().to_owned();
-                    if tag.is_empty() {
-                        return false;
-                    }
-                }
-                AutomationAction::SetDueDate { offset_days } => {
-                    *offset_days = (*offset_days).clamp(-365, 365);
-                }
-                AutomationAction::AddComment { body } => {
-                    *body = body.trim().to_owned();
-                    if body.is_empty() {
-                        return false;
-                    }
+                if invalid {
+                    return false;
                 }
             }
             for run in &mut automation.runs {
@@ -1662,6 +1947,15 @@ impl WorkspaceConfig {
             automation.runs.truncate(MAX_AUTOMATION_RUNS);
             true
         });
+        self.pending_automations.retain(|pending| {
+            !pending.automation_id.trim().is_empty()
+                && !pending.task_key.trim().is_empty()
+                && !pending.actions.is_empty()
+        });
+        self.pending_automations
+            .sort_by_key(|pending| pending.run_at);
+        self.pending_automations
+            .truncate(crate::model::MAX_PENDING_AUTOMATIONS);
 
         let mut seen_fields = std::collections::BTreeSet::new();
         self.fields.retain_mut(|field| {
@@ -1846,6 +2140,9 @@ impl WorkspaceConfig {
                 .is_some_and(|status| !status_ids.contains(status))
             {
                 view.settings.status_filter = None;
+                view.settings
+                    .conditions
+                    .retain(|condition| condition.kind_key() != "status");
             }
         }
 
@@ -2534,7 +2831,12 @@ pub fn is_builtin_column(id: &str) -> bool {
             | COL_TAGS
             | COL_LIST
             | COL_CREATED_AT
+            | COL_CREATED_BY
+            | COL_UPDATED_AT
+            | COL_CLOSED_AT
             | COL_TIME_ESTIMATE
+            | COL_SPRINT_POINTS
+            | COL_CUSTOM_ID
             | COL_TRACKED_TIME
     )
 }
@@ -2769,7 +3071,12 @@ fn default_columns() -> Vec<ColumnConfig> {
         ColumnConfig::new(COL_TAGS, false, 160.0),
         ColumnConfig::new(COL_LIST, false, 130.0),
         ColumnConfig::new(COL_CREATED_AT, false, 132.0),
+        ColumnConfig::new(COL_CREATED_BY, false, 140.0),
+        ColumnConfig::new(COL_UPDATED_AT, false, 132.0),
+        ColumnConfig::new(COL_CLOSED_AT, false, 132.0),
         ColumnConfig::new(COL_TIME_ESTIMATE, false, 116.0),
+        ColumnConfig::new(COL_SPRINT_POINTS, false, 116.0),
+        ColumnConfig::new(COL_CUSTOM_ID, false, 110.0),
         ColumnConfig::new(COL_TRACKED_TIME, false, 112.0),
     ]
 }
@@ -2782,7 +3089,7 @@ mod tests {
     fn default_config_has_all_builtin_columns() {
         let config = WorkspaceConfig::default();
         assert_eq!(config.version, 1);
-        assert_eq!(config.columns.len(), 13);
+        assert_eq!(config.columns.len(), 18);
         assert!(config
             .column(COL_TITLE)
             .is_some_and(|column| column.visible));
@@ -2797,6 +3104,15 @@ mod tests {
             .is_some_and(|column| column.visible));
         assert!(config
             .column(COL_CREATED_AT)
+            .is_some_and(|column| !column.visible));
+        assert!(config
+            .column(COL_CREATED_BY)
+            .is_some_and(|column| !column.visible));
+        assert!(config
+            .column(COL_UPDATED_AT)
+            .is_some_and(|column| !column.visible));
+        assert!(config
+            .column(COL_CLOSED_AT)
             .is_some_and(|column| !column.visible));
         assert!(config
             .column(COL_TASK_TYPE)
@@ -2937,7 +3253,18 @@ views:
     #[test]
     fn location_field_kind_is_in_the_catalogue_and_serializes() {
         assert!(FieldKind::ALL.contains(&FieldKind::Location));
-        assert_eq!(FieldKind::ALL.len(), 14);
+        assert_eq!(FieldKind::ALL.len(), 20);
+        assert!(FieldKind::ALL.contains(&FieldKind::Relationship));
+        assert!(FieldKind::ALL.contains(&FieldKind::Percent));
+        assert!(FieldKind::ALL.contains(&FieldKind::DateRange));
+        assert!(FieldKind::ALL.contains(&FieldKind::People));
+        assert!(FieldKind::ALL.contains(&FieldKind::Formula));
+        assert!(FieldKind::ALL.contains(&FieldKind::Rollup));
+        assert!(FieldKind::Formula.is_numeric());
+        assert!(FieldKind::Rollup.is_numeric());
+        assert!(FieldKind::Percent.is_numeric());
+        assert!(FieldKind::DateRange.accepts_text());
+        assert!(!FieldKind::People.uses_options());
         assert_eq!(FieldKind::Location.label(), "Location");
         assert!(FieldKind::Location.accepts_text());
         assert!(!FieldKind::Location.is_numeric());

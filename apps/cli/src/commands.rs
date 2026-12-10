@@ -2,13 +2,13 @@
 //! render stable JSON or compact human output.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use maham_engine::{
-    list_folder, list_name, list_space, split_list_key, AuditFilter, Command, Engine, Filter,
-    GitStatus, ListFilter, StoreKind, Task, TaskPatch,
+    list_folder, list_name, list_space, split_list_key, AuditFilter, Command, Engine,
+    ExportFormat, Filter, GitStatus, ImportFormat, ListFilter, StoreKind, Task, TaskPatch,
 };
 use serde_json::{json, Value};
 
@@ -45,8 +45,91 @@ pub fn run(cli: Cli) -> Result<()> {
         CliCommand::Summary => run_summary(&engine, json),
         CliCommand::Audit { command } => run_audit(&mut engine, command, json),
         CliCommand::SyncGit => run_sync_git(&mut engine, json),
+        CliCommand::Import { file, format } => run_import(&mut engine, file, format, json),
+        CliCommand::Export {
+            destination,
+            format,
+        } => run_export(&mut engine, destination, &format, json),
+        CliCommand::Backup => {
+            let outcome = engine.execute(Command::CreateBackup)?;
+            print_notice(outcome.notice.as_deref(), "Backup created", json)
+        }
         CliCommand::Tools => unreachable!("handled before opening the workspace"),
     }
+}
+
+fn print_notice(notice: Option<&str>, fallback: &str, json_output: bool) -> Result<()> {
+    let message = notice.unwrap_or(fallback);
+    if json_output {
+        return output::print_json(&json!({ "ok": true, "notice": message }));
+    }
+    println!("{message}");
+    Ok(())
+}
+
+fn run_import(
+    engine: &mut Engine,
+    file: PathBuf,
+    format: Option<String>,
+    json_output: bool,
+) -> Result<()> {
+    let content = std::fs::read_to_string(&file)?;
+    let extension = file
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let kind = format
+        .as_deref()
+        .map(|value| value.to_lowercase())
+        .unwrap_or(extension);
+    let outcome = match kind.as_str() {
+        "md" | "markdown" => {
+            let name = file
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "task.md".to_owned());
+            engine.execute(Command::ImportMarkdownFiles {
+                files: vec![(name, content)],
+            })?
+        }
+        "ics" => engine.execute(Command::ImportCalendarIcs { content })?,
+        "csv" => engine.execute(Command::ImportTasks {
+            content,
+            format: ImportFormat::Csv,
+        })?,
+        "json" => engine.execute(Command::ImportTasks {
+            content,
+            format: ImportFormat::Json,
+        })?,
+        other => {
+            return Err(crate::error::CliError::new(format!(
+                "Unknown import format '{other}' (use csv, json, markdown, or ics)"
+            )))
+        }
+    };
+    print_notice(outcome.notice.as_deref(), "Imported", json_output)
+}
+
+fn run_export(
+    engine: &mut Engine,
+    destination: PathBuf,
+    format: &str,
+    json_output: bool,
+) -> Result<()> {
+    let format = match format.to_lowercase().as_str() {
+        "csv" => ExportFormat::Csv,
+        "json" => ExportFormat::Json,
+        other => {
+            return Err(crate::error::CliError::new(format!(
+                "Unknown export format '{other}' (use csv or json)"
+            )))
+        }
+    };
+    let outcome = engine.execute(Command::ExportTasks {
+        destination,
+        format,
+    })?;
+    print_notice(outcome.notice.as_deref(), "Exported", json_output)
 }
 
 fn run_tasks(engine: &mut Engine, command: TaskCommand, json_output: bool) -> Result<()> {

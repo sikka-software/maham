@@ -1,7 +1,7 @@
 //! The local automation manager.
 //!
-//! Each automation has exactly one trigger and one action, which keeps the
-//! recipe easy to reason about and safe to evaluate inside the engine.
+//! Each automation has one trigger, optional conditions, and one or more
+//! actions applied in order. Recipes are validated and run in the engine.
 
 use std::collections::HashSet;
 
@@ -9,7 +9,10 @@ use chrono::{DateTime, Local, Utc};
 use egui::{
     Align2, Color32, ComboBox, CornerRadius, Frame, Id, Modal, RichText, Stroke, TextEdit, Ui,
 };
-use maham_engine::{Automation, AutomationAction, AutomationTrigger, Command, Engine, Priority};
+use maham_engine::{
+    Automation, AutomationAction, AutomationCondition, AutomationTrigger, Command, Engine,
+    Priority, Status, MAX_AUTOMATION_ACTIONS, MAX_AUTOMATION_CONDITIONS,
+};
 
 use crate::fonts;
 use crate::theme::{Tokens, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2, SPACE_3};
@@ -23,9 +26,32 @@ enum TriggerKind {
     AssigneeAdded,
     DueDateSet,
     CommentAdded,
+    Updated,
+    AttachmentAdded,
+    ChecklistCompleted,
+    TaskArchived,
+    TaskRestored,
+    Scheduled,
+    DependencyResolved,
 }
 
 impl TriggerKind {
+    const ALL: [TriggerKind; 13] = [
+        TriggerKind::Created,
+        TriggerKind::StatusChanged,
+        TriggerKind::PriorityChanged,
+        TriggerKind::AssigneeAdded,
+        TriggerKind::DueDateSet,
+        TriggerKind::CommentAdded,
+        TriggerKind::Updated,
+        TriggerKind::AttachmentAdded,
+        TriggerKind::ChecklistCompleted,
+        TriggerKind::TaskArchived,
+        TriggerKind::TaskRestored,
+        TriggerKind::Scheduled,
+        TriggerKind::DependencyResolved,
+    ];
+
     fn label(self) -> &'static str {
         match self {
             TriggerKind::Created => "Task created",
@@ -34,6 +60,13 @@ impl TriggerKind {
             TriggerKind::AssigneeAdded => "Assignee added",
             TriggerKind::DueDateSet => "Due date set",
             TriggerKind::CommentAdded => "Comment added",
+            TriggerKind::Updated => "Task updated",
+            TriggerKind::AttachmentAdded => "Attachment added",
+            TriggerKind::ChecklistCompleted => "Checklist completed",
+            TriggerKind::TaskArchived => "Task archived",
+            TriggerKind::TaskRestored => "Task restored",
+            TriggerKind::Scheduled => "On a schedule",
+            TriggerKind::DependencyResolved => "Dependency resolved",
         }
     }
 
@@ -45,6 +78,13 @@ impl TriggerKind {
             AutomationTrigger::AssigneeAdded => TriggerKind::AssigneeAdded,
             AutomationTrigger::DueDateSet => TriggerKind::DueDateSet,
             AutomationTrigger::CommentAdded => TriggerKind::CommentAdded,
+            AutomationTrigger::TaskUpdated => TriggerKind::Updated,
+            AutomationTrigger::AttachmentAdded => TriggerKind::AttachmentAdded,
+            AutomationTrigger::ChecklistCompleted => TriggerKind::ChecklistCompleted,
+            AutomationTrigger::TaskArchived => TriggerKind::TaskArchived,
+            AutomationTrigger::TaskRestored => TriggerKind::TaskRestored,
+            AutomationTrigger::Schedule { .. } => TriggerKind::Scheduled,
+            AutomationTrigger::DependencyResolved => TriggerKind::DependencyResolved,
         }
     }
 }
@@ -54,20 +94,47 @@ enum ActionKind {
     SetStatus,
     SetPriority,
     AddAssignee,
+    RemoveAssignee,
     AddTag,
+    RemoveTag,
+    AddWatcher,
     SetDueDate,
+    SetStartDate,
+    SetField,
     AddComment,
+    DelayMinutes,
 }
 
 impl ActionKind {
+    const ALL: [ActionKind; 12] = [
+        ActionKind::SetStatus,
+        ActionKind::SetPriority,
+        ActionKind::AddAssignee,
+        ActionKind::RemoveAssignee,
+        ActionKind::AddTag,
+        ActionKind::RemoveTag,
+        ActionKind::AddWatcher,
+        ActionKind::SetDueDate,
+        ActionKind::SetStartDate,
+        ActionKind::SetField,
+        ActionKind::AddComment,
+        ActionKind::DelayMinutes,
+    ];
+
     fn label(self) -> &'static str {
         match self {
             ActionKind::SetStatus => "Set status",
             ActionKind::SetPriority => "Set priority",
             ActionKind::AddAssignee => "Assign someone",
+            ActionKind::RemoveAssignee => "Unassign someone",
             ActionKind::AddTag => "Add tag",
+            ActionKind::RemoveTag => "Remove tag",
+            ActionKind::AddWatcher => "Add watcher",
             ActionKind::SetDueDate => "Set due date",
+            ActionKind::SetStartDate => "Set start date",
+            ActionKind::SetField => "Set custom field",
             ActionKind::AddComment => "Add comment",
+            ActionKind::DelayMinutes => "Wait (delay)",
         }
     }
 
@@ -76,9 +143,332 @@ impl ActionKind {
             AutomationAction::SetStatus { .. } => ActionKind::SetStatus,
             AutomationAction::SetPriority { .. } => ActionKind::SetPriority,
             AutomationAction::AddAssignee { .. } => ActionKind::AddAssignee,
+            AutomationAction::RemoveAssignee { .. } => ActionKind::RemoveAssignee,
             AutomationAction::AddTag { .. } => ActionKind::AddTag,
+            AutomationAction::RemoveTag { .. } => ActionKind::RemoveTag,
+            AutomationAction::AddWatcher { .. } => ActionKind::AddWatcher,
             AutomationAction::SetDueDate { .. } => ActionKind::SetDueDate,
+            AutomationAction::SetStartDate { .. } => ActionKind::SetStartDate,
+            AutomationAction::SetField { .. } => ActionKind::SetField,
             AutomationAction::AddComment { .. } => ActionKind::AddComment,
+            AutomationAction::DelayMinutes { .. } => ActionKind::DelayMinutes,
+        }
+    }
+}
+
+/// One editable action row in the automation editor.
+#[derive(Debug, Clone)]
+struct ActionDraft {
+    kind: ActionKind,
+    status: String,
+    priority: Priority,
+    person: String,
+    tag: String,
+    days: String,
+    field: String,
+    field_value: String,
+    comment: String,
+    minutes: String,
+}
+
+impl ActionDraft {
+    fn new() -> Self {
+        Self {
+            kind: ActionKind::SetPriority,
+            status: String::new(),
+            priority: Priority::High,
+            person: String::new(),
+            tag: String::new(),
+            days: "3".to_owned(),
+            field: String::new(),
+            field_value: String::new(),
+            comment: String::new(),
+            minutes: "60".to_owned(),
+        }
+    }
+
+    fn from_action(action: &AutomationAction) -> Self {
+        let mut draft = Self {
+            kind: ActionKind::from_action(action),
+            ..Self::new()
+        };
+        match action {
+            AutomationAction::SetStatus { status } => draft.status = status.clone(),
+            AutomationAction::SetPriority { priority } => draft.priority = *priority,
+            AutomationAction::AddAssignee { person }
+            | AutomationAction::RemoveAssignee { person }
+            | AutomationAction::AddWatcher { person } => draft.person = person.clone(),
+            AutomationAction::AddTag { tag } | AutomationAction::RemoveTag { tag } => {
+                draft.tag = tag.clone()
+            }
+            AutomationAction::SetDueDate { offset_days }
+            | AutomationAction::SetStartDate { offset_days } => {
+                draft.days = offset_days.to_string()
+            }
+            AutomationAction::SetField { field, value } => {
+                draft.field = field.clone();
+                draft.field_value = value.clone();
+            }
+            AutomationAction::AddComment { body } => draft.comment = body.clone(),
+            AutomationAction::DelayMinutes { minutes } => {
+                draft.minutes = minutes.to_string()
+            }
+        }
+        draft
+    }
+
+    fn build(&self) -> Option<AutomationAction> {
+        match self.kind {
+            ActionKind::SetStatus => Some(AutomationAction::SetStatus {
+                status: self.status.clone(),
+            })
+            .filter(|_| !self.status.trim().is_empty()),
+            ActionKind::SetPriority => Some(AutomationAction::SetPriority {
+                priority: self.priority,
+            }),
+            ActionKind::AddAssignee => Some(AutomationAction::AddAssignee {
+                person: self.person.clone(),
+            })
+            .filter(|_| !self.person.trim().is_empty()),
+            ActionKind::RemoveAssignee => Some(AutomationAction::RemoveAssignee {
+                person: self.person.clone(),
+            })
+            .filter(|_| !self.person.trim().is_empty()),
+            ActionKind::AddTag => Some(AutomationAction::AddTag {
+                tag: self.tag.clone(),
+            })
+            .filter(|_| !self.tag.trim().trim_start_matches('#').is_empty()),
+            ActionKind::RemoveTag => Some(AutomationAction::RemoveTag {
+                tag: self.tag.clone(),
+            })
+            .filter(|_| !self.tag.trim().trim_start_matches('#').is_empty()),
+            ActionKind::AddWatcher => Some(AutomationAction::AddWatcher {
+                person: self.person.clone(),
+            })
+            .filter(|_| !self.person.trim().is_empty()),
+            ActionKind::SetDueDate => self
+                .days
+                .trim()
+                .parse::<i64>()
+                .ok()
+                .map(|offset_days| AutomationAction::SetDueDate { offset_days }),
+            ActionKind::SetStartDate => self
+                .days
+                .trim()
+                .parse::<i64>()
+                .ok()
+                .map(|offset_days| AutomationAction::SetStartDate { offset_days }),
+            ActionKind::SetField => Some(AutomationAction::SetField {
+                field: self.field.clone(),
+                value: self.field_value.clone(),
+            })
+            .filter(|_| !self.field.trim().is_empty()),
+            ActionKind::AddComment => Some(AutomationAction::AddComment {
+                body: self.comment.clone(),
+            })
+            .filter(|_| !self.comment.trim().is_empty()),
+            ActionKind::DelayMinutes => self
+                .minutes
+                .trim()
+                .parse::<i64>()
+                .ok()
+                .filter(|minutes| (0..=43_200).contains(minutes))
+                .map(|minutes| AutomationAction::DelayMinutes { minutes }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConditionKind {
+    StatusIs,
+    StatusGroupIs,
+    PriorityIs,
+    AssigneeIncludes,
+    CreatorIs,
+    TagIncludes,
+    TaskTypeIs,
+    DueWithinDays,
+    FieldEquals,
+    FieldNotEquals,
+    FieldContains,
+    FieldIsEmpty,
+    FieldIsNotEmpty,
+}
+
+impl ConditionKind {
+    const ALL: [ConditionKind; 13] = [
+        ConditionKind::StatusIs,
+        ConditionKind::StatusGroupIs,
+        ConditionKind::PriorityIs,
+        ConditionKind::AssigneeIncludes,
+        ConditionKind::CreatorIs,
+        ConditionKind::TagIncludes,
+        ConditionKind::TaskTypeIs,
+        ConditionKind::DueWithinDays,
+        ConditionKind::FieldEquals,
+        ConditionKind::FieldNotEquals,
+        ConditionKind::FieldContains,
+        ConditionKind::FieldIsEmpty,
+        ConditionKind::FieldIsNotEmpty,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            ConditionKind::StatusIs => "Status is",
+            ConditionKind::StatusGroupIs => "Status group is",
+            ConditionKind::PriorityIs => "Priority is",
+            ConditionKind::AssigneeIncludes => "Assigned to",
+            ConditionKind::CreatorIs => "Creator is",
+            ConditionKind::TagIncludes => "Has tag",
+            ConditionKind::TaskTypeIs => "Task type is",
+            ConditionKind::DueWithinDays => "Due within days",
+            ConditionKind::FieldEquals => "Field equals",
+            ConditionKind::FieldNotEquals => "Field does not equal",
+            ConditionKind::FieldContains => "Field contains",
+            ConditionKind::FieldIsEmpty => "Field is empty",
+            ConditionKind::FieldIsNotEmpty => "Field is not empty",
+        }
+    }
+
+    fn from_condition(condition: &AutomationCondition) -> Self {
+        match condition {
+            AutomationCondition::StatusIs { .. } => ConditionKind::StatusIs,
+            AutomationCondition::StatusGroupIs { .. } => ConditionKind::StatusGroupIs,
+            AutomationCondition::PriorityIs { .. } => ConditionKind::PriorityIs,
+            AutomationCondition::AssigneeIncludes { .. } => ConditionKind::AssigneeIncludes,
+            AutomationCondition::CreatorIs { .. } => ConditionKind::CreatorIs,
+            AutomationCondition::TagIncludes { .. } => ConditionKind::TagIncludes,
+            AutomationCondition::TaskTypeIs { .. } => ConditionKind::TaskTypeIs,
+            AutomationCondition::DueWithinDays { .. } => ConditionKind::DueWithinDays,
+            AutomationCondition::FieldEquals { .. } => ConditionKind::FieldEquals,
+            AutomationCondition::FieldNotEquals { .. } => ConditionKind::FieldNotEquals,
+            AutomationCondition::FieldContains { .. } => ConditionKind::FieldContains,
+            AutomationCondition::FieldIsEmpty { .. } => ConditionKind::FieldIsEmpty,
+            AutomationCondition::FieldIsNotEmpty { .. } => ConditionKind::FieldIsNotEmpty,
+        }
+    }
+
+    fn needs_value(self) -> bool {
+        matches!(
+            self,
+            ConditionKind::FieldEquals | ConditionKind::FieldNotEquals | ConditionKind::FieldContains
+        )
+    }
+}
+
+/// One editable condition row in the automation editor.
+#[derive(Debug, Clone)]
+struct ConditionDraft {
+    kind: ConditionKind,
+    status: String,
+    group: Status,
+    priority: Priority,
+    person: String,
+    tag: String,
+    task_type: String,
+    days: String,
+    field: String,
+    value: String,
+}
+
+impl ConditionDraft {
+    fn new() -> Self {
+        Self {
+            kind: ConditionKind::PriorityIs,
+            status: String::new(),
+            group: Status::Todo,
+            priority: Priority::High,
+            person: String::new(),
+            tag: String::new(),
+            task_type: String::new(),
+            days: "7".to_owned(),
+            field: String::new(),
+            value: String::new(),
+        }
+    }
+
+    fn from_condition(condition: &AutomationCondition) -> Self {
+        let mut draft = Self {
+            kind: ConditionKind::from_condition(condition),
+            ..Self::new()
+        };
+        match condition {
+            AutomationCondition::StatusIs { status } => draft.status = status.clone(),
+            AutomationCondition::StatusGroupIs { kind } => draft.group = *kind,
+            AutomationCondition::PriorityIs { priority } => draft.priority = *priority,
+            AutomationCondition::AssigneeIncludes { person } => draft.person = person.clone(),
+            AutomationCondition::CreatorIs { person } => draft.person = person.clone(),
+            AutomationCondition::TagIncludes { tag } => draft.tag = tag.clone(),
+            AutomationCondition::TaskTypeIs { task_type } => {
+                draft.task_type = task_type.clone()
+            }
+            AutomationCondition::DueWithinDays { days } => draft.days = days.to_string(),
+            AutomationCondition::FieldIsEmpty { field }
+            | AutomationCondition::FieldIsNotEmpty { field } => draft.field = field.clone(),
+            AutomationCondition::FieldEquals { field, value }
+            | AutomationCondition::FieldNotEquals { field, value }
+            | AutomationCondition::FieldContains { field, value } => {
+                draft.field = field.clone();
+                draft.value = value.clone();
+            }
+        }
+        draft
+    }
+
+    fn build(&self) -> Option<AutomationCondition> {
+        match self.kind {
+            ConditionKind::StatusIs => Some(AutomationCondition::StatusIs {
+                status: self.status.clone(),
+            })
+            .filter(|_| !self.status.trim().is_empty()),
+            ConditionKind::StatusGroupIs => Some(AutomationCondition::StatusGroupIs {
+                kind: self.group,
+            }),
+            ConditionKind::PriorityIs => Some(AutomationCondition::PriorityIs {
+                priority: self.priority,
+            }),
+            ConditionKind::AssigneeIncludes => Some(AutomationCondition::AssigneeIncludes {
+                person: self.person.clone(),
+            })
+            .filter(|_| !self.person.trim().is_empty()),
+            ConditionKind::CreatorIs => Some(AutomationCondition::CreatorIs {
+                person: self.person.clone(),
+            })
+            .filter(|_| !self.person.trim().is_empty()),
+            ConditionKind::TagIncludes => Some(AutomationCondition::TagIncludes {
+                tag: self.tag.clone(),
+            })
+            .filter(|_| !self.tag.trim().trim_start_matches('#').is_empty()),
+            ConditionKind::TaskTypeIs => Some(AutomationCondition::TaskTypeIs {
+                task_type: self.task_type.clone(),
+            })
+            .filter(|_| !self.task_type.trim().is_empty()),
+            ConditionKind::DueWithinDays => self.days.trim().parse::<i64>().ok().map(|days| {
+                AutomationCondition::DueWithinDays { days }
+            }),
+            ConditionKind::FieldEquals => Some(AutomationCondition::FieldEquals {
+                field: self.field.clone(),
+                value: self.value.clone(),
+            })
+            .filter(|_| !self.field.trim().is_empty()),
+            ConditionKind::FieldNotEquals => Some(AutomationCondition::FieldNotEquals {
+                field: self.field.clone(),
+                value: self.value.clone(),
+            })
+            .filter(|_| !self.field.trim().is_empty()),
+            ConditionKind::FieldContains => Some(AutomationCondition::FieldContains {
+                field: self.field.clone(),
+                value: self.value.clone(),
+            })
+            .filter(|_| !self.field.trim().is_empty() && !self.value.trim().is_empty()),
+            ConditionKind::FieldIsEmpty => Some(AutomationCondition::FieldIsEmpty {
+                field: self.field.clone(),
+            })
+            .filter(|_| !self.field.trim().is_empty()),
+            ConditionKind::FieldIsNotEmpty => Some(AutomationCondition::FieldIsNotEmpty {
+                field: self.field.clone(),
+            })
+            .filter(|_| !self.field.trim().is_empty()),
         }
     }
 }
@@ -90,13 +480,10 @@ struct AutomationEditor {
     trigger: TriggerKind,
     trigger_status: Option<String>,
     trigger_priority: Option<Priority>,
-    action: ActionKind,
-    action_status: String,
-    action_priority: Priority,
-    action_person: String,
-    action_tag: String,
-    action_due_days: String,
-    action_comment: String,
+    trigger_minutes: String,
+    actions: Vec<ActionDraft>,
+    conditions: Vec<ConditionDraft>,
+    match_all_conditions: bool,
     focus: bool,
 }
 
@@ -108,13 +495,10 @@ impl AutomationEditor {
             trigger: TriggerKind::Created,
             trigger_status: None,
             trigger_priority: None,
-            action: ActionKind::SetPriority,
-            action_status: String::new(),
-            action_priority: Priority::High,
-            action_person: String::new(),
-            action_tag: String::new(),
-            action_due_days: "3".to_owned(),
-            action_comment: String::new(),
+            trigger_minutes: "1440".to_owned(),
+            actions: vec![ActionDraft::new()],
+            conditions: Vec::new(),
+            match_all_conditions: true,
             focus: true,
         }
     }
@@ -128,32 +512,34 @@ impl AutomationEditor {
             AutomationTrigger::PriorityChanged { priority } => *priority,
             _ => None,
         };
-        let mut editor = Self {
+        let trigger_minutes = match &automation.trigger {
+            AutomationTrigger::Schedule { minutes } => minutes.to_string(),
+            _ => "1440".to_owned(),
+        };
+        Self {
             id: Some(automation.id.clone()),
             name: automation.name.clone(),
             trigger: TriggerKind::from_trigger(&automation.trigger),
             trigger_status,
             trigger_priority,
-            action: ActionKind::from_action(&automation.action),
-            action_status: String::new(),
-            action_priority: Priority::High,
-            action_person: String::new(),
-            action_tag: String::new(),
-            action_due_days: "3".to_owned(),
-            action_comment: String::new(),
+            trigger_minutes,
+            actions: if automation.actions.is_empty() {
+                vec![ActionDraft::new()]
+            } else {
+                automation
+                    .actions
+                    .iter()
+                    .map(ActionDraft::from_action)
+                    .collect()
+            },
+            conditions: automation
+                .conditions
+                .iter()
+                .map(ConditionDraft::from_condition)
+                .collect(),
+            match_all_conditions: automation.match_all_conditions,
             focus: true,
-        };
-        match &automation.action {
-            AutomationAction::SetStatus { status } => editor.action_status = status.clone(),
-            AutomationAction::SetPriority { priority } => editor.action_priority = *priority,
-            AutomationAction::AddAssignee { person } => editor.action_person = person.clone(),
-            AutomationAction::AddTag { tag } => editor.action_tag = tag.clone(),
-            AutomationAction::SetDueDate { offset_days } => {
-                editor.action_due_days = offset_days.to_string();
-            }
-            AutomationAction::AddComment { body } => editor.action_comment = body.clone(),
         }
-        editor
     }
 }
 
@@ -306,15 +692,72 @@ impl AutomationsPage {
                                                     .color(tokens.text_faint),
                                             );
                                             ui.label(
-                                                RichText::new(automation.action.label())
+                                                RichText::new(automation.actions_label())
                                                     .font(fonts::regular(11.0))
                                                     .color(tokens.text_muted),
                                             );
                                         });
+                                        let conditions = automation.conditions_label();
+                                        if !conditions.is_empty() {
+                                            ui.label(
+                                                RichText::new(conditions)
+                                                    .font(fonts::regular(11.0))
+                                                    .color(tokens.text_faint),
+                                            );
+                                        }
+                                        let pending_count = engine
+                                            .pending_automations()
+                                            .iter()
+                                            .filter(|pending| {
+                                                pending.automation_id == automation.id
+                                            })
+                                            .count();
+                                        if pending_count > 0 {
+                                            let next_run = engine
+                                                .pending_automations()
+                                                .iter()
+                                                .filter(|pending| {
+                                                    pending.automation_id == automation.id
+                                                })
+                                                .map(|pending| pending.run_at)
+                                                .min();
+                                            let detail = match next_run {
+                                                Some(run_at) => {
+                                                    let minutes = (run_at - Utc::now())
+                                                        .num_minutes();
+                                                    if minutes <= 0 {
+                                                        "due now".to_owned()
+                                                    } else {
+                                                        format!("runs in {minutes} min")
+                                                    }
+                                                }
+                                                None => String::new(),
+                                            };
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Scheduled delay pending ({pending_count}) · {detail}"
+                                                ))
+                                                .font(fonts::regular(11.0))
+                                                .color(tokens.accent),
+                                            );
+                                        }
                                     });
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
+                                            if widgets::button(
+                                                ui,
+                                                tokens,
+                                                "Duplicate",
+                                                ButtonStyle::Ghost,
+                                                false,
+                                            )
+                                            .clicked()
+                                            {
+                                                action = Some(PageAction::Duplicate(
+                                                    automation.id.clone(),
+                                                ));
+                                            }
                                             if widgets::icon_button_sized(
                                                 ui,
                                                 tokens,
@@ -386,6 +829,12 @@ impl AutomationsPage {
                     self.error = None;
                 }
             }
+            Some(PageAction::Duplicate(id)) => {
+                match engine.execute(Command::DuplicateAutomation { id }) {
+                    Ok(_) => toast.success("Automation duplicated"),
+                    Err(err) => toast.error(format!("Could not duplicate automation: {err}")),
+                }
+            }
             Some(PageAction::Delete(id)) => self.delete = Some(id),
             Some(PageAction::ConfirmDelete) => {
                 if let Some(id) = self.delete.take() {
@@ -428,9 +877,12 @@ impl AutomationsPage {
         };
         let statuses = automation_statuses(engine);
         let people = engine.assignees();
+        let editor_fields = engine.fields().to_vec();
         let mut editor = editor;
         let mut close = false;
         let mut save = false;
+        let mut remove_action: Option<usize> = None;
+        let mut remove_condition: Option<usize> = None;
         let modal = Modal::new(Id::unique("automation-editor"))
             .backdrop_color(tokens.overlay)
             .frame(
@@ -485,16 +937,13 @@ impl AutomationsPage {
                 .selected_text(editor.trigger.label())
                 .width(260.0)
                 .show_ui(ui, |ui| {
-                    for trigger in [
-                        TriggerKind::Created,
-                        TriggerKind::StatusChanged,
-                        TriggerKind::PriorityChanged,
-                        TriggerKind::AssigneeAdded,
-                        TriggerKind::DueDateSet,
-                        TriggerKind::CommentAdded,
-                    ] {
+                    for trigger in TriggerKind::ALL {
                         ui.selectable_value(&mut editor.trigger, trigger, trigger.label());
                     }
+                })
+                .response
+                .widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Automation trigger")
                 });
             match editor.trigger {
                 TriggerKind::StatusChanged => {
@@ -538,135 +987,109 @@ impl AutomationsPage {
                             }
                         });
                 }
+                TriggerKind::Scheduled => {
+                    ui.add_space(SPACE_1);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("Every")
+                                .font(fonts::regular(12.0))
+                                .color(tokens.text_muted),
+                        );
+                        let input = ui.add(
+                            TextEdit::singleline(&mut editor.trigger_minutes)
+                                .font(fonts::regular(13.0))
+                                .desired_width(70.0)
+                                .margin(egui::Margin::symmetric(8, 6))
+                                .id_salt("automation-trigger-minutes"),
+                        );
+                        input.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::TextInput,
+                                true,
+                                "Schedule minutes",
+                            )
+                        });
+                        ui.label(
+                            RichText::new("minutes (1440 = daily)")
+                                .font(fonts::regular(12.0))
+                                .color(tokens.text_muted),
+                        );
+                    });
+                }
                 _ => {}
             }
 
             ui.add_space(SPACE_3);
             field_label(ui, tokens, "Then");
-            ComboBox::from_id_salt("automation-action")
-                .selected_text(editor.action.label())
-                .width(260.0)
-                .show_ui(ui, |ui| {
-                    for action in [
-                        ActionKind::SetStatus,
-                        ActionKind::SetPriority,
-                        ActionKind::AddAssignee,
-                        ActionKind::AddTag,
-                        ActionKind::SetDueDate,
-                        ActionKind::AddComment,
-                    ] {
-                        ui.selectable_value(&mut editor.action, action, action.label());
+            let field_options: Vec<(String, String)> = editor_fields
+                .iter()
+                .map(|field| (field.id.clone(), field.name.clone()))
+                .collect();
+            let action_count = editor.actions.len();
+            for index in 0..action_count {
+                ui.add_space(SPACE_1);
+                action_draft_ui(
+                    ui,
+                    tokens,
+                    &mut editor.actions[index],
+                    index,
+                    &statuses,
+                    &people,
+                    &field_options,
+                    action_count > 1,
+                    &mut remove_action,
+                );
+            }
+            if editor.actions.len() < MAX_AUTOMATION_ACTIONS
+                && widgets::button(ui, tokens, "+ Add action", ButtonStyle::Ghost, false)
+                    .clicked()
+            {
+                editor.actions.push(ActionDraft::new());
+            }
+            if let Some(index) = remove_action.take() {
+                if index < editor.actions.len() && editor.actions.len() > 1 {
+                    editor.actions.remove(index);
+                }
+            }
+
+            ui.add_space(SPACE_3);
+            field_label(ui, tokens, "Only when (optional)");
+            for index in 0..editor.conditions.len() {
+                ui.add_space(SPACE_1);
+                condition_draft_ui(
+                    ui,
+                    tokens,
+                    &mut editor.conditions[index],
+                    index,
+                    &statuses,
+                    &people,
+                    &field_options,
+                    &mut remove_condition,
+                );
+            }
+            if !editor.conditions.is_empty() {
+                ui.add_space(SPACE_1);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Match all conditions")
+                            .font(fonts::regular(12.0))
+                            .color(tokens.text_muted),
+                    );
+                    let mut all = editor.match_all_conditions;
+                    if widgets::switch(ui, tokens, "Match all conditions", &mut all).clicked() {
+                        editor.match_all_conditions = all;
                     }
                 });
-            ui.add_space(SPACE_1);
-            match editor.action {
-                ActionKind::SetStatus => {
-                    if editor.action_status.is_empty() {
-                        editor.action_status = statuses.first().cloned().unwrap_or_default();
-                    }
-                    ComboBox::from_id_salt("automation-action-status")
-                        .selected_text(if editor.action_status.is_empty() {
-                            "Choose status"
-                        } else {
-                            &editor.action_status
-                        })
-                        .width(220.0)
-                        .show_ui(ui, |ui| {
-                            for status in &statuses {
-                                ui.selectable_value(
-                                    &mut editor.action_status,
-                                    status.clone(),
-                                    status,
-                                );
-                            }
-                        });
-                }
-                ActionKind::SetPriority => {
-                    ComboBox::from_id_salt("automation-action-priority")
-                        .selected_text(editor.action_priority.label())
-                        .width(220.0)
-                        .show_ui(ui, |ui| {
-                            for priority in Priority::ALL {
-                                ui.selectable_value(
-                                    &mut editor.action_priority,
-                                    priority,
-                                    priority.label(),
-                                );
-                            }
-                        });
-                }
-                ActionKind::AddAssignee => {
-                    if editor.action_person.is_empty() {
-                        editor.action_person = people.first().cloned().unwrap_or_default();
-                    }
-                    ComboBox::from_id_salt("automation-action-person")
-                        .selected_text(if editor.action_person.is_empty() {
-                            "Choose person"
-                        } else {
-                            &editor.action_person
-                        })
-                        .width(220.0)
-                        .show_ui(ui, |ui| {
-                            for person in &people {
-                                ui.selectable_value(
-                                    &mut editor.action_person,
-                                    person.clone(),
-                                    person,
-                                );
-                            }
-                        });
-                }
-                ActionKind::AddTag => {
-                    let tag = ui.add(
-                        TextEdit::singleline(&mut editor.action_tag)
-                            .font(fonts::regular(13.0))
-                            .hint_text("tag")
-                            .margin(egui::Margin::symmetric(10, 8))
-                            .desired_width(220.0)
-                            .id_salt("automation-action-tag"),
-                    );
-                    tag.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Tag")
-                    });
-                }
-                ActionKind::SetDueDate => {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("In")
-                                .font(fonts::regular(12.0))
-                                .color(tokens.text_muted),
-                        );
-                        let days = ui.add(
-                            TextEdit::singleline(&mut editor.action_due_days)
-                                .font(fonts::regular(13.0))
-                                .desired_width(60.0)
-                                .margin(egui::Margin::symmetric(8, 6))
-                                .id_salt("automation-action-days"),
-                        );
-                        days.widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::Role::TextInput,
-                                true,
-                                "Days from today",
-                            )
-                        });
-                        ui.label(
-                            RichText::new("days")
-                                .font(fonts::regular(12.0))
-                                .color(tokens.text_muted),
-                        );
-                    });
-                }
-                ActionKind::AddComment => {
-                    ui.add(
-                        TextEdit::multiline(&mut editor.action_comment)
-                            .font(fonts::regular(13.0))
-                            .hint_text("Comment to post")
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(2)
-                            .margin(egui::Margin::symmetric(10, 8))
-                            .id_salt("automation-action-comment"),
-                    );
+            }
+            if editor.conditions.len() < MAX_AUTOMATION_CONDITIONS
+                && widgets::button(ui, tokens, "+ Add condition", ButtonStyle::Ghost, false)
+                    .clicked()
+            {
+                editor.conditions.push(ConditionDraft::new());
+            }
+            if let Some(index) = remove_condition.take() {
+                if index < editor.conditions.len() {
+                    editor.conditions.remove(index);
                 }
             }
 
@@ -690,29 +1113,10 @@ impl AutomationsPage {
         });
 
         if save {
-            let action = match editor.action {
-                ActionKind::SetStatus => Some(AutomationAction::SetStatus {
-                    status: editor.action_status.clone(),
-                }),
-                ActionKind::SetPriority => Some(AutomationAction::SetPriority {
-                    priority: editor.action_priority,
-                }),
-                ActionKind::AddAssignee => Some(AutomationAction::AddAssignee {
-                    person: editor.action_person.clone(),
-                }),
-                ActionKind::AddTag => Some(AutomationAction::AddTag {
-                    tag: editor.action_tag.clone(),
-                }),
-                ActionKind::SetDueDate => editor
-                    .action_due_days
-                    .trim()
-                    .parse::<i64>()
-                    .ok()
-                    .map(|offset_days| AutomationAction::SetDueDate { offset_days }),
-                ActionKind::AddComment => Some(AutomationAction::AddComment {
-                    body: editor.action_comment.clone(),
-                }),
-            };
+            let actions: Option<Vec<AutomationAction>> =
+                editor.actions.iter().map(ActionDraft::build).collect();
+            let conditions: Option<Vec<AutomationCondition>> =
+                editor.conditions.iter().map(ConditionDraft::build).collect();
             let trigger = match editor.trigger {
                 TriggerKind::Created => Some(AutomationTrigger::TaskCreated),
                 TriggerKind::StatusChanged => Some(AutomationTrigger::StatusChanged {
@@ -724,19 +1128,38 @@ impl AutomationsPage {
                 TriggerKind::AssigneeAdded => Some(AutomationTrigger::AssigneeAdded),
                 TriggerKind::DueDateSet => Some(AutomationTrigger::DueDateSet),
                 TriggerKind::CommentAdded => Some(AutomationTrigger::CommentAdded),
+                TriggerKind::Updated => Some(AutomationTrigger::TaskUpdated),
+                TriggerKind::AttachmentAdded => Some(AutomationTrigger::AttachmentAdded),
+                TriggerKind::ChecklistCompleted => {
+                    Some(AutomationTrigger::ChecklistCompleted)
+                }
+                TriggerKind::TaskArchived => Some(AutomationTrigger::TaskArchived),
+                TriggerKind::TaskRestored => Some(AutomationTrigger::TaskRestored),
+                TriggerKind::Scheduled => editor
+                    .trigger_minutes
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|minutes| (1..=525_600).contains(minutes))
+                    .map(|minutes| AutomationTrigger::Schedule { minutes }),
+                TriggerKind::DependencyResolved => Some(AutomationTrigger::DependencyResolved),
             };
-            let (Some(trigger), Some(action)) = (trigger, action) else {
-                self.error = Some("Choose a valid action".to_owned());
+            let (Some(trigger), Some(actions), Some(conditions)) =
+                (trigger, actions, conditions)
+            else {
+                self.error = Some("Complete every action and condition".to_owned());
                 self.editor = Some(editor);
                 return;
             };
             let result = if let Some(id) = &editor.id {
-                let mut automation = Automation::new(
-                    id.clone(),
-                    editor.name.clone(),
-                    trigger.clone(),
-                    action.clone(),
-                );
+                let first = actions.first().cloned().unwrap_or(AutomationAction::AddComment {
+                    body: String::new(),
+                });
+                let mut automation =
+                    Automation::new(id.clone(), editor.name.clone(), trigger.clone(), first);
+                automation.actions = actions;
+                automation.conditions = conditions;
+                automation.match_all_conditions = editor.match_all_conditions;
                 automation.id = id.clone();
                 if let Some(existing) = engine.automation(id) {
                     automation.enabled = existing.enabled;
@@ -746,7 +1169,9 @@ impl AutomationsPage {
                 engine.execute(Command::AddAutomation {
                     name: editor.name.clone(),
                     trigger: trigger.clone(),
-                    action: action.clone(),
+                    actions,
+                    conditions,
+                    match_all_conditions: editor.match_all_conditions,
                 })
             };
             match result {
@@ -771,8 +1196,372 @@ impl AutomationsPage {
     }
 }
 
+/// Renders one action row: kind picker, value control, and optional remove.
+#[allow(clippy::too_many_arguments)]
+fn action_draft_ui(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    draft: &mut ActionDraft,
+    index: usize,
+    statuses: &[String],
+    people: &[String],
+    field_options: &[(String, String)],
+    removable: bool,
+    remove: &mut Option<usize>,
+) {
+    ui.horizontal(|ui| {
+        ComboBox::from_id_salt(format!("automation-action-kind-{index}"))
+            .selected_text(draft.kind.label())
+            .width(170.0)
+            .show_ui(ui, |ui| {
+                for kind in ActionKind::ALL {
+                    ui.selectable_value(&mut draft.kind, kind, kind.label());
+                }
+            })
+            .response
+            .widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::ComboBox,
+                    true,
+                    format!("Action type {index}"),
+                )
+            });
+        if removable
+            && widgets::button(ui, tokens, "Remove", ButtonStyle::Ghost, false).clicked()
+        {
+            *remove = Some(index);
+        }
+    });
+    ui.add_space(SPACE_1);
+    match draft.kind {
+        ActionKind::SetStatus => {
+            if draft.status.is_empty() {
+                draft.status = statuses.first().cloned().unwrap_or_default();
+            }
+            ComboBox::from_id_salt(format!("automation-action-status-{index}"))
+                .selected_text(if draft.status.is_empty() {
+                    "Choose status"
+                } else {
+                    &draft.status
+                })
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for status in statuses {
+                        ui.selectable_value(&mut draft.status, status.clone(), status);
+                    }
+                });
+        }
+        ActionKind::SetPriority => {
+            ComboBox::from_id_salt(format!("automation-action-priority-{index}"))
+                .selected_text(draft.priority.label())
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for priority in Priority::ALL {
+                        ui.selectable_value(&mut draft.priority, priority, priority.label());
+                    }
+                });
+        }
+        ActionKind::AddAssignee | ActionKind::RemoveAssignee | ActionKind::AddWatcher => {
+            if draft.person.is_empty() {
+                draft.person = people.first().cloned().unwrap_or_default();
+            }
+            ComboBox::from_id_salt(format!("automation-action-person-{index}"))
+                .selected_text(if draft.person.is_empty() {
+                    "Choose person"
+                } else {
+                    &draft.person
+                })
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for person in people {
+                        ui.selectable_value(&mut draft.person, person.clone(), person);
+                    }
+                });
+        }
+        ActionKind::AddTag | ActionKind::RemoveTag => {
+            let tag = ui.add(
+                TextEdit::singleline(&mut draft.tag)
+                    .font(fonts::regular(13.0))
+                    .hint_text("tag")
+                    .margin(egui::Margin::symmetric(10, 8))
+                    .desired_width(220.0)
+                    .id_salt(format!("automation-action-tag-{index}")),
+            );
+            tag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Tag"));
+        }
+        ActionKind::SetDueDate | ActionKind::SetStartDate => {
+            days_input(ui, tokens, &mut draft.days, &format!("automation-action-days-{index}"));
+        }
+        ActionKind::SetField => {
+            field_picker(ui, draft, index, field_options, "automation-action-field");
+            ui.add_space(SPACE_1);
+            let value = ui.add(
+                TextEdit::singleline(&mut draft.field_value)
+                    .font(fonts::regular(13.0))
+                    .hint_text("Value")
+                    .margin(egui::Margin::symmetric(10, 8))
+                    .desired_width(220.0)
+                    .id_salt(format!("automation-action-field-value-{index}")),
+            );
+            value.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Field value")
+            });
+        }
+        ActionKind::AddComment => {
+            ui.add(
+                TextEdit::multiline(&mut draft.comment)
+                    .font(fonts::regular(13.0))
+                    .hint_text("Comment to post")
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(2)
+                    .margin(egui::Margin::symmetric(10, 8))
+                    .id_salt(format!("automation-action-comment-{index}")),
+            );
+        }
+        ActionKind::DelayMinutes => {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Wait")
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_muted),
+                );
+                let input = ui.add(
+                    TextEdit::singleline(&mut draft.minutes)
+                        .font(fonts::regular(13.0))
+                        .desired_width(70.0)
+                        .margin(egui::Margin::symmetric(8, 6))
+                        .id_salt(format!("automation-action-minutes-{index}")),
+                );
+                input.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Delay minutes")
+                });
+                ui.label(
+                    RichText::new("minutes, then continue")
+                        .font(fonts::regular(12.0))
+                        .color(tokens.text_muted),
+                );
+            });
+        }
+    }
+}
+
+/// Renders one condition row: kind picker, value control, and remove.
+#[allow(clippy::too_many_arguments)]
+fn condition_draft_ui(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    draft: &mut ConditionDraft,
+    index: usize,
+    statuses: &[String],
+    people: &[String],
+    field_options: &[(String, String)],
+    remove: &mut Option<usize>,
+) {
+    ui.horizontal(|ui| {
+        ComboBox::from_id_salt(format!("automation-condition-kind-{index}"))
+            .selected_text(draft.kind.label())
+            .width(190.0)
+            .show_ui(ui, |ui| {
+                for kind in ConditionKind::ALL {
+                    ui.selectable_value(&mut draft.kind, kind, kind.label());
+                }
+            });
+        if widgets::button(ui, tokens, "Remove", ButtonStyle::Ghost, false).clicked() {
+            *remove = Some(index);
+        }
+    });
+    ui.add_space(SPACE_1);
+    match draft.kind {
+        ConditionKind::StatusIs => {
+            if draft.status.is_empty() {
+                draft.status = statuses.first().cloned().unwrap_or_default();
+            }
+            ComboBox::from_id_salt(format!("automation-condition-status-{index}"))
+                .selected_text(if draft.status.is_empty() {
+                    "Choose status"
+                } else {
+                    &draft.status
+                })
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for status in statuses {
+                        ui.selectable_value(&mut draft.status, status.clone(), status);
+                    }
+                });
+        }
+        ConditionKind::StatusGroupIs => {
+            ComboBox::from_id_salt(format!("automation-condition-group-{index}"))
+                .selected_text(draft.group.label())
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for group in Status::ALL {
+                        ui.selectable_value(&mut draft.group, group, group.label());
+                    }
+                });
+        }
+        ConditionKind::PriorityIs => {
+            ComboBox::from_id_salt(format!("automation-condition-priority-{index}"))
+                .selected_text(draft.priority.label())
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for priority in Priority::ALL {
+                        ui.selectable_value(&mut draft.priority, priority, priority.label());
+                    }
+                });
+        }
+        ConditionKind::AssigneeIncludes | ConditionKind::CreatorIs => {
+            if draft.person.is_empty() {
+                draft.person = people.first().cloned().unwrap_or_default();
+            }
+            ComboBox::from_id_salt(format!("automation-condition-person-{index}"))
+                .selected_text(if draft.person.is_empty() {
+                    "Choose person"
+                } else {
+                    &draft.person
+                })
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for person in people {
+                        ui.selectable_value(&mut draft.person, person.clone(), person);
+                    }
+                });
+        }
+        ConditionKind::TagIncludes => {
+            let tag = ui.add(
+                TextEdit::singleline(&mut draft.tag)
+                    .font(fonts::regular(13.0))
+                    .hint_text("tag")
+                    .margin(egui::Margin::symmetric(10, 8))
+                    .desired_width(220.0)
+                    .id_salt(format!("automation-condition-tag-{index}")),
+            );
+            tag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Tag"));
+        }
+        ConditionKind::TaskTypeIs => {
+            let task_type = ui.add(
+                TextEdit::singleline(&mut draft.task_type)
+                    .font(fonts::regular(13.0))
+                    .hint_text("task type id")
+                    .margin(egui::Margin::symmetric(10, 8))
+                    .desired_width(220.0)
+                    .id_salt(format!("automation-condition-type-{index}")),
+            );
+            task_type.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Task type")
+            });
+        }
+        ConditionKind::DueWithinDays => {
+            days_input(
+                ui,
+                tokens,
+                &mut draft.days,
+                &format!("automation-condition-days-{index}"),
+            );
+        }
+        ConditionKind::FieldEquals
+        | ConditionKind::FieldNotEquals
+        | ConditionKind::FieldContains
+        | ConditionKind::FieldIsEmpty
+        | ConditionKind::FieldIsNotEmpty => {
+            field_picker(ui, draft, index, field_options, "automation-condition-field");
+            if draft.kind.needs_value() {
+                ui.add_space(SPACE_1);
+                let value = ui.add(
+                    TextEdit::singleline(&mut draft.value)
+                        .font(fonts::regular(13.0))
+                        .hint_text("Value")
+                        .margin(egui::Margin::symmetric(10, 8))
+                        .desired_width(220.0)
+                        .id_salt(format!("automation-condition-value-{index}")),
+                );
+                value.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Field value")
+                });
+            }
+        }
+    }
+}
+
+fn days_input(ui: &mut Ui, tokens: &Tokens, days: &mut String, salt: &str) {
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("In")
+                .font(fonts::regular(12.0))
+                .color(tokens.text_muted),
+        );
+        let input = ui.add(
+            TextEdit::singleline(days)
+                .font(fonts::regular(13.0))
+                .desired_width(60.0)
+                .margin(egui::Margin::symmetric(8, 6))
+                .id_salt(salt.to_owned()),
+        );
+        input.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Days from today")
+        });
+        ui.label(
+            RichText::new("days")
+                .font(fonts::regular(12.0))
+                .color(tokens.text_muted),
+        );
+    });
+}
+
+/// Field picker shared by SetField actions and field conditions. The draft
+/// stores the field id in whichever struct field the caller passes through
+/// the `field` slot accessor below.
+fn field_picker<T>(
+    ui: &mut Ui,
+    target: &mut T,
+    index: usize,
+    field_options: &[(String, String)],
+    salt_prefix: &str,
+) where
+    T: FieldDraft,
+{
+    let current = target.field_value().clone();
+    let label = field_options
+        .iter()
+        .find(|(id, _)| *id == current)
+        .map_or_else(|| "Choose field".to_owned(), |(_, name)| name.clone());
+    ComboBox::from_id_salt(format!("{salt_prefix}-{index}"))
+        .selected_text(label)
+        .width(220.0)
+        .show_ui(ui, |ui| {
+            for (id, name) in field_options {
+                if ui.selectable_label(current == *id, name).clicked() {
+                    target.set_field_value(id.clone());
+                }
+            }
+        });
+}
+
+trait FieldDraft {
+    fn field_value(&self) -> &String;
+    fn set_field_value(&mut self, value: String);
+}
+
+impl FieldDraft for ActionDraft {
+    fn field_value(&self) -> &String {
+        &self.field
+    }
+    fn set_field_value(&mut self, value: String) {
+        self.field = value;
+    }
+}
+
+impl FieldDraft for ConditionDraft {
+    fn field_value(&self) -> &String {
+        &self.field
+    }
+    fn set_field_value(&mut self, value: String) {
+        self.field = value;
+    }
+}
+
 enum PageAction {
     Edit(String),
+    Duplicate(String),
     Delete(String),
     ConfirmDelete,
     ClearHistory(String),

@@ -1,0 +1,12 @@
+# Percent, Date range, and People custom fields in the list and task panel.
+# Uses the seeded workspace under target/ui-lab/field-kinds-ws. Run from the
+# repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/field-kinds-ws \
+#       --script docs/ui-lab/field-kinds.txt --out target/ui-lab/field-kinds
+resize 1600x900
+click "All Tasks - field-kinds-ws"
+shot field-kinds-list
+click "Kind showcase"
+shot field-kinds-panel

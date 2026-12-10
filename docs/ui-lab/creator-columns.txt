@@ -1,0 +1,12 @@
+# Creator / Updated / Closed columns in the Columns manager.
+# Uses the demo workspace (no --workspace). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/creator-columns.txt --out target/ui-lab/creator-columns
+resize 1600x1200
+click "All Tasks"
+click "Columns"
+shot creator-columns-menu
+click "Creator"
+key Escape
+shot creator-column-on

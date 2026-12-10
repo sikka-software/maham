@@ -1,0 +1,16 @@
+# Timesheet week/month calendar grid in the Time tab.
+# Uses a scratch copy of the field-kinds seed under target/ui-lab/estimate-ws
+# re-seeded with tracked entries (duration required) on Dec 8 and Dec 9, 2026
+# on Child A. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/estimate-ws \
+#       --script docs/ui-lab/timesheet-grid.txt --out target/ui-lab/timesheet-grid
+resize 1600x1500
+click "All Tasks - estimate-ws"
+click "Kind showcase"
+click_nth "Child A" 1
+click "Time tab"
+shot timesheet-week
+click "Timesheet Month view"
+shot timesheet-month

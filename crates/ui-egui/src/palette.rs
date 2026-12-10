@@ -1109,6 +1109,7 @@ pub struct NewTaskState {
     tags_text: String,
     due_invalid: bool,
     focus: bool,
+    error: Option<String>,
 }
 
 /// Everything the user filled in before the task file is created.
@@ -1156,6 +1157,30 @@ impl NewTaskState {
         self.due_text.clear();
         self.tags_text.clear();
         self.due_invalid = false;
+        self.focus = true;
+        self.error = None;
+    }
+
+    /// Current title/notes for draft persistence.
+    pub fn title_notes(&self) -> (String, String) {
+        (self.title.clone(), self.notes.clone())
+    }
+
+    /// Restores a saved draft into an empty dialog.
+    pub fn restore_draft(&mut self, title: &str, notes: &str) {
+        if self.title.is_empty() && !title.is_empty() {
+            self.title = title.to_owned();
+        }
+        if self.notes.is_empty() && !notes.is_empty() {
+            self.notes = notes.to_owned();
+        }
+    }
+
+    /// Reopens with an error banner (for example required-field failures),
+    /// keeping whatever the user typed.
+    pub fn reopen_with_error(&mut self, message: String) {
+        self.open = true;
+        self.error = Some(message);
         self.focus = true;
     }
 
@@ -1503,6 +1528,14 @@ impl NewTaskState {
                             });
                         });
 
+                    if let Some(error) = &self.error {
+                        ui.label(
+                            RichText::new(error)
+                                .font(fonts::regular(12.0))
+                                .color(tokens.danger),
+                        );
+                        ui.add_space(SPACE_2);
+                    }
                     ui.add_space(SPACE_3);
                     widgets::field_label(ui, tokens, "Due date");
                     ui.add_space(SPACE_2);
@@ -1777,6 +1810,7 @@ pub struct ListEditorState {
     mode: ListEditMode,
     name: String,
     spaces: Vec<String>,
+    space_colors: std::collections::BTreeMap<String, egui::Color32>,
     space: String,
     folders: Vec<String>,
     folder: Option<String>,
@@ -1796,12 +1830,14 @@ impl ListEditorState {
         folders: Vec<String>,
         space: Option<String>,
         folder: Option<String>,
+        space_colors: std::collections::BTreeMap<String, egui::Color32>,
     ) {
         self.open = true;
         self.mode = ListEditMode::Create;
         self.name.clear();
         self.space = space.unwrap_or_else(|| spaces.first().cloned().unwrap_or_default());
         self.spaces = spaces;
+        self.space_colors = space_colors;
         self.folders = folders;
         self.folder = folder.map(|folder| {
             folder
@@ -1976,7 +2012,14 @@ impl ListEditorState {
                                     tokens,
                                     Icon::Folder,
                                     space,
-                                    if selected { tokens.accent } else { tokens.info },
+                                    if selected {
+                                        tokens.accent
+                                    } else {
+                                        self.space_colors
+                                            .get(space)
+                                            .copied()
+                                            .unwrap_or(tokens.info)
+                                    },
                                     selected,
                                 )
                                 .clicked()

@@ -1,0 +1,14 @@
+# §22 visual certification captures at the 1920x1040 reference client size.
+# Uses a scratch copy of the populated related-workspace seed under
+# target/ui-lab/parity-workspace. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/parity-workspace \
+#       --script docs/ui-lab/parity-certification.txt --out target/ui-lab/parity-certification
+resize 1920x1040
+click "All Tasks"
+shot parity-list-1920
+click "Book the dentist"
+shot parity-panel-1920
+click "Comments tab"
+shot parity-comments-1920

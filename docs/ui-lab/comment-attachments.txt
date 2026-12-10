@@ -1,0 +1,15 @@
+# Comment attachments and Markdown shortcuts: open a task's Comments tab,
+# type a checklist line shortcut in the composer, and screenshot the comment
+# surface (seeded comment attachments render above the composer actions).
+# Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/comment-attachments-workspace `
+#       --script docs/ui-lab/comment-attachments.txt --out target/ui-lab/comment-attachments
+resize 1600x1200
+click "Release checklist final"
+click "Comments tab"
+shot comment-surface
+click "Write a comment"
+type "[] "
+shot comment-shortcut

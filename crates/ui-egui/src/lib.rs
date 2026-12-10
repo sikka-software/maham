@@ -27,6 +27,8 @@ mod map;
 mod markdown_format;
 mod mind_map;
 mod palette;
+mod selection_toolbar;
+mod space_overview;
 mod people;
 mod platform;
 mod settings;

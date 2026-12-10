@@ -1,0 +1,17 @@
+# Inbox per-item and bulk actions: priority, selection, read/unread,
+# snooze, and clear.
+# Uses a scratch copy of the field-kinds seed under target/ui-lab/estimate-ws
+# (which carries activity entries). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/estimate-ws \
+#       --script docs/ui-lab/inbox-actions.txt --out target/ui-lab/inbox-actions
+resize 1600x1200
+click "Inbox"
+shot inbox-list
+hover "You set the task to repeat Every week"
+shot inbox-item-actions
+click "Select visible"
+shot inbox-bulk-selected
+click "Mark selected high priority"
+shot inbox-bulk-priority

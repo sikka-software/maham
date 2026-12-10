@@ -1,0 +1,11 @@
+# Sprints: create a sprint from the Sprints page. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/sprints-workspace `
+#       --script docs/ui-lab/sprints.txt --out target/ui-lab/sprints
+resize 1440x1000
+click "Sprints"
+click "New sprint name"
+type "Sprint 1"
+click "Create sprint"
+shot sprints

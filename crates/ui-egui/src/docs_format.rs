@@ -286,6 +286,80 @@ pub fn render_with_media(
             render_callout(ui, tokens, kind, title, &body_lines.join("\n"), mentions);
             continue;
         }
+        if let Some(view_id) = trimmed
+            .strip_prefix("{{view:")
+            .and_then(|rest| rest.strip_suffix("}}"))
+        {
+            let view_id = view_id.trim();
+            match host.view_embed(view_id) {
+                Some(embed) => {
+                    Frame::NONE
+                        .fill(tokens.panel_alt)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(CornerRadius::same(RADIUS_SM))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&embed.title)
+                                        .font(fonts::semibold(12.5))
+                                        .color(tokens.text),
+                                );
+                                ui.label(
+                                    RichText::new(&embed.kind_label)
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .small_button("Open view")
+                                            .accessible_name(format!(
+                                                "Open embedded view {}",
+                                                embed.title
+                                            ))
+                                            .clicked()
+                                        {
+                                            actions.push(PreviewAction::OpenView(
+                                                view_id.to_owned(),
+                                            ));
+                                        }
+                                    },
+                                );
+                            });
+                            for (title, status, due) in &embed.rows {
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(format!("{title} · {status} · {due}"))
+                                        .font(fonts::regular(11.5))
+                                        .color(tokens.text_muted),
+                                );
+                            }
+                            if embed.total > embed.rows.len() {
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "…and {} more",
+                                        embed.total - embed.rows.len()
+                                    ))
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_faint),
+                                );
+                            }
+                        });
+                }
+                None => {
+                    ui.label(
+                        RichText::new(format!("Embedded view \"{view_id}\" was not found"))
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_faint),
+                    );
+                }
+            }
+            ui.add_space(SPACE_2);
+            continue;
+        }
         if let Some(image) = docs_media::standalone_image(trimmed) {
             let target =
                 docs_media::classify_target(image.target, true, |path| host.has_asset(path));

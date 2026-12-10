@@ -12,9 +12,11 @@ use egui::{
 };
 use maham_engine::{
     format_duration, location_display, FieldDef, FieldKind, FieldValue, Priority, Status,
-    SubtaskRollup, Task, TaskTypeDef, WorkspaceConfig, COL_ASSIGNEE, COL_COMMENTS, COL_CREATED_AT,
-    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE,
-    COL_TITLE, COL_TRACKED_TIME, COL_WATCHERS,
+    SubtaskRollup, Task, TaskTypeDef, WorkspaceConfig, COL_ASSIGNEE, COL_CLOSED_AT, COL_COMMENTS,
+    COL_CREATED_AT, COL_CREATED_BY, COL_CUSTOM_ID, COL_DUE_DATE, COL_LIST, COL_PRIORITY,
+    COL_STATUS, COL_TAGS,
+    COL_SPRINT_POINTS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
+    COL_UPDATED_AT, COL_WATCHERS,
 };
 
 use crate::fonts;
@@ -936,6 +938,12 @@ pub enum CellAction {
         key: String,
         column: String,
     },
+    /// Copies the current multi-cell range as tab-separated values.
+    CopyRange,
+    /// Pastes the range clipboard starting at the range anchor.
+    PasteRange,
+    /// Fills the top row of the range down over the selected rows.
+    FillDown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -967,6 +975,10 @@ pub struct RowResponse {
     pub context_action: Option<RowContextAction>,
     /// Copy or paste chosen from a cell menu.
     pub cell_action: Option<CellAction>,
+    /// Cell where a range drag started: rendered row index and column id.
+    pub cell_drag_start: Option<(usize, String)>,
+    /// Cell currently under the pointer during a range drag.
+    pub cell_dragging: Option<(usize, String)>,
     /// Clicked status circle; the app opens the status picker.
     pub status_menu: Option<Response>,
     /// Clicked Task type cell; the app opens the picker on its Task Type tab.
@@ -1002,7 +1014,12 @@ impl InlineRename {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cell_copy_text(task: &Task, column: &str, layout: &TableLayout) -> String {
+pub(crate) fn cell_copy_text(
+    task: &Task,
+    column: &str,
+    layout: &TableLayout,
+    all_tasks: &[Task],
+) -> String {
     match column {
         COL_TITLE => task.title.clone(),
         COL_STATUS => task.status_name.clone(),
@@ -1019,16 +1036,36 @@ fn cell_copy_text(task: &Task, column: &str, layout: &TableLayout) -> String {
             .unwrap_or_default(),
         COL_TAGS => task.tags.join(", "),
         COL_LIST => task.list.clone().unwrap_or_default(),
-        COL_TIME_ESTIMATE => task.time_estimate.map(format_duration).unwrap_or_default(),
+        COL_TIME_ESTIMATE => task
+            .effective_time_estimate()
+            .map(format_duration)
+            .unwrap_or_default(),
+        COL_SPRINT_POINTS => task
+            .effective_sprint_points()
+            .map(|points| points.to_string())
+            .unwrap_or_default(),
         COL_TRACKED_TIME => format_duration(task.tracked_seconds()),
         COL_CREATED_AT => task
             .created_at
             .with_timezone(&Local)
             .format("%Y-%m-%d")
             .to_string(),
+        COL_CREATED_BY => task.created_by.clone(),
+        COL_CUSTOM_ID => task.custom_id.clone(),
+        COL_UPDATED_AT => task
+            .updated_at()
+            .with_timezone(&Local)
+            .format("%Y-%m-%d")
+            .to_string(),
+        COL_CLOSED_AT => task
+            .closed_at
+            .map(|closed| closed.with_timezone(&Local).format("%Y-%m-%d").to_string())
+            .unwrap_or_default(),
         other => maham_engine::field_id_from_column(other)
             .and_then(|id| layout.field(id))
-            .map(|field| crate::columns::field_value_text(task, field))
+            .map(|field| {
+                crate::columns::field_value_text(task, field, &layout.fields, all_tasks)
+            })
             .unwrap_or_default(),
     }
 }
@@ -1048,6 +1085,9 @@ pub fn row(
     progress: maham_engine::SubtaskRollup,
     number: usize,
     row_height: f32,
+    fields: &[FieldDef],
+    all_tasks: &[Task],
+    cell_range: Option<(usize, usize, usize, usize)>,
 ) -> RowResponse {
     let width = layout.total_width.max(ui.available_width());
     let (rect, row_response) = ui.allocate_exact_size(vec2(width, row_height), Sense::click());
@@ -1167,21 +1207,27 @@ pub fn row(
             regions.scrolling
         });
         let region_painter = ui.painter().clone();
-        for slot in layout
+        for (slot_index, slot) in layout
             .slots
             .iter()
-            .filter(|slot| regions.is_frozen(slot) == frozen)
+            .enumerate()
+            .filter(|(_, slot)| regions.is_frozen(slot) == frozen)
         {
             let cell = regions.cell_rect(slot, rect.top(), row_height);
             let cell_response = ui.interact(
                 cell,
                 ui.scope_id().with(("task-cell", task.key(), &slot.id)),
-                if slot.id == COL_TITLE {
-                    Sense::click_and_drag()
-                } else {
-                    Sense::click()
-                },
+                Sense::click_and_drag(),
             );
+            let row_index = number.saturating_sub(1);
+            if slot.id != COL_TITLE {
+                if cell_response.drag_started_by(egui::PointerButton::Primary) {
+                    result.cell_drag_start = Some((row_index, slot.id.clone()));
+                }
+                if cell_response.dragged_by(egui::PointerButton::Primary) {
+                    result.cell_dragging = Some((row_index, slot.id.clone()));
+                }
+            }
             if slot.id == COL_TITLE {
                 // The title cell is the "task row" for scripts and screen readers:
                 // clicking its centre selects the task without hitting an editor.
@@ -1193,7 +1239,7 @@ pub fn row(
                     if widgets::menu_item(ui, tokens, Icon::Doc, "Copy value", tokens.text_muted)
                         .clicked()
                     {
-                        let text = cell_copy_text(task, COL_TITLE, layout);
+                        let text = cell_copy_text(task, COL_TITLE, layout, all_tasks);
                         result.cell_action = Some(CellAction::Copy {
                             key: task.key(),
                             column: COL_TITLE.to_owned(),
@@ -1359,9 +1405,10 @@ pub fn row(
                         result.cell_action = Some(CellAction::Copy {
                             key: task.key(),
                             column: slot.id.clone(),
-                            text: cell_copy_text(task, &slot.id, layout),
+                            text: cell_copy_text(task, &slot.id, layout, all_tasks),
                         });
-                        ui.ctx().copy_text(cell_copy_text(task, &slot.id, layout));
+                        ui.ctx()
+                            .copy_text(cell_copy_text(task, &slot.id, layout, all_tasks));
                         ui.close();
                     }
                     if widgets::menu_item(ui, tokens, Icon::ArrowRight, "Paste value", tokens.text)
@@ -1371,6 +1418,25 @@ pub fn row(
                             key: task.key(),
                             column: slot.id.clone(),
                         });
+                        ui.close();
+                    }
+                    ui.separator();
+                    if widgets::menu_item(ui, tokens, Icon::Doc, "Copy range", tokens.text)
+                        .clicked()
+                    {
+                        result.cell_action = Some(CellAction::CopyRange);
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, tokens, Icon::ArrowRight, "Paste range", tokens.text)
+                        .clicked()
+                    {
+                        result.cell_action = Some(CellAction::PasteRange);
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, tokens, Icon::ChevronDown, "Fill down", tokens.text)
+                        .clicked()
+                    {
+                        result.cell_action = Some(CellAction::FillDown);
                         ui.close();
                     }
                 });
@@ -1385,6 +1451,23 @@ pub fn row(
                     CornerRadius::same(RADIUS_SM),
                     tokens.panel_hover,
                 );
+            }
+            if let Some((row_lo, row_hi, col_lo, col_hi)) = cell_range {
+                if (row_lo..=row_hi).contains(&row_index)
+                    && (col_lo..=col_hi).contains(&slot_index)
+                {
+                    clip.rect_filled(
+                        cell.shrink2(vec2(1.0, 1.0)),
+                        CornerRadius::same(RADIUS_SM),
+                        tokens.accent_soft,
+                    );
+                    clip.rect_stroke(
+                        cell.shrink2(vec2(1.0, 1.0)),
+                        CornerRadius::same(RADIUS_SM),
+                        Stroke::new(1.0, tokens.accent),
+                        StrokeKind::Inside,
+                    );
+                }
             }
 
             match slot.id.as_str() {
@@ -1750,8 +1833,72 @@ pub fn row(
                         tokens.text_faint,
                     );
                 }
+                COL_CUSTOM_ID => {
+                    let label = if task.custom_id.trim().is_empty() {
+                        "—".to_owned()
+                    } else {
+                        task.custom_id.clone()
+                    };
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        fonts::regular(11.5),
+                        if task.custom_id.trim().is_empty() {
+                            tokens.text_faint
+                        } else {
+                            tokens.text_muted
+                        },
+                    );
+                }
+                COL_CREATED_BY => {
+                    let name = if task.created_by.trim().is_empty() {
+                        "—".to_owned()
+                    } else {
+                        task.created_by.clone()
+                    };
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        name,
+                        fonts::regular(11.5),
+                        if task.created_by.trim().is_empty() {
+                            tokens.text_faint
+                        } else {
+                            tokens.text_muted
+                        },
+                    );
+                }
+                COL_UPDATED_AT => {
+                    let date = task.updated_at().with_timezone(&Local).date_naive();
+                    let label = formats.date_format.format_compact(date);
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        fonts::regular(11.5),
+                        tokens.text_faint,
+                    );
+                }
+                COL_CLOSED_AT => {
+                    let label = task
+                        .closed_at
+                        .map(|closed| {
+                            formats
+                                .date_format
+                                .format_compact(closed.with_timezone(&Local).date_naive())
+                        })
+                        .unwrap_or_else(|| "—".to_owned());
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        fonts::regular(11.5),
+                        tokens.text_faint,
+                    );
+                }
                 COL_TIME_ESTIMATE => {
-                    if let Some(estimate) = task.time_estimate {
+                    if let Some(estimate) = task.effective_time_estimate() {
                         clip.text(
                             pos2(inner.left(), cell.center().y),
                             Align2::LEFT_CENTER,
@@ -1768,6 +1915,30 @@ pub fn row(
                             tokens.text_faint,
                         );
                     }
+                    if cell_response.clicked() {
+                        result.edit = Some(CellEditRequest {
+                            key: task.key(),
+                            column: slot.id.clone(),
+                            rect: cell,
+                        });
+                    }
+                }
+                COL_SPRINT_POINTS => {
+                    let label = task
+                        .effective_sprint_points()
+                        .map(|points| points.to_string())
+                        .unwrap_or_else(|| "—".to_owned());
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        fonts::regular(11.5),
+                        if task.effective_sprint_points().is_some() {
+                            tokens.text_muted
+                        } else {
+                            tokens.text_faint
+                        },
+                    );
                     if cell_response.clicked() {
                         result.edit = Some(CellEditRequest {
                             key: task.key(),
@@ -1826,6 +1997,8 @@ pub fn row(
                             formats.currency,
                             cell_response.clicked(),
                             &mut result,
+                            fields,
+                            all_tasks,
                         );
                     }
                 }
@@ -2242,8 +2415,11 @@ fn draw_field(
     currency: Currency,
     clicked: bool,
     result: &mut RowResponse,
+    fields: &[FieldDef],
+    all_tasks: &[Task],
 ) {
-    let value = task.field(&field.id);
+    let resolved = maham_engine::resolved_field_value(task, field, fields, all_tasks);
+    let value = resolved.as_ref();
     match field.kind {
         FieldKind::Checkbox => {
             let checked = value.and_then(FieldValue::as_bool).unwrap_or(false);
@@ -2282,7 +2458,10 @@ fn draw_field(
                 result.toggle_field = Some((field.id.clone(), !checked));
             }
         }
-        FieldKind::Number | FieldKind::Currency => {
+        FieldKind::Number
+        | FieldKind::Currency
+        | FieldKind::Formula
+        | FieldKind::Rollup => {
             let text = value
                 .and_then(FieldValue::as_number)
                 .map(|number| {
@@ -2312,7 +2491,7 @@ fn draw_field(
                 });
             }
         }
-        FieldKind::Progress => {
+        FieldKind::Progress | FieldKind::Percent => {
             let progress = value.and_then(FieldValue::as_number).unwrap_or(0.0);
             let filled = value.is_some();
             let track = Rect::from_min_size(
@@ -2445,6 +2624,112 @@ fn draw_field(
                     );
                 }
             }
+            if clicked {
+                result.edit = Some(CellEditRequest {
+                    key: task.key(),
+                    column: maham_engine::column_id_for_field(&field.id),
+                    rect: cell,
+                });
+            }
+        }
+        FieldKind::DateRange => {
+            let text = value
+                .and_then(maham_engine::DateRangeValue::from_field)
+                .map(|range| range.display())
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or_else(|| "—".to_owned());
+            painter.text(
+                pos2(inner.left(), inner.center().y),
+                Align2::LEFT_CENTER,
+                text,
+                fonts::regular(11.5),
+                if value.is_some() {
+                    tokens.text_muted
+                } else {
+                    tokens.text_faint
+                },
+            );
+            if clicked {
+                result.edit = Some(CellEditRequest {
+                    key: task.key(),
+                    column: maham_engine::column_id_for_field(&field.id),
+                    rect: cell,
+                });
+            }
+        }
+        FieldKind::Relationship => {
+            let keys: Vec<&str> = match value {
+                Some(FieldValue::List(values)) => values.iter().map(String::as_str).collect(),
+                Some(FieldValue::Text(text)) => text
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let titles: Vec<String> = keys
+                .iter()
+                .filter_map(|key| {
+                    all_tasks
+                        .iter()
+                        .find(|candidate| candidate.key() == *key)
+                        .map(|candidate| candidate.title.clone())
+                })
+                .collect();
+            let text = if titles.is_empty() {
+                "—".to_owned()
+            } else if titles.len() <= 2 {
+                titles.join(", ")
+            } else {
+                format!("{}, +{}", titles[..2].join(", "), titles.len() - 2)
+            };
+            painter.text(
+                pos2(inner.left(), inner.center().y),
+                Align2::LEFT_CENTER,
+                text,
+                fonts::regular(11.5),
+                if titles.is_empty() {
+                    tokens.text_faint
+                } else {
+                    tokens.text_muted
+                },
+            );
+            if clicked {
+                result.edit = Some(CellEditRequest {
+                    key: task.key(),
+                    column: maham_engine::column_id_for_field(&field.id),
+                    rect: cell,
+                });
+            }
+        }
+        FieldKind::People => {
+            let people: Vec<&str> = match value {
+                Some(FieldValue::List(values)) => values.iter().map(String::as_str).collect(),
+                Some(FieldValue::Text(text)) => text
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let text = if people.is_empty() {
+                "—".to_owned()
+            } else if people.len() <= 2 {
+                people.join(", ")
+            } else {
+                format!("{}, +{}", people[..2].join(", "), people.len() - 2)
+            };
+            painter.text(
+                pos2(inner.left(), inner.center().y),
+                Align2::LEFT_CENTER,
+                text,
+                fonts::regular(11.5),
+                if people.is_empty() {
+                    tokens.text_faint
+                } else {
+                    tokens.text_muted
+                },
+            );
             if clicked {
                 result.edit = Some(CellEditRequest {
                     key: task.key(),
@@ -2623,7 +2908,12 @@ pub fn column_title(id: &str, field: Option<&FieldDef>) -> String {
         COL_TAGS => "Tags".to_owned(),
         COL_LIST => "List".to_owned(),
         COL_CREATED_AT => "Created".to_owned(),
+        COL_CREATED_BY => "Creator".to_owned(),
+        COL_CUSTOM_ID => "Custom ID".to_owned(),
+        COL_UPDATED_AT => "Updated".to_owned(),
+        COL_CLOSED_AT => "Closed".to_owned(),
         COL_TIME_ESTIMATE => "Time estimate".to_owned(),
+        COL_SPRINT_POINTS => "Sprint points".to_owned(),
         COL_TRACKED_TIME => "Tracked".to_owned(),
         _ => field
             .map(|field| field.name.clone())
@@ -2709,12 +2999,12 @@ mod tests {
         task.fields
             .insert("estimate".to_owned(), FieldValue::Number(3.0));
 
-        assert_eq!(cell_copy_text(&task, COL_TITLE, &layout), "Sample task");
-        assert_eq!(cell_copy_text(&task, COL_STATUS, &layout), "In progress");
-        assert_eq!(cell_copy_text(&task, COL_PRIORITY, &layout), "High");
-        assert_eq!(cell_copy_text(&task, COL_TAGS, &layout), "alpha, beta");
-        assert_eq!(cell_copy_text(&task, COL_DUE_DATE, &layout), "2026-12-09");
-        assert_eq!(cell_copy_text(&task, "field:estimate", &layout), "3");
+        assert_eq!(cell_copy_text(&task, COL_TITLE, &layout, &[]), "Sample task");
+        assert_eq!(cell_copy_text(&task, COL_STATUS, &layout, &[]), "In progress");
+        assert_eq!(cell_copy_text(&task, COL_PRIORITY, &layout, &[]), "High");
+        assert_eq!(cell_copy_text(&task, COL_TAGS, &layout, &[]), "alpha, beta");
+        assert_eq!(cell_copy_text(&task, COL_DUE_DATE, &layout, &[]), "2026-12-09");
+        assert_eq!(cell_copy_text(&task, "field:estimate", &layout, &[]), "3");
     }
 
     #[test]

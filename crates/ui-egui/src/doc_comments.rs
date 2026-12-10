@@ -10,6 +10,7 @@ use egui::{
     RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo,
 };
 
+use crate::app::truncate_text;
 use crate::docs_format;
 use crate::docs_slash::{self, Mention};
 use crate::fonts;
@@ -29,9 +30,12 @@ pub struct DocCommentsState {
     compose_cursor_dirty: bool,
     editing: Option<String>,
     edit_draft: String,
+    edit_selection: Option<(usize, usize)>,
+    edit_cursor_dirty: bool,
     focus_edit: bool,
     confirm_delete: Option<String>,
     hovered: Option<String>,
+    pending_anchor: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +62,20 @@ impl DocCommentsState {
         self.reset();
     }
 
+    /// Opens the drawer with the next comment anchored to a doc selection.
+    pub fn open_with_anchor(&mut self, anchor: (usize, usize)) {
+        self.open();
+        self.pending_anchor = Some(anchor);
+    }
+
+    pub fn take_pending_anchor(&mut self) -> Option<(usize, usize)> {
+        self.pending_anchor.take()
+    }
+
+    pub fn has_pending_anchor(&self) -> bool {
+        self.pending_anchor.is_some()
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         self.reset();
@@ -70,9 +88,12 @@ impl DocCommentsState {
         self.compose_cursor_dirty = false;
         self.editing = None;
         self.edit_draft.clear();
+        self.edit_selection = None;
+        self.edit_cursor_dirty = false;
         self.focus_edit = false;
         self.confirm_delete = None;
         self.hovered = None;
+        self.pending_anchor = None;
     }
 
     pub fn show(
@@ -159,7 +180,7 @@ impl DocCommentsState {
                 .max_height(list_height)
                 .show(ui, |ui| {
                     for comment in comments {
-                        self.comment_ui(ui, comment, context, action);
+                        self.comment_ui(ui, comment, &doc.body.clone(), context, action);
                         ui.add_space(SPACE_2);
                     }
                 });
@@ -205,6 +226,7 @@ impl DocCommentsState {
         &mut self,
         ui: &mut Ui,
         comment: &maham_engine::Comment,
+        doc_body: &str,
         context: &CommentContext<'_>,
         action: &mut Option<DocCommentAction>,
     ) {
@@ -298,6 +320,27 @@ impl DocCommentsState {
                         if editing {
                             self.edit_ui(ui, tokens, comment, action);
                         } else {
+                            if let (Some(start), Some(end)) =
+                                (comment.anchor_start, comment.anchor_end)
+                            {
+                                let chars: Vec<char> = doc_body.chars().collect();
+                                if start < end && end <= chars.len() {
+                                    let quote: String =
+                                        chars[start..end].iter().collect();
+                                    let trimmed = quote.trim();
+                                    if !trimmed.is_empty() {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "“{}”",
+                                                truncate_text(trimmed, 120)
+                                            ))
+                                            .font(fonts::regular(11.0))
+                                            .color(tokens.text_faint),
+                                        );
+                                        ui.add_space(SPACE_1);
+                                    }
+                                }
+                            }
                             docs_format::render_inline(ui, tokens, &comment.body, context.people);
                         }
 
@@ -349,7 +392,7 @@ impl DocCommentsState {
         action: &mut Option<DocCommentAction>,
     ) {
         let width = ui.available_width() - 8.0;
-        let mut response = None;
+        let mut output = None;
         Frame::NONE
             .fill(tokens.card)
             .stroke(Stroke::new(1.0, tokens.border))
@@ -357,24 +400,54 @@ impl DocCommentsState {
             .inner_margin(Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_width(width);
-                response = Some(
-                    ui.add(
-                        TextEdit::multiline(&mut self.edit_draft)
-                            .font(fonts::regular(12.0))
-                            .text_color(tokens.text)
-                            .frame(Frame::NONE)
-                            .margin(Margin::ZERO)
-                            .desired_width(width)
-                            .desired_rows(2)
-                            .id_salt(("doc-comment-edit", comment.id.as_str())),
-                    )
-                    .accessible_name("Edit comment body"),
+                output = Some(
+                    TextEdit::multiline(&mut self.edit_draft)
+                        .font(fonts::regular(12.0))
+                        .text_color(tokens.text)
+                        .frame(Frame::NONE)
+                        .margin(Margin::ZERO)
+                        .desired_width(width)
+                        .desired_rows(2)
+                        .id_salt(("doc-comment-edit", comment.id.as_str()))
+                        .show(ui),
                 );
             });
-        if self.focus_edit {
-            if let Some(response) = &response {
-                response.request_focus();
+        let Some(output) = output else {
+            return;
+        };
+        let response = output.response.response.clone().accessible_name("Edit comment body");
+        if let Some(range) = output.cursor_range {
+            if !self.edit_cursor_dirty {
+                self.edit_selection = Some((range.primary.index.0, range.secondary.index.0));
             }
+        }
+        if self.edit_cursor_dirty {
+            if let (Some((start, end)), Some(mut state)) = (
+                self.edit_selection,
+                egui::TextEdit::load_state(ui.ctx(), response.id),
+            ) {
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(start),
+                        egui::text::CCursor::new(end),
+                    )));
+                state.store(ui.ctx(), response.id);
+            }
+            self.edit_cursor_dirty = false;
+        }
+        if let Some(range) = comment_markdown_selection(
+            ui,
+            &mut self.edit_draft,
+            &mut self.edit_selection,
+            response.changed(),
+            response.has_focus(),
+        ) {
+            self.edit_selection = Some(range);
+            self.edit_cursor_dirty = true;
+        }
+        if self.focus_edit {
+            response.request_focus();
             self.focus_edit = false;
         }
         ui.horizontal(|ui| {
@@ -407,6 +480,11 @@ impl DocCommentsState {
         widgets::divider(ui, tokens);
         ui.add_space(SPACE_2);
         let width = ui.available_width();
+        let hint = if self.has_pending_anchor() {
+            "Write a comment on the selection…"
+        } else {
+            "Write a comment…"
+        };
         let mut output = None;
         Frame::NONE
             .fill(tokens.panel_alt)
@@ -421,7 +499,7 @@ impl DocCommentsState {
                         .frame(Frame::NONE)
                         .desired_width(width - 20.0)
                         .desired_rows(3)
-                        .hint_text("Write a comment…")
+                        .hint_text(hint)
                         .id_salt("doc-comment-draft")
                         .show(ui),
                 );
@@ -449,6 +527,16 @@ impl DocCommentsState {
                 state.store(ui.ctx(), response.id);
             }
             self.compose_cursor_dirty = false;
+        }
+        if let Some(range) = comment_markdown_selection(
+            ui,
+            &mut self.draft,
+            &mut self.compose_selection,
+            response.changed(),
+            response.has_focus(),
+        ) {
+            self.compose_selection = Some(range);
+            self.compose_cursor_dirty = true;
         }
         if self.compose_focus {
             response.request_focus();
@@ -635,6 +723,59 @@ fn empty_state(ui: &mut Ui, tokens: &Tokens) {
             );
         },
     );
+}
+
+/// Markdown shortcuts for comment fields: line markers on space, a fenced
+/// block on ```, and Ctrl/Cmd+B/I/U inline formatting. Returns the new
+/// selection when the text changed so the caller can restore the caret.
+fn comment_markdown_selection(
+    ui: &Ui,
+    text: &mut String,
+    selection: &mut Option<(usize, usize)>,
+    changed: bool,
+    focused: bool,
+) -> Option<(usize, usize)> {
+    let (start, end) = (*selection)?;
+    if focused {
+        let format = if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::B)) {
+            Some(("**", "**", "bold text"))
+        } else if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::I)) {
+            Some(("*", "*", "italic text"))
+        } else if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::U)) {
+            Some(("<u>", "</u>", "underline"))
+        } else {
+            None
+        };
+        if let Some((prefix, suffix, placeholder)) = format {
+            let range = if start != end && prefix == suffix {
+                crate::markdown_format::toggle_inline_delimiters(text, start, end, prefix)
+                    .unwrap_or((start, end))
+            } else {
+                crate::markdown_format::wrap_markdown(text, start, end, prefix, suffix, placeholder)
+            };
+            return Some(range);
+        }
+    }
+    if !changed || start != end {
+        return None;
+    }
+    let space_typed = ui.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(event, egui::Event::Text(text) if text.contains(' '))
+        })
+    });
+    let backtick_typed = ui.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(event, egui::Event::Text(text) if text.contains('`'))
+        })
+    });
+    match docs_slash::apply_markdown_shortcut(text, start, space_typed, backtick_typed) {
+        Some((next, range)) => {
+            *text = next;
+            Some(range)
+        }
+        None => None,
+    }
 }
 
 fn person_color(name: &str, people: &[Mention]) -> Option<Color32> {

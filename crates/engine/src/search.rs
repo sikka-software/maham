@@ -519,7 +519,11 @@ pub fn search_workspace(
         {
             continue;
         }
-        let (score, snippet) = if title == query {
+        let (score, snippet) = if task.custom_id.eq_ignore_ascii_case(&query)
+            || task.id.eq_ignore_ascii_case(&query)
+        {
+            (130, task.body.clone())
+        } else if title == query {
             (120, task.body.clone())
         } else if title.starts_with(&query) {
             (100, task.body.clone())
@@ -707,6 +711,10 @@ pub fn search_workspace(
 fn task_haystack(task: &Task) -> String {
     let mut text = String::new();
     text.push_str(&task.title);
+    text.push('\n');
+    text.push_str(&task.custom_id);
+    text.push('\n');
+    text.push_str(&task.id);
     text.push('\n');
     text.push_str(&task.body);
     for tag in &task.tags {

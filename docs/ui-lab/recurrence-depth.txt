@@ -1,0 +1,16 @@
+# Recurrence depth: weekday chips and end conditions in the Dates popover.
+# Uses the seeded workspace under target/ui-lab/field-kinds-ws, whose showcase
+# task repeats weekly on Monday/Wednesday until Dec 31, 2026. Run from the
+# repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/field-kinds-ws \
+#       --script docs/ui-lab/recurrence-depth.txt --out target/ui-lab/recurrence-depth
+resize 1600x900
+click "All Tasks - field-kinds-ws"
+click "Kind showcase"
+shot recurrence-panel
+click "Yesterday · Every week on Mon, Wed until Dec 31, 2026"
+shot recurrence-dates
+click "Every week on Mon, Wed until Dec 31, 2026"
+shot recurrence-repeat-page

@@ -1,0 +1,10 @@
+# Dashboard card drag-to-reorder via the header grip.
+# Uses the demo workspace (no --workspace). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/dashboard-drag.txt --out target/ui-lab/dashboard-drag
+resize 1600x1200
+click "Dashboard"
+shot dashboard-before-drag
+drag_nth "Drag to reorder status_donut card" 0 0 320
+shot dashboard-after-drag

@@ -1,0 +1,20 @@
+# Custom task IDs: the panel badge shows the stamped id, and the Custom ID
+# column lists it per task.
+# Uses a scratch copy of the field-kinds seed under target/ui-lab/estimate-ws.
+# The script creates a task (which stamps MAHAM-1) and opens it; seeded tasks
+# show the legacy hash badge and an empty Custom ID cell. Run from the
+# repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/estimate-ws \
+#       --script docs/ui-lab/custom-id.txt --out target/ui-lab/custom-id
+resize 1600x1500
+click "All Tasks - estimate-ws"
+click "Columns"
+click "Custom ID"
+key Escape
+click "Add Task"
+type "Stamped task"
+click "Create task"
+click "Stamped task"
+shot custom-id-panel

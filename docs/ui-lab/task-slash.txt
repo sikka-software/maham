@@ -1,0 +1,21 @@
+# Slash menu in the task description editor.
+# Uses the seeded workspace under target/ui-lab/field-kinds-ws. Run from the
+# repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/field-kinds-ws \
+#       --script docs/ui-lab/task-slash.txt --out target/ui-lab/task-slash
+resize 1600x1500
+click "All Tasks - field-kinds-ws"
+click "Kind showcase"
+click "Description"
+hotkey ctrl+a
+type "/tab"
+shot task-slash-menu
+key Enter
+shot task-slash-table
+type "/head"
+shot task-slash-heading-menu
+key Enter
+type "Quarterly plan"
+shot task-slash-heading

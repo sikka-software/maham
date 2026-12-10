@@ -761,6 +761,7 @@ impl WhiteboardsPage {
         let canvas_rect = ui.available_rect_before_wrap();
         if canvas_rect.width() > 10.0 && canvas_rect.height() > 10.0 {
             self.show_canvas(ui, tokens, &mut board, canvas_rect, &mut save);
+            self.show_minimap(ui, tokens, &board, canvas_rect);
         }
 
         if back {
@@ -1325,6 +1326,90 @@ impl WhiteboardsPage {
                 self.pending_connection = None;
             }
         }
+    }
+
+    /// Minimap in the canvas corner: every node scaled into a small box with
+    /// the current viewport outlined.
+    fn show_minimap(&self, ui: &Ui, tokens: &Tokens, board: &Whiteboard, canvas: Rect) {
+        if board.nodes.is_empty() {
+            return;
+        }
+        let view_min = self.screen_to_world(canvas.min, canvas);
+        let view_max = self.screen_to_world(canvas.max, canvas);
+        let min = egui::pos2(
+            view_min.x.min(
+                board
+                    .nodes
+                    .iter()
+                    .map(|node| node.x)
+                    .fold(f32::INFINITY, f32::min),
+            ),
+            view_min.y.min(
+                board
+                    .nodes
+                    .iter()
+                    .map(|node| node.y)
+                    .fold(f32::INFINITY, f32::min),
+            ),
+        );
+        let mut max = egui::pos2(
+            view_max.x.max(
+                board
+                    .nodes
+                    .iter()
+                    .map(|node| node.x + node.w)
+                    .fold(f32::NEG_INFINITY, f32::max),
+            ),
+            view_max.y.max(
+                board
+                    .nodes
+                    .iter()
+                    .map(|node| node.y + node.h)
+                    .fold(f32::NEG_INFINITY, f32::max),
+            ),
+        );
+        if max.x <= min.x {
+            max.x = min.x + 1.0;
+        }
+        if max.y <= min.y {
+            max.y = min.y + 1.0;
+        }
+        let box_size = egui::vec2(180.0, 120.0);
+        let rect = Rect::from_min_size(
+            egui::pos2(canvas.right() - box_size.x - 10.0, canvas.bottom() - box_size.y - 10.0),
+            box_size,
+        );
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(6), tokens.card);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(6),
+            Stroke::new(1.0, tokens.border),
+            egui::StrokeKind::Inside,
+        );
+        let scale = (box_size.x / (max.x - min.x)).min(box_size.y / (max.y - min.y));
+        let to_map = |x: f32, y: f32| {
+            egui::pos2(rect.left() + (x - min.x) * scale, rect.top() + (y - min.y) * scale)
+        };
+        for node in &board.nodes {
+            let top_left = to_map(node.x, node.y);
+            let size = egui::vec2((node.w * scale).max(2.0), (node.h * scale).max(2.0));
+            let color = crate::theme::parse_color(&node.color)
+                .unwrap_or(tokens.accent)
+                .gamma_multiply(0.75);
+            painter.rect_filled(
+                Rect::from_min_size(top_left, size),
+                CornerRadius::same(2),
+                color,
+            );
+        }
+        let view_rect = Rect::from_min_max(to_map(view_min.x, view_min.y), to_map(view_max.x, view_max.y));
+        painter.rect_stroke(
+            view_rect.intersect(rect),
+            CornerRadius::same(3),
+            Stroke::new(1.5, tokens.accent),
+            egui::StrokeKind::Inside,
+        );
     }
 
     fn screen_to_world(&self, pos: Pos2, canvas: Rect) -> Pos2 {

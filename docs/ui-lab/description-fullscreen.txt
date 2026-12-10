@@ -1,0 +1,14 @@
+# Full-screen description editor with Edit/Preview.
+# Uses the demo workspace (no --workspace). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/description-fullscreen.txt --out target/ui-lab/description-fullscreen
+resize 1600x1200
+click "All Tasks - Demo workspace"
+click "Buy groceries"
+click "Open full-screen editor"
+shot description-fullscreen-edit
+click "Preview"
+shot description-fullscreen-preview
+click "Done"
+shot description-closed

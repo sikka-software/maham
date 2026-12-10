@@ -1,0 +1,21 @@
+# Filter conditions: custom-field and watcher conditions in the Filters panel.
+# Note: this script saves conditions into the seeded view; clear them (or
+# reset the seed view settings) before re-running.
+# Uses the seeded workspace under target/ui-lab/field-kinds-ws (Confidence,
+# Window, and Reviewers fields). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/field-kinds-ws \
+#       --script docs/ui-lab/filter-conditions.txt --out target/ui-lab/filter-conditions
+resize 1600x900
+click "All Tasks - field-kinds-ws"
+click "Filter"
+click "Select filter"
+shot filter-field-menu
+click "Add filter: Confidence"
+shot filter-confidence-row
+click "Select filter"
+click "Add filter: Watcher"
+shot filter-watcher-row
+click_nth "Match any condition" 1
+shot filter-match-any

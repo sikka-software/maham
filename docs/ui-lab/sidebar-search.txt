@@ -1,0 +1,14 @@
+# Sidebar search: filter the Spaces tree by Space/Folder/List name while the
+# matching branches stay expanded. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/sidebar-search-workspace `
+#       --script docs/ui-lab/sidebar-search.txt --out target/ui-lab/sidebar-search
+resize 1440x1000
+click "Spaces"
+click "Sidebar search"
+type "Work"
+shot sidebar-search-work
+hotkey ctrl+a
+type "Design"
+shot sidebar-search-design

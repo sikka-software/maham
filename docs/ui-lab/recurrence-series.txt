@@ -1,0 +1,20 @@
+# Recurrence series editing: this / future / all occurrence scopes.
+# Uses the seeded workspace under target/ui-lab/field-kinds-ws, whose showcase
+# task repeats weekly Mon/Wed until Dec 31, 2026 (no series yet). Run from the
+# repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/field-kinds-ws \
+#       --script docs/ui-lab/recurrence-series.txt --out target/ui-lab/recurrence-series
+resize 1600x1500
+click "All Tasks - field-kinds-ws"
+click "Kind showcase"
+click "Tue · Every week on Mon, Wed until Dec 31, 2026"
+click "Every week on Mon, Wed until Dec 31, 2026"
+shot recurrence-scope-before
+click "Every week"
+click "All occurrences"
+shot recurrence-scope-all
+click "Every month"
+click "Repeat"
+shot recurrence-scope-applied

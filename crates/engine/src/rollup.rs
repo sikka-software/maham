@@ -106,6 +106,109 @@ pub fn nested_subtask_rollup(tasks: &[Task], parent_key: &str) -> SubtaskRollup 
     rollup
 }
 
+/// Sum of effective estimates over the task and every non-archived
+/// descendant. Missing tasks contribute nothing.
+pub fn estimate_with_subtasks(tasks: &[Task], parent_key: &str) -> Option<u64> {
+    let root = tasks.iter().find(|task| task.key() == parent_key)?;
+    let mut total = root.effective_time_estimate().unwrap_or(0);
+    let mut children: BTreeMap<TaskKey, Vec<&Task>> = BTreeMap::new();
+    for task in tasks {
+        if task.archived {
+            continue;
+        }
+        if let Some(parent) = &task.parent {
+            children.entry(parent.clone()).or_default().push(task);
+        }
+    }
+    let mut visited = BTreeSet::from([parent_key.to_owned()]);
+    let mut stack = vec![parent_key.to_owned()];
+    while let Some(current) = stack.pop() {
+        let Some(kids) = children.get(&current) else {
+            continue;
+        };
+        for task in kids {
+            let key = task.key();
+            if !visited.insert(key.clone()) {
+                continue;
+            }
+            total = total.saturating_add(task.effective_time_estimate().unwrap_or(0));
+            stack.push(key);
+        }
+    }
+    (total > 0).then_some(total)
+}
+
+/// Tracked seconds over the task and every descendant, including any
+/// running timer. Engine wrapper `tracked_seconds_with_subtasks` uses the
+/// same walk for a single keyed task.
+pub fn tracked_seconds_with_subtasks(tasks: &[Task], parent_key: &str) -> u64 {
+    let Some(root) = tasks.iter().find(|task| task.key() == parent_key) else {
+        return 0;
+    };
+    let mut total = root.tracked_seconds();
+    let mut children: BTreeMap<TaskKey, Vec<&Task>> = BTreeMap::new();
+    for task in tasks {
+        if task.archived {
+            continue;
+        }
+        if let Some(parent) = &task.parent {
+            children.entry(parent.clone()).or_default().push(task);
+        }
+    }
+    let mut visited = BTreeSet::from([parent_key.to_owned()]);
+    let mut stack = vec![parent_key.to_owned()];
+    while let Some(current) = stack.pop() {
+        let Some(kids) = children.get(&current) else {
+            continue;
+        };
+        for task in kids {
+            let key = task.key();
+            if !visited.insert(key.clone()) {
+                continue;
+            }
+            total = total.saturating_add(task.tracked_seconds());
+            stack.push(key);
+        }
+    }
+    total
+}
+
+/// Sum of effective sprint points over the task and every non-archived
+/// descendant. `None` when neither the task nor any descendant is pointed.
+pub fn points_with_subtasks(tasks: &[Task], parent_key: &str) -> Option<u32> {
+    let root = tasks.iter().find(|task| task.key() == parent_key)?;
+    let mut total = root.effective_sprint_points().unwrap_or(0);
+    let mut pointed = root.effective_sprint_points().is_some();
+    let mut children: BTreeMap<TaskKey, Vec<&Task>> = BTreeMap::new();
+    for task in tasks {
+        if task.archived {
+            continue;
+        }
+        if let Some(parent) = &task.parent {
+            children.entry(parent.clone()).or_default().push(task);
+        }
+    }
+    let mut visited = BTreeSet::from([parent_key.to_owned()]);
+    let mut stack = vec![parent_key.to_owned()];
+    while let Some(current) = stack.pop() {
+        let Some(kids) = children.get(&current) else {
+            continue;
+        };
+        for task in kids {
+            let key = task.key();
+            if !visited.insert(key.clone()) {
+                continue;
+            }
+            if let Some(points) = task.effective_sprint_points() {
+                total = total.saturating_add(points);
+                pointed = true;
+            }
+            stack.push(key);
+        }
+    }
+    pointed.then_some(total)
+}
+
 /// One clickable ancestor in a task panel breadcrumb.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BreadcrumbEntry {

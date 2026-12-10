@@ -8,8 +8,10 @@ use egui::{
 use maham_engine::{
     field_id_from_column, format_duration, parse_duration, ColumnConfig, Engine, FieldDef,
     FieldKind, FieldSpec, FieldValue, LocationValue, Priority, TaskPatch, WorkspaceConfig,
-    COL_ASSIGNEE, COL_CREATED_AT, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_STATUS, COL_TAGS,
-    COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_WATCHERS,
+    COL_ASSIGNEE, COL_CLOSED_AT, COL_CREATED_AT, COL_CREATED_BY, COL_CUSTOM_ID, COL_DUE_DATE,
+    COL_LIST,
+    COL_PRIORITY, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE,
+    COL_TITLE, COL_UPDATED_AT, COL_WATCHERS,
 };
 
 use crate::fonts;
@@ -29,6 +31,11 @@ struct FieldEdit {
     description: String,
     required: bool,
     default_value: String,
+    formula: String,
+    rollup_field: String,
+    rollup_op: String,
+    rollup_over: String,
+    rollup_link_field: String,
     option_colors: std::collections::BTreeMap<String, String>,
     scope: Option<String>,
 }
@@ -50,6 +57,19 @@ impl FieldEdit {
                     other => other.display_text(),
                 })
                 .unwrap_or_default(),
+            formula: field.formula.clone(),
+            rollup_field: field.rollup_field.clone(),
+            rollup_op: if field.rollup_op.is_empty() {
+                "sum".to_owned()
+            } else {
+                field.rollup_op.clone()
+            },
+            rollup_over: if field.rollup_over.is_empty() {
+                "subtasks".to_owned()
+            } else {
+                field.rollup_over.clone()
+            },
+            rollup_link_field: field.rollup_link_field.clone(),
             option_colors: field.option_colors.clone(),
             scope: field.scope_label(),
         }
@@ -67,6 +87,11 @@ pub struct ColumnManagerState {
     new_description: String,
     new_required: bool,
     new_default: String,
+    new_formula: String,
+    new_rollup_field: String,
+    new_rollup_op: String,
+    new_rollup_over: String,
+    new_rollup_link_field: String,
     /// Chosen definition scope key: empty for workspace, then `space:`, `folder:`,
     /// or `list:` prefixes.
     new_scope: String,
@@ -284,7 +309,13 @@ impl ColumnManagerState {
                                 .id_salt("fields-create-scroll")
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
-                                    self.show_field_form(ui, tokens, &scopes, &mut action);
+                                    self.show_field_form(
+                                        ui,
+                                        tokens,
+                                        &scopes,
+                                        &config.fields,
+                                        &mut action,
+                                    );
                                 });
                         } else {
                             egui::ScrollArea::vertical()
@@ -472,6 +503,7 @@ impl ColumnManagerState {
         ui: &mut Ui,
         tokens: &Tokens,
         scopes: &[(String, String)],
+        fields: &[FieldDef],
         action: &mut Option<ColumnManagerAction>,
     ) {
         if let Some(field_id) = self.delete_confirm.clone() {
@@ -555,6 +587,18 @@ impl ColumnManagerState {
                     )
                     .accessible_name("Field options");
                 }
+                computed_field_inputs(
+                    ui,
+                    tokens,
+                    editing.kind,
+                    &mut editing.formula,
+                    &mut editing.rollup_field,
+                    &mut editing.rollup_op,
+                    &mut editing.rollup_over,
+                    &mut editing.rollup_link_field,
+                    fields,
+                    "edit-field",
+                );
                 ui.add_space(SPACE_1);
                 ui.add(
                     TextEdit::singleline(&mut editing.description)
@@ -564,14 +608,16 @@ impl ColumnManagerState {
                 )
                 .accessible_name("Field description");
                 ui.checkbox(&mut editing.required, "Required");
-                ui.add_space(SPACE_1);
-                ui.add(
-                    TextEdit::singleline(&mut editing.default_value)
-                        .hint_text(default_hint(editing.kind))
-                        .desired_width(f32::INFINITY)
-                        .id_salt("edit-field-default"),
-                )
-                .accessible_name("Default value");
+                if !matches!(editing.kind, FieldKind::Formula | FieldKind::Rollup) {
+                    ui.add_space(SPACE_1);
+                    ui.add(
+                        TextEdit::singleline(&mut editing.default_value)
+                            .hint_text(default_hint(editing.kind))
+                            .desired_width(f32::INFINITY)
+                            .id_salt("edit-field-default"),
+                    )
+                    .accessible_name("Default value");
+                }
             }
             ui.add_space(SPACE_2);
             ui.horizontal(|ui| {
@@ -676,6 +722,18 @@ impl ColumnManagerState {
             )
             .accessible_name("Field options");
         }
+        computed_field_inputs(
+            ui,
+            tokens,
+            self.new_kind,
+            &mut self.new_formula,
+            &mut self.new_rollup_field,
+            &mut self.new_rollup_op,
+            &mut self.new_rollup_over,
+            &mut self.new_rollup_link_field,
+            fields,
+            "new-field",
+        );
         ui.add_space(SPACE_1);
         ui.add(
             TextEdit::singleline(&mut self.new_description)
@@ -685,14 +743,16 @@ impl ColumnManagerState {
         )
         .accessible_name("Field description");
         ui.checkbox(&mut self.new_required, "Required");
-        ui.add_space(SPACE_1);
-        ui.add(
-            TextEdit::singleline(&mut self.new_default)
-                .hint_text(default_hint(self.new_kind))
-                .desired_width(f32::INFINITY)
-                .id_salt("new-field-default"),
-        )
-        .accessible_name("Default value");
+        if !matches!(self.new_kind, FieldKind::Formula | FieldKind::Rollup) {
+            ui.add_space(SPACE_1);
+            ui.add(
+                TextEdit::singleline(&mut self.new_default)
+                    .hint_text(default_hint(self.new_kind))
+                    .desired_width(f32::INFINITY)
+                    .id_salt("new-field-default"),
+            )
+            .accessible_name("Default value");
+        }
         ui.add_space(SPACE_2);
         let submit = (name_response.has_focus() || name_response.lost_focus())
             && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -709,6 +769,19 @@ impl ColumnManagerState {
                     description: self.new_description.trim().to_owned(),
                     required: self.new_required,
                     default_value: parse_field_default(self.new_kind, &self.new_default),
+                    formula: self.new_formula.clone(),
+                    rollup_field: self.new_rollup_field.clone(),
+                    rollup_op: if self.new_rollup_op.is_empty() {
+                        "sum".to_owned()
+                    } else {
+                        self.new_rollup_op.clone()
+                    },
+                    rollup_over: if self.new_rollup_over.is_empty() {
+                        "subtasks".to_owned()
+                    } else {
+                        self.new_rollup_over.clone()
+                    },
+                    rollup_link_field: self.new_rollup_link_field.clone(),
                     space,
                     folder,
                     list,
@@ -719,6 +792,11 @@ impl ColumnManagerState {
             self.new_description.clear();
             self.new_required = false;
             self.new_default.clear();
+            self.new_formula.clear();
+            self.new_rollup_field.clear();
+            self.new_rollup_op.clear();
+            self.new_rollup_over.clear();
+            self.new_rollup_link_field.clear();
         }
     }
 }
@@ -841,7 +919,12 @@ fn field_icon(id: &str, field: Option<&FieldDef>) -> Icon {
         COL_TAGS => Icon::Tag,
         COL_LIST => Icon::List,
         COL_CREATED_AT => Icon::Clock,
+        COL_CREATED_BY => Icon::Users,
+        COL_CUSTOM_ID => Icon::Tag,
+        COL_UPDATED_AT => Icon::Clock,
+        COL_CLOSED_AT => Icon::CheckCircle,
         COL_TIME_ESTIMATE => Icon::Clock,
+        COL_SPRINT_POINTS => Icon::Chart,
         "tracked_time" => Icon::Clock,
         _ => field
             .map(|field| field_kind_icon(field.kind))
@@ -865,6 +948,12 @@ pub(crate) fn field_kind_icon(kind: FieldKind) -> Icon {
         FieldKind::Rating => Icon::Star,
         FieldKind::Progress => Icon::Chart,
         FieldKind::Location => Icon::MapPin,
+        FieldKind::Percent => Icon::Chart,
+        FieldKind::DateRange => Icon::CalendarDays,
+        FieldKind::People => Icon::Users,
+        FieldKind::Formula => Icon::Sliders,
+        FieldKind::Rollup => Icon::Layers,
+        FieldKind::Relationship => Icon::Connector,
     }
 }
 
@@ -891,6 +980,11 @@ fn default_hint(kind: FieldKind) -> &'static str {
         FieldKind::Email => "Default: name@example.com",
         FieldKind::Select => "Default option",
         FieldKind::Location => "Default: 37.7749, -122.4194",
+        FieldKind::DateRange => "Default: 2026-12-01..2026-12-05",
+        FieldKind::People => "Default: names, comma separated",
+        FieldKind::Formula => "Computed from other fields",
+        FieldKind::Rollup => "Computed from subtasks",
+        FieldKind::Relationship => "Linked task keys, comma separated",
         kind if kind.is_numeric() => "Default number",
         _ => "Default value",
     }
@@ -907,7 +1001,7 @@ pub(crate) fn parse_field_default(kind: FieldKind, raw: &str) -> Option<FieldVal
             "true" | "1" | "yes" | "y"
         ))),
         kind if kind.is_numeric() => raw.parse::<f64>().ok().map(FieldValue::Number),
-        FieldKind::Labels => {
+        FieldKind::Labels | FieldKind::People | FieldKind::Relationship => {
             let labels: Vec<String> = raw
                 .split(',')
                 .map(str::trim)
@@ -919,7 +1013,139 @@ pub(crate) fn parse_field_default(kind: FieldKind, raw: &str) -> Option<FieldVal
         FieldKind::Location => LocationValue::parse(raw)
             .ok()
             .map(|location| FieldValue::Text(location.canonical())),
+        FieldKind::DateRange => maham_engine::DateRangeValue::parse(raw)
+            .ok()
+            .map(|range| FieldValue::Text(range.canonical())),
         _ => Some(FieldValue::Text(raw.to_owned())),
+    }
+}
+
+/// Formula expression and Rollup source/operation inputs shown in both the
+/// create and edit field forms when the chosen kind is computed.
+fn computed_field_inputs(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    kind: FieldKind,
+    formula: &mut String,
+    rollup_field: &mut String,
+    rollup_op: &mut String,
+    rollup_over: &mut String,
+    rollup_link_field: &mut String,
+    fields: &[FieldDef],
+    salt_prefix: &str,
+) {
+    match kind {
+        FieldKind::Formula => {
+            ui.add_space(SPACE_1);
+            ui.add(
+                TextEdit::singleline(formula)
+                    .hint_text("{estimate} * {rate} + 1")
+                    .desired_width(f32::INFINITY)
+                    .id_salt(format!("{salt_prefix}-formula")),
+            )
+            .accessible_name("Formula");
+            ui.label(
+                RichText::new("Reference fields by id in braces, for example {estimate}.")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+            );
+        }
+        FieldKind::Rollup => {
+            ui.add_space(SPACE_1);
+            if rollup_over.is_empty() {
+                *rollup_over = "subtasks".to_owned();
+            }
+            ui.label(
+                RichText::new("Roll up over")
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+            );
+            ComboBox::from_id_salt(format!("{salt_prefix}-rollup-over"))
+                .selected_text(if rollup_over.eq_ignore_ascii_case("relationship") {
+                    "Linked tasks"
+                } else {
+                    "Subtasks"
+                })
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut *rollup_over, "subtasks".to_owned(), "Subtasks");
+                    ui.selectable_value(
+                        &mut *rollup_over,
+                        "relationship".to_owned(),
+                        "Linked tasks",
+                    );
+                });
+            if rollup_over.eq_ignore_ascii_case("relationship") {
+                ui.add_space(SPACE_1);
+                let link_label = fields
+                    .iter()
+                    .find(|field| field.id == *rollup_link_field)
+                    .map_or_else(
+                        || "Choose relationship field".to_owned(),
+                        |field| field.name.clone(),
+                    );
+                ComboBox::from_id_salt(format!("{salt_prefix}-rollup-link"))
+                    .selected_text(link_label)
+                    .width(220.0)
+                    .show_ui(ui, |ui| {
+                        for field in fields.iter().filter(|field| {
+                            field.kind == FieldKind::Relationship
+                        }) {
+                            if ui
+                                .selectable_label(
+                                    rollup_link_field == &field.id,
+                                    &field.name,
+                                )
+                                .clicked()
+                            {
+                                *rollup_link_field = field.id.clone();
+                            }
+                        }
+                    });
+            }
+            let source_label = fields
+                .iter()
+                .find(|field| field.id == *rollup_field)
+                .map_or_else(|| "Choose subtask field".to_owned(), |field| field.name.clone());
+            ComboBox::from_id_salt(format!("{salt_prefix}-rollup-field"))
+                .selected_text(source_label)
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for field in fields {
+                        if field.id != *rollup_field {
+                            // keep list simple; selection below handles state
+                        }
+                        if ui
+                            .selectable_label(rollup_field == &field.id, &field.name)
+                            .clicked()
+                        {
+                            *rollup_field = field.id.clone();
+                        }
+                    }
+                });
+            ui.add_space(SPACE_1);
+            if rollup_op.is_empty() {
+                *rollup_op = "sum".to_owned();
+            }
+            ComboBox::from_id_salt(format!("{salt_prefix}-rollup-op"))
+                .selected_text(rollup_op.as_str())
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for op in ["sum", "average", "min", "max", "count"] {
+                        ui.selectable_value(&mut *rollup_op, op.to_owned(), op);
+                    }
+                });
+            ui.label(
+                RichText::new(if rollup_over.eq_ignore_ascii_case("relationship") {
+                    "Rolls up the chosen field over linked tasks."
+                } else {
+                    "Rolls up the chosen field over direct subtasks."
+                })
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+            );
+        }
+        _ => {}
     }
 }
 
@@ -932,6 +1158,11 @@ fn field_spec_from_edit(edit: &FieldEdit) -> FieldSpec {
         description: edit.description.trim().to_owned(),
         required: edit.required,
         default_value: parse_field_default(edit.kind, &edit.default_value),
+        formula: edit.formula.clone(),
+        rollup_field: edit.rollup_field.clone(),
+        rollup_op: edit.rollup_op.clone(),
+        rollup_over: edit.rollup_over.clone(),
+        rollup_link_field: edit.rollup_link_field.clone(),
         space: None,
         folder: None,
         list: None,
@@ -987,10 +1218,18 @@ impl CellEditorState {
             COL_ASSIGNEE => task.assignees.join(", "),
             COL_WATCHERS => task.watchers.join(", "),
             COL_LIST => task.list.clone().unwrap_or_default(),
-            COL_TIME_ESTIMATE => task.time_estimate.map(format_duration).unwrap_or_default(),
-            COL_STATUS | COL_PRIORITY | COL_CREATED_AT => String::new(),
+            COL_TIME_ESTIMATE => task
+                .effective_time_estimate()
+                .map(format_duration)
+                .unwrap_or_default(),
+            COL_SPRINT_POINTS => task
+                .effective_sprint_points()
+                .map(|points| points.to_string())
+                .unwrap_or_default(),
+            COL_STATUS | COL_PRIORITY | COL_CREATED_AT | COL_CREATED_BY | COL_CUSTOM_ID
+            | COL_UPDATED_AT | COL_CLOSED_AT => String::new(),
             _ => match field {
-                Some(field) => field_value_text(task, field),
+                Some(field) => field_value_text(task, field, engine.fields(), engine.tasks()),
                 None => String::new(),
             },
         };
@@ -1139,6 +1378,44 @@ impl CellEditorState {
                                     EditorButtons::None => None,
                                 };
                             }
+                            COL_SPRINT_POINTS => {
+                                let field = self
+                                    .text_input(ui, "8")
+                                    .accessible_name("Sprint points");
+                                if focus_editor {
+                                    field.request_focus();
+                                }
+                                ui.label(
+                                    RichText::new("Whole number; leave empty to clear.")
+                                        .font(fonts::regular(9.5))
+                                        .color(tokens.text_faint),
+                                );
+                                if let Some(error) = &self.error {
+                                    ui.label(
+                                        RichText::new(error)
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.danger),
+                                    );
+                                }
+                                action = match self.buttons(ui, tokens) {
+                                    EditorButtons::Save => match parse_points(&self.draft) {
+                                        Some(value) => Some(CellEditorAction::UpdateTask {
+                                            key: self.key.clone(),
+                                            patch: TaskPatch {
+                                                sprint_points: Some(value),
+                                                ..Default::default()
+                                            },
+                                        }),
+                                        None => {
+                                            self.error =
+                                                Some("Enter a whole number like 8.".to_owned());
+                                            None
+                                        }
+                                    },
+                                    EditorButtons::Cancel => Some(CellEditorAction::Close),
+                                    EditorButtons::None => None,
+                                };
+                            }
                             COL_DUE_DATE => {
                                 self.text_input(ui, "YYYY-MM-DD");
                                 ui.label(
@@ -1245,9 +1522,37 @@ impl CellEditorState {
                                         .color(tokens.text_muted),
                                 );
                             }
+                            COL_CREATED_BY => {
+                                ui.label(
+                                    RichText::new("Creator is read-only.")
+                                        .font(fonts::regular(11.0))
+                                        .color(tokens.text_muted),
+                                );
+                            }
+                            COL_CUSTOM_ID => {
+                                ui.label(
+                                    RichText::new("Custom ID is read-only.")
+                                        .font(fonts::regular(11.0))
+                                        .color(tokens.text_muted),
+                                );
+                            }
+                            COL_UPDATED_AT => {
+                                ui.label(
+                                    RichText::new("Updated date is read-only.")
+                                        .font(fonts::regular(11.0))
+                                        .color(tokens.text_muted),
+                                );
+                            }
+                            COL_CLOSED_AT => {
+                                ui.label(
+                                    RichText::new("Closed date is read-only.")
+                                        .font(fonts::regular(11.0))
+                                        .color(tokens.text_muted),
+                                );
+                            }
                             _ => {
                                 if let Some(field) = field {
-                                    action = self.field_editor(ui, tokens, &field);
+                                    action = self.field_editor(ui, tokens, &field, engine);
                                 }
                             }
                         }
@@ -1385,6 +1690,7 @@ impl CellEditorState {
         ui: &mut Ui,
         tokens: &Tokens,
         field: &FieldDef,
+        engine: &Engine,
     ) -> Option<CellEditorAction> {
         match field.kind {
             FieldKind::Text
@@ -1423,8 +1729,8 @@ impl CellEditorState {
                     EditorButtons::None => None,
                 }
             }
-            FieldKind::Number | FieldKind::Currency | FieldKind::Progress => {
-                let hint = if field.kind == FieldKind::Progress {
+            FieldKind::Number | FieldKind::Currency | FieldKind::Progress | FieldKind::Percent => {
+                let hint = if matches!(field.kind, FieldKind::Progress | FieldKind::Percent) {
                     "0-100"
                 } else {
                     "0"
@@ -1435,13 +1741,15 @@ impl CellEditorState {
                         let value = if self.draft.trim().is_empty() {
                             None
                         } else {
-                            match self.draft.trim().parse::<f64>() {
+                            let numeric = self.draft.trim().trim_end_matches('%').trim();
+                            match numeric.parse::<f64>() {
                                 Ok(number) if number.is_finite() => {
-                                    if field.kind == FieldKind::Progress
+                                    if matches!(field.kind, FieldKind::Progress | FieldKind::Percent)
                                         && !(0.0..=100.0).contains(&number)
                                     {
-                                        self.error =
-                                            Some("Progress must be between 0 and 100.".to_owned());
+                                        self.error = Some(
+                                            "Value must be between 0 and 100.".to_owned(),
+                                        );
                                         return None;
                                     }
                                     Some(FieldValue::Number(number))
@@ -1520,6 +1828,71 @@ impl CellEditorState {
                     EditorButtons::None => None,
                 }
             }
+            FieldKind::DateRange => {
+                self.text_input(ui, "2026-12-01..2026-12-05");
+                ui.label(
+                    RichText::new("Use start..end dates; leave empty to clear.")
+                        .font(fonts::regular(9.5))
+                        .color(tokens.text_faint),
+                );
+                match self.buttons(ui, tokens) {
+                    EditorButtons::Save => {
+                        let draft = self.draft.trim();
+                        let value = if draft.is_empty() {
+                            None
+                        } else {
+                            match maham_engine::DateRangeValue::parse(draft) {
+                                Ok(range) => Some(FieldValue::Text(range.canonical())),
+                                Err(error) => {
+                                    self.error = Some(error.message().to_owned());
+                                    return None;
+                                }
+                            }
+                        };
+                        Some(CellEditorAction::SetField {
+                            key: self.key.clone(),
+                            field: field.id.clone(),
+                            value,
+                        })
+                    }
+                    EditorButtons::Cancel => Some(CellEditorAction::Close),
+                    EditorButtons::None => None,
+                }
+            }
+            FieldKind::People => {
+                self.text_input(ui, "Names, comma separated");
+                match self.buttons(ui, tokens) {
+                    EditorButtons::Save => {
+                        let people: Vec<String> = self
+                            .draft
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                            .map(str::to_owned)
+                            .collect();
+                        Some(CellEditorAction::SetField {
+                            key: self.key.clone(),
+                            field: field.id.clone(),
+                            value: (!people.is_empty()).then_some(FieldValue::List(people)),
+                        })
+                    }
+                    EditorButtons::Cancel => Some(CellEditorAction::Close),
+                    EditorButtons::None => None,
+                }
+            }
+            FieldKind::Formula | FieldKind::Rollup => {
+                ui.label(
+                    RichText::new("Computed from other fields; it cannot be edited directly.")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_muted),
+                );
+                match self.buttons(ui, tokens) {
+                    EditorButtons::Save | EditorButtons::Cancel => {
+                        Some(CellEditorAction::Close)
+                    }
+                    EditorButtons::None => None,
+                }
+            }
             FieldKind::Location => self.location_editor(ui, tokens, field),
             FieldKind::Select => {
                 if field.options.is_empty() {
@@ -1595,6 +1968,53 @@ impl CellEditorState {
                             None
                         } else {
                             Some(FieldValue::List(labels))
+                        };
+                        Some(CellEditorAction::SetField {
+                            key: self.key.clone(),
+                            field: field.id.clone(),
+                            value,
+                        })
+                    }
+                    EditorButtons::Cancel => Some(CellEditorAction::Close),
+                    EditorButtons::None => None,
+                }
+            }
+            FieldKind::Relationship => {
+                let mut keys: Vec<String> = self
+                    .draft
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                egui::ScrollArea::vertical()
+                    .max_height(180.0)
+                    .id_salt("relationship-picker")
+                    .show(ui, |ui| {
+                        for task in engine.tasks() {
+                            if task.archived {
+                                continue;
+                            }
+                            let key = task.key();
+                            let mut checked =
+                                keys.iter().any(|existing| existing == &key);
+                            if ui.checkbox(&mut checked, &task.title).changed() {
+                                if checked {
+                                    keys.push(key);
+                                } else {
+                                    keys.retain(|existing| existing != &key);
+                                }
+                            }
+                        }
+                    });
+                self.draft = keys.join(", ");
+                ui.add_space(SPACE_2);
+                match self.buttons(ui, tokens) {
+                    EditorButtons::Save => {
+                        let value = if keys.is_empty() {
+                            None
+                        } else {
+                            Some(FieldValue::List(keys))
                         };
                         Some(CellEditorAction::SetField {
                             key: self.key.clone(),
@@ -1762,6 +2182,15 @@ enum EditorButtons {
 }
 
 /// `Some(None)` clears the estimate; `None` means the text was invalid.
+fn parse_points(text: &str) -> Option<Option<u32>> {
+    let text = text.trim();
+    if text.is_empty() {
+        Some(None)
+    } else {
+        text.parse::<u32>().ok().map(Some)
+    }
+}
+
 fn parse_estimate(text: &str) -> Option<Option<u64>> {
     let text = text.trim();
     if text.is_empty() {
@@ -1791,8 +2220,13 @@ pub enum CellEditorAction {
     },
 }
 
-pub(crate) fn field_value_text(task: &maham_engine::Task, field: &FieldDef) -> String {
-    task.field(&field.id)
-        .map(FieldValue::display_text)
+pub(crate) fn field_value_text(
+    task: &maham_engine::Task,
+    field: &FieldDef,
+    fields: &[FieldDef],
+    all_tasks: &[maham_engine::Task],
+) -> String {
+    maham_engine::resolved_field_value(task, field, fields, all_tasks)
+        .map(|value| value.display_text())
         .unwrap_or_default()
 }

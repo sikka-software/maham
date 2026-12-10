@@ -431,7 +431,7 @@ pub(crate) fn time_totals(tasks: &[Task], now: DateTime<Utc>, hourly_rate: f64) 
                 billable_entries += 1;
             }
         }
-        if let Some(estimate) = task.time_estimate.filter(|estimate| *estimate > 0) {
+        if let Some(estimate) = task.effective_time_estimate().filter(|estimate| *estimate > 0) {
             estimated_seconds = estimated_seconds.saturating_add(estimate);
             estimated_tasks += 1;
         }

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 pub type TaskId = String;
@@ -402,6 +402,139 @@ impl FieldValue {
             Self::Bool(value) => value.to_string(),
         }
     }
+
+    /// Numeric reading used by Formula evaluation and numeric rollups:
+    /// numbers pass through, text is parsed after stripping `%`, `$`, and
+    /// thousands separators, and bools read as 1/0.
+    pub fn as_number_coerced(&self) -> Option<f64> {
+        match self {
+            Self::Number(value) => Some(*value).filter(|value| value.is_finite()),
+            Self::Bool(value) => Some(if *value { 1.0 } else { 0.0 }),
+            Self::Text(text) => {
+                let cleaned = text
+                    .trim()
+                    .trim_end_matches('%')
+                    .trim()
+                    .trim_start_matches('$')
+                    .replace(',', "");
+                cleaned.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+            }
+            Self::List(_) => None,
+        }
+    }
+}
+
+/// The effective value of a custom field on a task. Stored fields read
+/// their frontmatter value; Formula fields evaluate their expression over
+/// the task's other fields; Rollup fields aggregate a source field over
+/// direct subtasks. Formula/rollup cycles and missing references resolve
+/// to `None` instead of recursing forever.
+pub fn resolved_field_value(
+    task: &Task,
+    field: &crate::view::FieldDef,
+    fields: &[crate::view::FieldDef],
+    tasks: &[Task],
+) -> Option<FieldValue> {
+    resolved_inner(task, field, fields, tasks, &mut Vec::new(), 0)
+}
+
+fn resolved_inner(
+    task: &Task,
+    field: &crate::view::FieldDef,
+    fields: &[crate::view::FieldDef],
+    tasks: &[Task],
+    visiting: &mut Vec<String>,
+    depth: u32,
+) -> Option<FieldValue> {
+    use crate::view::FieldKind;
+    if depth > 8 || visiting.iter().any(|id| id == &field.id) {
+        return None;
+    }
+    match field.kind {
+        FieldKind::Formula => {
+            visiting.push(field.id.clone());
+            let mut values: std::collections::BTreeMap<String, f64> =
+                std::collections::BTreeMap::new();
+            for name in crate::formula::references(&field.formula) {
+                let resolved = fields
+                    .iter()
+                    .find(|candidate| {
+                        candidate.id.eq_ignore_ascii_case(&name)
+                            || candidate.name.eq_ignore_ascii_case(&name)
+                    })
+                    .and_then(|def| {
+                        resolved_inner(task, def, fields, tasks, visiting, depth + 1)
+                    })
+                    .and_then(|value| value.as_number_coerced());
+                match resolved {
+                    Some(number) => {
+                        values.insert(name.clone(), number);
+                    }
+                    None => {
+                        visiting.pop();
+                        return None;
+                    }
+                }
+            }
+            visiting.pop();
+            crate::formula::evaluate(&field.formula, &|name: &str| values.get(name).copied())
+            .ok()
+            .flatten()
+            .map(FieldValue::Number)
+        }
+        FieldKind::Rollup => {
+            let related: Vec<&Task> = if field.rollup_over.eq_ignore_ascii_case("relationship") {
+                relationship_targets(task, field, fields, tasks)
+            } else {
+                let key = task.key();
+                tasks
+                    .iter()
+                    .filter(|candidate| {
+                        !candidate.archived
+                            && candidate.parent.as_deref() == Some(key.as_str())
+                    })
+                    .collect()
+            };
+            let children = related;
+            if field.rollup_op.eq_ignore_ascii_case("count") {
+                return Some(FieldValue::Number(children.len() as f64));
+            }
+            let source = fields.iter().find(|candidate| {
+                candidate.id.eq_ignore_ascii_case(&field.rollup_field)
+                    || candidate.name.eq_ignore_ascii_case(&field.rollup_field)
+            });
+            let mut numbers: Vec<f64> = Vec::new();
+            if let Some(source) = source {
+                visiting.push(field.id.clone());
+                for child in children {
+                    if let Some(value) =
+                        resolved_inner(child, source, fields, tasks, visiting, depth + 1)
+                    {
+                        if let Some(number) = value.as_number_coerced() {
+                            numbers.push(number);
+                        }
+                    }
+                }
+                visiting.pop();
+            }
+            if numbers.is_empty() {
+                return None;
+            }
+            let result = if field.rollup_op.eq_ignore_ascii_case("average") {
+                numbers.iter().sum::<f64>() / numbers.len() as f64
+            } else if field.rollup_op.eq_ignore_ascii_case("min") {
+                numbers.iter().copied().fold(f64::INFINITY, f64::min)
+            } else if field.rollup_op.eq_ignore_ascii_case("max") {
+                numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            } else {
+                numbers.iter().sum()
+            };
+            Some(FieldValue::Number(result)).filter(|value| {
+                !matches!(value, FieldValue::Number(number) if !number.is_finite())
+            })
+        }
+        _ => task.fields.get(&field.id).cloned(),
+    }
 }
 
 /// A local person in the workspace registry. Tasks keep storing names in
@@ -596,7 +729,8 @@ pub struct AutomationRun {
     pub error: Option<String>,
 }
 
-/// One local automation: a single trigger and a single action.
+/// One local automation: a trigger, optional conditions, and one or more
+/// actions applied in order when the trigger and conditions all pass.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Automation {
     pub id: String,
@@ -604,11 +738,51 @@ pub struct Automation {
     #[serde(default = "default_true")]
     pub enabled: bool,
     pub trigger: AutomationTrigger,
-    pub action: AutomationAction,
+    /// Actions applied in order. Legacy configs stored a single `action:`
+    /// map; the alias keeps those files loading.
+    #[serde(
+        default,
+        alias = "action",
+        deserialize_with = "deserialize_automation_actions",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub actions: Vec<AutomationAction>,
+    /// Extra gates evaluated against the task when the trigger fires. An
+    /// empty list always passes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<AutomationCondition>,
+    /// When true every condition must pass; when false any one may pass.
+    #[serde(default = "default_true")]
+    pub match_all_conditions: bool,
+    /// Last time a Schedule trigger fired (or was initialized), in UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_scheduled_run: Option<DateTime<Utc>>,
     /// Recent runs, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<AutomationRun>,
 }
+
+fn deserialize_automation_actions<'de, D>(deserializer: D) -> Result<Vec<AutomationAction>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(AutomationAction),
+        Many(Vec<AutomationAction>),
+    }
+
+    Ok(match OneOrMany::deserialize(deserializer)? {
+        OneOrMany::One(action) => vec![action],
+        OneOrMany::Many(actions) => actions,
+    })
+}
+
+/// Upper bound on actions per automation, keeping recipes bounded and safe.
+pub const MAX_AUTOMATION_ACTIONS: usize = 10;
+/// Upper bound on conditions per automation.
+pub const MAX_AUTOMATION_CONDITIONS: usize = 20;
 
 fn default_true() -> bool {
     true
@@ -629,6 +803,16 @@ pub enum AutomationTrigger {
     AssigneeAdded,
     DueDateSet,
     CommentAdded,
+    TaskUpdated,
+    AttachmentAdded,
+    ChecklistCompleted,
+    TaskArchived,
+    TaskRestored,
+    /// Fires every `minutes` minutes against each task passing the
+    /// automation's conditions. Processed by the engine between commands.
+    Schedule { minutes: i64 },
+    /// Fires on a task when its last waiting-on dependency completes.
+    DependencyResolved,
 }
 
 impl AutomationTrigger {
@@ -646,6 +830,15 @@ impl AutomationTrigger {
             AutomationTrigger::AssigneeAdded => "Assignee added".to_owned(),
             AutomationTrigger::DueDateSet => "Due date set".to_owned(),
             AutomationTrigger::CommentAdded => "Comment added".to_owned(),
+            AutomationTrigger::TaskUpdated => "Task updated".to_owned(),
+            AutomationTrigger::AttachmentAdded => "Attachment added".to_owned(),
+            AutomationTrigger::ChecklistCompleted => "Checklist completed".to_owned(),
+            AutomationTrigger::TaskArchived => "Task archived".to_owned(),
+            AutomationTrigger::TaskRestored => "Task restored".to_owned(),
+            AutomationTrigger::Schedule { minutes } => {
+                format!("Every {minutes} minute(s)")
+            }
+            AutomationTrigger::DependencyResolved => "Dependency resolved".to_owned(),
         }
     }
 }
@@ -656,9 +849,17 @@ pub enum AutomationAction {
     SetStatus { status: String },
     SetPriority { priority: Priority },
     AddAssignee { person: String },
+    RemoveAssignee { person: String },
     AddTag { tag: String },
+    RemoveTag { tag: String },
+    AddWatcher { person: String },
     SetDueDate { offset_days: i64 },
+    SetStartDate { offset_days: i64 },
+    SetField { field: String, value: String },
     AddComment { body: String },
+    /// Pauses the rule: remaining actions are scheduled to run after the
+    /// delay and persisted until then.
+    DelayMinutes { minutes: i64 },
 }
 
 impl AutomationAction {
@@ -669,11 +870,194 @@ impl AutomationAction {
                 format!("Set priority to {}", priority.label())
             }
             AutomationAction::AddAssignee { person } => format!("Assign {person}"),
+            AutomationAction::RemoveAssignee { person } => format!("Unassign {person}"),
             AutomationAction::AddTag { tag } => format!("Add tag #{tag}"),
+            AutomationAction::RemoveTag { tag } => format!("Remove tag #{tag}"),
+            AutomationAction::AddWatcher { person } => format!("Add watcher {person}"),
             AutomationAction::SetDueDate { offset_days } => {
                 format!("Set due date in {offset_days} day(s)")
             }
+            AutomationAction::SetStartDate { offset_days } => {
+                format!("Set start date in {offset_days} day(s)")
+            }
+            AutomationAction::SetField { field, value } => {
+                format!("Set {field} to {value}")
+            }
             AutomationAction::AddComment { body } => format!("Comment: {body}"),
+            AutomationAction::DelayMinutes { minutes } => {
+                format!("Wait {minutes} minute(s)")
+            }
+        }
+    }
+}
+
+/// Upper bound on scheduled delayed automation runs kept in the config.
+pub const MAX_PENDING_AUTOMATIONS: usize = 500;
+
+/// Automation actions waiting for their delay to elapse. Processed by the
+/// engine at the start of the next command once `run_at` has passed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingAutomationRun {
+    /// Automation this run belongs to (for run-history attribution).
+    pub automation_id: String,
+    /// Display name captured at schedule time.
+    pub automation_name: String,
+    /// Storage key of the task the remaining actions apply to.
+    pub task_key: String,
+    /// Trigger label captured at schedule time.
+    pub trigger: String,
+    /// Actions still to apply, in order.
+    pub actions: Vec<AutomationAction>,
+    /// When the remaining actions come due, in UTC.
+    pub run_at: DateTime<Utc>,
+}
+
+/// One gate an automation checks against the triggering task before its
+/// actions run. Field conditions reference a custom field by id, or by name
+/// when the id is unknown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AutomationCondition {
+    StatusIs { status: String },
+    StatusGroupIs { kind: Status },
+    PriorityIs { priority: Priority },
+    AssigneeIncludes { person: String },
+    CreatorIs { person: String },
+    TagIncludes { tag: String },
+    TaskTypeIs { task_type: String },
+    /// Due date exists and falls within `days` days from today (inclusive).
+    /// A negative `days` window means overdue by up to that many days.
+    DueWithinDays { days: i64 },
+    FieldIsEmpty { field: String },
+    FieldIsNotEmpty { field: String },
+    FieldEquals { field: String, value: String },
+    FieldNotEquals { field: String, value: String },
+    FieldContains { field: String, value: String },
+}
+
+impl AutomationCondition {
+    pub fn label(&self) -> String {
+        match self {
+            AutomationCondition::StatusIs { status } => format!("Status is {status}"),
+            AutomationCondition::StatusGroupIs { kind } => {
+                format!("Status group is {}", kind.label())
+            }
+            AutomationCondition::PriorityIs { priority } => {
+                format!("Priority is {}", priority.label())
+            }
+            AutomationCondition::AssigneeIncludes { person } => {
+                format!("Assigned to {person}")
+            }
+            AutomationCondition::CreatorIs { person } => {
+                format!("Created by {person}")
+            }
+            AutomationCondition::TagIncludes { tag } => format!("Has tag #{tag}"),
+            AutomationCondition::TaskTypeIs { task_type } => {
+                format!("Task type is {task_type}")
+            }
+            AutomationCondition::DueWithinDays { days } if *days >= 0 => {
+                format!("Due within {days} day(s)")
+            }
+            AutomationCondition::DueWithinDays { days } => {
+                format!("Overdue by up to {} day(s)", days.unsigned_abs())
+            }
+            AutomationCondition::FieldIsEmpty { field } => format!("{field} is empty"),
+            AutomationCondition::FieldIsNotEmpty { field } => format!("{field} is not empty"),
+            AutomationCondition::FieldEquals { field, value } => {
+                format!("{field} is {value}")
+            }
+            AutomationCondition::FieldNotEquals { field, value } => {
+                format!("{field} is not {value}")
+            }
+            AutomationCondition::FieldContains { field, value } => {
+                format!("{field} contains {value}")
+            }
+        }
+    }
+
+    /// The custom field id this condition reads, when it is a field condition.
+    pub fn field_ref(&self) -> Option<&str> {
+        match self {
+            AutomationCondition::FieldIsEmpty { field }
+            | AutomationCondition::FieldIsNotEmpty { field }
+            | AutomationCondition::FieldEquals { field, .. }
+            | AutomationCondition::FieldNotEquals { field, .. }
+            | AutomationCondition::FieldContains { field, .. } => Some(field),
+            _ => None,
+        }
+    }
+
+    pub fn matches(
+        &self,
+        task: &Task,
+        today: NaiveDate,
+        fields: &[crate::view::FieldDef],
+    ) -> bool {
+        let field_value = |field_ref: &str| {
+            let id = fields
+                .iter()
+                .find(|field| {
+                    field.id.eq_ignore_ascii_case(field_ref)
+                        || field.name.eq_ignore_ascii_case(field_ref)
+                })
+                .map_or(field_ref, |field| field.id.as_str());
+            task.fields.get(id)
+        };
+        match self {
+            AutomationCondition::StatusIs { status } => {
+                task.status.eq_ignore_ascii_case(status)
+                    || task.status_name.eq_ignore_ascii_case(status)
+            }
+            AutomationCondition::StatusGroupIs { kind } => task.status_kind == *kind,
+            AutomationCondition::PriorityIs { priority } => task.priority == *priority,
+            AutomationCondition::AssigneeIncludes { person } => task
+                .assignees
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(person)),
+            AutomationCondition::CreatorIs { person } => {
+                task.created_by.eq_ignore_ascii_case(person)
+            }
+            AutomationCondition::TagIncludes { tag } => task
+                .tags
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(tag.trim_start_matches('#'))),
+            AutomationCondition::TaskTypeIs { task_type } => {
+                task.task_type.eq_ignore_ascii_case(task_type)
+            }
+            AutomationCondition::DueWithinDays { days } => match (task.due_date, days) {
+                (Some(due), days) if *days >= 0 => {
+                    let delta = (due - today).num_days();
+                    (0..=*days).contains(&delta)
+                }
+                (Some(due), days) => {
+                    !task.is_done() && (due - today).num_days() >= *days
+                }
+                (None, _) => false,
+            },
+            AutomationCondition::FieldIsEmpty { field } => {
+                field_value(field).is_none_or(|value| value.display_text().is_empty())
+            }
+            AutomationCondition::FieldIsNotEmpty { field } => {
+                field_value(field).is_some_and(|value| !value.display_text().is_empty())
+            }
+            AutomationCondition::FieldEquals { field, value } => {
+                field_value(field).is_some_and(|current| {
+                    current.display_text().eq_ignore_ascii_case(value)
+                })
+            }
+            AutomationCondition::FieldNotEquals { field, value } => {
+                field_value(field).is_none_or(|current| {
+                    !current.display_text().eq_ignore_ascii_case(value)
+                })
+            }
+            AutomationCondition::FieldContains { field, value } => {
+                field_value(field).is_some_and(|current| {
+                    current
+                        .display_text()
+                        .to_lowercase()
+                        .contains(&value.to_lowercase())
+                })
+            }
         }
     }
 }
@@ -690,8 +1074,61 @@ impl Automation {
             name: name.into().trim().to_owned(),
             enabled: true,
             trigger,
-            action,
+            actions: vec![action],
+            conditions: Vec::new(),
+            match_all_conditions: true,
+            last_scheduled_run: None,
             runs: Vec::new(),
+        }
+    }
+
+    /// One-line summary of every action, used in run history and activity.
+    pub fn actions_label(&self) -> String {
+        self.actions
+            .iter()
+            .map(AutomationAction::label)
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
+    /// One-line summary of the conditions, or an empty string when ungated.
+    pub fn conditions_label(&self) -> String {
+        if self.conditions.is_empty() {
+            return String::new();
+        }
+        let joiner = if self.match_all_conditions {
+            " and "
+        } else {
+            " or "
+        };
+        format!(
+            "Only when {}",
+            self.conditions
+                .iter()
+                .map(AutomationCondition::label)
+                .collect::<Vec<_>>()
+                .join(joiner)
+        )
+    }
+
+    /// Whether the task passes every gate (or any gate, when matching any).
+    pub fn conditions_match(
+        &self,
+        task: &Task,
+        today: NaiveDate,
+        fields: &[crate::view::FieldDef],
+    ) -> bool {
+        if self.conditions.is_empty() {
+            return true;
+        }
+        let mut results = self
+            .conditions
+            .iter()
+            .map(|condition| condition.matches(task, today, fields));
+        if self.match_all_conditions {
+            results.all(|pass| pass)
+        } else {
+            results.any(|pass| pass)
         }
     }
 
@@ -981,31 +1418,109 @@ pub struct Recurrence {
     pub frequency: RecurrenceFrequency,
     #[serde(default = "default_recurrence_interval")]
     pub interval: u32,
+    /// Selected weekdays for weekly rules, 0 = Sunday .. 6 = Saturday.
+    /// Empty keeps the weekday of the occurrence date.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weekdays: Vec<u32>,
+    /// Monthly mode: 0 = same day of month, 1..=4 = nth weekday of the
+    /// month, 5 = last weekday of the month.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub monthly_week: u32,
+    /// Weekday (0 = Sunday) used when `monthly_week` is 1..=5.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub monthly_weekday: u32,
+    /// Last allowed occurrence date; no occurrence is created after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends_on: Option<NaiveDate>,
+    /// Future occurrences still to create after the current task.
+    /// `Some(0)` means the current task is the last one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrences_left: Option<u32>,
+    /// Identity of the recurrence series this occurrence belongs to.
+    /// Stamped by the engine when a recurrence is first set; spawned
+    /// occurrences inherit it, enabling this/future/all series edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<String>,
 }
 
 fn default_recurrence_interval() -> u32 {
     1
 }
 
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+/// Weekday names indexed by `num_days_from_sunday` (0 = Sunday).
+pub const WEEKDAY_SHORT: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+pub const WEEKDAY_LONG: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
+
 impl Recurrence {
     pub fn new(frequency: RecurrenceFrequency) -> Self {
         Self {
             frequency,
             interval: 1,
+            weekdays: Vec::new(),
+            monthly_week: 0,
+            monthly_weekday: 0,
+            ends_on: None,
+            occurrences_left: None,
+            series: None,
         }
     }
 
     pub fn normalized(mut self) -> Self {
         self.interval = self.interval.clamp(1, 999);
+        self.weekdays.retain(|day| *day <= 6);
+        self.weekdays.sort_unstable();
+        self.weekdays.dedup();
+        self.monthly_week = self.monthly_week.min(5);
+        self.monthly_weekday = self.monthly_weekday.min(6);
         self
     }
 
     pub fn label(&self) -> String {
-        if self.interval <= 1 {
+        let mut label = if self.interval <= 1 {
             format!("Every {}", self.frequency.unit_label())
         } else {
             format!("Every {} {}s", self.interval, self.frequency.unit_label())
+        };
+        if self.frequency == RecurrenceFrequency::Weekly && !self.weekdays.is_empty() {
+            let days: Vec<&str> = self
+                .weekdays
+                .iter()
+                .filter_map(|day| WEEKDAY_SHORT.get(*day as usize).copied())
+                .collect();
+            label.push_str(&format!(" on {}", days.join(", ")));
         }
+        if self.frequency == RecurrenceFrequency::Monthly && self.monthly_week > 0 {
+            let ordinal = ["", "first", "second", "third", "fourth", "last"]
+                .get(self.monthly_week as usize)
+                .copied()
+                .unwrap_or("");
+            let weekday = WEEKDAY_LONG
+                .get(self.monthly_weekday as usize)
+                .copied()
+                .unwrap_or("");
+            label.push_str(&format!(" on the {ordinal} {weekday}"));
+        }
+        if let Some(ends_on) = self.ends_on {
+            label.push_str(&format!(" until {}", ends_on.format("%b %-d, %Y")));
+        } else if let Some(left) = self.occurrences_left {
+            label.push_str(&format!(
+                ", {left} more occurrence{}",
+                if left == 1 { "" } else { "s" }
+            ));
+        }
+        label
     }
 
     /// Next due date after completing an occurrence on `date`.
@@ -1013,10 +1528,18 @@ impl Recurrence {
         match self.frequency {
             RecurrenceFrequency::Daily => date + chrono::Days::new(u64::from(self.interval.max(1))),
             RecurrenceFrequency::Weekly => {
-                date + chrono::Days::new(u64::from(self.interval.max(1)) * 7)
+                if self.weekdays.is_empty() {
+                    date + chrono::Days::new(u64::from(self.interval.max(1)) * 7)
+                } else {
+                    self.next_weekly_on_weekdays(date)
+                }
             }
             RecurrenceFrequency::Monthly => {
-                add_months_clamped(date, i32::try_from(self.interval.max(1)).unwrap_or(999))
+                if self.monthly_week > 0 {
+                    self.next_monthly_on_weekday(date)
+                } else {
+                    add_months_clamped(date, i32::try_from(self.interval.max(1)).unwrap_or(999))
+                }
             }
             RecurrenceFrequency::Yearly => add_months_clamped(
                 date,
@@ -1024,6 +1547,137 @@ impl Recurrence {
             ),
         }
     }
+
+    /// Whether weekday `offset` (0-6, Sunday-based) is selected.
+    pub fn has_weekday(&self, weekday: u32) -> bool {
+        self.weekdays.contains(&weekday)
+    }
+
+    /// The next occurrence date, honouring `ends_on` and
+    /// `occurrences_left`. Returns `None` when the series has ended.
+    pub fn next_after(&self, date: NaiveDate) -> Option<NaiveDate> {
+        if self.occurrences_left == Some(0) {
+            return None;
+        }
+        let next = self.next_due(date);
+        if next <= date {
+            return None;
+        }
+        if let Some(ends_on) = self.ends_on {
+            if next > ends_on {
+                return None;
+            }
+        }
+        Some(next)
+    }
+
+    /// The rule carried by the next occurrence: same series with one fewer
+    /// occurrence left to create.
+    pub fn advanced_rule(&self) -> Self {
+        let mut next = self.clone();
+        next.occurrences_left = self
+            .occurrences_left
+            .map(|left| left.saturating_sub(1));
+        next
+    }
+
+    fn next_weekly_on_weekdays(&self, date: NaiveDate) -> NaiveDate {
+        use chrono::Datelike;
+        let interval = u64::from(self.interval.max(1));
+        let week_start = |day: NaiveDate| {
+            day - chrono::Days::new(u64::from(day.weekday().num_days_from_sunday()))
+        };
+        let origin_week = week_start(date);
+        let mut candidate = date + chrono::Days::new(1);
+        // The next selected weekday is at most one interval of weeks away.
+        for _ in 0..(7 * interval + 7) {
+            let weekday = candidate.weekday().num_days_from_sunday();
+            if self.weekdays.contains(&weekday) {
+                let weeks = (week_start(candidate) - origin_week).num_days() / 7;
+                if weeks % i64::try_from(interval).unwrap_or(1) == 0 {
+                    return candidate;
+                }
+            }
+            candidate = candidate + chrono::Days::new(1);
+        }
+        date + chrono::Days::new(interval * 7)
+    }
+
+    fn next_monthly_on_weekday(&self, date: NaiveDate) -> NaiveDate {
+        use chrono::Datelike;
+        let interval = i32::try_from(self.interval.max(1)).unwrap_or(999);
+        for step in 0..480 {
+            let shifted = add_months_clamped(date, step * interval);
+            if let Some(candidate) =
+                nth_weekday_of_month(shifted.year(), shifted.month(), self.monthly_week, self.monthly_weekday)
+            {
+                if candidate > date {
+                    return candidate;
+                }
+            }
+        }
+        add_months_clamped(date, interval)
+    }
+}
+
+/// The nth (1..=4) `weekday` of a month, or the last one when `week` is 5.
+/// Weekdays use `num_days_from_sunday` numbering (0 = Sunday).
+fn nth_weekday_of_month(year: i32, month: u32, week: u32, weekday: u32) -> Option<NaiveDate> {
+    use chrono::Datelike;
+    let first = NaiveDate::from_ymd_opt(year, month, 1)?;
+    let offset = (weekday as i64 - first.weekday().num_days_from_sunday() as i64).rem_euclid(7);
+    let first_match = first + chrono::Days::new(offset as u64);
+    if week == 5 {
+        let mut candidate = first_match;
+        loop {
+            let next = candidate + chrono::Days::new(7);
+            if next.month() != month {
+                return Some(candidate);
+            }
+            candidate = next;
+        }
+    }
+    let candidate = first_match + chrono::Days::new(u64::from(week.saturating_sub(1)) * 7);
+    (candidate.month() == month).then_some(candidate)
+}
+
+/// Tasks linked from `task` through the Relationship field named by a
+/// rollup's `rollup_link_field`, de-duplicated in link order. Dangling
+/// keys and archived tasks are skipped.
+fn relationship_targets<'a>(
+    task: &Task,
+    field: &crate::view::FieldDef,
+    fields: &[crate::view::FieldDef],
+    tasks: &'a [Task],
+) -> Vec<&'a Task> {
+    let Some(link_def) = fields.iter().find(|candidate| {
+        candidate.id.eq_ignore_ascii_case(&field.rollup_link_field)
+            || candidate.name.eq_ignore_ascii_case(&field.rollup_link_field)
+    }) else {
+        return Vec::new();
+    };
+    let keys: Vec<String> = match task.fields.get(&link_def.id) {
+        Some(FieldValue::List(values)) => values.clone(),
+        Some(FieldValue::Text(text)) => text
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut targets: Vec<&Task> = Vec::new();
+    for key in &keys {
+        if let Some(target) = tasks
+            .iter()
+            .find(|candidate| !candidate.archived && candidate.key() == *key)
+        {
+            if !targets.iter().any(|existing| existing.key() == *key) {
+                targets.push(target);
+            }
+        }
+    }
+    targets
 }
 
 /// Adds calendar months, clamping to the last day of the target month.
@@ -1135,6 +1789,12 @@ pub struct TaskTemplate {
     pub fields: BTreeMap<String, FieldValue>,
     #[serde(default)]
     pub time_estimate: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignee_estimates: Vec<AssigneeEstimate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprint_points: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignee_points: Vec<AssigneePoints>,
     /// Status name captured when saving a list template. Task templates ignore it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub status_name: String,
@@ -1174,6 +1834,9 @@ impl TaskTemplate {
             checklists: Vec::new(),
             fields: BTreeMap::new(),
             time_estimate: None,
+            assignee_estimates: Vec::new(),
+            sprint_points: None,
+            assignee_points: Vec::new(),
             status_name: String::new(),
             due_date: None,
             start_date: None,
@@ -1194,6 +1857,9 @@ impl TaskTemplate {
         template.checklists = task.checklists.clone();
         template.fields = task.fields.clone();
         template.time_estimate = task.time_estimate;
+        template.assignee_estimates = task.assignee_estimates.clone();
+        template.sprint_points = task.sprint_points;
+        template.assignee_points = task.assignee_points.clone();
         template.status_name = task.status_name.clone();
         template.due_date = task.due_date;
         template.start_date = task.start_date;
@@ -1285,6 +1951,9 @@ pub struct Task {
     /// Non-blocking related-task links. Reverse links are derived by lookup.
     #[serde(default)]
     pub related: Vec<TaskKey>,
+    /// Linked Doc page ids. Reverse links are derived by lookup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_docs: Vec<String>,
     pub title: String,
     #[serde(default = "default_status_id")]
     pub status: String,
@@ -1313,12 +1982,34 @@ pub struct Task {
     pub due_date: Option<NaiveDate>,
     #[serde(default)]
     pub start_date: Option<NaiveDate>,
+    /// Optional local due time; `None` with a due date means all-day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_time: Option<NaiveTime>,
+    /// Optional local start time; `None` with a start date means all-day.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_time: Option<NaiveTime>,
+    /// Sprint this task belongs to (a sprint id from the workspace config).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprint: Option<String>,
     /// When set, completing this task creates the next occurrence.
     #[serde(default)]
     pub recurrence: Option<Recurrence>,
     #[serde(default)]
     pub reminders: Vec<Reminder>,
     pub created_at: DateTime<Utc>,
+    /// Stable human-facing id (`PREFIX-123`), stamped at creation from the
+    /// Space's prefix and sequence. Empty for tasks created before custom
+    /// ids existed; moves never change it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub custom_id: String,
+    /// Display name of the person who created the task. Empty when the file
+    /// predates creator tracking (legacy tasks show no creator).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub created_by: String,
+    /// When the task last transitioned into a done status. Cleared when it
+    /// is reopened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<DateTime<Utc>>,
     /// Manual position within a view. Tasks created inline keep this value so
     /// they stay at the end of their group instead of jumping to the top.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1356,12 +2047,39 @@ pub struct Task {
     /// Estimated effort in seconds.
     #[serde(default)]
     pub time_estimate: Option<u64>,
+    /// Per-assignee share of the estimate, keyed by assignee name. When
+    /// non-empty these replace the split of `time_estimate` (see
+    /// [`Task::effective_time_estimate`]); stored as a sorted list of
+    /// `(person, seconds)` pairs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignee_estimates: Vec<AssigneeEstimate>,
+    /// Story points for sprint planning. `Some(0)` is a real estimate of
+    /// zero; `None` means not estimated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sprint_points: Option<u32>,
+    /// Per-assignee share of the sprint points, keyed by assignee name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignee_points: Vec<AssigneePoints>,
     /// Tracked-time segments, newest last.
     #[serde(default)]
     pub time_entries: Vec<TimeEntry>,
     /// Local change history shown in the task's Activity tab.
     #[serde(default)]
     pub activity: Vec<ActivityEntry>,
+}
+
+/// One assignee's share of a task's time estimate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssigneeEstimate {
+    pub person: String,
+    pub seconds: u64,
+}
+
+/// One assignee's share of a task's sprint points.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssigneePoints {
+    pub person: String,
+    pub points: u32,
 }
 
 /// One entry in a task's local activity feed.
@@ -1398,6 +2116,231 @@ impl ActivityEntry {
     }
 }
 
+/// One field on a Form. `field` is a workspace custom-field id, or the
+/// built-in keys `title` and `description`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormField {
+    pub field: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub required: bool,
+    #[serde(default)]
+    pub default_value: String,
+}
+
+/// A local-first Form: a named field set whose submissions become tasks in a
+/// destination List. Stored in the workspace config; submissions are kept
+/// alongside so the Submissions table survives restarts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Form {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Destination list identity (`Space/List` or `Space/Folder/List`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub fields: Vec<FormField>,
+    #[serde(default = "default_true")]
+    pub open: bool,
+    #[serde(default = "Utc::now")]
+    pub created_at: DateTime<Utc>,
+}
+
+impl Form {
+    pub fn new(name: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "form{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: name.into().trim().to_owned(),
+            description: String::new(),
+            list: None,
+            status: None,
+            priority: None,
+            fields: vec![
+                FormField {
+                    field: "title".to_owned(),
+                    label: "Title".to_owned(),
+                    required: true,
+                    default_value: String::new(),
+                },
+                FormField {
+                    field: "description".to_owned(),
+                    label: "Description".to_owned(),
+                    required: false,
+                    default_value: String::new(),
+                },
+            ],
+            open: true,
+            created_at: Utc::now(),
+        }
+    }
+}
+
+/// One submitted Form response, linked to the task it created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormSubmission {
+    #[serde(default)]
+    pub id: String,
+    pub form_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_key: Option<String>,
+    #[serde(default = "Utc::now")]
+    pub submitted_at: DateTime<Utc>,
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
+}
+
+/// A sprint over one List (its backlog). Tasks join via `Task::sprint`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sprint {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    /// Backlog list identity this sprint draws tasks from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<NaiveDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<NaiveDate>,
+    #[serde(default)]
+    pub goal: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity_points: Option<u32>,
+    /// `planned`, `active`, or `closed`.
+    #[serde(default = "default_sprint_status")]
+    pub status: String,
+    #[serde(default = "Utc::now")]
+    pub created_at: DateTime<Utc>,
+}
+
+fn default_sprint_status() -> String {
+    "planned".to_owned()
+}
+
+impl Sprint {
+    pub fn new(name: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "sprint{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: name.into().trim().to_owned(),
+            list: None,
+            start: None,
+            end: None,
+            goal: String::new(),
+            capacity_points: None,
+            status: default_sprint_status(),
+            created_at: Utc::now(),
+        }
+    }
+}
+
+/// Computed sprint progress for reports (burndown/velocity inputs).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SprintReport {
+    pub total: usize,
+    pub done: usize,
+    pub open: usize,
+    pub points_total: u32,
+    pub points_done: u32,
+    /// Remaining open tasks at the end of each day in the sprint window.
+    pub remaining_by_day: Vec<(NaiveDate, usize)>,
+}
+
+/// A local Chat channel. Messages live in the workspace config alongside
+/// channels; there is no server and no live transport.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatChannel {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub private: bool,
+    #[serde(default)]
+    pub members: Vec<String>,
+    #[serde(default = "Utc::now")]
+    pub created_at: DateTime<Utc>,
+}
+
+impl ChatChannel {
+    pub fn new(name: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "chan{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            name: name.into().trim().to_owned(),
+            private: false,
+            members: Vec::new(),
+            created_at: Utc::now(),
+        }
+    }
+}
+
+/// One Chat message. `parent` set makes it a thread reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    #[serde(default)]
+    pub id: String,
+    pub channel: String,
+    #[serde(default = "default_author")]
+    pub author: String,
+    #[serde(default = "Utc::now")]
+    pub created_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub reactions: Vec<Reaction>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+    pub body: String,
+}
+
+impl ChatMessage {
+    pub fn new(channel: impl Into<String>, author: impl Into<String>, body: impl Into<String>) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+        Self {
+            id: format!(
+                "msg{}-{}",
+                Utc::now().timestamp_millis(),
+                SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ),
+            channel: channel.into(),
+            author: author.into(),
+            created_at: Utc::now(),
+            edited_at: None,
+            parent: None,
+            reactions: Vec::new(),
+            attachments: Vec::new(),
+            body: body.into().trim().to_owned(),
+        }
+    }
+}
+
 /// One emoji reaction by one local author.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reaction {
@@ -1427,6 +2370,14 @@ pub struct Comment {
     pub assigned_to: Option<String>,
     #[serde(default)]
     pub resolved: bool,
+    /// Files attached to this comment; `path` is relative to `tasks/`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+    /// Char range in the host document this comment is anchored to (Docs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_start: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_end: Option<usize>,
     pub body: String,
 }
 
@@ -1452,6 +2403,9 @@ impl Comment {
             reactions: Vec::new(),
             assigned_to: None,
             resolved: false,
+            attachments: Vec::new(),
+            anchor_start: None,
+            anchor_end: None,
             body: body.into().trim().to_owned(),
         }
     }
@@ -1478,6 +2432,7 @@ impl Task {
             parent: None,
             waiting_on: Vec::new(),
             related: Vec::new(),
+            linked_docs: Vec::new(),
             title: title.into().trim().to_owned(),
             status: default_status_id(),
             status_kind: Status::Todo,
@@ -1490,9 +2445,15 @@ impl Task {
             watchers: Vec::new(),
             due_date: None,
             start_date: None,
+            due_time: None,
+            start_time: None,
+            sprint: None,
             recurrence: None,
             reminders: Vec::new(),
             created_at,
+            custom_id: String::new(),
+            created_by: default_author(),
+            closed_at: None,
             order: None,
             archived: false,
             milestone: false,
@@ -1505,6 +2466,9 @@ impl Task {
             cover: None,
             cover_position: None,
             time_estimate: None,
+            assignee_estimates: Vec::new(),
+            sprint_points: None,
+            assignee_points: Vec::new(),
             time_entries: Vec::new(),
             activity: Vec::new(),
         }
@@ -1532,8 +2496,109 @@ impl Task {
             .map(|estimate| estimate as i64 - self.tracked_seconds() as i64)
     }
 
+    /// The estimate shown for this task: the total estimate when set,
+    /// otherwise the sum of the per-assignee shares.
+    pub fn effective_time_estimate(&self) -> Option<u64> {
+        self.time_estimate.or_else(|| {
+            let total: u64 = self
+                .assignee_estimates
+                .iter()
+                .map(|estimate| estimate.seconds)
+                .sum();
+            (total > 0).then_some(total)
+        })
+    }
+
+    /// Points shown for this task: the total when set, otherwise the sum
+    /// of the per-assignee shares.
+    pub fn effective_sprint_points(&self) -> Option<u32> {
+        self.sprint_points.or_else(|| {
+            let total: u32 = self
+                .assignee_points
+                .iter()
+                .map(|share| share.points)
+                .sum();
+            (!self.assignee_points.is_empty()).then_some(total)
+        })
+    }
+
+    /// One assignee's share: the explicit points when present, otherwise
+    /// an equal split of the total (remainder to the first assignee).
+    pub fn assignee_points(&self, person: &str) -> Option<u32> {
+        if let Some(share) = self
+            .assignee_points
+            .iter()
+            .find(|share| share.person.eq_ignore_ascii_case(person))
+        {
+            return Some(share.points);
+        }
+        let total = self.sprint_points?;
+        if self.assignees.is_empty() {
+            return None;
+        }
+        let count = self.assignees.len() as u32;
+        let base = total / count;
+        let remainder = total % count;
+        self.assignees
+            .iter()
+            .zip(0..count)
+            .find(|(assignee, _)| assignee.eq_ignore_ascii_case(person))
+            .map(|(_, index)| base + u32::from(index < remainder))
+    }
+
+    /// One assignee's share: the explicit per-assignee estimate when
+    /// present, otherwise an equal split of the total estimate across the
+    /// assignees (the remainder goes to the first assignees, one point
+    /// each).
+    pub fn assignee_estimate(&self, person: &str) -> Option<u64> {
+        if let Some(estimate) = self
+            .assignee_estimates
+            .iter()
+            .find(|estimate| estimate.person.eq_ignore_ascii_case(person))
+        {
+            return Some(estimate.seconds).filter(|seconds| *seconds > 0);
+        }
+        let total = self.time_estimate?;
+        if total == 0 || self.assignees.is_empty() {
+            return None;
+        }
+        let count = self.assignees.len() as u64;
+        let base = total / count;
+        let remainder = total % count;
+        self.assignees
+            .iter()
+            .zip(0..count)
+            .find(|(assignee, _)| assignee.eq_ignore_ascii_case(person))
+            .map(|(_, index)| base + u64::from(index < remainder))
+            .filter(|seconds| *seconds > 0)
+    }
+
     pub fn is_done(&self) -> bool {
         self.status_kind.is_done()
+    }
+
+    /// Latest recorded change time: creation, activity, or a comment,
+    /// whichever is newest. Drives the Updated column and sort.
+    pub fn updated_at(&self) -> DateTime<Utc> {
+        let activity_latest = self.activity.iter().map(|entry| entry.created_at).max();
+        let comment_latest = self.comments.iter().map(|comment| comment.created_at).max();
+        [Some(self.created_at), activity_latest, comment_latest]
+            .into_iter()
+            .flatten()
+            .max()
+            .unwrap_or(self.created_at)
+    }
+
+    /// Stamps or clears `closed_at` after a status change: set on the
+    /// transition into done, cleared when the task is no longer done.
+    pub fn refresh_closed_at(&mut self, was_done: bool) {
+        if self.is_done() {
+            if !was_done {
+                self.closed_at = Some(Utc::now());
+            }
+        } else {
+            self.closed_at = None;
+        }
     }
 
     /// Display name for the current status.
@@ -1606,16 +2671,23 @@ impl Task {
         if query.is_empty() {
             return true;
         }
-        self.title.to_lowercase().contains(&query)
-            || self.body.to_lowercase().contains(&query)
-            || self
-                .tags
+        let terms: Vec<&str> = query.split_whitespace().collect();
+        let title = self.title.to_lowercase();
+        let custom_id = self.custom_id.to_lowercase();
+        let id = self.id.to_lowercase();
+        let body = self.body.to_lowercase();
+        let mut haystacks: Vec<String> = vec![title.clone(), custom_id.clone(), id.clone(), body];
+        haystacks.extend(self.tags.iter().map(|tag| tag.to_lowercase()));
+        haystacks.extend(self.assignees.iter().map(|person| person.to_lowercase()));
+        haystacks.extend(self.watchers.iter().map(|person| person.to_lowercase()));
+        haystacks.extend(
+            self.comments
                 .iter()
-                .any(|tag| tag.to_lowercase().contains(&query))
-            || self
-                .assignees
-                .iter()
-                .any(|person| person.to_lowercase().contains(&query))
+                .flat_map(|comment| [comment.body.to_lowercase(), comment.author.to_lowercase()]),
+        );
+        terms
+            .iter()
+            .all(|term| haystacks.iter().any(|haystack| haystack.contains(term)))
     }
 
     /// Merges a patch into this task. Missing fields are left untouched.
@@ -1722,6 +2794,9 @@ impl Task {
                 };
                 self.activity.push(ActivityEntry::new("due", message));
                 self.due_date = due;
+                if due.is_none() {
+                    self.due_time = None;
+                }
                 for reminder in &mut self.reminders {
                     if reminder.at.is_none() {
                         reminder.fired = false;
@@ -1739,6 +2814,45 @@ impl Task {
                 };
                 self.activity.push(ActivityEntry::new("start", message));
                 self.start_date = start;
+                if start.is_none() {
+                    self.start_time = None;
+                }
+            }
+        }
+        if let Some(due_time) = patch.due_time {
+            if due_time != self.due_time {
+                self.due_time = due_time;
+                self.activity.push(ActivityEntry::new(
+                    "due",
+                    match due_time {
+                        Some(time) => format!("set the due time to {}", time.format("%H:%M")),
+                        None => "removed the due time".to_owned(),
+                    },
+                ));
+            }
+        }
+        if let Some(start_time) = patch.start_time {
+            if start_time != self.start_time {
+                self.start_time = start_time;
+                self.activity.push(ActivityEntry::new(
+                    "start",
+                    match start_time {
+                        Some(time) => format!("set the start time to {}", time.format("%H:%M")),
+                        None => "removed the start time".to_owned(),
+                    },
+                ));
+            }
+        }
+        if let Some(sprint) = &patch.sprint {
+            if sprint != &self.sprint {
+                self.sprint = sprint.clone();
+                self.activity.push(ActivityEntry::new(
+                    "sprint",
+                    match sprint {
+                        Some(_) => "moved this task into a sprint".to_owned(),
+                        None => "removed this task from its sprint".to_owned(),
+                    },
+                ));
             }
         }
         if let Some(recurrence) = &patch.recurrence {
@@ -1830,6 +2944,33 @@ impl Task {
                 self.time_estimate = next;
             }
         }
+        if let Some(shares) = &patch.assignee_estimates {
+            let next = normalize_assignee_estimates(shares.clone().unwrap_or_default());
+            if next != self.assignee_estimates {
+                self.activity.push(ActivityEntry::new(
+                    "estimate",
+                    "updated per-assignee time estimates",
+                ));
+                self.assignee_estimates = next;
+            }
+        }
+        if let Some(points) = patch.sprint_points {
+            if points != self.sprint_points {
+                self.activity
+                    .push(ActivityEntry::new("points", "updated sprint points"));
+                self.sprint_points = points;
+            }
+        }
+        if let Some(shares) = &patch.assignee_points {
+            let next = normalize_assignee_points(shares.clone().unwrap_or_default());
+            if next != self.assignee_points {
+                self.activity.push(ActivityEntry::new(
+                    "points",
+                    "updated per-assignee sprint points",
+                ));
+                self.assignee_points = next;
+            }
+        }
         if let Some(order) = patch.order {
             self.order = Some(order);
         }
@@ -1857,12 +2998,35 @@ pub struct TrashEntry {
     pub original_path: String,
     /// When the task was moved into the trash.
     pub deleted_at: DateTime<Utc>,
+    /// Entity kind: `"task"` for tasks, `"doc"` for Docs pages. Older
+    /// sidecars without the field are tasks.
+    #[serde(default = "default_trash_kind")]
+    pub kind: String,
+    /// Who moved the item into the trash.
+    #[serde(default = "default_trash_author")]
+    pub deleted_by: String,
+}
+
+fn default_trash_kind() -> String {
+    "task".to_owned()
+}
+
+fn default_trash_author() -> String {
+    "You".to_owned()
 }
 
 impl TrashEntry {
     /// The list shown beside a trashed task, with the inbox as a fallback.
     pub fn list_label(&self) -> &str {
-        self.list.as_deref().unwrap_or("Inbox")
+        if self.kind == "doc" {
+            "Docs"
+        } else {
+            self.list.as_deref().unwrap_or("Inbox")
+        }
+    }
+
+    pub fn is_doc(&self) -> bool {
+        self.kind == "doc"
     }
 }
 
@@ -1899,6 +3063,9 @@ pub struct Doc {
     /// Local comments, stored in the page's YAML frontmatter.
     #[serde(default)]
     pub comments: Vec<Comment>,
+    /// People following the page; names stay readable without a registry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watchers: Vec<String>,
 }
 
 impl Doc {
@@ -1919,6 +3086,7 @@ impl Doc {
             body: String::new(),
             tags: Vec::new(),
             comments: Vec::new(),
+            watchers: Vec::new(),
         }
     }
 }
@@ -2002,6 +3170,7 @@ pub struct DocPatch {
     pub favorite: Option<bool>,
     pub wiki: Option<bool>,
     pub tags: Option<Vec<String>>,
+    pub watchers: Option<Vec<String>>,
 }
 
 /// A target inside a Goal.
@@ -2194,11 +3363,19 @@ pub struct TaskPatch {
     pub checklists: Option<Vec<Checklist>>,
     pub due_date: Option<Option<NaiveDate>>,
     pub start_date: Option<Option<NaiveDate>>,
+    pub due_time: Option<Option<NaiveTime>>,
+    pub start_time: Option<Option<NaiveTime>>,
+    pub sprint: Option<Option<String>>,
     /// `Some(None)` clears the recurrence rule.
     pub recurrence: Option<Option<Recurrence>>,
     pub reminders: Option<Vec<Reminder>>,
     pub body: Option<String>,
     pub time_estimate: Option<Option<u64>>,
+    /// `Some(None)` clears all per-assignee shares.
+    pub assignee_estimates: Option<Option<Vec<AssigneeEstimate>>>,
+    pub sprint_points: Option<Option<u32>>,
+    /// `Some(None)` clears all per-assignee point shares.
+    pub assignee_points: Option<Option<Vec<AssigneePoints>>>,
     pub milestone: Option<bool>,
     pub private: Option<bool>,
     /// `Some(None)` clears the cover focus.
@@ -2218,15 +3395,68 @@ impl TaskPatch {
             && self.checklists.is_none()
             && self.due_date.is_none()
             && self.start_date.is_none()
+            && self.due_time.is_none()
+            && self.start_time.is_none()
+            && self.sprint.is_none()
             && self.recurrence.is_none()
             && self.reminders.is_none()
             && self.body.is_none()
             && self.time_estimate.is_none()
+            && self.assignee_estimates.is_none()
+            && self.sprint_points.is_none()
+            && self.assignee_points.is_none()
             && self.milestone.is_none()
             && self.private.is_none()
             && self.cover_position.is_none()
             && self.order.is_none()
     }
+}
+
+/// Sorts per-assignee shares by person, drops zero or blank entries, and
+/// merges case-insensitive duplicates (last value wins).
+pub fn normalize_assignee_estimates(
+    shares: Vec<AssigneeEstimate>,
+) -> Vec<AssigneeEstimate> {
+    let mut normalized: Vec<AssigneeEstimate> = Vec::new();
+    for share in shares {
+        let person = share.person.trim().to_owned();
+        if person.is_empty() || share.seconds == 0 {
+            continue;
+        }
+        if let Some(existing) = normalized
+            .iter_mut()
+            .find(|existing| existing.person.eq_ignore_ascii_case(&person))
+        {
+            existing.seconds = share.seconds;
+        } else {
+            normalized.push(AssigneeEstimate { person, seconds: share.seconds });
+        }
+    }
+    normalized.sort_by(|a, b| a.person.to_lowercase().cmp(&b.person.to_lowercase()));
+    normalized
+}
+
+/// Sorts per-assignee point shares by person, drops blank entries, and
+/// merges case-insensitive duplicates (last value wins). Zero shares are
+/// kept: estimating someone at zero points is a real answer.
+pub fn normalize_assignee_points(shares: Vec<AssigneePoints>) -> Vec<AssigneePoints> {
+    let mut normalized: Vec<AssigneePoints> = Vec::new();
+    for share in shares {
+        let person = share.person.trim().to_owned();
+        if person.is_empty() {
+            continue;
+        }
+        if let Some(existing) = normalized
+            .iter_mut()
+            .find(|existing| existing.person.eq_ignore_ascii_case(&person))
+        {
+            existing.points = share.points;
+        } else {
+            normalized.push(AssigneePoints { person, points: share.points });
+        }
+    }
+    normalized.sort_by(|a, b| a.person.to_lowercase().cmp(&b.person.to_lowercase()));
+    normalized
 }
 
 /// Trims tags, strips leading `#`, removes empties and de-duplicates while
@@ -2249,6 +3479,31 @@ where
         }
     }
     out
+}
+
+/// Whether `body` mentions `person` as `@Full Name` or, for multi-word names,
+/// `@Firstname`, following ASCII word-boundary rules after the match.
+pub fn comment_mentions_person(body: &str, person: &str) -> bool {
+    let name = person.trim().to_lowercase();
+    if name.is_empty() {
+        return false;
+    }
+    let body = body.to_lowercase();
+    let mut names = vec![name.clone()];
+    if let Some(first) = name.split_whitespace().next() {
+        if first != name && first.chars().count() >= 2 {
+            names.push(first.to_owned());
+        }
+    }
+    names.iter().any(|candidate| {
+        let needle = format!("@{candidate}");
+        body.match_indices(&needle).any(|(index, _)| {
+            body[index + needle.len()..]
+                .chars()
+                .next()
+                .is_none_or(|next| !next.is_alphanumeric() && next != '_')
+        })
+    })
 }
 
 /// Trims assignee names, strips a leading `@`, removes empties, and
@@ -2645,6 +3900,19 @@ mod tests {
         task.list = Some("Team/Work".to_owned());
         assert_eq!(task.key(), "Team/Work/same-id");
         assert_eq!(task.relative_file_path(), "Team/Work/same-id.md");
+    }
+
+    #[test]
+    fn task_query_matches_comments_and_multiple_terms() {
+        let mut task = Task::new("alpha", "Alpha", Utc::now());
+        let mut comment = Comment::new("beta gamma in a reply");
+        comment.author = "Layla".to_owned();
+        task.comments.push(comment);
+
+        assert!(task.matches_query(""));
+        assert!(task.matches_query("alpha beta"));
+        assert!(task.matches_query("LAYLA gamma"));
+        assert!(!task.matches_query("alpha missing"));
     }
 
     #[test]

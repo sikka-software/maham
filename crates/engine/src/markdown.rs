@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use chrono::{DateTime, NaiveDate, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Deserializer};
 
 use crate::model::{
@@ -30,6 +30,8 @@ struct Frontmatter {
     waiting_on: Vec<String>,
     #[serde(default)]
     related: Vec<String>,
+    #[serde(default)]
+    linked_docs: Vec<String>,
     title: Option<String>,
     #[serde(default = "default_status_id")]
     status: String,
@@ -47,12 +49,24 @@ struct Frontmatter {
     due_date: Option<NaiveDate>,
     #[serde(default, deserialize_with = "deserialize_due_date")]
     start_date: Option<NaiveDate>,
+    #[serde(default, deserialize_with = "deserialize_due_time")]
+    due_time: Option<NaiveTime>,
+    #[serde(default, deserialize_with = "deserialize_due_time")]
+    start_time: Option<NaiveTime>,
+    #[serde(default)]
+    sprint: Option<String>,
     #[serde(default)]
     recurrence: Option<Recurrence>,
     #[serde(default)]
     reminders: Vec<Reminder>,
     #[serde(default, deserialize_with = "deserialize_created_at")]
     created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    created_by: Option<String>,
+    #[serde(default)]
+    custom_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_created_at")]
+    closed_at: Option<DateTime<Utc>>,
     #[serde(default)]
     order: Option<f64>,
     #[serde(default)]
@@ -78,6 +92,12 @@ struct Frontmatter {
     #[serde(default)]
     time_estimate: Option<u64>,
     #[serde(default)]
+    assignee_estimates: Vec<crate::model::AssigneeEstimate>,
+    #[serde(default)]
+    sprint_points: Option<u32>,
+    #[serde(default)]
+    assignee_points: Vec<crate::model::AssigneePoints>,
+    #[serde(default)]
     time_entries: Vec<crate::model::TimeEntry>,
 }
 
@@ -88,6 +108,19 @@ where
     let value = Option::<serde_yaml_ng::Value>::deserialize(deserializer)?;
     Ok(value.and_then(|value| match value {
         serde_yaml_ng::Value::String(raw) => parse_date(&raw),
+        _ => None,
+    }))
+}
+
+fn deserialize_due_time<'de, D>(deserializer: D) -> Result<Option<NaiveTime>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<serde_yaml_ng::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match value {
+        serde_yaml_ng::Value::String(raw) => NaiveTime::parse_from_str(raw.trim(), "%H:%M")
+            .ok()
+            .or_else(|| NaiveTime::parse_from_str(raw.trim(), "%H:%M:%S").ok()),
         _ => None,
     }))
 }
@@ -159,6 +192,8 @@ struct DocFrontmatter {
     updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
     comments: Vec<Comment>,
+    #[serde(default)]
+    watchers: Vec<String>,
 }
 
 fn normalize_doc_value(value: Option<String>) -> Option<String> {
@@ -212,6 +247,7 @@ pub fn parse_doc(source: &str, fallback_id: &str) -> Result<Doc, MarkdownError> 
         body: body.to_owned(),
         tags: normalize_tags(frontmatter.tags),
         comments: frontmatter.comments,
+        watchers: normalize_assignees(frontmatter.watchers),
     })
 }
 
@@ -266,6 +302,16 @@ pub fn serialize_doc(doc: &Doc) -> String {
         "updated_at: {}",
         yaml_string(&doc.updated_at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
     );
+    if !doc.watchers.is_empty() {
+        out.push_str("watchers: [");
+        for (index, person) in doc.watchers.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&yaml_string(person));
+        }
+        out.push_str("]\n");
+    }
     write_comments(&mut out, &doc.comments);
     out.push_str("---\n");
     out.push_str(&doc.body);
@@ -678,6 +724,19 @@ fn write_comments(out: &mut String, comments: &[Comment]) {
         if comment.resolved {
             out.push_str("    resolved: true\n");
         }
+        if !comment.attachments.is_empty() {
+            out.push_str("    attachments:\n");
+            for attachment in &comment.attachments {
+                let _ = writeln!(out, "      - id: {}", yaml_string(&attachment.id));
+                let _ = writeln!(out, "        name: {}", yaml_string(&attachment.name));
+                let _ = writeln!(out, "        path: {}", yaml_string(&attachment.path));
+                let _ = writeln!(out, "        size: {}", attachment.size);
+            }
+        }
+        if let (Some(start), Some(end)) = (comment.anchor_start, comment.anchor_end) {
+            let _ = writeln!(out, "    anchor_start: {start}");
+            let _ = writeln!(out, "    anchor_end: {end}");
+        }
         let _ = writeln!(out, "    body: {}", yaml_string(&comment.body));
     }
 }
@@ -768,6 +827,11 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
             .into_iter()
             .filter(|key| !key.trim().is_empty())
             .collect(),
+        linked_docs: frontmatter
+            .linked_docs
+            .into_iter()
+            .filter(|id| !id.trim().is_empty())
+            .collect(),
         title,
         status,
         status_kind,
@@ -780,9 +844,23 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         watchers: normalize_assignees(frontmatter.watchers),
         due_date: frontmatter.due_date,
         start_date: frontmatter.start_date,
+        due_time: frontmatter.due_time,
+        start_time: frontmatter.start_time,
+        sprint: frontmatter
+            .sprint
+            .filter(|sprint| !sprint.trim().is_empty()),
         recurrence: frontmatter.recurrence.map(Recurrence::normalized),
         reminders: frontmatter.reminders,
         created_at: frontmatter.created_at.unwrap_or_else(Utc::now),
+        created_by: frontmatter
+            .created_by
+            .filter(|creator| !creator.trim().is_empty())
+            .unwrap_or_default(),
+        custom_id: frontmatter
+            .custom_id
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_default(),
+        closed_at: frontmatter.closed_at,
         order: frontmatter.order,
         archived: frontmatter.archived,
         milestone: frontmatter.milestone,
@@ -799,6 +877,11 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
             .filter(|value| value.is_finite())
             .map(|value| value.clamp(0.0, 100.0)),
         time_estimate: frontmatter.time_estimate.filter(|seconds| *seconds > 0),
+        assignee_estimates: crate::model::normalize_assignee_estimates(
+            frontmatter.assignee_estimates,
+        ),
+        sprint_points: frontmatter.sprint_points,
+        assignee_points: crate::model::normalize_assignee_points(frontmatter.assignee_points),
         time_entries: frontmatter.time_entries,
     })
 }
@@ -831,6 +914,16 @@ pub fn serialize_task(task: &Task) -> String {
                 out.push_str(", ");
             }
             out.push_str(&yaml_string(key));
+        }
+        out.push_str("]\n");
+    }
+    if !task.linked_docs.is_empty() {
+        out.push_str("linked_docs: [");
+        for (index, id) in task.linked_docs.iter().enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&yaml_string(id));
         }
         out.push_str("]\n");
     }
@@ -893,6 +986,29 @@ pub fn serialize_task(task: &Task) -> String {
             yaml_string(&start.format("%Y-%m-%d").to_string())
         );
     }
+    if let Some(due_time) = task.due_time {
+        if task.due_date.is_some() {
+            let _ = writeln!(
+                out,
+                "due_time: {}",
+                yaml_string(&due_time.format("%H:%M").to_string())
+            );
+        }
+    }
+    if let Some(start_time) = task.start_time {
+        if task.start_date.is_some() {
+            let _ = writeln!(
+                out,
+                "start_time: {}",
+                yaml_string(&start_time.format("%H:%M").to_string())
+            );
+        }
+    }
+    if let Some(sprint) = &task.sprint {
+        if !sprint.trim().is_empty() {
+            let _ = writeln!(out, "sprint: {}", yaml_string(sprint));
+        }
+    }
     if let Some(recurrence) = &task.recurrence {
         out.push_str("recurrence:\n");
         let _ = writeln!(
@@ -901,6 +1017,32 @@ pub fn serialize_task(task: &Task) -> String {
             yaml_string(recurrence.frequency.as_str())
         );
         let _ = writeln!(out, "  interval: {}", recurrence.interval.max(1));
+        if !recurrence.weekdays.is_empty() {
+            let days: Vec<String> =
+                recurrence.weekdays.iter().map(u32::to_string).collect();
+            let _ = writeln!(out, "  weekdays: [{}]", days.join(", "));
+        }
+        if recurrence.monthly_week > 0 {
+            let _ = writeln!(out, "  monthly_week: {}", recurrence.monthly_week);
+            let _ = writeln!(
+                out,
+                "  monthly_weekday: {}",
+                recurrence.monthly_weekday
+            );
+        }
+        if let Some(ends_on) = recurrence.ends_on {
+            let _ = writeln!(
+                out,
+                "  ends_on: {}",
+                yaml_string(&ends_on.format("%Y-%m-%d").to_string())
+            );
+        }
+        if let Some(left) = recurrence.occurrences_left {
+            let _ = writeln!(out, "  occurrences_left: {left}");
+        }
+        if let Some(series) = &recurrence.series {
+            let _ = writeln!(out, "  series: {}", yaml_string(series));
+        }
     }
     if !task.reminders.is_empty() {
         out.push_str("reminders:\n");
@@ -928,6 +1070,19 @@ pub fn serialize_task(task: &Task) -> String {
         "created_at: {}",
         yaml_string(&task.created_at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
     );
+    if !task.created_by.trim().is_empty() {
+        let _ = writeln!(out, "created_by: {}", yaml_string(&task.created_by));
+    }
+    if !task.custom_id.trim().is_empty() {
+        let _ = writeln!(out, "custom_id: {}", yaml_string(&task.custom_id));
+    }
+    if let Some(closed_at) = task.closed_at {
+        let _ = writeln!(
+            out,
+            "closed_at: {}",
+            yaml_string(&closed_at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+        );
+    }
     if let Some(order) = task.order {
         let _ = writeln!(out, "order: {order}");
     }
@@ -1000,6 +1155,23 @@ pub fn serialize_task(task: &Task) -> String {
     }
     if let Some(estimate) = task.time_estimate {
         let _ = writeln!(out, "time_estimate: {estimate}");
+    }
+    if !task.assignee_estimates.is_empty() {
+        out.push_str("assignee_estimates:\n");
+        for share in &task.assignee_estimates {
+            let _ = writeln!(out, "  - person: {}", yaml_string(&share.person));
+            let _ = writeln!(out, "    seconds: {}", share.seconds);
+        }
+    }
+    if let Some(points) = task.sprint_points {
+        let _ = writeln!(out, "sprint_points: {points}");
+    }
+    if !task.assignee_points.is_empty() {
+        out.push_str("assignee_points:\n");
+        for share in &task.assignee_points {
+            let _ = writeln!(out, "  - person: {}", yaml_string(&share.person));
+            let _ = writeln!(out, "    points: {}", share.points);
+        }
     }
     if !task.time_entries.is_empty() {
         out.push_str("time_entries:\n");
@@ -1151,6 +1323,16 @@ mod tests {
         task.tags = vec!["work".to_owned(), "mvp".to_owned()];
         task.assignees = vec!["Zakher".to_owned(), "Layla".to_owned()];
         task.watchers = vec!["Zakher".to_owned(), "Layla".to_owned()];
+        task.linked_docs = vec!["doc-launch".to_owned()];
+        task.assignee_estimates = vec![crate::model::AssigneeEstimate {
+            person: "Ada".to_owned(),
+            seconds: 3600,
+        }];
+        task.sprint_points = Some(5);
+        task.assignee_points = vec![crate::model::AssigneePoints {
+            person: "Ada".to_owned(),
+            points: 2,
+        }];
         let mut checklist = crate::model::Checklist::new("Launch");
         let mut item = crate::model::ChecklistItem::new("Ship the build");
         item.assignee = Some("Layla".to_owned());
@@ -1173,12 +1355,21 @@ mod tests {
         assert!(text.contains("tags: [\"work\", \"mvp\"]"));
         assert!(text.contains("assignees: [\"Zakher\", \"Layla\"]"));
         assert!(text.contains("watchers: [\"Zakher\", \"Layla\"]"));
+        assert!(text.contains("linked_docs: [\"doc-launch\"]"));
         assert!(text.contains("checklists:\n"));
         assert!(text.contains("text: \"Ship the build\""));
         assert!(text.contains("assignee: \"Layla\""));
         assert!(text.contains("due_date: \"2026-11-30\""));
         assert!(text.contains("due_date: \"2026-12-01\""));
         assert!(text.contains("created_at: \"2026-11-27T16:00:00Z\""));
+        assert!(text.contains("created_by: \"You\""));
+        assert!(text.contains("assignee_estimates:\n"));
+        assert!(text.contains("  - person: \"Ada\"\n"));
+        assert!(text.contains("    seconds: 3600\n"));
+        assert!(text.contains("sprint_points: 5\n"));
+        assert!(text.contains("assignee_points:\n"));
+        assert!(text.contains("  - person: \"Ada\"\n"));
+        assert!(text.contains("    points: 2\n"));
         assert!(text.ends_with("---\nPick up milk.\n\n- [ ] eggs\n- [x] bread\n"));
     }
 
@@ -1188,6 +1379,7 @@ mod tests {
         doc.parent = Some("d-parent".to_owned());
         doc.favorite = true;
         doc.archived = true;
+        doc.watchers = vec!["Ada".to_owned(), "Lin".to_owned()];
         doc.created_at = parse_timestamp("2026-12-06T09:00:00Z").unwrap();
         doc.updated_at = parse_timestamp("2026-12-06T10:00:00Z").unwrap();
         doc.body = "## Nested\n\nChild content.\n".to_owned();
@@ -1196,6 +1388,7 @@ mod tests {
         assert!(text.contains("parent: \"d-parent\""));
         assert!(text.contains("favorite: true"));
         assert!(text.contains("archived: true"));
+        assert!(text.contains("watchers: [\"Ada\", \"Lin\"]"));
 
         let parsed = parse_doc(&text, "fallback-id").unwrap();
         assert_eq!(parsed, doc);
@@ -1331,6 +1524,28 @@ mod tests {
         let original = sample();
         let parsed = parse_task(&serialize_task(&original), &original.id).unwrap();
         assert_eq!(parsed, original);
+    }
+
+    #[test]
+    fn round_trips_full_recurrence_rule() {
+        let mut task = sample();
+        let mut rule = crate::model::Recurrence::new(crate::model::RecurrenceFrequency::Monthly);
+        rule.interval = 2;
+        rule.weekdays = vec![1, 3];
+        rule.monthly_week = 1;
+        rule.monthly_weekday = 1;
+        rule.ends_on = NaiveDate::from_ymd_opt(2027, 6, 30);
+        rule.occurrences_left = Some(4);
+        rule.series = Some("weekly-report-123".to_owned());
+        task.recurrence = Some(rule);
+        let text = serialize_task(&task);
+        assert!(text.contains("weekdays: [1, 3]"), "{text}");
+        assert!(text.contains("monthly_week: 1"), "{text}");
+        assert!(text.contains("ends_on: \"2027-06-30\""), "{text}");
+        assert!(text.contains("occurrences_left: 4"), "{text}");
+        assert!(text.contains("series: \"weekly-report-123\""), "{text}");
+        let parsed = parse_task(&text, &task.id).unwrap();
+        assert_eq!(parsed.recurrence, task.recurrence);
     }
 
     #[test]

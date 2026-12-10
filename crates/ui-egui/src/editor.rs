@@ -1,6 +1,6 @@
 //! The right-hand inspector / Markdown editor.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 
 use web_time::Instant;
@@ -26,7 +26,7 @@ use crate::widgets::{self, ButtonStyle, Icon, ToastState};
 const AUTOSAVE_DELAY: Duration = Duration::from_millis(650);
 
 /// Presentation values the app injects into the editor each frame.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EditorOptions {
     pub formats: Formats,
     pub week_start: WeekStart,
@@ -34,6 +34,10 @@ pub struct EditorOptions {
     pub today: NaiveDate,
     /// Whether the Dates field accepts natural-language phrases.
     pub natural_language_dates: bool,
+    /// Root comment thread ids the user follows.
+    pub followed_comment_threads: std::collections::BTreeSet<String>,
+    /// Last-seen millisecond timestamps by followed thread root id.
+    pub comment_thread_last_seen: std::collections::BTreeMap<String, i64>,
 }
 
 /// A closed-status choice collected by the inspector. The app applies the
@@ -42,6 +46,16 @@ pub struct EditorOptions {
 pub struct PendingStatusChange {
     pub key: String,
     pub status: String,
+}
+
+/// A follow/unfollow request for one root comment thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentThreadFollowChange {
+    pub root_id: String,
+    pub following: bool,
+    /// Optional last-seen timestamp to record when marking a jumped-to
+    /// thread read.
+    pub seen_at: Option<i64>,
 }
 
 /// A due-date move collected by the inspector, in whole days. The app offers to
@@ -58,6 +72,26 @@ pub struct EditorState {
     title: String,
     body: String,
     body_selection: Option<(usize, usize)>,
+    body_id: Option<egui::Id>,
+    body_focus: bool,
+    body_caret_anchor: Option<egui::Pos2>,
+    body_selection_anchor: Option<egui::Pos2>,
+    body_fullscreen: bool,
+    body_preview: bool,
+    body_media_cache: BTreeMap<String, Option<egui::TextureHandle>>,
+    body_media_sizes: BTreeMap<String, u64>,
+    body_assets: HashSet<String>,
+    open_url_request: Option<String>,
+    open_asset_request: Option<String>,
+    body_slash_open: bool,
+    body_slash_start: Option<usize>,
+    body_slash_query: String,
+    body_slash_selected: usize,
+    body_slash_rows: Vec<(egui::Rect, crate::docs_slash::SlashCommand)>,
+    body_mention_open: bool,
+    body_mention_at: Option<usize>,
+    body_mention_selected: usize,
+    body_mention_rows: Vec<(egui::Rect, String)>,
     tags: Vec<String>,
     assignees: Vec<String>,
     watchers: Vec<String>,
@@ -79,8 +113,14 @@ pub struct EditorState {
     checklist_confirm: Option<ChecklistConfirm>,
     checklist_due_draft: String,
     attach_requested: bool,
+    comment_attach_request: Option<String>,
+    open_doc_request: Option<String>,
+    comment_follow_request: Option<CommentThreadFollowChange>,
+    followed_comment_threads: std::collections::BTreeSet<String>,
+    comment_thread_last_seen: std::collections::BTreeMap<String, i64>,
     expand_requested: bool,
     open_window_requested: bool,
+    print_requested: bool,
     duplicate_requested: bool,
     merge_requested: bool,
     expanded: bool,
@@ -111,15 +151,37 @@ pub struct EditorState {
     reply_target: Option<String>,
     reply_draft: String,
     reply_focus: bool,
+    reply_selection: Option<(usize, usize)>,
     editing_comment: Option<String>,
     edit_draft: String,
+    edit_selection: Option<(usize, usize)>,
+    comment_selection: Option<(usize, usize)>,
     focus_edit: bool,
     open_comment_tools: Option<String>,
     hovered_comment: Option<String>,
+    comment_thread_jump: Option<String>,
+    comment_thread_jump_seen: String,
+    comment_thread_jump_latest: i64,
     time_estimate_text: String,
     time_estimate_invalid: bool,
+    /// Draft per-assignee estimate texts keyed by assignee name; rebuilt
+    /// from the task whenever the inspector loads a task.
+    assignee_estimate_texts: BTreeMap<String, String>,
+    assignee_estimate_invalid: BTreeMap<String, bool>,
+    sprint_points_text: String,
+    sprint_points_invalid: bool,
+    assignee_points_texts: BTreeMap<String, String>,
+    assignee_points_invalid: BTreeMap<String, bool>,
     time_dialog: Option<TimeEntryDialog>,
+    /// Timesheet calendar scope: `false` = week grid, `true` = month grid.
+    timesheet_monthly: bool,
+    /// Month shown in the monthly grid (first day of the month).
+    timesheet_month: Option<NaiveDate>,
+    /// Day selected in the grid; the entry list shows only that day.
+    timesheet_selected_day: Option<NaiveDate>,
     dates_page: DatesPage,
+    recurrence_scope: RecurrenceScope,
+    recurrence_delete_confirm: bool,
     date_picker_month: Option<NaiveDate>,
     /// A closed-status click waiting for the app's completion warning.
     pending_status: Option<PendingStatusChange>,
@@ -138,6 +200,15 @@ pub struct EditorState {
 
 /// Which sheet the Dates popover is showing. Repeat and Remind drill in
 /// without opening a nested popup layer, which would dismiss the parent.
+/// Which occurrences a recurrence edit applies to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum RecurrenceScope {
+    #[default]
+    This,
+    Future,
+    All,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum DatesPage {
     #[default]
@@ -204,6 +275,10 @@ enum CommentAction {
     CancelEdit,
     SendReply,
     CancelReply,
+    ToggleFollow(String, bool),
+    JumpToUnread(String),
+    AttachToComment(String),
+    RemoveAttachment(String, String),
 }
 
 const COMMENT_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "🎉", "🚀", "👀"];
@@ -238,6 +313,51 @@ enum EditorTab {
     Files,
     Time,
     Relationships,
+}
+
+/// Asset host for the full-screen description preview, mirroring the Docs
+/// preview host over the same workspace asset store.
+struct DescriptionMediaHost<'a> {
+    engine: &'a Engine,
+    textures: &'a mut BTreeMap<String, Option<egui::TextureHandle>>,
+    sizes: &'a mut BTreeMap<String, u64>,
+    assets: &'a HashSet<String>,
+}
+
+impl crate::docs_media::MediaHost for DescriptionMediaHost<'_> {
+    fn has_asset(&self, path: &str) -> bool {
+        self.assets.contains(path)
+    }
+
+    fn asset_size(&mut self, path: &str) -> Option<u64> {
+        if let Some(size) = self.sizes.get(path) {
+            return Some(*size);
+        }
+        let size = self.engine.asset_size(path).ok();
+        if let Some(size) = size {
+            self.sizes.insert(path.to_owned(), size);
+        }
+        size
+    }
+
+    fn texture(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
+        if let Some(cached) = self.textures.get(path) {
+            return cached.clone();
+        }
+        let texture = self
+            .engine
+            .read_asset(path)
+            .ok()
+            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+            .map(|image| {
+                let rgba = image.to_rgba8();
+                let size = [rgba.width() as usize, rgba.height() as usize];
+                let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                ctx.load_texture(path.to_owned(), color, egui::TextureOptions::LINEAR)
+            });
+        self.textures.insert(path.to_owned(), texture.clone());
+        texture
+    }
 }
 
 impl EditorState {
@@ -282,9 +402,12 @@ impl EditorState {
             })
             .unwrap_or_default();
         self.tag_input.clear();
+        self.body_fullscreen = false;
+        self.body_preview = false;
         self.assignee_input.clear();
         self.assignee_menu = false;
         self.open_window_requested = false;
+        self.print_requested = false;
         self.duplicate_requested = false;
         self.subtask_input.clear();
         self.checklist_inputs.clear();
@@ -318,13 +441,43 @@ impl EditorState {
             .map(maham_engine::format_duration)
             .unwrap_or_default();
         self.time_estimate_invalid = false;
+        self.assignee_estimate_texts = task
+            .assignee_estimates
+            .iter()
+            .map(|share| {
+                (
+                    share.person.clone(),
+                    maham_engine::format_duration(share.seconds),
+                )
+            })
+            .collect();
+        self.assignee_estimate_invalid.clear();
+        self.sprint_points_text = task
+            .sprint_points
+            .map(|points| points.to_string())
+            .unwrap_or_default();
+        self.sprint_points_invalid = false;
+        self.assignee_points_texts = task
+            .assignee_points
+            .iter()
+            .map(|share| (share.person.clone(), share.points.to_string()))
+            .collect();
+        self.assignee_points_invalid.clear();
         self.time_dialog = None;
         self.reply_target = None;
         self.reply_draft.clear();
+        self.reply_selection = None;
+        self.comment_selection = None;
+        self.edit_selection = None;
+        self.comment_thread_jump = None;
+        self.comment_thread_jump_seen.clear();
         self.editing_comment = None;
         self.edit_draft.clear();
         self.open_comment_tools = None;
         self.hovered_comment = None;
+        self.timesheet_monthly = false;
+        self.timesheet_month = None;
+        self.timesheet_selected_day = None;
     }
 
     /// Keeps the inspector in step with engine selection and external edits.
@@ -367,12 +520,105 @@ impl EditorState {
         std::mem::take(&mut self.attach_requested)
     }
 
+    pub fn take_comment_follow_request(&mut self) -> Option<CommentThreadFollowChange> {
+        self.comment_follow_request.take()
+    }
+
+    pub fn take_comment_attach_request(&mut self) -> Option<String> {
+        self.comment_attach_request.take()
+    }
+
+    /// Applies Markdown typing shortcuts (line markers after a space, a
+    /// fenced code block after ```) and Ctrl/Cmd+B/I/U inline formatting to
+    /// one comment field, keeping its stored selection in sync.
+    fn handle_comment_markdown(
+        ui: &Ui,
+        text: &mut String,
+        selection: &mut Option<(usize, usize)>,
+        id: egui::Id,
+        changed: bool,
+        focused: bool,
+    ) {
+        let Some((start, end)) = *selection else {
+            return;
+        };
+        let set_cursor = |ui: &Ui, range: (usize, usize)| {
+            if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(range.0),
+                    egui::text::CCursor::new(range.1),
+                )));
+                state.store(ui.ctx(), id);
+            }
+        };
+        if focused {
+            let format = if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::B)) {
+                Some(("**", "**", "bold text"))
+            } else if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::I)) {
+                Some(("*", "*", "italic text"))
+            } else if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::U)) {
+                Some(("<u>", "</u>", "underline"))
+            } else {
+                None
+            };
+            if let Some((prefix, suffix, placeholder)) = format {
+                let range = if start != end && prefix == suffix {
+                    crate::markdown_format::toggle_inline_delimiters(text, start, end, prefix)
+                        .unwrap_or((start, end))
+                } else {
+                    wrap_markdown(text, start, end, prefix, suffix, placeholder)
+                };
+                *selection = Some(range);
+                set_cursor(ui, range);
+                return;
+            }
+        }
+        if !changed || start != end {
+            return;
+        }
+        let space_typed = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Text(text) if text.contains(' '))
+            })
+        });
+        let backtick_typed = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Text(text) if text.contains('`'))
+            })
+        });
+        if let Some((next, range)) =
+            crate::docs_slash::apply_markdown_shortcut(text, start, space_typed, backtick_typed)
+        {
+            *text = next;
+            *selection = Some(range);
+            set_cursor(ui, range);
+        }
+    }
+
+    pub fn take_open_doc_request(&mut self) -> Option<String> {
+        self.open_doc_request.take()
+    }
+
+    /// Consumes a full-screen preview link-open request, if any.
+    pub fn take_open_url_request(&mut self) -> Option<String> {
+        self.open_url_request.take()
+    }
+
+    /// Consumes a full-screen preview asset-open request, if any.
+    pub fn take_open_asset_request(&mut self) -> Option<String> {
+        self.open_asset_request.take()
+    }
+
     pub fn take_expand_request(&mut self) -> bool {
         std::mem::take(&mut self.expand_requested)
     }
 
     pub fn take_open_window_request(&mut self) -> bool {
         std::mem::take(&mut self.open_window_requested)
+    }
+
+    pub fn take_print_request(&mut self) -> bool {
+        std::mem::take(&mut self.print_requested)
     }
 
     pub fn take_duplicate_request(&mut self) -> bool {
@@ -500,6 +746,57 @@ impl EditorState {
         }
     }
 
+    /// Applies a recurrence edit to the chosen scope: this occurrence via
+    /// the normal task patch, or the whole/future series via the engine's
+    /// series command.
+    fn dispatch_recurrence(
+        &mut self,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+        rule: Option<Recurrence>,
+    ) {
+        match self.recurrence_scope {
+            RecurrenceScope::This => {
+                self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        recurrence: Some(rule),
+                        ..Default::default()
+                    },
+                );
+            }
+            RecurrenceScope::Future | RecurrenceScope::All => {
+                let series = self
+                    .base
+                    .as_ref()
+                    .and_then(|task| task.recurrence.as_ref())
+                    .and_then(|rule| rule.series.clone());
+                let Some(series) = series else {
+                    toast.error("Edit this occurrence once first to start its series");
+                    return;
+                };
+                let from_due = if self.recurrence_scope == RecurrenceScope::Future {
+                    self.base.as_ref().and_then(|task| task.due_date)
+                } else {
+                    None
+                };
+                match engine.execute(Command::UpdateRecurrenceSeries {
+                    series,
+                    from_due,
+                    rule,
+                }) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            toast.success(notice);
+                        }
+                    }
+                    Err(err) => toast.error(format!("Could not update series: {err}")),
+                }
+            }
+        }
+    }
+
     /// Pulls checklist state back after a dedicated checklist command. Title,
     /// body, and other drafts stay untouched so an in-flight autosave is safe.
     fn sync_checklists(&mut self, engine: &Engine) {
@@ -524,6 +821,8 @@ impl EditorState {
         self.today = options.today;
         self.natural_language_dates = options.natural_language_dates;
         self.formats = options.formats;
+        self.followed_comment_threads = options.followed_comment_threads;
+        self.comment_thread_last_seen = options.comment_thread_last_seen;
         let Some(task) = engine.selected_task().cloned() else {
             if self.task_key.is_some() {
                 ui.vertical_centered(|ui| {
@@ -650,13 +949,14 @@ impl EditorState {
                 self.show_due_date(ui, tokens, engine, toast);
                 self.show_priority(ui, tokens, engine, toast);
                 self.show_time_estimate(ui, tokens, engine, toast);
+                self.show_sprint_points(ui, tokens, engine, toast);
                 self.show_tags(ui, tokens, engine, toast);
                 self.show_watchers(ui, tokens, engine, toast);
 
                 ui.add_space(SPACE_4);
                 widgets::divider(ui, tokens);
 
-                self.show_notes(ui, tokens);
+                self.show_notes(ui, tokens, engine);
                 self.show_custom_fields(ui, tokens, engine, toast, task);
                 self.show_subtasks(ui, tokens, engine, toast);
                 self.show_checklists(ui, tokens, engine, toast);
@@ -706,10 +1006,18 @@ impl EditorState {
         ui.painter().text(
             pos2(header.left() + comments.size().x + 8.0, header_top + 1.0),
             Align2::LEFT_TOP,
-            format!(
-                "Created {}",
-                task.created_at.with_timezone(&Local).format("%-d %b %Y")
-            ),
+            if task.created_by.trim().is_empty() {
+                format!(
+                    "Created {}",
+                    task.created_at.with_timezone(&Local).format("%-d %b %Y")
+                )
+            } else {
+                format!(
+                    "Created by {} · {}",
+                    task.created_by,
+                    task.created_at.with_timezone(&Local).format("%-d %b %Y")
+                )
+            },
             fonts::regular(11.0),
             tokens.text_faint,
         );
@@ -893,6 +1201,27 @@ impl EditorState {
                 .cloned()
                 .collect()
         };
+        let thread_replies_of = |root: &str| -> Vec<Comment> {
+            let mut replies = replies_of(root);
+            replies.sort_by_key(|comment| comment.created_at);
+            replies
+        };
+        let thread_unread_count = |root: &Comment,
+                                   replies: &[Comment],
+                                   followed: &std::collections::BTreeSet<String>,
+                                   seen: &std::collections::BTreeMap<String, i64>|
+         -> usize {
+            if !followed.contains(&root.id) {
+                return 0;
+            }
+            let last_seen = seen.get(&root.id).copied().unwrap_or(0);
+            let mut count = usize::from(root.created_at.timestamp_millis() > last_seen);
+            count += replies
+                .iter()
+                .filter(|reply| reply.created_at.timestamp_millis() > last_seen)
+                .count();
+            count
+        };
         let mut roots: Vec<Comment> = comments
             .iter()
             .filter(|comment| comment.parent.is_none())
@@ -929,16 +1258,44 @@ impl EditorState {
                     );
                 }
                 for root in &roots {
-                    self.show_comment_entry(ui, tokens, root, false, &task.assignees, &mut actions);
-                    let replies = replies_of(&root.id);
+                    let replies = thread_replies_of(&root.id);
+                    if self.comment_thread_jump.as_deref() == Some(root.id.as_str()) {
+                        self.comment_thread_jump_latest = replies
+                            .iter()
+                            .map(|reply| reply.created_at.timestamp_millis())
+                            .chain(std::iter::once(root.created_at.timestamp_millis()))
+                            .max()
+                            .unwrap_or(0);
+                    }
+                    let unread_count = thread_unread_count(
+                        root,
+                        &replies,
+                        &self.followed_comment_threads,
+                        &self.comment_thread_last_seen,
+                    );
+                    let following_root = self.followed_comment_threads.contains(&root.id);
+                    self.show_comment_entry(
+                        ui,
+                        tokens,
+                        engine,
+                        root,
+                        false,
+                        &task.assignees,
+                        &mut actions,
+                        unread_count,
+                        following_root,
+                    );
                     for reply in &replies {
                         self.show_comment_entry(
                             ui,
                             tokens,
+                            engine,
                             reply,
                             true,
                             &task.assignees,
                             &mut actions,
+                            unread_count,
+                            false,
                         );
                     }
                     if self.reply_target.as_deref() == Some(root.id.as_str()) {
@@ -946,7 +1303,7 @@ impl EditorState {
                             ui.add_space(40.0);
                             ui.vertical(|ui| {
                                 let width = ui.available_width() - 8.0;
-                                let mut response = None;
+                                let mut reply_output = None;
                                 Frame::NONE
                                     .fill(tokens.panel_alt)
                                     .stroke(Stroke::new(1.0, tokens.border))
@@ -954,23 +1311,42 @@ impl EditorState {
                                     .inner_margin(Margin::symmetric(8, 6))
                                     .show(ui, |ui| {
                                         ui.set_width(width);
-                                        response = Some(
-                                            ui.add(
-                                                TextEdit::multiline(&mut self.reply_draft)
-                                                    .font(fonts::regular(12.0))
-                                                    .text_color(tokens.text)
-                                                    .hint_text("Write a reply")
-                                                    .frame(Frame::NONE)
-                                                    .margin(Margin::ZERO)
-                                                    .desired_width(width)
-                                                    .desired_rows(2)
-                                                    .id_salt(("comment-reply", root.id.as_str())),
-                                            ),
+                                        reply_output = Some(
+                                            TextEdit::multiline(&mut self.reply_draft)
+                                                .font(fonts::regular(12.0))
+                                                .text_color(tokens.text)
+                                                .hint_text("Write a reply")
+                                                .frame(Frame::NONE)
+                                                .margin(Margin::ZERO)
+                                                .desired_width(width)
+                                                .desired_rows(2)
+                                                .id_salt(("comment-reply", root.id.as_str()))
+                                                .show(ui),
                                         );
                                     });
+                                if let Some(output) = &reply_output {
+                                    let reply_response = output.response.response.clone();
+                                    if let Some(range) = output.cursor_range {
+                                        self.reply_selection = Some((
+                                            range.primary.index.0,
+                                            range.secondary.index.0,
+                                        ));
+                                    }
+                                    let reply_changed = reply_response.changed();
+                                    let reply_focused = reply_response.has_focus();
+                                    let reply_id = reply_response.id;
+                                    Self::handle_comment_markdown(
+                                        ui,
+                                        &mut self.reply_draft,
+                                        &mut self.reply_selection,
+                                        reply_id,
+                                        reply_changed,
+                                        reply_focused,
+                                    );
+                                }
                                 if self.reply_focus {
-                                    if let Some(response) = &response {
-                                        response.request_focus();
+                                    if let Some(output) = &reply_output {
+                                        output.response.response.request_focus();
                                     }
                                     self.reply_focus = false;
                                 }
@@ -1155,6 +1531,31 @@ impl EditorState {
                     self.reply_draft.clear();
                     continue;
                 }
+                CommentAction::ToggleFollow(root_id, following) => {
+                    self.comment_follow_request = Some(CommentThreadFollowChange {
+                        root_id,
+                        following,
+                        seen_at: None,
+                    });
+                    continue;
+                }
+                CommentAction::JumpToUnread(root_id) => {
+                    self.comment_thread_jump = Some(root_id);
+                    self.comment_thread_jump_seen.clear();
+                    self.comment_thread_jump_latest = 0;
+                    continue;
+                }
+                CommentAction::AttachToComment(comment_id) => {
+                    self.comment_attach_request = Some(comment_id);
+                    continue;
+                }
+                CommentAction::RemoveAttachment(comment_id, attachment_id) => {
+                    engine.execute(Command::RemoveCommentAttachment {
+                        key: key.clone(),
+                        comment: comment_id,
+                        attachment: attachment_id,
+                    })
+                }
             };
             if let Err(err) = result {
                 toast.error(format!("Could not update comment: {err}"));
@@ -1168,14 +1569,25 @@ impl EditorState {
         &mut self,
         ui: &mut Ui,
         tokens: &Tokens,
+        engine: &Engine,
         comment: &Comment,
         is_reply: bool,
         assignees: &[String],
         actions: &mut Vec<CommentAction>,
+        unread_in_thread: usize,
+        following_thread: bool,
     ) {
         let indent = if is_reply { 40.0 } else { 0.0 };
         let avatar_size = if is_reply { 20.0 } else { 24.0 };
         let top = ui.cursor().min.y;
+        let thread_root = if is_reply {
+            comment.parent.clone().unwrap_or_else(|| comment.id.clone())
+        } else {
+            comment.id.clone()
+        };
+        let jump_target = self.comment_thread_jump.as_deref() == Some(thread_root.as_str())
+            && self.comment_thread_last_seen.get(&thread_root).copied().unwrap_or(0)
+                < comment.created_at.timestamp_millis();
         let pinned = self.open_comment_tools.as_deref() == Some(comment.id.as_str());
         let tools_visible = pinned || self.hovered_comment.as_deref() == Some(comment.id.as_str());
         let entry = ui.horizontal_top(|ui| {
@@ -1219,6 +1631,37 @@ impl EditorState {
                             .font(fonts::regular(10.5))
                             .color(tokens.text_faint),
                     );
+                    if unread_in_thread > 0 {
+                        let dot = ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new(format!("● {unread_in_thread} unread"))
+                                        .font(fonts::medium(10.5))
+                                        .color(tokens.accent),
+                                )
+                                .sense(Sense::click()),
+                            )
+                            .accessible_name(format!(
+                                "Jump to first unread in thread ({unread_in_thread} unread)"
+                            ));
+                        dot.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                true,
+                                format!(
+                                    "Jump to first unread in thread ({unread_in_thread} unread)"
+                                ),
+                            )
+                        });
+                        if dot.clicked() {
+                            actions.push(CommentAction::JumpToUnread(if is_reply {
+                                comment.parent.clone().unwrap_or_else(|| comment.id.clone())
+                            } else {
+                                comment.id.clone()
+                            }));
+                        }
+                        dot.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    }
                     if comment.edited_at.is_some() {
                         ui.label(
                             RichText::new("edited")
@@ -1252,6 +1695,7 @@ impl EditorState {
                             actions,
                             &mut self.open_comment_tools,
                             tools_visible,
+                            following_thread,
                         );
                     });
                 });
@@ -1259,7 +1703,7 @@ impl EditorState {
                 if self.editing_comment.as_deref() == Some(comment.id.as_str()) {
                     ui.add_space(2.0);
                     let width = ui.available_width() - 8.0;
-                    let mut response = None;
+                    let mut edit_output = None;
                     Frame::NONE
                         .fill(tokens.panel_alt)
                         .stroke(Stroke::new(1.0, tokens.border))
@@ -1267,22 +1711,39 @@ impl EditorState {
                         .inner_margin(Margin::symmetric(8, 6))
                         .show(ui, |ui| {
                             ui.set_width(width);
-                            response = Some(
-                                ui.add(
-                                    TextEdit::multiline(&mut self.edit_draft)
-                                        .font(fonts::regular(12.0))
-                                        .text_color(tokens.text)
-                                        .frame(Frame::NONE)
-                                        .margin(Margin::ZERO)
-                                        .desired_width(width)
-                                        .desired_rows(2)
-                                        .id_salt(("comment-edit", comment.id.as_str())),
-                                ),
+                            edit_output = Some(
+                                TextEdit::multiline(&mut self.edit_draft)
+                                    .font(fonts::regular(12.0))
+                                    .text_color(tokens.text)
+                                    .frame(Frame::NONE)
+                                    .margin(Margin::ZERO)
+                                    .desired_width(width)
+                                    .desired_rows(2)
+                                    .id_salt(("comment-edit", comment.id.as_str()))
+                                    .show(ui),
                             );
                         });
+                    if let Some(output) = &edit_output {
+                        let edit_response = output.response.response.clone();
+                        if let Some(range) = output.cursor_range {
+                            self.edit_selection =
+                                Some((range.primary.index.0, range.secondary.index.0));
+                        }
+                        let edit_changed = edit_response.changed();
+                        let edit_focused = edit_response.has_focus();
+                        let edit_id = edit_response.id;
+                        Self::handle_comment_markdown(
+                            ui,
+                            &mut self.edit_draft,
+                            &mut self.edit_selection,
+                            edit_id,
+                            edit_changed,
+                            edit_focused,
+                        );
+                    }
                     if self.focus_edit {
-                        if let Some(response) = &response {
-                            response.request_focus();
+                        if let Some(output) = &edit_output {
+                            output.response.response.request_focus();
                         }
                         self.focus_edit = false;
                     }
@@ -1299,15 +1760,98 @@ impl EditorState {
                         }
                     });
                 } else {
-                    ui.label(
-                        RichText::new(&comment.body)
-                            .font(fonts::regular(if is_reply { 12.0 } else { 12.5 }))
-                            .color(if comment.resolved {
-                                tokens.text_faint
+                    let mentions: Vec<crate::docs_slash::Mention> = assignees
+                        .iter()
+                        .map(|name| crate::docs_slash::Mention {
+                            name: name.clone(),
+                            color: String::new(),
+                        })
+                        .collect();
+                    crate::docs_format::render_inline(ui, tokens, &comment.body, &mentions);
+                }
+
+                if !comment.attachments.is_empty() {
+                    for attachment in &comment.attachments {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if is_image_name(&attachment.name) {
+                                if let Some(texture) = load_texture(
+                                    &mut self.textures,
+                                    ui.ctx(),
+                                    engine,
+                                    &attachment.path,
+                                    &attachment.name,
+                                ) {
+                                    ui.add(
+                                        egui::Image::new((
+                                            texture.id(),
+                                            egui::vec2(120.0, 72.0),
+                                        ))
+                                        .corner_radius(CornerRadius::same(6)),
+                                    );
+                                }
                             } else {
-                                tokens.text_muted
-                            }),
-                    );
+                                let (icon, _) = ui.allocate_exact_size(
+                                    vec2(14.0, 14.0),
+                                    Sense::hover(),
+                                );
+                                widgets::paint_icon(
+                                    ui.painter(),
+                                    icon,
+                                    Icon::Paperclip,
+                                    tokens.text_muted,
+                                    Color32::TRANSPARENT,
+                                );
+                            }
+                            let label = ui
+                                .add(
+                                    egui::Label::new(
+                                        RichText::new(&attachment.name)
+                                            .font(fonts::regular(11.5))
+                                            .color(tokens.accent),
+                                    )
+                                    .sense(Sense::click()),
+                                )
+                                .accessible_name(format!(
+                                    "Open comment attachment {}",
+                                    attachment.name
+                                ));
+                            if label.clicked() {
+                                self.attachment_preview = Some(attachment.path.clone());
+                                self.attachment_zoom = None;
+                                self.attachment_rotation = 0.0;
+                                self.attachment_flip_h = false;
+                                self.attachment_flip_v = false;
+                                self.attachment_compare_original = false;
+                            }
+                            ui.label(
+                                RichText::new(format_size(attachment.size))
+                                    .font(fonts::regular(10.0))
+                                    .color(tokens.text_faint),
+                            );
+                            if ui
+                                .small_button("x")
+                                .on_hover_text("Remove comment attachment")
+                                .clicked()
+                            {
+                                actions.push(CommentAction::RemoveAttachment(
+                                    comment.id.clone(),
+                                    attachment.id.clone(),
+                                ));
+                            }
+                        });
+                    }
+                }
+                if tools_visible {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .small_button("Attach file")
+                            .on_hover_text("Attach a file to this comment")
+                            .clicked()
+                        {
+                            actions.push(CommentAction::AttachToComment(comment.id.clone()));
+                        }
+                    });
                 }
 
                 if !comment.reactions.is_empty() {
@@ -1374,6 +1918,18 @@ impl EditorState {
                 }
             });
         });
+        if jump_target && self.comment_thread_jump_seen != thread_root {
+            entry.response.scroll_to_me(Some(egui::Align::Center));
+            self.comment_thread_jump_seen = thread_root.clone();
+            self.comment_thread_jump = None;
+            self.comment_follow_request = Some(CommentThreadFollowChange {
+                root_id: thread_root.clone(),
+                following: true,
+                seen_at: Some(self.comment_thread_jump_latest.max(
+                    comment.created_at.timestamp_millis(),
+                )),
+            });
+        }
         if entry.response.contains_pointer() {
             self.hovered_comment = Some(comment.id.clone());
         } else if self.hovered_comment.as_deref() == Some(comment.id.as_str()) {
@@ -1460,19 +2016,36 @@ impl EditorState {
             pos2(rect.left() + 10.0, rect.top() + 6.0),
             vec2(rect.width() - 20.0, 34.0),
         );
-        ui.put(
-            edit_rect,
-            TextEdit::multiline(&mut self.comment_draft)
-                .font(fonts::regular(13.0))
-                .text_color(tokens.text)
-                .hint_text("Write a comment")
-                .frame(Frame::NONE)
-                .margin(Margin::ZERO)
-                .desired_width(edit_rect.width())
-                .desired_rows(1)
-                .id_salt("editor-comment"),
-        )
-        .accessible_name("Write a comment");
+        let composer_response = ui
+            .put(
+                edit_rect,
+                TextEdit::multiline(&mut self.comment_draft)
+                    .font(fonts::regular(13.0))
+                    .text_color(tokens.text)
+                    .hint_text("Write a comment")
+                    .frame(Frame::NONE)
+                    .margin(Margin::ZERO)
+                    .desired_width(edit_rect.width())
+                    .desired_rows(1)
+                    .id_salt("editor-comment"),
+            )
+            .accessible_name("Write a comment");
+        if let Some(state) = TextEdit::load_state(ui.ctx(), composer_response.id) {
+            if let Some(range) = state.cursor.char_range() {
+                self.comment_selection =
+                    Some((range.primary.index.0, range.secondary.index.0));
+            }
+        }
+        let composer_changed = composer_response.changed();
+        let composer_focused = composer_response.has_focus();
+        Self::handle_comment_markdown(
+            ui,
+            &mut self.comment_draft,
+            &mut self.comment_selection,
+            composer_response.id,
+            composer_changed,
+            composer_focused,
+        );
         ui.advance_cursor_after_rect(rect);
 
         let cy = rect.bottom() - 20.0;
@@ -2405,6 +2978,18 @@ impl EditorState {
                             self.open_window_requested = true;
                             ui.close();
                         }
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Doc,
+                            "Print / save as PDF…",
+                            tokens.text_muted,
+                        )
+                        .clicked()
+                        {
+                            self.print_requested = true;
+                            ui.close();
+                        }
                     });
                     if header_icon_button_sized(
                         ui,
@@ -2528,15 +3113,31 @@ impl EditorState {
                 Color32::TRANSPARENT,
             );
             ui.add_space(3.0);
-            ui.add(
+            let display_id = if task.custom_id.trim().is_empty() {
+                format!("MAHAM-{:04}", short_code(task.key().as_str()))
+            } else {
+                task.custom_id.clone()
+            };
+            let badge = ui.add(
                 egui::Label::new(
-                    RichText::new(format!("MAHAM-{:04}", short_code(task.key().as_str())))
+                    RichText::new(display_id.clone())
                         .font(fonts::regular(11.5))
                         .color(tokens.text_faint),
                 )
-                .selectable(false),
-            )
-            .on_hover_text(task.relative_file_path());
+                .selectable(false)
+                .sense(egui::Sense::click()),
+            );
+            badge.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Copy task ID")
+            });
+            badge.clone().on_hover_text(format!(
+                "Copy {} · {}",
+                display_id,
+                task.relative_file_path()
+            ));
+            if badge.clicked() {
+                ui.ctx().copy_text(display_id.clone());
+            }
         });
     }
 
@@ -2567,7 +3168,8 @@ impl EditorState {
                 ui.set_width(ui.available_width());
                 let response = ui
                     .add(
-                        TextEdit::singleline(&mut self.title)
+                        TextEdit::multiline(&mut self.title)
+                            .desired_rows(2)
                             .font(fonts::semibold(24.0))
                             .text_color(tokens.text)
                             .hint_text("Untitled task")
@@ -2732,7 +3334,26 @@ impl EditorState {
         engine: &mut Engine,
         toast: &mut ToastState,
     ) {
-        let estimate = self.base.as_ref().and_then(|task| task.time_estimate);
+        let estimate = self
+            .base
+            .as_ref()
+            .and_then(|task| task.effective_time_estimate());
+        let assignees = self
+            .base
+            .as_ref()
+            .map(|task| task.assignees.clone())
+            .unwrap_or_default();
+        // Keep the draft texts in step with the assignee list: new
+        // assignees start empty, removed ones drop out, and an explicit
+        // share always wins over a draft entry.
+        let known: std::collections::HashSet<String> = assignees
+            .iter()
+            .map(|name| name.to_lowercase())
+            .collect();
+        self.assignee_estimate_texts
+            .retain(|person, _| known.contains(&person.to_lowercase()));
+        self.assignee_estimate_invalid
+            .retain(|person, _| known.contains(&person.to_lowercase()));
         let invalid = self.time_estimate_invalid;
         property_row(ui, tokens, Icon::Clock, "Time estimate", |ui| {
             let label = estimate
@@ -2771,7 +3392,12 @@ impl EditorState {
                                 .id_salt("editor-time-estimate"),
                         )
                         .accessible_name("Time estimate");
-                    field.request_focus();
+                    // Focus the total field on open, but never steal focus
+                    // back from a per-assignee field the user clicked into.
+                    let focused = ui.ctx().memory(|memory| memory.focused());
+                    if focused.is_none() || focused == Some(field.id) {
+                        field.request_focus();
+                    }
                     ui.label(
                         RichText::new("Examples: 2h 30m, 90m, 1.5h, 1:30")
                             .font(fonts::regular(10.0))
@@ -2784,7 +3410,81 @@ impl EditorState {
                                 .color(tokens.danger),
                         );
                     }
-                    if field.lost_focus() || ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    if !assignees.is_empty() {
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.label(
+                            RichText::new("Per assignee")
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text_muted),
+                        );
+                        for person in &assignees {
+                            let text = self
+                                .assignee_estimate_texts
+                                .entry(person.clone())
+                                .or_default();
+                            let invalid = self
+                                .assignee_estimate_invalid
+                                .get(person)
+                                .copied()
+                                .unwrap_or(false);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(person.clone())
+                                        .font(fonts::regular(12.0))
+                                        .color(tokens.text_muted),
+                                );
+                                let input = ui.add(
+                                    TextEdit::singleline(text)
+                                        .font(fonts::regular(12.5))
+                                        .hint_text("2h")
+                                        .desired_width(90.0)
+                                        .id_salt(format!("editor-assignee-estimate-{person}")),
+                                );
+                                input.accessible_name(format!("Estimate @{person}"));
+                                if invalid {
+                                    ui.label(
+                                        RichText::new("Invalid")
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.danger),
+                                    );
+                                }
+                            });
+                            if self
+                                .assignee_estimate_invalid
+                                .get(person)
+                                .copied()
+                                .unwrap_or(false)
+                            {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Enter a duration like 2h for {person}."
+                                    ))
+                                    .font(fonts::regular(10.0))
+                                    .color(tokens.danger),
+                                );
+                            }
+                        }
+                        ui.label(
+                            RichText::new("Blank inherits the equal split.")
+                                .font(fonts::regular(10.0))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    // Enter applies from any field in the popup; losing focus
+                    // from the total field does not (the per-assignee fields
+                    // sit below it and need focus first).
+                    let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    let share_enter = assignees.iter().any(|person| {
+                        ui.ctx()
+                            .memory(|memory| {
+                                memory.focused()
+                                    == Some(ui.make_persistent_id(format!(
+                                        "editor-assignee-estimate-{person}"
+                                    )))
+                            })
+                    }) && enter;
+                    if share_enter || (enter && field.has_focus()) {
                         apply = Some(self.time_estimate_text.clone());
                         ui.close();
                     }
@@ -2802,11 +3502,14 @@ impl EditorState {
             if clear {
                 self.time_estimate_text.clear();
                 self.time_estimate_invalid = false;
+                self.assignee_estimate_texts.clear();
+                self.assignee_estimate_invalid.clear();
                 self.dispatch_meta_patch(
                     engine,
                     toast,
                     TaskPatch {
                         time_estimate: Some(None),
+                        assignee_estimates: Some(None),
                         ..Default::default()
                     },
                 );
@@ -2827,16 +3530,269 @@ impl EditorState {
             self.time_estimate_invalid = true;
             return;
         };
+        // Parse every per-assignee draft before dispatching anything, so a
+        // typo in one row never leaves the task half-updated.
+        let mut shares: Vec<maham_engine::AssigneeEstimate> = Vec::new();
+        let mut any_invalid = false;
+        for (person, draft) in self.assignee_estimate_texts.clone() {
+            let draft = draft.trim();
+            if draft.is_empty() {
+                continue;
+            }
+            match parse_duration(draft) {
+                Some(seconds) => {
+                    shares.push(maham_engine::AssigneeEstimate {
+                        person: person.clone(),
+                        seconds,
+                    });
+                    self.assignee_estimate_invalid.insert(person, false);
+                }
+                None => {
+                    self.assignee_estimate_invalid.insert(person, true);
+                    any_invalid = true;
+                }
+            }
+        }
+        if any_invalid {
+            return;
+        }
         if self.dispatch_meta_patch(
             engine,
             toast,
             TaskPatch {
                 time_estimate: Some(value),
+                assignee_estimates: Some(Some(shares)),
                 ..Default::default()
             },
         ) {
             self.time_estimate_text = value.map(format_duration).unwrap_or_default();
             self.time_estimate_invalid = false;
+            self.assignee_estimate_invalid.clear();
+        }
+    }
+
+    fn show_sprint_points(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let base_task = self.base.clone();
+        let Some(task) = base_task else {
+            return;
+        };
+        let assignees = task.assignees.clone();
+        let known: std::collections::HashSet<String> =
+            assignees.iter().map(|name| name.to_lowercase()).collect();
+        self.assignee_points_texts
+            .retain(|person, _| known.contains(&person.to_lowercase()));
+        self.assignee_points_invalid
+            .retain(|person, _| known.contains(&person.to_lowercase()));
+        let effective = task.effective_sprint_points();
+        let invalid = self.sprint_points_invalid;
+        property_row(ui, tokens, Icon::Chart, "Sprint points", |ui| {
+            let label = effective
+                .map(|points| points.to_string())
+                .unwrap_or_else(|| "Empty".to_owned());
+            let response = inline_value(
+                ui,
+                tokens,
+                Icon::Chart,
+                &label,
+                effective.is_none(),
+                if invalid {
+                    tokens.danger
+                } else {
+                    tokens.text_faint
+                },
+            )
+            .accessible_name("Sprint points value");
+            let mut apply = false;
+            let mut clear = false;
+            egui::Popup::menu(&response)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_min_width(220.0);
+                    ui.label(
+                        RichText::new("Sprint points")
+                            .font(fonts::medium(12.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add_space(4.0);
+                    let field = ui
+                        .add(
+                            TextEdit::singleline(&mut self.sprint_points_text)
+                                .font(fonts::regular(12.5))
+                                .hint_text("8")
+                                .desired_width(190.0)
+                                .id_salt("editor-sprint-points"),
+                        )
+                        .accessible_name("Sprint points");
+                    let focused = ui.ctx().memory(|memory| memory.focused());
+                    if focused.is_none() || focused == Some(field.id) {
+                        field.request_focus();
+                    }
+                    ui.label(
+                        RichText::new("Whole number, e.g. 8")
+                            .font(fonts::regular(10.0))
+                            .color(tokens.text_faint),
+                    );
+                    if self.sprint_points_invalid {
+                        ui.label(
+                            RichText::new("Enter a whole number like 8.")
+                                .font(fonts::regular(10.0))
+                                .color(tokens.danger),
+                        );
+                    }
+                    if !assignees.is_empty() {
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.label(
+                            RichText::new("Per assignee")
+                                .font(fonts::medium(12.0))
+                                .color(tokens.text_muted),
+                        );
+                        for person in &assignees {
+                            let text = self
+                                .assignee_points_texts
+                                .entry(person.clone())
+                                .or_default();
+                            let person_invalid = self
+                                .assignee_points_invalid
+                                .get(person)
+                                .copied()
+                                .unwrap_or(false);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(person.clone())
+                                        .font(fonts::regular(12.0))
+                                        .color(tokens.text_muted),
+                                );
+                                let input = ui.add(
+                                    TextEdit::singleline(text)
+                                        .font(fonts::regular(12.5))
+                                        .hint_text("3")
+                                        .desired_width(90.0)
+                                        .id_salt(format!("editor-assignee-points-{person}")),
+                                );
+                                input.accessible_name(format!("Points @{person}"));
+                                if person_invalid {
+                                    ui.label(
+                                        RichText::new("Invalid")
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.danger),
+                                    );
+                                }
+                            });
+                            if person_invalid {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Enter a whole number like 3 for {person}."
+                                    ))
+                                    .font(fonts::regular(10.0))
+                                    .color(tokens.danger),
+                                );
+                            }
+                        }
+                        ui.label(
+                            RichText::new("Blank inherits the equal split.")
+                                .font(fonts::regular(10.0))
+                                .color(tokens.text_faint),
+                        );
+                    }
+                    let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    let share_enter = assignees.iter().any(|person| {
+                        ui.ctx().memory(|memory| {
+                            memory.focused()
+                                == Some(ui.make_persistent_id(format!(
+                                    "editor-assignee-points-{person}"
+                                )))
+                        })
+                    }) && enter;
+                    if share_enter || (enter && field.has_focus()) {
+                        apply = true;
+                        ui.close();
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Apply").clicked() {
+                            apply = true;
+                            ui.close();
+                        }
+                        if effective.is_some() && ui.button("Clear").clicked() {
+                            clear = true;
+                            ui.close();
+                        }
+                    });
+                });
+            if clear {
+                self.sprint_points_text.clear();
+                self.sprint_points_invalid = false;
+                self.assignee_points_texts.clear();
+                self.assignee_points_invalid.clear();
+                self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        sprint_points: Some(None),
+                        assignee_points: Some(None),
+                        ..Default::default()
+                    },
+                );
+            } else if apply {
+                self.apply_sprint_points(engine, toast);
+            }
+        });
+    }
+
+    fn apply_sprint_points(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        let text = self.sprint_points_text.trim();
+        let total = if text.is_empty() {
+            Some(None)
+        } else {
+            text.parse::<u32>().ok().map(Some)
+        };
+        let Some(total) = total else {
+            self.sprint_points_invalid = true;
+            return;
+        };
+        let mut shares: Vec<maham_engine::AssigneePoints> = Vec::new();
+        let mut any_invalid = false;
+        for (person, draft) in self.assignee_points_texts.clone() {
+            let draft = draft.trim();
+            if draft.is_empty() {
+                continue;
+            }
+            match draft.parse::<u32>() {
+                Ok(points) => {
+                    shares.push(maham_engine::AssigneePoints {
+                        person: person.clone(),
+                        points,
+                    });
+                    self.assignee_points_invalid.insert(person, false);
+                }
+                Err(_) => {
+                    self.assignee_points_invalid.insert(person, true);
+                    any_invalid = true;
+                }
+            }
+        }
+        if any_invalid {
+            return;
+        }
+        if self.dispatch_meta_patch(
+            engine,
+            toast,
+            TaskPatch {
+                sprint_points: Some(total),
+                assignee_points: Some(Some(shares)),
+                ..Default::default()
+            },
+        ) {
+            self.sprint_points_text =
+                total.map(|points| points.to_string()).unwrap_or_default();
+            self.sprint_points_invalid = false;
+            self.assignee_points_invalid.clear();
         }
     }
 
@@ -3763,6 +4719,156 @@ impl EditorState {
         widgets::menu_separator(ui, tokens);
 
         let recurrence = self.base.as_ref().and_then(|task| task.recurrence.clone());
+        if let Some(rule) = &recurrence {
+            let series = rule.series.clone();
+            ui.horizontal(|ui| {
+                for (scope, label) in [
+                    (RecurrenceScope::This, "This occurrence"),
+                    (RecurrenceScope::Future, "Future occurrences"),
+                    (RecurrenceScope::All, "All occurrences"),
+                ] {
+                    let enabled = series.is_some() || scope == RecurrenceScope::This;
+                    let style = if self.recurrence_scope == scope {
+                        ButtonStyle::Primary
+                    } else {
+                        ButtonStyle::Ghost
+                    };
+                    ui.add_enabled_ui(enabled, |ui| {
+                        if widgets::button(ui, tokens, label, style, false).clicked() {
+                            self.recurrence_scope = scope;
+                            self.recurrence_delete_confirm = false;
+                        }
+                    });
+                }
+            });
+            match &series {
+                Some(series_id) => {
+                    let total = engine
+                        .tasks()
+                        .iter()
+                        .filter(|task| {
+                            task.recurrence
+                                .as_ref()
+                                .and_then(|r| r.series.as_deref())
+                                == Some(series_id.as_str())
+                        })
+                        .count();
+                    let base_due = self.base.as_ref().and_then(|task| task.due_date);
+                    let future = engine
+                        .tasks()
+                        .iter()
+                        .filter(|task| {
+                            task.recurrence
+                                .as_ref()
+                                .and_then(|r| r.series.as_deref())
+                                == Some(series_id.as_str())
+                                && base_due.is_some_and(|due| {
+                                    task.due_date.is_some_and(|task_due| task_due >= due)
+                                })
+                        })
+                        .count();
+                    let hint = match self.recurrence_scope {
+                        RecurrenceScope::This => "Only this occurrence changes.".to_owned(),
+                        RecurrenceScope::Future => {
+                            format!("Applies to {future} future occurrence(s).")
+                        }
+                        RecurrenceScope::All => {
+                            format!("Applies to all {total} occurrence(s).")
+                        }
+                    };
+                    ui.label(
+                        RichText::new(hint)
+                            .font(fonts::regular(10.0))
+                            .color(tokens.text_faint),
+                    );
+                    let delete_count = match self.recurrence_scope {
+                        RecurrenceScope::Future => future,
+                        RecurrenceScope::All => total,
+                        RecurrenceScope::This => 0,
+                    };
+                    if delete_count > 0 {
+                        ui.add_space(4.0);
+                        if self.recurrence_delete_confirm {
+                            if widgets::button(
+                                ui,
+                                tokens,
+                                &format!("Confirm delete {delete_count} occurrence(s)"),
+                                ButtonStyle::Danger,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                let from_due = match self.recurrence_scope {
+                                    RecurrenceScope::Future => base_due,
+                                    _ => None,
+                                };
+                                match engine.execute(Command::DeleteRecurrenceSeries {
+                                    series: series_id.clone(),
+                                    from_due,
+                                }) {
+                                    Ok(outcome) => {
+                                        if let Some(notice) = outcome.notice {
+                                            toast.success(notice);
+                                        }
+                                    }
+                                    Err(err) => {
+                                        toast.error(format!("Could not delete occurrences: {err}"))
+                                    }
+                                }
+                                self.recurrence_delete_confirm = false;
+                                self.dates_page = DatesPage::Main;
+                            }
+                        } else if widgets::button(
+                            ui,
+                            tokens,
+                            match self.recurrence_scope {
+                                RecurrenceScope::Future => "Delete future occurrences",
+                                _ => "Delete all occurrences",
+                            },
+                            ButtonStyle::Danger,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            self.recurrence_delete_confirm = true;
+                        }
+                    }
+                    ui.add_space(4.0);
+                    if widgets::button(
+                        ui,
+                        tokens,
+                        "Detach this occurrence",
+                        ButtonStyle::Ghost,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        if let Some(key) = self.base.as_ref().map(|task| task.key()) {
+                            match engine.execute(Command::DetachRecurrence { key }) {
+                                Ok(outcome) => {
+                                    if let Some(notice) = outcome.notice {
+                                        toast.success(notice);
+                                    }
+                                }
+                                Err(err) => {
+                                    toast.error(format!("Could not detach occurrence: {err}"))
+                                }
+                            }
+                        }
+                        self.recurrence_delete_confirm = false;
+                        self.dates_page = DatesPage::Main;
+                    }
+                }
+                None => {
+                    ui.label(
+                        RichText::new("Editing this occurrence once first starts its series.")
+                            .font(fonts::regular(10.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+            }
+            widgets::menu_separator(ui, tokens);
+        }
         if widgets::menu_item_selected(
             ui,
             tokens,
@@ -3773,14 +4879,7 @@ impl EditorState {
         )
         .clicked()
         {
-            self.dispatch_meta_patch(
-                engine,
-                toast,
-                TaskPatch {
-                    recurrence: Some(None),
-                    ..Default::default()
-                },
-            );
+            self.dispatch_recurrence(engine, toast, None);
             self.dates_page = DatesPage::Main;
         }
         for frequency in [
@@ -3802,14 +4901,7 @@ impl EditorState {
             )
             .clicked()
             {
-                self.dispatch_meta_patch(
-                    engine,
-                    toast,
-                    TaskPatch {
-                        recurrence: Some(Some(Recurrence::new(frequency))),
-                        ..Default::default()
-                    },
-                );
+                self.dispatch_recurrence(engine, toast, Some(Recurrence::new(frequency)));
             }
         }
         if let Some(rule) = &recurrence {
@@ -3833,19 +4925,211 @@ impl EditorState {
                         .color(tokens.text_muted),
                 );
                 if response.changed() {
-                    self.dispatch_meta_patch(
-                        engine,
-                        toast,
-                        TaskPatch {
-                            recurrence: Some(Some(Recurrence {
-                                frequency: rule.frequency,
-                                interval,
-                            })),
-                            ..Default::default()
-                        },
-                    );
+                    let mut next = rule.clone();
+                    next.interval = interval;
+                    self.dispatch_recurrence(engine, toast, Some(next));
                 }
             });
+            if rule.frequency == RecurrenceFrequency::Weekly {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("On days")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_muted),
+                );
+                ui.horizontal(|ui| {
+                    for day in 0..7u32 {
+                        let selected = rule.has_weekday(day);
+                        let style = if selected {
+                            ButtonStyle::Primary
+                        } else {
+                            ButtonStyle::Ghost
+                        };
+                        if widgets::button(
+                            ui,
+                            tokens,
+                            maham_engine::WEEKDAY_SHORT[day as usize],
+                            style,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            let mut next = rule.clone();
+                            if selected {
+                                next.weekdays.retain(|existing| *existing != day);
+                            } else {
+                                next.weekdays.push(day);
+                            }
+                            self.dispatch_recurrence(engine, toast, Some(next));
+                        }
+                    }
+                });
+            }
+            if rule.frequency == RecurrenceFrequency::Monthly {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Monthly on")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_muted),
+                );
+                let ordinals = ["Day of month", "First", "Second", "Third", "Fourth", "Last"];
+                let mut week = rule.monthly_week.min(5) as usize;
+                egui::ComboBox::from_id_salt("recurrence-monthly-week")
+                    .selected_text(ordinals[week])
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        for (index, name) in ordinals.iter().enumerate() {
+                            ui.selectable_value(&mut week, index, *name);
+                        }
+                    });
+                if week as u32 != rule.monthly_week {
+                    let mut next = rule.clone();
+                    next.monthly_week = week as u32;
+                    self.dispatch_recurrence(engine, toast, Some(next));
+                } else if rule.monthly_week > 0 {
+                    let mut weekday = rule.monthly_weekday.min(6) as usize;
+                    egui::ComboBox::from_id_salt("recurrence-monthly-weekday")
+                        .selected_text(maham_engine::WEEKDAY_LONG[weekday])
+                        .width(150.0)
+                        .show_ui(ui, |ui| {
+                            for index in 0..7 {
+                                ui.selectable_value(
+                                    &mut weekday,
+                                    index,
+                                    maham_engine::WEEKDAY_LONG[index],
+                                );
+                            }
+                        });
+                    if weekday as u32 != rule.monthly_weekday {
+                        let mut next = rule.clone();
+                        next.monthly_weekday = weekday as u32;
+                        self.dispatch_recurrence(engine, toast, Some(next));
+                    }
+                }
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Ends")
+                    .font(fonts::regular(11.0))
+                    .color(tokens.text_muted),
+            );
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            enum EndsKind {
+                Never,
+                OnDate,
+                AfterCount,
+            }
+            let mut ends_kind = if rule.ends_on.is_some() {
+                EndsKind::OnDate
+            } else if rule.occurrences_left.is_some() {
+                EndsKind::AfterCount
+            } else {
+                EndsKind::Never
+            };
+            egui::ComboBox::from_id_salt("recurrence-ends")
+                .selected_text(match ends_kind {
+                    EndsKind::Never => "Never",
+                    EndsKind::OnDate => "On date",
+                    EndsKind::AfterCount => "After occurrences",
+                })
+                .width(190.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut ends_kind, EndsKind::Never, "Never");
+                    ui.selectable_value(&mut ends_kind, EndsKind::OnDate, "On date");
+                    ui.selectable_value(
+                        &mut ends_kind,
+                        EndsKind::AfterCount,
+                        "After occurrences",
+                    );
+                });
+            let current_ends = if rule.ends_on.is_some() {
+                EndsKind::OnDate
+            } else if rule.occurrences_left.is_some() {
+                EndsKind::AfterCount
+            } else {
+                EndsKind::Never
+            };
+            if ends_kind != current_ends {
+                let mut next = rule.clone();
+                match ends_kind {
+                    EndsKind::Never => {
+                        next.ends_on = None;
+                        next.occurrences_left = None;
+                    }
+                    EndsKind::OnDate => {
+                        next.occurrences_left = None;
+                        next.ends_on = self
+                            .base
+                            .as_ref()
+                            .and_then(|task| task.due_date)
+                            .map(|due| due + chrono::Days::new(30));
+                    }
+                    EndsKind::AfterCount => {
+                        next.ends_on = None;
+                        next.occurrences_left = Some(3);
+                    }
+                }
+                self.dispatch_recurrence(engine, toast, Some(next));
+            } else if ends_kind == EndsKind::OnDate {
+                let draft_key = "recurrence-ends-on".to_owned();
+                let mut draft = self
+                    .field_drafts
+                    .entry(draft_key)
+                    .or_insert_with(|| {
+                        rule.ends_on
+                            .map(|date| date.format("%Y-%m-%d").to_string())
+                            .unwrap_or_default()
+                    })
+                    .clone();
+                let response = ui.add(
+                    TextEdit::singleline(&mut draft)
+                        .font(fonts::regular(12.0))
+                        .hint_text("YYYY-MM-DD")
+                        .desired_width(150.0)
+                        .id_salt("recurrence-ends-on-input"),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Ends on")
+                });
+                if let Some(stored) = self.field_drafts.get_mut("recurrence-ends-on") {
+                    *stored = draft.clone();
+                }
+                let commit = response.lost_focus()
+                    || (response.has_focus()
+                        && ui.input(|input| input.key_pressed(egui::Key::Enter)));
+                if commit {
+                    match NaiveDate::parse_from_str(draft.trim(), "%Y-%m-%d") {
+                        Ok(date) if Some(date) != rule.ends_on => {
+                            let mut next = rule.clone();
+                            next.ends_on = Some(date);
+                            next.occurrences_left = None;
+                            self.dispatch_recurrence(engine, toast, Some(next));
+                        }
+                        Ok(_) => {}
+                        Err(_) => toast.error("Use YYYY-MM-DD for the end date"),
+                    }
+                }
+            } else if ends_kind == EndsKind::AfterCount {
+                ui.horizontal(|ui| {
+                    let mut left = rule.occurrences_left.unwrap_or(0);
+                    let response = ui.add(
+                        egui::DragValue::new(&mut left)
+                            .speed(1.0)
+                            .range(0..=999),
+                    );
+                    ui.label(
+                        RichText::new("more occurrences")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_muted),
+                    );
+                    if response.changed() {
+                        let mut next = rule.clone();
+                        next.occurrences_left = Some(left);
+                        next.ends_on = None;
+                        self.dispatch_recurrence(engine, toast, Some(next));
+                    }
+                });
+            }
             ui.label(
                 RichText::new("The next occurrence is created when this task is done.")
                     .font(fonts::regular(10.0))
@@ -3953,24 +5237,47 @@ impl EditorState {
                 field.name.clone()
             };
             property_row(ui, tokens, icon, &label, |ui| match field.kind {
+                FieldKind::Formula | FieldKind::Rollup => {
+                    let value = self.base.as_ref().and_then(|task| {
+                        maham_engine::resolved_field_value(
+                            task,
+                            &field,
+                            engine.fields(),
+                            engine.tasks(),
+                        )
+                    });
+                    let text = value
+                        .map(|value| value.display_text())
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or_else(|| "—".to_owned());
+                    let response = ui.label(
+                        RichText::new(text)
+                            .font(fonts::regular(12.5))
+                            .color(tokens.text_muted),
+                    );
+                    response.on_hover_text("Computed from other fields; it cannot be edited directly.");
+                }
                 FieldKind::Text
                 | FieldKind::LongText
                 | FieldKind::Number
                 | FieldKind::Currency
                 | FieldKind::Date
+                | FieldKind::DateRange
                 | FieldKind::Email
                 | FieldKind::Phone
                 | FieldKind::Url
-                | FieldKind::Progress => {
+                | FieldKind::Progress
+                | FieldKind::Percent => {
                     let currency_hint = format!("Amount in {}", self.formats.currency.code());
                     let hint = match field.kind {
                         FieldKind::Number => "Number",
                         FieldKind::Currency => currency_hint.as_str(),
                         FieldKind::Date => "YYYY-MM-DD",
+                        FieldKind::DateRange => "YYYY-MM-DD..YYYY-MM-DD",
                         FieldKind::Email => "name@example.com",
                         FieldKind::Phone => "Phone number",
                         FieldKind::Url => "https://example.com",
-                        FieldKind::Progress => "0-100",
+                        FieldKind::Progress | FieldKind::Percent => "0-100",
                         _ => "Value",
                     };
                     let multiline = field.kind == FieldKind::LongText;
@@ -4257,6 +5564,166 @@ impl EditorState {
                         }
                     });
                     if let Some(value) = chosen {
+                        self.dispatch_field(engine, toast, &field.id, value);
+                    }
+                }
+                FieldKind::Relationship => {
+                    let current_keys: Vec<String> = self
+                        .base
+                        .as_ref()
+                        .and_then(|task| task.field(&field.id))
+                        .map(|value| match value {
+                            FieldValue::List(values) => values.clone(),
+                            FieldValue::Text(text) => text
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|value| !value.is_empty())
+                                .map(str::to_owned)
+                                .collect(),
+                            _ => Vec::new(),
+                        })
+                        .unwrap_or_default();
+                    let title_of = |key: &str| {
+                        engine
+                            .tasks()
+                            .iter()
+                            .find(|candidate| candidate.key() == key)
+                            .map(|candidate| candidate.title.clone())
+                            .unwrap_or_else(|| key.to_owned())
+                    };
+                    let titles: Vec<String> =
+                        current_keys.iter().map(|key| title_of(key)).collect();
+                    let label = if titles.is_empty() {
+                        "—".to_owned()
+                    } else if titles.len() <= 2 {
+                        titles.join(", ")
+                    } else {
+                        format!("{}, +{}", titles[..2].join(", "), titles.len() - 2)
+                    };
+                    let response = value_pill(ui, tokens, &label, tokens.text_muted);
+                    let mut chosen = current_keys.clone();
+                    let mut changed = false;
+                    egui::Popup::menu(&response).show(|ui| {
+                        widgets::menu_ui(ui, tokens);
+                        let tasks: Vec<(String, String)> = engine
+                            .tasks()
+                            .iter()
+                            .filter(|task| !task.archived)
+                            .map(|task| (task.key(), task.title.clone()))
+                            .collect();
+                        if tasks.is_empty() {
+                            ui.label(
+                                RichText::new("No tasks to link yet.")
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_muted),
+                            );
+                        }
+                        egui::ScrollArea::vertical()
+                            .max_height(200.0)
+                            .id_salt(("relationship-panel-picker", &field.id))
+                            .show(ui, |ui| {
+                                for (key, title) in &tasks {
+                                    let selected = chosen.iter().any(|existing| existing == key);
+                                    if widgets::menu_item_selected(
+                                        ui,
+                                        tokens,
+                                        Icon::Connector,
+                                        title,
+                                        tokens.text_muted,
+                                        selected,
+                                    )
+                                    .clicked()
+                                    {
+                                        if selected {
+                                            chosen.retain(|existing| existing != key);
+                                        } else {
+                                            chosen.push(key.clone());
+                                        }
+                                        changed = true;
+                                    }
+                                }
+                            });
+                    });
+                    if changed {
+                        let value = if chosen.is_empty() {
+                            None
+                        } else {
+                            Some(FieldValue::List(chosen))
+                        };
+                        self.dispatch_field(engine, toast, &field.id, value);
+                    }
+                }
+                FieldKind::People => {
+                    let current: Vec<String> = self
+                        .base
+                        .as_ref()
+                        .and_then(|task| task.field(&field.id))
+                        .map(|value| match value {
+                            FieldValue::List(values) => values.clone(),
+                            FieldValue::Text(text) => text
+                                .split(',')
+                                .map(str::trim)
+                                .filter(|value| !value.is_empty())
+                                .map(str::to_owned)
+                                .collect(),
+                            _ => Vec::new(),
+                        })
+                        .unwrap_or_default();
+                    let label = if current.is_empty() {
+                        "—".to_owned()
+                    } else if current.len() <= 2 {
+                        current.join(", ")
+                    } else {
+                        format!("{}, +{}", current[..2].join(", "), current.len() - 2)
+                    };
+                    let response = value_pill(ui, tokens, &label, tokens.text_muted);
+                    let mut options = engine.assignees();
+                    for name in &current {
+                        if !options.iter().any(|option| option.eq_ignore_ascii_case(name)) {
+                            options.push(name.clone());
+                        }
+                    }
+                    let mut chosen = current.clone();
+                    let mut changed = false;
+                    egui::Popup::menu(&response).show(|ui| {
+                        widgets::menu_ui(ui, tokens);
+                        if options.is_empty() {
+                            ui.label(
+                                RichText::new("Add people in Settings first.")
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_muted),
+                            );
+                            return;
+                        }
+                        for option in &options {
+                            let selected = chosen
+                                .iter()
+                                .any(|value| value.eq_ignore_ascii_case(option));
+                            if widgets::menu_item_selected(
+                                ui,
+                                tokens,
+                                Icon::Users,
+                                option,
+                                tokens.text_muted,
+                                selected,
+                            )
+                            .clicked()
+                            {
+                                if selected {
+                                    chosen.retain(|value| !value.eq_ignore_ascii_case(option));
+                                } else {
+                                    chosen.push(option.clone());
+                                }
+                                changed = true;
+                            }
+                        }
+                    });
+                    if changed {
+                        let value = if chosen.is_empty() {
+                            None
+                        } else {
+                            Some(FieldValue::List(chosen))
+                        };
                         self.dispatch_field(engine, toast, &field.id, value);
                     }
                 }
@@ -4662,6 +6129,23 @@ impl EditorState {
             .filter(|candidate| candidate.key() != key && candidate.related.contains(&key))
             .map(|candidate| (candidate.key(), candidate.title.clone()))
             .collect();
+        let linked_docs: Vec<(String, String)> = task
+            .linked_docs
+            .iter()
+            .filter_map(|doc_id| {
+                engine
+                    .doc(doc_id)
+                    .map(|doc| (doc.id.clone(), doc.title.clone()))
+            })
+            .collect();
+        let reverse_docs: Vec<(String, String)> = engine
+            .tasks()
+            .iter()
+            .filter(|candidate| {
+                candidate.key() != key && candidate.linked_docs.contains(&task.id)
+            })
+            .map(|candidate| (candidate.key(), candidate.title.clone()))
+            .collect();
 
         let related_collapsed = self.collapsed_sections.contains("related");
         ui.add_space(SPACE_4);
@@ -4697,9 +6181,10 @@ impl EditorState {
                 ui.add_space(14.0);
                 ui.label(
                     RichText::new(format!(
-                        "{} related · {} reverse",
+                        "{} related · {} reverse · {} linked Docs",
                         related.len(),
-                        reverse.len()
+                        reverse.len(),
+                        linked_docs.len() + reverse_docs.len()
                     ))
                     .font(fonts::regular(11.0))
                     .color(tokens.text_faint),
@@ -4772,6 +6257,126 @@ impl EditorState {
             })
             .map(|candidate| (candidate.key(), candidate.title.clone()))
             .collect();
+        ui.add_space(SPACE_2);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let (icon, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+            widgets::paint_icon(
+                ui.painter(),
+                icon,
+                Icon::Doc,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            ui.label(
+                RichText::new("Linked Docs")
+                    .font(fonts::semibold(13.0))
+                    .color(tokens.text),
+            );
+        });
+        if linked_docs.is_empty() && reverse_docs.is_empty() {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new("No linked Docs")
+                        .font(fonts::regular(11.0))
+                        .color(tokens.text_faint),
+                );
+            });
+        }
+        for (doc_id, title) in &linked_docs {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                let label = ui
+                    .add(
+                        Label::new(
+                            RichText::new(title)
+                                .font(fonts::regular(12.0))
+                                .color(tokens.text),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .accessible_name(format!("Open linked Doc {title}"));
+                if label.clicked() {
+                    // Stored for the app shell to open after this frame.
+                    self.open_doc_request = Some(doc_id.clone());
+                }
+                if ui
+                    .small_button("x")
+                    .on_hover_text("Remove linked Doc")
+                    .clicked()
+                {
+                    let mut next = task.linked_docs.clone();
+                    next.retain(|existing| existing != doc_id);
+                    if let Err(err) = engine.execute(Command::SetLinkedDocs {
+                        key: key.clone(),
+                        linked_docs: next,
+                    }) {
+                        toast.error(format!("Could not remove linked Doc: {err}"));
+                    }
+                }
+            });
+        }
+        for (source_key, title) in &reverse_docs {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                let label = ui
+                    .add(
+                        Label::new(
+                            RichText::new(format!("{title} · links this task as a Doc"))
+                                .font(fonts::regular(11.5))
+                                .color(tokens.text_faint),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_text("This task links to the current task as a Doc");
+                if label.clicked() {
+                    let _ = engine.execute(Command::SelectTask {
+                        key: Some(source_key.clone()),
+                    });
+                }
+            });
+        }
+        let doc_candidates: Vec<(String, String)> = engine
+            .docs()
+            .iter()
+            .filter(|candidate| {
+                !candidate.archived && !task.linked_docs.contains(&candidate.id)
+            })
+            .map(|candidate| (candidate.id.clone(), candidate.title.clone()))
+            .collect();
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            let add = widgets::button(ui, tokens, "Add linked Doc", ButtonStyle::Ghost, false)
+                .accessible_name("Add linked Doc");
+            egui::Popup::menu(&add).show(|ui| {
+                widgets::menu_ui(ui, tokens);
+                if doc_candidates.is_empty() {
+                    ui.label(
+                        RichText::new("No Docs available")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                }
+                for (candidate_id, title) in &doc_candidates {
+                    if widgets::menu_item(ui, tokens, Icon::Doc, title, tokens.text_muted)
+                        .clicked()
+                    {
+                        let mut next = task.linked_docs.clone();
+                        next.push(candidate_id.clone());
+                        if let Err(err) = engine.execute(Command::SetLinkedDocs {
+                            key: key.clone(),
+                            linked_docs: next,
+                        }) {
+                            toast.error(format!("Could not add linked Doc: {err}"));
+                        }
+                        ui.close();
+                    }
+                }
+            });
+        });
+        ui.add_space(SPACE_2);
+
         ui.horizontal(|ui| {
             ui.add_space(14.0);
             let add = widgets::button(ui, tokens, "Add related task", ButtonStyle::Ghost, false);
@@ -4820,7 +6425,14 @@ impl EditorState {
         let Some(parent) = self.task_key.clone() else {
             return;
         };
-        let mut subtasks: Vec<(String, String, bool, usize)> = Vec::new();
+        let mut subtasks: Vec<(
+            String,
+            String,
+            bool,
+            usize,
+            Vec<String>,
+            Option<chrono::NaiveDate>,
+        )> = Vec::new();
         collect_subtask_rows(engine, &parent, 0, &mut subtasks);
         let direct = engine.subtask_rollup(&parent);
         let nested = engine.nested_subtask_rollup(&parent);
@@ -4886,9 +6498,64 @@ impl EditorState {
 
         let mut action: Option<Action> = None;
         let mut ask_convert: Option<(String, String)> = None;
-        for (key, title, done, depth) in &subtasks {
-            ui.horizontal(|ui| {
+        let mut promote_subtask: Option<String> = None;
+        let mut patch_subtask: Option<(String, TaskPatch)> = None;
+        let mut reorder_subtask: Option<(String, String, bool)> = None;
+        let sibling_keys: Vec<String> = engine
+            .subtasks(&parent)
+            .iter()
+            .filter(|task| !task.archived)
+            .map(|task| task.id.clone())
+            .collect();
+        let mut row_rects: Vec<(String, egui::Rect)> = Vec::new();
+        for (key, title, done, depth, row_assignees, row_due) in &subtasks {
+            let row_response = ui.horizontal(|ui| {
                 ui.add_space(14.0 + *depth as f32 * 16.0);
+                // Grip handle for same-parent reorder (direct children only).
+                if *depth == 0 {
+                    let grip_rect = Rect::from_min_size(
+                        egui::pos2(
+                            ui.cursor().min.x,
+                            ui.cursor().min.y + (ui.cursor().height() - 18.0).max(0.0) / 2.0,
+                        ),
+                        egui::vec2(18.0, 18.0),
+                    );
+                    let grip = ui.interact(
+                        grip_rect,
+                        ui.make_persistent_id(("subtask-drag", key)),
+                        egui::Sense::click_and_drag(),
+                    );
+                    grip.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            true,
+                            format!("Drag to reorder subtask {title}"),
+                        )
+                    });
+                    let payload_active =
+                        egui::DragAndDrop::payload::<String>(ui.ctx()).is_some();
+                    if grip.hovered() || grip.dragged() || payload_active {
+                        widgets::paint_icon(
+                            ui.painter(),
+                            Rect::from_center_size(grip_rect.center(), egui::vec2(12.0, 12.0)),
+                            Icon::More,
+                            if grip.dragged() {
+                                tokens.accent
+                            } else {
+                                tokens.text_muted
+                            },
+                            Color32::TRANSPARENT,
+                        );
+                    }
+                    if grip.drag_started_by(egui::PointerButton::Primary) {
+                        // Payload is the bare task id: sibling keys share a
+                        // list, so bare ids are unambiguous within the panel.
+                        if let Some(task) = engine.task(key) {
+                            egui::DragAndDrop::set_payload(ui.ctx(), task.id.clone());
+                        }
+                    }
+                    let _ = grip;
+                }
                 let mut checked = *done;
                 if ui.checkbox(&mut checked, "").changed() {
                     action = Some(Action::Toggle(key.clone(), checked));
@@ -4902,6 +6569,148 @@ impl EditorState {
                 ));
                 if response.clicked() {
                     action = Some(Action::Select(key.clone()));
+                }
+                // Assignee + due chips open small edit menus inline.
+                {
+                    let people: Vec<String> = engine
+                        .people()
+                        .iter()
+                        .filter(|person| person.active && !person.archived)
+                        .map(|person| person.name.clone())
+                        .collect();
+                    let assignee_label = match row_assignees.first() {
+                        Some(name) => name.clone(),
+                        None => "Unassigned".to_owned(),
+                    };
+                    let chip = widgets::button(
+                        ui,
+                        tokens,
+                        &assignee_label,
+                        ButtonStyle::Ghost,
+                        false,
+                    )
+                    .accessible_name(format!("Assignee for subtask {title}"));
+                    egui::Popup::menu(&chip)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            widgets::menu_ui(ui, tokens);
+                            let mut chosen: Option<Vec<String>> = None;
+                            if widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::UserCheck,
+                                "Unassigned",
+                                tokens.text,
+                            )
+                            .clicked()
+                            {
+                                chosen = Some(Vec::new());
+                                ui.close();
+                            }
+                            for name in &people {
+                                let is_current = row_assignees
+                                    .iter()
+                                    .any(|existing| existing.eq_ignore_ascii_case(name));
+                                let mark = if is_current { "✓ " } else { "" };
+                                if widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::Users,
+                                    &format!("{mark}{name}"),
+                                    tokens.text,
+                                )
+                                .clicked()
+                                {
+                                    chosen = Some(vec![name.clone()]);
+                                    ui.close();
+                                }
+                            }
+                            if let Some(next) = chosen {
+                                patch_subtask = Some((
+                                    key.clone(),
+                                    TaskPatch {
+                                        assignees: Some(next),
+                                        ..Default::default()
+                                    },
+                                ));
+                            }
+                        });
+
+                    let due_label = row_due
+                        .map(|due| self.formats.relative_date(due, self.today))
+                        .unwrap_or_else(|| "No due date".to_owned());
+                    let due_chip = widgets::button(
+                        ui,
+                        tokens,
+                        &due_label,
+                        ButtonStyle::Ghost,
+                        false,
+                    )
+                    .accessible_name(format!("Due date for subtask {title}"));
+                    egui::Popup::menu(&due_chip)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            widgets::menu_ui(ui, tokens);
+                            ui.set_min_width(200.0);
+                            let mut draft = row_due
+                                .map(|due| due.format("%Y-%m-%d").to_string())
+                                .unwrap_or_default();
+                            let input = ui.add(
+                                TextEdit::singleline(&mut draft)
+                                    .font(fonts::regular(12.5))
+                                    .hint_text("2026-12-20")
+                                    .desired_width(160.0)
+                                    .id_salt(format!("subtask-due-{key}")),
+                            );
+                            let _ = input.clone().accessible_name(format!("New due date for {title}"));
+                            let mut apply_patch: Option<TaskPatch> = None;
+                            let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                            if input.lost_focus() || enter {
+                                let parsed: Option<Option<chrono::NaiveDate>> =
+                                    if draft.trim().is_empty() {
+                                        Some(None)
+                                    } else {
+                                        chrono::NaiveDate::parse_from_str(
+                                            draft.trim(),
+                                            "%Y-%m-%d",
+                                        )
+                                        .ok()
+                                        .map(Some)
+                                    };
+                                match parsed {
+                                    Some(due) => apply_patch = Some(TaskPatch {
+                                        due_date: Some(due),
+                                        ..Default::default()
+                                    }),
+                                    None => toast.error(format!(
+                                        "Use YYYY-MM-DD for {title}'s due date"
+                                    )),
+                                }
+                                ui.close();
+                            }
+                            if let Some(patch) = apply_patch {
+                                patch_subtask = Some((key.clone(), patch));
+                            }
+                            if row_due.is_some()
+                                && widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::Calendar,
+                                    "Clear due date",
+                                    tokens.text,
+                                )
+                                .clicked()
+                            {
+                                patch_subtask = Some((
+                                    key.clone(),
+                                    TaskPatch {
+                                        due_date: Some(None),
+                                        ..Default::default()
+                                    },
+                                ));
+                                ui.close();
+                            }
+                        });
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let more = widgets::icon_button_sized(
@@ -4920,6 +6729,18 @@ impl EditorState {
                                 ui,
                                 tokens,
                                 Icon::ArrowRight,
+                                "Promote to task",
+                                tokens.text,
+                            )
+                            .clicked()
+                            {
+                                promote_subtask = Some(key.clone());
+                                ui.close();
+                            }
+                            if widgets::menu_item(
+                                ui,
+                                tokens,
+                                Icon::ArrowRight,
                                 "Convert to checklist item",
                                 tokens.text,
                             )
@@ -4930,8 +6751,106 @@ impl EditorState {
                             }
                         });
                 });
+                response.rect
             });
+            row_rects.push((key.clone(), row_response.inner));
+
+            // Drop target: while a sibling drag is active, outline this row.
+            // The hit band spans the full row width (from the grip's indent
+            // to the panel edge) so vertical drags along the grip column
+            // still land.
+            // The payload is the dragged subtask's bare id; `key` is its
+            // full key, so compare ids (siblings share a list).
+            if *depth == 0 {
+                let dragged_id = egui::DragAndDrop::payload::<String>(ui.ctx())
+                    .map(|payload| (*payload).clone());
+                if let Some(drag) = &dragged_id {
+                    let this_id = engine.task(key).map(|task| task.id.clone());
+                    let band = Rect::from_min_max(
+                        egui::pos2(row_response.inner.min.x - 24.0, row_response.inner.min.y),
+                        row_response.inner.max,
+                    );
+                    if this_id.as_deref() != Some(drag.as_str())
+                        && sibling_keys.iter().any(|sibling| sibling == drag)
+                        && ui.ctx().rect_contains_pointer(ui.layer_id(), band)
+                    {
+                        ui.painter().rect_stroke(
+                            band,
+                            CornerRadius::same(4),
+                            Stroke::new(2.0, tokens.accent),
+                            StrokeKind::Inside,
+                        );
+                        if ui.ctx().input(|input| input.pointer.primary_released()) {
+                            let before = ui
+                                .ctx()
+                                .pointer_latest_pos()
+                                .is_none_or(|pointer| pointer.y < row_response.inner.center().y);
+                            if let Some(payload) =
+                                egui::DragAndDrop::take_payload::<String>(ui.ctx())
+                            {
+                                // Resolve the bare id back to its full key.
+                                let from_key = engine
+                                    .subtasks(&parent)
+                                    .iter()
+                                    .find(|task| task.id == *payload)
+                                    .map(|task| task.key())
+                                    .unwrap_or_else(|| (*payload).clone());
+                                reorder_subtask = Some((from_key, key.clone(), before));
+                            }
+                        }
+                    }
+                }
+            }
         }
+        if let Some((child_key, patch)) = patch_subtask {
+            if let Err(err) = engine.execute(Command::UpdateTask {
+                key: child_key,
+                patch,
+            }) {
+                toast.error(format!("Could not update subtask: {err}"));
+            }
+        }
+        if let Some(child) = promote_subtask {
+            match engine.execute(Command::ConvertToTask { key: child }) {
+                Ok(_) => toast.success("Promoted to a task"),
+                Err(err) => toast.error(format!("Could not promote subtask: {err}")),
+            }
+        }
+        if let Some((from, to, before)) = reorder_subtask {
+            let mut order = sibling_keys.clone();
+            let from_id = engine
+                .task(&from)
+                .map(|task| task.id.clone())
+                .unwrap_or_else(|| from.clone());
+            let to_id = engine
+                .task(&to)
+                .map(|task| task.id.clone())
+                .unwrap_or_else(|| to.clone());
+            if let Some(pos) = order.iter().position(|id| id == &from_id) {
+                order.remove(pos);
+            }
+            if let Some(pos) = order.iter().position(|id| id == &to_id) {
+                let insert_at = if before { pos } else { pos + 1 };
+                order.insert(insert_at.min(order.len()), from_id);
+            }
+            if order != sibling_keys {
+                // SetTaskOrder takes full keys.
+                let key_order: Vec<String> = order
+                    .iter()
+                    .filter_map(|id| {
+                        engine
+                            .subtasks(&parent)
+                            .iter()
+                            .find(|task| task.id == *id)
+                            .map(|task| task.key())
+                    })
+                    .collect();
+                if let Err(err) = engine.execute(Command::SetTaskOrder { keys: key_order }) {
+                    toast.error(format!("Could not reorder subtask: {err}"));
+                }
+            }
+        }
+        let _ = &row_rects;
 
         if let Some((child, title)) = ask_convert {
             let checklist_id = engine.task(&parent).and_then(|task| {
@@ -6922,6 +8841,7 @@ impl EditorState {
         let own_total = task.tracked_seconds_at(now);
         let total = engine.tracked_seconds_with_subtasks(&key);
         let estimate = task.time_estimate;
+        let rolled_estimate = engine.estimate_with_subtasks(&key);
 
         ui.add_space(SPACE_4);
         ui.horizontal(|ui| {
@@ -7023,6 +8943,57 @@ impl EditorState {
                 ui.label(RichText::new(label).font(fonts::regular(10.5)).color(color));
             }
         });
+        if let Some(rolled) = rolled_estimate {
+            if estimate != Some(rolled) {
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "Estimate incl. subtasks: {}",
+                            format_duration(rolled)
+                        ))
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                    );
+                });
+            }
+        }
+        if let Some(rolled) = engine.points_with_subtasks(&key) {
+            if rolled != task.effective_sprint_points().unwrap_or(u32::MAX) {
+                ui.horizontal(|ui| {
+                    ui.add_space(14.0);
+                    ui.label(
+                        RichText::new(format!("Points incl. subtasks: {rolled}"))
+                            .font(fonts::regular(10.5))
+                            .color(tokens.text_faint),
+                    );
+                });
+            }
+        }
+        for share in &task.assignee_points {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new(format!("{}: {} pts", share.person, share.points))
+                        .font(fonts::regular(10.5))
+                        .color(tokens.text_faint),
+                );
+            });
+        }
+        for share in &task.assignee_estimates {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                ui.label(
+                    RichText::new(format!(
+                        "{}: {}",
+                        share.person,
+                        format_duration(share.seconds)
+                    ))
+                    .font(fonts::regular(10.5))
+                    .color(tokens.text_faint),
+                );
+            });
+        }
         if let Some(estimate) = estimate {
             let width = (ui.available_width() - 28.0).max(20.0);
             let (bar, _) = ui.allocate_exact_size(vec2(width, 4.0), Sense::hover());
@@ -7080,7 +9051,13 @@ impl EditorState {
         let mut delete: Option<String> = None;
         if !task.time_entries.is_empty() {
             show_timesheet_summary(ui, tokens, &sheet);
+            self.show_timesheet_calendar(ui, tokens, &sheet, today, week_start);
             for day in &sheet.days {
+                if let Some(selected) = self.timesheet_selected_day {
+                    if day.date != selected {
+                        continue;
+                    }
+                }
                 ui.add_space(SPACE_3);
                 show_timesheet_day_header(ui, tokens, day, today, self.formats.date_format);
                 for entry in &day.entries {
@@ -7438,7 +9415,16 @@ impl EditorState {
         }
     }
 
-    fn show_notes(&mut self, ui: &mut Ui, tokens: &Tokens) {
+    fn show_notes(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &mut Engine) {
+        let ctx = ui.ctx().clone();
+        if !self.body_preview {
+            if self.body_slash_open {
+                self.handle_body_slash_keys(&ctx);
+            }
+            if self.body_mention_open {
+                self.handle_body_mention_keys(&ctx, engine);
+            }
+        }
         Frame::NONE
             .inner_margin(Margin {
                 left: 8,
@@ -7448,51 +9434,715 @@ impl EditorState {
             })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (format, label, tooltip) in [
-                        (BodyFormat::Bold, "B", "Bold"),
-                        (BodyFormat::Italic, "I", "Italic"),
-                        (BodyFormat::Underline, "U", "Underline"),
-                        (BodyFormat::Strike, "S", "Strikethrough"),
-                        (BodyFormat::Code, "</>", "Inline code"),
-                        (BodyFormat::Heading1, "H1", "Heading 1"),
-                        (BodyFormat::Heading2, "H2", "Heading 2"),
-                        (BodyFormat::Bullet, "•", "Bulleted list"),
-                        (BodyFormat::Numbered, "1.", "Numbered list"),
-                        (BodyFormat::Quote, "❝", "Quote"),
-                    ] {
-                        if format_button(ui, tokens, label, tooltip) {
-                            self.apply_body_format(format);
-                        }
-                    }
-                });
+                self.show_body_format_row(ui, tokens, engine);
                 ui.add_space(2.0);
-                let inner = Frame::NONE.show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    TextEdit::multiline(&mut self.body)
-                        .font(fonts::regular(13.5))
-                        .text_color(tokens.text)
-                        .hint_text("Add description…")
-                        .frame(Frame::NONE)
-                        .margin(Margin::ZERO)
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(5)
-                        .id_salt("editor-body")
-                        .show(ui)
-                });
-                let mut editor = inner.inner;
-                editor.response.response = editor.response.response.accessible_name("Description");
-                if let Some(range) = editor.cursor_range {
-                    self.body_selection = Some((
-                        range.primary.index.0.min(range.secondary.index.0),
-                        range.primary.index.0.max(range.secondary.index.0),
-                    ));
-                }
-                if editor.response.response.changed() {
-                    self.mark_edited();
+                if self.body_fullscreen {
+                    ui.label(
+                        RichText::new("Editing full screen…")
+                            .font(fonts::regular(11.0))
+                            .color(tokens.text_faint),
+                    );
+                } else {
+                    self.body_text_edit(ui, tokens, 5, "editor-body");
                 }
             });
+        if self.body_fullscreen {
+            self.show_body_fullscreen(ui, tokens, engine);
+        }
+        self.show_body_slash_menu(&ctx, tokens, engine);
+        self.show_body_mention_menu(&ctx, tokens, engine);
+        if !self.body_preview && !self.body_slash_open && !self.body_mention_open {
+            if let (Some((sel_start, sel_end)), Some(anchor)) =
+                (self.body_selection, self.body_selection_anchor)
+            {
+                if sel_start != sel_end {
+                    if let Some(format) = crate::selection_toolbar::show_selection_toolbar(
+                        &ctx,
+                        tokens,
+                        anchor,
+                        true,
+                    ) {
+                        self.apply_body_selection_format(&ctx, format, engine);
+                    }
+                }
+            }
+        }
+    }
+
+    fn show_body_format_row(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &Engine) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (format, label, tooltip) in [
+                (BodyFormat::Bold, "B", "Bold"),
+                (BodyFormat::Italic, "I", "Italic"),
+                (BodyFormat::Underline, "U", "Underline"),
+                (BodyFormat::Strike, "S", "Strikethrough"),
+                (BodyFormat::Code, "</>", "Inline code"),
+                (BodyFormat::Heading1, "H1", "Heading 1"),
+                (BodyFormat::Heading2, "H2", "Heading 2"),
+                (BodyFormat::Bullet, "•", "Bulleted list"),
+                (BodyFormat::Numbered, "1.", "Numbered list"),
+                (BodyFormat::Quote, "❝", "Quote"),
+            ] {
+                if format_button(ui, tokens, label, tooltip) {
+                    self.apply_body_format(format);
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::icon_button(ui, tokens, Icon::Maximize, "Open full-screen editor", false)
+                    .clicked()
+                {
+                    self.body_fullscreen = true;
+                    self.body_preview = false;
+                    self.body_assets = engine.list_assets().unwrap_or_default().into_iter().collect();
+                    self.body_focus = true;
+                }
+            });
+        });
+    }
+
+    fn show_body_fullscreen(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &Engine) {
+        if !self.body_fullscreen {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        if !self.body_preview
+            && !self.body_slash_open
+            && !self.body_mention_open
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.body_fullscreen = false;
+            self.body_focus = true;
+            return;
+        }
+        let screen = ctx.content_rect();
+        let margin = 24.0;
+        let mut close = false;
+        egui::Window::new("Description editor")
+            .id(egui::Id::unique("description-fullscreen"))
+            .fixed_pos(screen.left_top() + egui::vec2(margin, margin))
+            .fixed_size(egui::vec2(
+                (screen.width() - margin * 2.0).max(320.0),
+                (screen.height() - margin * 2.0).max(240.0),
+            ))
+            .collapsible(false)
+            .resizable(false)
+            .title_bar(false)
+            .frame(
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(18))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 12],
+                        blur: 40,
+                        spread: 0,
+                        color: tokens.shadow,
+                    }),
+            )
+            .show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Description")
+                            .font(fonts::semibold(15.0))
+                            .color(tokens.text),
+                    );
+                    ui.add_space(SPACE_3);
+                    let edit_style = if self.body_preview {
+                        ButtonStyle::Ghost
+                    } else {
+                        ButtonStyle::Primary
+                    };
+                    let preview_style = if self.body_preview {
+                        ButtonStyle::Primary
+                    } else {
+                        ButtonStyle::Ghost
+                    };
+                    if widgets::button(ui, tokens, "Edit", edit_style, false).clicked() {
+                        self.body_preview = false;
+                        self.body_focus = true;
+                    }
+                    if widgets::button(ui, tokens, "Preview", preview_style, false).clicked() {
+                        self.body_preview = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::button(ui, tokens, "Done", ButtonStyle::Primary, false)
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(SPACE_2);
+                widgets::divider(ui, tokens);
+                ui.add_space(SPACE_2);
+                if self.body_preview {
+                    let mentions: Vec<crate::docs_slash::Mention> = engine
+                        .people()
+                        .iter()
+                        .filter(|person| person.is_active())
+                        .map(|person| crate::docs_slash::Mention {
+                            name: person.name.clone(),
+                            color: person.color.clone(),
+                        })
+                        .collect();
+                    let mut actions = Vec::new();
+                    egui::ScrollArea::vertical()
+                        .id_salt("body-fullscreen-preview-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let mut host = DescriptionMediaHost {
+                                engine,
+                                textures: &mut self.body_media_cache,
+                                sizes: &mut self.body_media_sizes,
+                                assets: &self.body_assets,
+                            };
+                            crate::docs_format::render_with_media(
+                                ui,
+                                tokens,
+                                &self.body,
+                                &mut host,
+                                &mut actions,
+                                &mentions,
+                            );
+                        });
+                    for action in actions {
+                        match action {
+                            crate::docs_media::PreviewAction::OpenUrl(url) => {
+                                self.open_url_request = Some(url);
+                            }
+                            crate::docs_media::PreviewAction::OpenAsset(path) => {
+                                self.open_asset_request = Some(path);
+                            }
+                            crate::docs_media::PreviewAction::OpenView(_) => {}
+                        }
+                    }
+                } else {
+                    self.show_body_format_row(ui, tokens, engine);
+                    ui.add_space(SPACE_2);
+                    egui::ScrollArea::vertical()
+                        .id_salt("body-fullscreen-scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.body_text_edit(ui, tokens, 36, "editor-body-fullscreen");
+                        });
+                }
+            });
+        if close {
+            self.body_fullscreen = false;
+            self.body_focus = true;
+        }
+    }
+
+    fn body_text_edit(&mut self, ui: &mut Ui, tokens: &Tokens, rows: usize, salt: &str) {
+        let ctx = ui.ctx().clone();
+        let inner = Frame::NONE.show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            TextEdit::multiline(&mut self.body)
+                .font(fonts::regular(13.5))
+                .text_color(tokens.text)
+                .hint_text("Add description…")
+                .frame(Frame::NONE)
+                .margin(Margin::ZERO)
+                .desired_width(f32::INFINITY)
+                .desired_rows(rows)
+                .id_salt(salt)
+                .show(ui)
+        });
+        let output = inner.inner;
+        let mut response = output.response.response.clone();
+        self.body_id = Some(response.id);
+        if self.body_focus {
+            response.request_focus();
+            self.body_focus = false;
+        }
+        response = response.accessible_name("Description");
+        if let Some(range) = output.cursor_range {
+            self.body_selection = Some((
+                range.primary.index.0.min(range.secondary.index.0),
+                range.primary.index.0.max(range.secondary.index.0),
+            ));
+            let caret = output
+                .galley
+                .pos_from_cursor(range.primary)
+                .translate(output.galley_pos.to_vec2());
+            self.body_caret_anchor = Some(caret.left_bottom());
+            if range.primary.index.0 != range.secondary.index.0 {
+                let other = output
+                    .galley
+                    .pos_from_cursor(range.secondary)
+                    .translate(output.galley_pos.to_vec2());
+                self.body_selection_anchor = Some(egui::pos2(
+                    (caret.center().x + other.center().x) / 2.0,
+                    caret.top().min(other.top()),
+                ));
+            } else {
+                self.body_selection_anchor = None;
+            }
+        }
+        let changed = response.changed();
+        if changed {
+            self.mark_edited();
+        }
+        let space_typed = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Text(text) if text.contains(' '))
+            })
+        });
+        let backtick_typed = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Text(text) if text.contains('`'))
+            })
+        });
+        if changed {
+            if let Some(cursor) = self
+                .body_selection
+                .and_then(|(start, end)| (start == end).then_some(start))
+            {
+                if let Some((body, selection)) =
+                    crate::docs_slash::apply_markdown_shortcut(
+                        &self.body,
+                        cursor,
+                        space_typed,
+                        backtick_typed,
+                    )
+                {
+                    self.set_body_text(&ctx, body, selection);
+                }
+            }
+        }
+        self.handle_body_menu_pointer(&ctx);
+        let slash_typed = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Text(text) if text.contains('/'))
+            })
+        });
+        let collapsed = self
+            .body_selection
+            .and_then(|(start, end)| (start == end).then_some(start));
+        if self.body_slash_open {
+            match collapsed.and_then(|cursor| {
+                crate::docs_slash::slash_query(&self.body, cursor)
+            }) {
+                Some(query) if Some(query.start) == self.body_slash_start => {
+                    self.body_slash_query = query.query;
+                    let count =
+                        crate::docs_slash::filtered(&self.body_slash_query).len();
+                    self.body_slash_selected = if count == 0 {
+                        0
+                    } else {
+                        self.body_slash_selected.min(count - 1)
+                    };
+                }
+                _ => {
+                    self.body_slash_open = false;
+                    self.body_slash_start = None;
+                    self.body_slash_query.clear();
+                    self.body_slash_rows.clear();
+                }
+            }
+        }
+        if !self.body_slash_open && slash_typed && changed {
+            if let Some(cursor) = collapsed {
+                if let Some(query) =
+                    crate::docs_slash::slash_query(&self.body, cursor)
+                {
+                    self.body_slash_open = true;
+                    self.body_slash_start = Some(query.start);
+                    self.body_slash_query = query.query;
+                    self.body_slash_selected = 0;
+                }
+            }
+        }
+    }
+
+    fn apply_body_selection_format(
+        &mut self,
+        ctx: &egui::Context,
+        format: crate::selection_toolbar::SelectionFormat,
+        engine: &mut Engine,
+    ) {
+        use crate::selection_toolbar::SelectionFormat;
+        let Some((start, end)) = self.body_selection else {
+            return;
+        };
+        if start == end {
+            return;
+        }
+        let mut body = self.body.clone();
+        match format {
+            SelectionFormat::CreateSubtask => {
+                let Some(task_key) = self.task_key.clone() else {
+                    return;
+                };
+                let Some(base) = self.base.clone() else {
+                    return;
+                };
+                let chars: Vec<char> = self.body.chars().collect();
+                let selected: String = chars
+                    .iter()
+                    .skip(start)
+                    .take(end - start)
+                    .collect::<String>()
+                    .lines()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty())
+                    .unwrap_or("")
+                    .trim()
+                    .trim_start_matches("- ")
+                    .trim_start_matches("* ")
+                    .trim_start_matches("# ")
+                    .to_owned();
+                if selected.is_empty() {
+                    return;
+                }
+                let title: String = selected.chars().take(120).collect();
+                if let Ok(outcome) = engine.execute(Command::CreateTask {
+                    title,
+                    list: base.list.clone(),
+                }) {
+                    if let Some(child) = outcome.created {
+                        let _ = engine.execute(Command::SetTaskParent {
+                            key: child,
+                            parent: Some(task_key),
+                        });
+                    }
+                }
+            }
+            SelectionFormat::Link => {
+                let selected_len = end - start;
+                wrap_markdown(&mut body, start, end, "[", "](https://)", "");
+                let url_start = start + 1 + selected_len + 2;
+                self.set_body_text(ctx, body, (url_start, url_start + 8));
+            }
+            delimiter_format => {
+                let delimiter = match delimiter_format {
+                    SelectionFormat::Bold => "**",
+                    SelectionFormat::Italic => "*",
+                    SelectionFormat::Strikethrough => "~~",
+                    SelectionFormat::InlineCode => "`",
+                    SelectionFormat::Link | SelectionFormat::CreateSubtask => unreachable!(),
+                };
+                if let Some(range) = crate::markdown_format::toggle_inline_delimiters(
+                    &mut body,
+                    start,
+                    end,
+                    delimiter,
+                ) {
+                    self.set_body_text(ctx, body, range);
+                }
+            }
+        }
+    }
+
+    /// Handles slash-menu keys before the notes TextEdit sees them, so
+    /// arrows and Enter never leak into the Markdown source.
+    fn handle_body_slash_keys(&mut self, ctx: &egui::Context) {
+        let commands = crate::docs_slash::filtered(&self.body_slash_query);
+        if commands.is_empty() {
+            if ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+            }) {
+                self.body_slash_open = false;
+            }
+            return;
+        }
+        let mut selected = self.body_slash_selected.min(commands.len() - 1);
+        let mut choose = false;
+        let mut close = false;
+        ctx.input_mut(|input| {
+            let mut kept = Vec::with_capacity(input.events.len());
+            for event in input.events.drain(..) {
+                match &event {
+                    egui::Event::Key {
+                        key: egui::Key::ArrowDown,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => {
+                        selected = (selected + 1) % commands.len();
+                    }
+                    egui::Event::Key {
+                        key: egui::Key::ArrowUp,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => {
+                        selected = (selected + commands.len() - 1) % commands.len();
+                    }
+                    egui::Event::Key {
+                        key: egui::Key::Enter,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => choose = true,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        pressed: true,
+                        ..
+                    } => close = true,
+                    _ => kept.push(event),
+                }
+            }
+            input.events = kept;
+        });
+        self.body_slash_selected = selected;
+        if close {
+            self.body_slash_open = false;
+            self.body_slash_rows.clear();
+            self.body_focus = true;
+            return;
+        }
+        if choose {
+            let command = commands[selected];
+            self.execute_body_slash_command(ctx, command);
+        }
+    }
+
+    fn handle_body_mention_keys(&mut self, ctx: &egui::Context, engine: &Engine) {
+        let people: Vec<String> = engine
+            .people()
+            .iter()
+            .filter(|person| person.is_active())
+            .map(|person| person.name.clone())
+            .collect();
+        if people.is_empty() {
+            if ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+            }) {
+                self.body_mention_open = false;
+            }
+            return;
+        }
+        let mut selected = self.body_mention_selected.min(people.len() - 1);
+        let mut choose = false;
+        let mut close = false;
+        let mut typed = false;
+        ctx.input_mut(|input| {
+            let mut kept = Vec::with_capacity(input.events.len());
+            for event in input.events.drain(..) {
+                match &event {
+                    egui::Event::Key {
+                        key: egui::Key::ArrowDown,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => {
+                        selected = (selected + 1) % people.len();
+                    }
+                    egui::Event::Key {
+                        key: egui::Key::ArrowUp,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => {
+                        selected = (selected + people.len() - 1) % people.len();
+                    }
+                    egui::Event::Key {
+                        key: egui::Key::Enter,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.is_none() => choose = true,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        pressed: true,
+                        ..
+                    } => close = true,
+                    egui::Event::Text(_) => typed = true,
+                    _ => kept.push(event),
+                }
+            }
+            input.events = kept;
+        });
+        self.body_mention_selected = selected;
+        if close || typed {
+            self.body_mention_open = false;
+            self.body_mention_at = None;
+            self.body_mention_rows.clear();
+            self.body_focus = true;
+            return;
+        }
+        if choose {
+            let name = people[selected].clone();
+            self.insert_body_mention(ctx, &name);
+        }
+    }
+
+    fn execute_body_slash_command(
+        &mut self,
+        ctx: &egui::Context,
+        command: crate::docs_slash::SlashCommand,
+    ) {
+        let start = self
+            .body_slash_start
+            .unwrap_or_else(|| self.body_selection.map_or(0, |(_, end)| end));
+        let end = start + 1 + self.body_slash_query.chars().count();
+        let result = crate::docs_slash::apply_slash_command(
+            &self.body,
+            start,
+            end,
+            command,
+            self.today,
+            self.formats.date_format,
+        );
+        self.body_slash_open = false;
+        self.body_slash_start = None;
+        self.body_slash_query.clear();
+        self.body_slash_selected = 0;
+        self.body_slash_rows.clear();
+        match result {
+            crate::docs_slash::SlashResult::Insert { body, selection } => {
+                self.set_body_text(ctx, body, selection)
+            }
+            crate::docs_slash::SlashResult::Image { body, selection }
+            | crate::docs_slash::SlashResult::File { body, selection } => {
+                self.set_body_text(ctx, body, selection);
+                self.attach_requested = true;
+            }
+            crate::docs_slash::SlashResult::Mention { body, selection } => {
+                self.set_body_text(ctx, body, selection);
+                self.body_mention_open = true;
+                self.body_mention_selected = 0;
+                self.body_mention_at = Some(selection.0);
+            }
+        }
+    }
+
+    fn insert_body_mention(&mut self, ctx: &egui::Context, name: &str) {
+        let snippet = format!("@{name}");
+        let selection = self
+            .body_mention_at
+            .map(|at| (at, at))
+            .or(self.body_selection);
+        let (body, selection) =
+            crate::docs_slash::insert_inline(&self.body, selection, &snippet);
+        self.body_mention_open = false;
+        self.body_mention_at = None;
+        self.body_mention_rows.clear();
+        self.set_body_text(ctx, body, selection);
+    }
+
+    /// Resolves a click on a menu row from the previous frame before the
+    /// editor can move the caret away from the slash query.
+    fn handle_body_menu_pointer(&mut self, ctx: &egui::Context) {
+        let Some(pos) = ctx.input(|input| {
+            if input.pointer.button_clicked(egui::PointerButton::Primary) {
+                input.pointer.interact_pos()
+            } else {
+                None
+            }
+        }) else {
+            return;
+        };
+        if self.body_slash_open {
+            let command = self
+                .body_slash_rows
+                .iter()
+                .find(|(rect, _)| rect.contains(pos))
+                .map(|(_, command)| *command);
+            if let Some(command) = command {
+                self.execute_body_slash_command(ctx, command);
+                return;
+            }
+        }
+        if self.body_mention_open {
+            let name = self
+                .body_mention_rows
+                .iter()
+                .find(|(rect, _)| rect.contains(pos))
+                .map(|(_, name)| name.clone());
+            if let Some(name) = name {
+                self.insert_body_mention(ctx, &name);
+            }
+        }
+    }
+
+    fn show_body_slash_menu(
+        &mut self,
+        ctx: &egui::Context,
+        tokens: &Tokens,
+        _engine: &Engine,
+    ) {
+        if !self.body_slash_open {
+            return;
+        }
+        let matches = crate::docs_slash::filtered(&self.body_slash_query);
+        let selected = if matches.is_empty() {
+            0
+        } else {
+            self.body_slash_selected.min(matches.len() - 1)
+        };
+        self.body_slash_selected = selected;
+        let (chosen, rows) = crate::docs_slash::show_slash_menu(
+            ctx,
+            tokens,
+            self.body_caret_anchor,
+            &self.body_slash_query,
+            selected,
+        );
+        self.body_slash_rows = rows;
+        if let Some(command) = chosen {
+            self.execute_body_slash_command(ctx, command);
+        }
+    }
+
+    fn show_body_mention_menu(
+        &mut self,
+        ctx: &egui::Context,
+        tokens: &Tokens,
+        engine: &Engine,
+    ) {
+        if !self.body_mention_open {
+            return;
+        }
+        let people: Vec<crate::docs_slash::Mention> = engine
+            .people()
+            .iter()
+            .filter(|person| person.is_active())
+            .map(|person| crate::docs_slash::Mention {
+                name: person.name.clone(),
+                color: person.color.clone(),
+            })
+            .collect();
+        let selected = if people.is_empty() {
+            0
+        } else {
+            self.body_mention_selected.min(people.len() - 1)
+        };
+        self.body_mention_selected = selected;
+        let (chosen, rows) =
+            crate::docs_slash::show_mention_menu(ctx, tokens, self.body_caret_anchor, &people, selected);
+        self.body_mention_rows = rows;
+        if let Some(name) = chosen {
+            self.insert_body_mention(ctx, &name);
+        }
+    }
+
+    /// Replaces the description body and puts the caret on the returned range.
+    fn set_body_text(
+        &mut self,
+        ctx: &egui::Context,
+        body: String,
+        selection: (usize, usize),
+    ) {
+        let (start, end) = selection;
+        self.body = body;
+        self.body_selection = Some((start, end));
+        self.mark_edited();
+        if let Some(id) = self.body_id {
+            if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(start),
+                        egui::text::CCursor::new(end),
+                    )));
+                state.store(ctx, id);
+            }
+        }
+        self.body_focus = true;
     }
 
     fn apply_body_format(&mut self, format: BodyFormat) {
@@ -7630,6 +10280,261 @@ fn timesheet_day_label(date: NaiveDate, today: NaiveDate, date_format: DateForma
 /// its date so a segment that crosses midnight stays unambiguous.
 fn timesheet_time_range(entry: &TimeEntry, formats: Formats) -> String {
     formats.time_range(entry.start, entry.end)
+}
+
+impl EditorState {
+    /// Week/Month calendar grid of daily tracked totals above the entry
+    /// list. Clicking a day with entries filters the list to that day;
+    /// clicking it again (or "All days") clears the filter.
+    fn show_timesheet_calendar(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        sheet: &TimeSheet<'_>,
+        today: NaiveDate,
+        week_start: WeekStart,
+    ) {
+        use chrono::Datelike;
+        ui.add_space(SPACE_3);
+        // Scope toggle + period navigation.
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            for (monthly, label) in [(false, "Week"), (true, "Month")] {
+                let active = self.timesheet_monthly == monthly;
+                let resp = widgets::button(
+                    ui,
+                    tokens,
+                    label,
+                    if active {
+                        ButtonStyle::Primary
+                    } else {
+                        ButtonStyle::Ghost
+                    },
+                    false,
+                )
+                .accessible_name(format!("Timesheet {label} view"));
+                if resp.clicked() {
+                    self.timesheet_monthly = monthly;
+                }
+            }
+            if self.timesheet_selected_day.is_some() {
+                let resp = widgets::button(ui, tokens, "All days", ButtonStyle::Ghost, false)
+                    .accessible_name("Show all days");
+                if resp.clicked() {
+                    self.timesheet_selected_day = None;
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = if self.timesheet_monthly {
+                    let month = self
+                        .timesheet_month
+                        .unwrap_or_else(|| NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap());
+                    format!("{} {}", month.format("%B"), month.year())
+                } else {
+                    let start = week_start.start_of_week(today);
+                    let end = week_start.end_of_week(today);
+                    format!(
+                        "{} – {}",
+                        self.formats.date_format.format_compact(start),
+                        self.formats.date_format.format_compact(end)
+                    )
+                };
+                if !self.timesheet_monthly {
+                    ui.label(
+                        RichText::new(label)
+                            .font(fonts::medium(11.5))
+                            .color(tokens.text),
+                    );
+                    return;
+                }
+                let next_resp = widgets::button(ui, tokens, "›", ButtonStyle::Ghost, false)
+                    .accessible_name("Next period");
+                if next_resp.clicked() {
+                    if self.timesheet_monthly {
+                        let cur = self
+                            .timesheet_month
+                            .unwrap_or_else(|| {
+                                NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
+                            });
+                        self.timesheet_month = Some(
+                            NaiveDate::from_ymd_opt(
+                                if cur.month() == 12 {
+                                    cur.year() + 1
+                                } else {
+                                    cur.year()
+                                },
+                                if cur.month() == 12 { 1 } else { cur.month() + 1 },
+                                1,
+                            )
+                            .unwrap(),
+                        );
+                    }
+                }
+                let prev_resp = widgets::button(ui, tokens, "‹", ButtonStyle::Ghost, false)
+                    .accessible_name("Previous period");
+                if prev_resp.clicked() {
+                    if self.timesheet_monthly {
+                        let cur = self
+                            .timesheet_month
+                            .unwrap_or_else(|| {
+                                NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
+                            });
+                        self.timesheet_month = Some(
+                            NaiveDate::from_ymd_opt(
+                                if cur.month() == 1 {
+                                    cur.year() - 1
+                                } else {
+                                    cur.year()
+                                },
+                                if cur.month() == 1 { 12 } else { cur.month() - 1 },
+                                1,
+                            )
+                            .unwrap(),
+                        );
+                    }
+                }
+                ui.label(
+                    RichText::new(label)
+                        .font(fonts::medium(11.5))
+                        .color(tokens.text),
+                );
+            });
+        });
+        ui.add_space(4.0);
+
+        // Day cells.
+        let totals: BTreeMap<NaiveDate, u64> = sheet
+            .days
+            .iter()
+            .map(|day| (day.date, day.total))
+            .collect();
+        let (start, cell_count) = if self.timesheet_monthly {
+            let month = self
+                .timesheet_month
+                .unwrap_or_else(|| NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap());
+            let grid = month_grid(week_start, month);
+            let first = month - chrono::Duration::days(grid.leading as i64);
+            // Whole weeks covering the month.
+            let days_in_month = {
+                let (ny, nm) = if month.month() == 12 {
+                    (month.year() + 1, 1)
+                } else {
+                    (month.year(), month.month() + 1)
+                };
+                (NaiveDate::from_ymd_opt(ny, nm, 1).unwrap() - month).num_days()
+            };
+            let cells = ((grid.leading as i64 + days_in_month + 6) / 7 * 7) as usize;
+            (first, cells)
+        } else {
+            (week_start.start_of_week(today), 7)
+        };
+        let grid = month_grid(week_start, today);
+        let available = (ui.available_width() - 28.0).max(70.0);
+        let cell_w = available / 7.0;
+        // Weekday header.
+        ui.horizontal(|ui| {
+            ui.add_space(14.0);
+            for label in grid.labels {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(cell_w, 16.0), Sense::hover());
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    label,
+                    fonts::medium(9.5),
+                    tokens.text_faint,
+                );
+            }
+        });
+        let mut clicked_day: Option<NaiveDate> = None;
+        for row_start in (0..cell_count).step_by(7) {
+            ui.horizontal(|ui| {
+                ui.add_space(14.0);
+                for offset in 0..7usize {
+                    let date = start + chrono::Duration::days((row_start + offset) as i64);
+                    let in_month = !self.timesheet_monthly
+                        || date.month() == self
+                            .timesheet_month
+                            .unwrap_or_else(|| {
+                                NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
+                            })
+                            .month();
+                    let total = totals.get(&date).copied().unwrap_or(0);
+                    let is_today = date == today;
+                    let is_selected = self.timesheet_selected_day == Some(date);
+                    let (rect, resp) =
+                        ui.allocate_exact_size(egui::vec2(cell_w, 30.0), Sense::click());
+                    if is_selected {
+                        ui.painter().rect_filled(
+                            rect.shrink(1.0),
+                            CornerRadius::same(RADIUS_SM),
+                            tokens.accent,
+                        );
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(
+                            rect.shrink(1.0),
+                            CornerRadius::same(RADIUS_SM),
+                            tokens.panel_hover,
+                        );
+                    }
+                    let day_color = if is_selected {
+                        Color32::WHITE
+                    } else if !in_month {
+                        tokens.text_faint
+                    } else if is_today {
+                        tokens.accent
+                    } else {
+                        tokens.text
+                    };
+                    ui.painter().text(
+                        egui::pos2(rect.center().x, rect.top() + 8.0),
+                        Align2::CENTER_CENTER,
+                        date.day().to_string(),
+                        fonts::medium(10.5),
+                        day_color,
+                    );
+                    if total > 0 {
+                        ui.painter().text(
+                            egui::pos2(rect.center().x, rect.top() + 21.0),
+                            Align2::CENTER_CENTER,
+                            format_duration(total),
+                            fonts::regular(8.5),
+                            if is_selected {
+                                Color32::WHITE
+                            } else {
+                                tokens.text_faint
+                            },
+                        );
+                    }
+                    resp.clone().widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            true,
+                            format!(
+                                "Day {} tracked {}",
+                                date.format("%Y-%m-%d"),
+                                if total > 0 {
+                                    format_duration(total)
+                                } else {
+                                    "nothing".to_owned()
+                                }
+                            ),
+                        )
+                    });
+                    if resp.clicked() && total > 0 {
+                        clicked_day = Some(date);
+                    }
+                }
+            });
+        }
+        if let Some(date) = clicked_day {
+            self.timesheet_selected_day = if self.timesheet_selected_day == Some(date) {
+                None
+            } else {
+                Some(date)
+            };
+        }
+    }
 }
 
 fn show_timesheet_summary(ui: &mut Ui, tokens: &Tokens, sheet: &TimeSheet<'_>) {
@@ -8460,6 +11365,7 @@ fn comment_toolbar(
     actions: &mut Vec<CommentAction>,
     open_tools: &mut Option<String>,
     visible: bool,
+    following_thread: bool,
 ) {
     let (more_rect, more) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
     more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Comment actions"));
@@ -8487,6 +11393,28 @@ fn comment_toolbar(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
         .show(|ui| {
             widgets::menu_ui(ui, tokens);
+            if !is_reply {
+                let follow_label = if following_thread {
+                    "Unfollow thread"
+                } else {
+                    "Follow thread"
+                };
+                if widgets::menu_item_selected(
+                    ui,
+                    tokens,
+                    Icon::Eye,
+                    follow_label,
+                    tokens.text,
+                    following_thread,
+                )
+                .clicked()
+                {
+                    actions.push(CommentAction::ToggleFollow(
+                        comment.id.clone(),
+                        !following_thread,
+                    ));
+                }
+            }
             if widgets::menu_item(ui, tokens, Icon::Pencil, "Edit comment", tokens.text).clicked() {
                 actions.push(CommentAction::Edit(comment.id.clone()));
             }
@@ -8695,7 +11623,7 @@ fn collect_subtask_rows(
     engine: &Engine,
     parent: &str,
     depth: usize,
-    out: &mut Vec<(String, String, bool, usize)>,
+    out: &mut Vec<(String, String, bool, usize, Vec<String>, Option<chrono::NaiveDate>)>,
 ) {
     let mut visited = BTreeSet::from([parent.to_owned()]);
     collect_subtask_rows_inner(engine, parent, depth, out, &mut visited);
@@ -8705,7 +11633,7 @@ fn collect_subtask_rows_inner(
     engine: &Engine,
     parent: &str,
     depth: usize,
-    out: &mut Vec<(String, String, bool, usize)>,
+    out: &mut Vec<(String, String, bool, usize, Vec<String>, Option<chrono::NaiveDate>)>,
     visited: &mut BTreeSet<String>,
 ) {
     for task in engine.subtasks(parent) {
@@ -8716,7 +11644,14 @@ fn collect_subtask_rows_inner(
         if !visited.insert(key.clone()) {
             continue;
         }
-        out.push((key.clone(), task.title.clone(), task.is_done(), depth));
+        out.push((
+            key.clone(),
+            task.title.clone(),
+            task.is_done(),
+            depth,
+            task.assignees.clone(),
+            task.due_date,
+        ));
         collect_subtask_rows_inner(engine, &key, depth + 1, out, visited);
     }
 }
@@ -9033,14 +11968,22 @@ fn parse_field_input(field: &FieldDef, raw: &str) -> Result<Option<FieldValue>, 
                 Err(format!("'{}' needs an email address.", field.name))
             }
         }
-        FieldKind::Number | FieldKind::Currency | FieldKind::Progress | FieldKind::Rating => {
+        FieldKind::Number
+        | FieldKind::Currency
+        | FieldKind::Progress
+        | FieldKind::Percent
+        | FieldKind::Rating => {
             let number = raw
+                .trim_end_matches('%')
+                .trim()
                 .parse::<f64>()
                 .map_err(|_| format!("'{}' needs a number.", field.name))?;
             if !number.is_finite() {
                 return Err(format!("'{}' needs a finite number.", field.name));
             }
-            if field.kind == FieldKind::Progress && !(0.0..=100.0).contains(&number) {
+            if matches!(field.kind, FieldKind::Progress | FieldKind::Percent)
+                && !(0.0..=100.0).contains(&number)
+            {
                 return Err(format!("'{}' must be between 0 and 100.", field.name));
             }
             if field.kind == FieldKind::Rating && !(0.0..=5.0).contains(&number) {
@@ -9053,10 +11996,19 @@ fn parse_field_input(field: &FieldDef, raw: &str) -> Result<Option<FieldValue>, 
                 .map_err(|_| format!("'{}' needs a date like 2026-12-01.", field.name))?;
             Ok(Some(FieldValue::Text(raw.to_owned())))
         }
+        FieldKind::DateRange => maham_engine::DateRangeValue::parse(raw)
+            .map(|range| Some(FieldValue::Text(range.canonical())))
+            .map_err(|error| format!("{}: {}", field.name, error.message())),
         FieldKind::Location => LocationValue::parse(raw)
             .map(|location| Some(FieldValue::Text(location.canonical())))
             .map_err(|error| format!("{}: {}", field.name, error.message())),
-        FieldKind::Select | FieldKind::Labels | FieldKind::Checkbox => Ok(None),
+        FieldKind::Select
+        | FieldKind::Labels
+        | FieldKind::Checkbox
+        | FieldKind::People
+        | FieldKind::Relationship
+        | FieldKind::Formula
+        | FieldKind::Rollup => Ok(None),
     }
 }
 

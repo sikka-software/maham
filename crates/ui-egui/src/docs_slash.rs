@@ -1,10 +1,8 @@
 //! Docs slash commands and Markdown typing shortcuts.
 //!
-//! The Doc editor edits plain Markdown source, so slash commands and shortcuts
-//! only ever transform text. The pure helpers in this module are shared with
-//! the task editor where practical; the floating slash menu itself is currently
-//! Docs-only because the task inspector's compact notes field has no caret
-//! anchor of its own.
+//! The Doc and task-description editors edit plain Markdown source, so slash
+//! commands and shortcuts only ever transform text. The floating slash menu,
+//! mention picker, and line shortcuts are shared by both editors.
 //!
 //! Typing `/` opens the menu only at the start of a line or after whitespace.
 //! Fenced code, inline code, URLs, and mid-word slashes never trigger it.

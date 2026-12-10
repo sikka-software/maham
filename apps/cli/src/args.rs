@@ -65,6 +65,24 @@ pub enum Command {
     },
     /// Commit task changes and sync with Git.
     SyncGit,
+    /// Import tasks from a CSV, JSON, Markdown, or ICS file.
+    Import {
+        /// File to import.
+        file: PathBuf,
+        /// Force the format: csv, json, markdown, or ics.
+        #[arg(long)]
+        format: Option<String>,
+    },
+    /// Export tasks to a folder as CSV or JSON.
+    Export {
+        /// Destination folder.
+        destination: PathBuf,
+        /// Format: csv or json.
+        #[arg(long, default_value = "csv")]
+        format: String,
+    },
+    /// Create a timestamped workspace backup.
+    Backup,
     /// Print machine-readable command definitions as JSON.
     Tools,
 }
