@@ -24,5 +24,11 @@ assert_widget "New form name"
 click "Chat"
 assert_widget "Chat message"
 click "Home"
+click "Spaces"
+click "Errands"
+click_nth "Calendar" 1
+assert_widget "Calendar Glance"
+assert_widget "Mini calendar"
+click "Home"
 assert_widget "All Tasks"
 shot accessibility-home

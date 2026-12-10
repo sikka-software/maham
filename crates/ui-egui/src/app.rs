@@ -12,12 +12,11 @@ use egui::{
     StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo,
 };
 use maham_engine::{
-    day_delta, list_folder, list_name, list_space, list_subfolder, shift_date, ColumnConfig,
-    ChatMessage, Command, CompletionWarnings, conditions_and_groups_match, DueFilter,
-    DuplicateOptions, Engine, FieldDef, FieldKind, FieldValue, Filter, FilterCondition,
-    GitStatus, ListFilter, Priority, SearchFilters, SearchHit, SearchKind,
-    SpaceMeta, Status, StatusDef, Task, TaskPatch, TaskTypeDef, Theme, ViewKind, ViewSettings,
-    COL_TITLE,
+    conditions_and_groups_match, day_delta, list_folder, list_name, list_space, list_subfolder,
+    shift_date, ChatMessage, ColumnConfig, Command, CompletionWarnings, DueFilter,
+    DuplicateOptions, Engine, FieldDef, FieldKind, FieldValue, Filter, FilterCondition, GitStatus,
+    ListFilter, Priority, SearchFilters, SearchHit, SearchKind, SpaceMeta, Status, StatusDef, Task,
+    TaskPatch, TaskTypeDef, Theme, ViewKind, ViewSettings, COL_TITLE,
 };
 
 use crate::app_lock::AppLock;
@@ -33,7 +32,6 @@ use crate::docs_slash::{self, SlashCommand, SlashResult};
 use crate::duplicate::{self, DuplicateDialogState};
 use crate::editor::{DueShiftRequest, EditorOptions, EditorState, PendingStatusChange};
 use crate::folder_overview::{FolderOverview, FolderOverviewAction};
-use crate::space_overview::{SpaceOverview, SpaceOverviewAction};
 use crate::fonts;
 use crate::gallery::{self, GalleryCard, GalleryCardAction, GalleryCardCover, GallerySize};
 use crate::list_overview::{ListOverview, ListOverviewAction};
@@ -51,6 +49,7 @@ use crate::settings::{
     USER_GUIDE_URL,
 };
 use crate::shortcuts::{self, ShortcutAction};
+use crate::space_overview::{SpaceOverview, SpaceOverviewAction};
 use crate::statuses::StatusManager;
 use crate::table;
 use crate::tags::TagManager;
@@ -173,14 +172,34 @@ const DASHBOARD_CARD_DEFS: [(&str, &str, &str); 26] = [
     ),
     ("notes", "Notes", "A local note saved with preferences"),
     ("bookmark", "Bookmark", "A saved link with a title"),
-    ("in_progress", "Tasks in progress", "Open tasks actively being worked on"),
+    (
+        "in_progress",
+        "Tasks in progress",
+        "Open tasks actively being worked on",
+    ),
     ("closed_summary", "Closed tasks", "Recently completed tasks"),
-    ("whos_behind", "Who's behind", "Most overdue open work per person"),
-    ("worked_on", "Worked on", "Tasks closed in the last seven days"),
-    ("workspace_points", "Workspace points", "Sprint points earned and remaining"),
+    (
+        "whos_behind",
+        "Who's behind",
+        "Most overdue open work per person",
+    ),
+    (
+        "worked_on",
+        "Worked on",
+        "Tasks closed in the last seven days",
+    ),
+    (
+        "workspace_points",
+        "Workspace points",
+        "Sprint points earned and remaining",
+    ),
     ("table_card", "Table", "A compact task table"),
     ("discussion", "Discussion", "Latest Chat messages"),
-    ("sprint_progress", "Sprint progress", "Points done per sprint"),
+    (
+        "sprint_progress",
+        "Sprint progress",
+        "Points done per sprint",
+    ),
     ("view_embed", "Embedded view", "A live saved view preview"),
 ];
 
@@ -767,9 +786,9 @@ fn dashboard_card_filter(config: &DashboardCardConfig) -> DashboardFilters {
     DashboardFilters {
         status: config.status.clone(),
         priority: config.priority.as_deref().and_then(|key| {
-            Priority::ALL
-                .into_iter()
-                .find(|p| p.as_str().eq_ignore_ascii_case(key) || p.label().eq_ignore_ascii_case(key))
+            Priority::ALL.into_iter().find(|p| {
+                p.as_str().eq_ignore_ascii_case(key) || p.label().eq_ignore_ascii_case(key)
+            })
         }),
         assignee: config.assignee.clone(),
         list: config.list.as_deref().and_then(decode_card_list),
@@ -801,9 +820,7 @@ fn encode_card_list(filter: &ListFilter) -> Option<String> {
         ListFilter::Any => None,
         ListFilter::Inbox => Some("inbox".to_owned()),
         ListFilter::Space(space) => Some(format!("space:{space}")),
-        ListFilter::Folder { space, folder } => {
-            Some(format!("folder:{space}/{folder}"))
-        }
+        ListFilter::Folder { space, folder } => Some(format!("folder:{space}/{folder}")),
         ListFilter::List(key) => Some(format!("list:{key}")),
     }
 }
@@ -1267,11 +1284,7 @@ impl MediaHost for DocsMediaHost<'_> {
             .map(|task| {
                 let due = match task.due_date {
                     Some(date) => match task.due_time {
-                        Some(time) => format!(
-                            "{} {}",
-                            date.format("%b %-d"),
-                            time.format("%H:%M")
-                        ),
+                        Some(time) => format!("{} {}", date.format("%b %-d"), time.format("%H:%M")),
                         None => date.format("%b %-d").to_string(),
                     },
                     None => "No due date".to_owned(),
@@ -1608,6 +1621,23 @@ impl MahamApp {
                 app.task_expanded = true;
                 app.editor.set_expanded(true);
             }
+        }
+        if let Some(id) = app.platform.initial_doc() {
+            app.open_docs();
+            app.select_doc(&id);
+        }
+        if let Some(view_id) = app.platform.initial_view() {
+            app.open_saved_view(&view_id);
+        }
+        if let Some(location) = app.platform.initial_location() {
+            if let Some(list) = location.strip_prefix("list:") {
+                app.show_search_location(ListFilter::List(list.to_owned()));
+            } else if let Some(space) = location.strip_prefix("space:") {
+                app.show_search_location(ListFilter::Space(space.to_owned()));
+            }
+        }
+        if app.platform.initial_dashboard() {
+            app.open_dashboard();
         }
         app
     }
@@ -6744,10 +6774,12 @@ impl MahamApp {
                     {
                         self.open_automations();
                     }
-                    if rail_item(ui, &tokens, Icon::List, "Forms", self.forms_view, None).clicked() {
+                    if rail_item(ui, &tokens, Icon::List, "Forms", self.forms_view, None).clicked()
+                    {
                         self.open_forms();
                     }
-                    if rail_item(ui, &tokens, Icon::Comment, "Chat", self.chat_view, None).clicked() {
+                    if rail_item(ui, &tokens, Icon::Comment, "Chat", self.chat_view, None).clicked()
+                    {
                         self.open_chat();
                     }
                     if rail_item(ui, &tokens, Icon::Flag, "Sprints", self.sprints_view, None)
@@ -8132,8 +8164,7 @@ impl MahamApp {
                     .cloned()
                     .collect();
                 for space in &spaces {
-                    let space_matches =
-                        searching && space.to_lowercase().contains(&query);
+                    let space_matches = searching && space.to_lowercase().contains(&query);
                     let space_lists: Vec<(String, usize)> = summaries
                         .iter()
                         .filter(|(key, _)| list_space(key) == Some(space.as_str()))
@@ -8154,8 +8185,7 @@ impl MahamApp {
                                 || space_matches
                                 || list_name(folder).to_lowercase().contains(&query)
                                 || summaries.iter().any(|(key, _)| {
-                                    list_folder(key).as_deref()
-                                        == Some(list_name(folder))
+                                    list_folder(key).as_deref() == Some(list_name(folder))
                                         && list_name(key).to_lowercase().contains(&query)
                                 })
                         })
@@ -8166,8 +8196,7 @@ impl MahamApp {
                         .filter(|(key, _)| list_folder(key).is_none())
                         .cloned()
                         .collect();
-                    let collapsed =
-                        !searching && self.collapsed_spaces.contains(space);
+                    let collapsed = !searching && self.collapsed_spaces.contains(space);
                     let selected = !self.prefs.board_view
                         && self.engine.list_filter() == &ListFilter::Space(space.clone());
                     let row = sidebar_indented_space_row(
@@ -8442,9 +8471,9 @@ impl MahamApp {
                         for (key, count) in &folder_lists {
                             let name = list_name(key);
                             visible_lists.push(key.clone());
-                            let selected =
-                                self.engine.list_filter() == &ListFilter::List(key.clone())
-                                    || self.sidebar_selected_lists.contains(key);
+                            let selected = self.engine.list_filter()
+                                == &ListFilter::List(key.clone())
+                                || self.sidebar_selected_lists.contains(key);
                             let list_row = sidebar_list_row_at(
                                 ui,
                                 tokens,
@@ -8576,7 +8605,10 @@ impl MahamApp {
         self.sidebar_visible_lists = visible_lists.clone();
         if let Some((from, target, after)) = pending_space_reorder {
             let mut order: Vec<String> = self.engine.spaces().to_vec();
-            if let Some(position) = order.iter().position(|space| space.eq_ignore_ascii_case(&from)) {
+            if let Some(position) = order
+                .iter()
+                .position(|space| space.eq_ignore_ascii_case(&from))
+            {
                 let dragged = order.remove(position);
                 let target_position = order
                     .iter()
@@ -8589,7 +8621,9 @@ impl MahamApp {
                 }
                 .min(order.len());
                 order.insert(insert_at, dragged);
-                let _ = self.engine.execute(Command::SetSpaceOrder { spaces: order });
+                let _ = self
+                    .engine
+                    .execute(Command::SetSpaceOrder { spaces: order });
             }
         }
 
@@ -8635,8 +8669,7 @@ impl MahamApp {
                         if left {
                             self.collapsed_spaces.insert(space.to_owned());
                             if let Some(folder) = list_folder(key) {
-                                self.collapsed_folders
-                                    .insert(format!("{space}/{folder}"));
+                                self.collapsed_folders.insert(format!("{space}/{folder}"));
                             }
                         } else {
                             self.collapsed_spaces.remove(space);
@@ -8662,12 +8695,9 @@ impl MahamApp {
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    RichText::new(format!(
-                        "{} selected",
-                        selected.len()
-                    ))
-                    .font(fonts::medium(11.5))
-                    .color(tokens.text),
+                    RichText::new(format!("{} selected", selected.len()))
+                        .font(fonts::medium(11.5))
+                        .color(tokens.text),
                 );
                 if widgets::button(ui, tokens, "Archive", ButtonStyle::Secondary, false)
                     .accessible_name("Archive selected lists")
@@ -9500,10 +9530,20 @@ impl MahamApp {
                 ui.label(
                     RichText::new(if form.open { "Open" } else { "Closed" })
                         .font(fonts::regular(11.0))
-                        .color(if form.open { tokens.success } else { tokens.text_faint }),
+                        .color(if form.open {
+                            tokens.success
+                        } else {
+                            tokens.text_faint
+                        }),
                 );
-                if widgets::button(ui, tokens, if form.open { "Close" } else { "Open" }, ButtonStyle::Ghost, false)
-                    .clicked()
+                if widgets::button(
+                    ui,
+                    tokens,
+                    if form.open { "Close" } else { "Open" },
+                    ButtonStyle::Ghost,
+                    false,
+                )
+                .clicked()
                 {
                     let mut updated = form.clone();
                     updated.open = !updated.open;
@@ -9544,10 +9584,10 @@ impl MahamApp {
         if let Some(id) = export_form {
             if self.platform.supports_file_export() {
                 if let Some(destination) = self.platform.pick_export_folder() {
-                    match self
-                        .engine
-                        .execute(Command::ExportFormHtml { form_id: id, destination })
-                    {
+                    match self.engine.execute(Command::ExportFormHtml {
+                        form_id: id,
+                        destination,
+                    }) {
                         Ok(outcome) => {
                             if let Some(notice) = outcome.notice {
                                 self.toast.success(notice);
@@ -9557,15 +9597,18 @@ impl MahamApp {
                     }
                 }
             } else {
-                self.toast.info("Exporting is only available in the desktop app");
+                self.toast
+                    .info("Exporting is only available in the desktop app");
             }
         }
 
-        if let Some(form) = self
-            .form_selected
-            .clone()
-            .and_then(|id| self.engine.forms().iter().find(|form| form.id == id).cloned())
-        {
+        if let Some(form) = self.form_selected.clone().and_then(|id| {
+            self.engine
+                .forms()
+                .iter()
+                .find(|form| form.id == id)
+                .cloned()
+        }) {
             ui.add_space(16.0);
             ui.separator();
             ui.add_space(10.0);
@@ -9783,15 +9826,38 @@ impl MahamApp {
                     );
                 }
                 for root in roots {
-                    self.chat_message_row(ui, tokens, root, 0.0, &mut react, &mut reply_to, &mut delete_message, &mut task_from);
-                    for reply in messages.iter().filter(|m| m.parent.as_deref() == Some(root.id.as_str())) {
-                        self.chat_message_row(ui, tokens, reply, 28.0, &mut react, &mut reply_to, &mut delete_message, &mut task_from);
+                    self.chat_message_row(
+                        ui,
+                        tokens,
+                        root,
+                        0.0,
+                        &mut react,
+                        &mut reply_to,
+                        &mut delete_message,
+                        &mut task_from,
+                    );
+                    for reply in messages
+                        .iter()
+                        .filter(|m| m.parent.as_deref() == Some(root.id.as_str()))
+                    {
+                        self.chat_message_row(
+                            ui,
+                            tokens,
+                            reply,
+                            28.0,
+                            &mut react,
+                            &mut reply_to,
+                            &mut delete_message,
+                            &mut task_from,
+                        );
                     }
                     ui.add_space(6.0);
                 }
             });
         if let Some((message, emoji)) = react {
-            let _ = self.engine.execute(Command::ToggleChatMessageReaction { message, emoji });
+            let _ = self
+                .engine
+                .execute(Command::ToggleChatMessageReaction { message, emoji });
         }
         if let Some(parent) = reply_to {
             self.chat_thread_parent = Some(parent);
@@ -9803,7 +9869,13 @@ impl MahamApp {
             }
         }
         if let Some(body) = task_from {
-            let title: String = body.lines().next().unwrap_or("").chars().take(100).collect();
+            let title: String = body
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(100)
+                .collect();
             let list = match self.engine.list_filter() {
                 ListFilter::List(key) => Some(key.clone()),
                 _ => None,
@@ -10066,14 +10138,23 @@ impl MahamApp {
             }
             let mut status_change: Option<String> = None;
             ui.horizontal(|ui| {
-                if widgets::button(ui, tokens, "Activate", ButtonStyle::Secondary, false).clicked() {
+                if widgets::button(ui, tokens, "Activate", ButtonStyle::Secondary, false).clicked()
+                {
                     status_change = Some("active".to_owned());
                 }
-                if widgets::button(ui, tokens, "Close sprint", ButtonStyle::Secondary, false).clicked() {
+                if widgets::button(ui, tokens, "Close sprint", ButtonStyle::Secondary, false)
+                    .clicked()
+                {
                     status_change = Some("closed".to_owned());
                 }
-                if widgets::button(ui, tokens, "Move unfinished to backlog", ButtonStyle::Ghost, false)
-                    .clicked()
+                if widgets::button(
+                    ui,
+                    tokens,
+                    "Move unfinished to backlog",
+                    ButtonStyle::Ghost,
+                    false,
+                )
+                .clicked()
                 {
                     for task in self.engine.tasks().to_vec() {
                         if task.sprint.as_deref() == Some(sprint.id.as_str()) && !task.is_done() {
@@ -10083,13 +10164,16 @@ impl MahamApp {
                             });
                         }
                     }
-                    self.toast.success("Unfinished tasks moved back to the backlog");
+                    self.toast
+                        .success("Unfinished tasks moved back to the backlog");
                 }
             });
             if let Some(status) = status_change {
                 let mut updated = sprint.clone();
                 updated.status = status;
-                let _ = self.engine.execute(Command::UpdateSprint { sprint: updated });
+                let _ = self
+                    .engine
+                    .execute(Command::UpdateSprint { sprint: updated });
             }
 
             ui.add_space(14.0);
@@ -10108,7 +10192,9 @@ impl MahamApp {
                                 .font(fonts::regular(12.0))
                                 .color(tokens.text),
                         );
-                        if widgets::button(ui, tokens, "Remove", ButtonStyle::Ghost, false).clicked() {
+                        if widgets::button(ui, tokens, "Remove", ButtonStyle::Ghost, false)
+                            .clicked()
+                        {
                             remove_from_sprint = Some(task.key());
                         }
                     });
@@ -10140,10 +10226,9 @@ impl MahamApp {
                 }
             }
             if let Some(key) = remove_from_sprint {
-                let _ = self.engine.execute(Command::SetTaskSprint {
-                    key,
-                    sprint: None,
-                });
+                let _ = self
+                    .engine
+                    .execute(Command::SetTaskSprint { key, sprint: None });
             }
             if let Some(key) = add_to_sprint {
                 let _ = self.engine.execute(Command::SetTaskSprint {
@@ -11976,6 +12061,7 @@ impl MahamApp {
             .map(|person| docs_slash::Mention {
                 name: person.name.clone(),
                 color: person.color.clone(),
+                insert: None,
             })
             .collect();
         let author = self
@@ -12411,11 +12497,13 @@ impl MahamApp {
         // Ctrl/Cmd+Shift+Up/Down selects whole blocks, growing the
         // selection one block at a time in that direction.
         if !self.doc_slash_open && !self.doc_mention_open {
-            let downwards = ctx
-                .input_mut(|input| input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::ArrowDown));
+            let downwards = ctx.input_mut(|input| {
+                input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::ArrowDown)
+            });
             let upwards = !downwards
-                && ctx
-                    .input_mut(|input| input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::ArrowUp));
+                && ctx.input_mut(|input| {
+                    input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::ArrowUp)
+                });
             if downwards || upwards {
                 if let Some(selection) = self.doc_selection {
                     if let Some(range) = crate::markdown_format::extend_block_selection(
@@ -12425,12 +12513,12 @@ impl MahamApp {
                     ) {
                         self.doc_selection = Some(range);
                         if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
-                            state.cursor.set_char_range(Some(
-                                egui::text::CCursorRange::two(
+                            state
+                                .cursor
+                                .set_char_range(Some(egui::text::CCursorRange::two(
                                     egui::text::CCursor::new(range.0),
                                     egui::text::CCursor::new(range.1),
-                                ),
-                            ));
+                                )));
                             state.store(ctx, id);
                         }
                     }
@@ -12547,12 +12635,9 @@ impl MahamApp {
     }
 
     fn handle_doc_mention_keys(&mut self, ctx: &egui::Context) {
-        let people: Vec<String> = self
-            .engine
-            .people()
+        let people: Vec<String> = crate::editor::mention_candidates(&self.engine)
             .iter()
-            .filter(|person| person.is_active())
-            .map(|person| person.name.clone())
+            .map(|candidate| candidate.snippet())
             .collect();
         if people.is_empty() {
             if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -12653,7 +12738,11 @@ impl MahamApp {
     }
 
     fn insert_doc_mention(&mut self, ctx: &egui::Context, name: &str) {
-        let snippet = format!("@{name}");
+        let snippet = if name.starts_with('@') || name.starts_with('[') {
+            name.to_owned()
+        } else {
+            format!("@{name}")
+        };
         let selection = self
             .doc_mention_at
             .map(|at| (at, at))
@@ -12728,16 +12817,7 @@ impl MahamApp {
         if !self.doc_mention_open || self.doc_preview {
             return;
         }
-        let people: Vec<docs_slash::Mention> = self
-            .engine
-            .people()
-            .iter()
-            .filter(|person| person.is_active())
-            .map(|person| docs_slash::Mention {
-                name: person.name.clone(),
-                color: person.color.clone(),
-            })
-            .collect();
+        let people: Vec<docs_slash::Mention> = crate::editor::mention_candidates(&self.engine);
         let selected = if people.is_empty() {
             0
         } else {
@@ -12930,9 +13010,9 @@ impl MahamApp {
         match action {
             PreviewAction::OpenUrl(url) => {
                 if let Some(key) = url.strip_prefix("maham://task/") {
-                    let _ = self
-                        .engine
-                        .execute(Command::SelectTask { key: Some(key.to_owned()) });
+                    let _ = self.engine.execute(Command::SelectTask {
+                        key: Some(key.to_owned()),
+                    });
                 } else if let Some(id) = url.strip_prefix("maham://doc/") {
                     self.open_docs();
                     self.select_doc(id);
@@ -12949,9 +13029,31 @@ impl MahamApp {
             PreviewAction::OpenView(view_id) => self.open_saved_view(&view_id),
             PreviewAction::OpenTask(key) => {
                 self.docs_view = false;
-                let _ = self
-                    .engine
-                    .execute(Command::SelectTask { key: Some(key) });
+                let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+            }
+            PreviewAction::AdvanceTaskStatus(key) => {
+                let statuses = self.engine.config().all_statuses();
+                let Some(task) = self.engine.task(&key).cloned() else {
+                    return;
+                };
+                let current = statuses.iter().position(|status| status.id == task.status);
+                let Some(index) = current else { return };
+                let Some(next) = statuses.get(index + 1) else {
+                    self.toast.info("Task is already in the last status");
+                    return;
+                };
+                match self.engine.execute(Command::UpdateTask {
+                    key: key.clone(),
+                    patch: TaskPatch {
+                        status: Some(next.id.clone()),
+                        ..Default::default()
+                    },
+                }) {
+                    Ok(_) => self
+                        .toast
+                        .success(format!("Moved \"{}\" to {}", task.title, next.name)),
+                    Err(err) => self.toast.error(format!("Could not advance status: {err}")),
+                }
             }
             PreviewAction::OpenAsset(path) => {
                 let Some(root) = self
@@ -13193,14 +13295,9 @@ impl MahamApp {
                         .collect();
                     if !linked_tasks.is_empty() {
                         let linked_label = format!("Linked tasks ({})", linked_tasks.len());
-                        let linked_button = widgets::button(
-                            ui,
-                            tokens,
-                            &linked_label,
-                            ButtonStyle::Ghost,
-                            false,
-                        )
-                        .accessible_name("Show tasks linking to this Doc");
+                        let linked_button =
+                            widgets::button(ui, tokens, &linked_label, ButtonStyle::Ghost, false)
+                                .accessible_name("Show tasks linking to this Doc");
                         egui::Popup::menu(&linked_button)
                             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                             .show(|ui| {
@@ -13247,20 +13344,15 @@ impl MahamApp {
                                     self.toast.success(notice);
                                 }
                             }
-                            Err(err) => {
-                                self.toast.error(format!("Could not update following: {err}"))
-                            }
+                            Err(err) => self
+                                .toast
+                                .error(format!("Could not update following: {err}")),
                         }
                     }
                     let followers_label = format!("Followers ({})", doc.watchers.len());
-                    let followers_button = widgets::button(
-                        ui,
-                        tokens,
-                        &followers_label,
-                        ButtonStyle::Ghost,
-                        false,
-                    )
-                    .accessible_name("Manage Doc followers");
+                    let followers_button =
+                        widgets::button(ui, tokens, &followers_label, ButtonStyle::Ghost, false)
+                            .accessible_name("Manage Doc followers");
                     let doc_id = doc.id.clone();
                     let watchers = doc.watchers.clone();
                     egui::Popup::menu(&followers_button)
@@ -13289,25 +13381,20 @@ impl MahamApp {
                                             .font(fonts::regular(12.0))
                                             .color(tokens.text),
                                     );
-                                    ui.with_layout(
-                                        Layout::right_to_left(Align::Center),
-                                        |ui| {
-                                            if widgets::button(
-                                                ui,
-                                                tokens,
-                                                "Remove",
-                                                ButtonStyle::Ghost,
-                                                false,
-                                            )
-                                            .accessible_name(format!(
-                                                "Remove follower {watcher}"
-                                            ))
-                                            .clicked()
-                                            {
-                                                toggle_person = Some(watcher.clone());
-                                            }
-                                        },
-                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if widgets::button(
+                                            ui,
+                                            tokens,
+                                            "Remove",
+                                            ButtonStyle::Ghost,
+                                            false,
+                                        )
+                                        .accessible_name(format!("Remove follower {watcher}"))
+                                        .clicked()
+                                        {
+                                            toggle_person = Some(watcher.clone());
+                                        }
+                                    });
                                 });
                             }
                             ui.separator();
@@ -13320,9 +13407,10 @@ impl MahamApp {
                                 if person.archived || !person.active {
                                     continue;
                                 }
-                                if watchers.iter().any(|watcher| {
-                                    watcher.eq_ignore_ascii_case(&person.name)
-                                }) {
+                                if watchers
+                                    .iter()
+                                    .any(|watcher| watcher.eq_ignore_ascii_case(&person.name))
+                                {
                                     continue;
                                 }
                                 if widgets::menu_item(
@@ -13340,14 +13428,15 @@ impl MahamApp {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 let draft = &mut self.doc_follower_input;
-                                let input = ui.add(
-                                    egui::TextEdit::singleline(draft)
-                                        .font(fonts::regular(12.0))
-                                        .hint_text("Name")
-                                        .desired_width(150.0)
-                                        .id_salt("doc-follower-name"),
-                                )
-                                .accessible_name("New follower name");
+                                let input = ui
+                                    .add(
+                                        egui::TextEdit::singleline(draft)
+                                            .font(fonts::regular(12.0))
+                                            .hint_text("Name")
+                                            .desired_width(150.0)
+                                            .id_salt("doc-follower-name"),
+                                    )
+                                    .accessible_name("New follower name");
                                 let submit = input.lost_focus()
                                     && ui.input(|input| input.key_pressed(egui::Key::Enter));
                                 if submit {
@@ -13386,9 +13475,9 @@ impl MahamApp {
                                             self.toast.success(notice);
                                         }
                                     }
-                                    Err(err) => self.toast.error(format!(
-                                        "Could not update followers: {err}"
-                                    )),
+                                    Err(err) => self
+                                        .toast
+                                        .error(format!("Could not update followers: {err}")),
                                 }
                             }
                         });
@@ -14567,6 +14656,35 @@ impl MahamApp {
                                                     {
                                                         self.doc_preview = false;
                                                     }
+                                                    if widgets::button(
+                                                        ui,
+                                                        tokens,
+                                                        "Open in new window",
+                                                        ButtonStyle::Ghost,
+                                                        false,
+                                                    )
+                                                    .accessible_name("Open Doc in new window")
+                                                    .clicked()
+                                                    {
+                                                        if let Some(id) =
+                                                            self.selected_doc.clone()
+                                                        {
+                                                            let workspace = self
+                                                                .engine
+                                                                .workspace()
+                                                                .and_then(|workspace| {
+                                                                    workspace.root.clone()
+                                                                });
+                                                            if !self.platform.open_doc_window(
+                                                                workspace.as_deref(),
+                                                                &id,
+                                                            ) {
+                                                                self.toast.info(
+                                                                    "Opening windows is only available in the desktop app",
+                                                                );
+                                                            }
+                                                        }
+                                                    }
                                                 },
                                             );
                                         } else {
@@ -14755,6 +14873,7 @@ impl MahamApp {
                                             .map(|person| docs_slash::Mention {
                                                 name: person.name.clone(),
                                                 color: person.color.clone(),
+                                                insert: None,
                                             })
                                             .collect();
                                         let mut actions = Vec::new();
@@ -15343,6 +15462,25 @@ impl MahamApp {
                     .clicked()
                 {
                     self.dashboard_cards_open = true;
+                }
+                if widgets::button(
+                    ui,
+                    tokens,
+                    "Open in new window",
+                    ButtonStyle::Ghost,
+                    false,
+                )
+                .accessible_name("Open dashboard in new window")
+                .clicked()
+                {
+                    let workspace = self
+                        .engine
+                        .workspace()
+                        .and_then(|workspace| workspace.root.clone());
+                    if !self.platform.open_dashboard_window(workspace.as_deref()) {
+                        self.toast
+                            .info("Opening windows is only available in the desktop app");
+                    }
                 }
                 let templates = widgets::button(ui, tokens, "Templates", ButtonStyle::Ghost, false);
                 egui::Popup::menu(&templates).show(|ui| {
@@ -16243,116 +16381,145 @@ impl MahamApp {
                     egui::vec2(ui.available_width(), height),
                     Layout::top_down(Align::Min),
                     |ui| {
-                if height > 0.0 {
-                    ui.set_min_height(height);
-                }
-                match config.kind.as_str() {
-                    "status_donut" => self.dashboard_status_donut_card(
-                        ui,
-                        tokens,
-                        tasks,
-                        drill,
-                        remove_card,
-                        &config.id,
-                        duplicate_card,
-                        wide_card,
-                        config.wide,
-                        height,
-                    ),
-                    "priority_bars" => self.dashboard_priority_bars_card(
-                        ui,
-                        tokens,
-                        tasks,
-                        drill,
-                        remove_card,
-                        &config.id,
-                        duplicate_card,
-                        wide_card,
-                        config.wide,
-                        height,
-                    ),
-                    "assignee_stack" => self.dashboard_assignee_stack_card(
-                        ui,
-                        tokens,
-                        tasks,
-                        drill,
-                        remove_card,
-                        &config.id,
-                        duplicate_card,
-                        wide_card,
-                        config.wide,
-                        height,
-                    ),
-                    "status_timeline" => self.dashboard_status_timeline_card(
-                        ui,
-                        tokens,
-                        tasks,
-                        remove_card,
-                        &config.id,
-                        duplicate_card,
-                        wide_card,
-                        config.wide,
-                        height,
-                    ),
-                    "time_tracked" => self.dashboard_time_tracked_card(
-                        ui,
-                        tokens,
-                        tasks,
-                        remove_card,
-                        &config.id,
-                        duplicate_card,
-                        wide_card,
-                        config.wide,
-                        height,
-                    ),
-                    "status" => self.dashboard_status_card(ui, tokens, tasks, drill, height),
-                    "priority" => self.dashboard_priority_card(ui, tokens, tasks, drill, height),
-                    "workload" => self.dashboard_workload_card(ui, tokens, tasks, drill, height),
-                    "activity" => self.dashboard_activity_card(ui, tokens, tasks, height),
-                    "goals" => self.dashboard_goals_card(ui, tokens, open_goals, height),
-                    "tags" => self.dashboard_tags_card(ui, tokens, tasks, drill, height),
-                    "completed_week" => {
-                        self.dashboard_completed_week_card(ui, tokens, tasks, drill, height)
-                    }
-                    "status_workload" => {
-                        self.dashboard_status_workload_card(ui, tokens, tasks, drill, height)
-                    }
-                    "assignment" => self.dashboard_assignment_card(ui, tokens, tasks, height),
-                    "in_progress" => {
-                        self.dashboard_task_list_card(ui, tokens, "Tasks in progress", tasks, height, |task| {
-                            task.status_kind == Status::InProgress
-                        })
-                    }
-                    "closed_summary" => {
-                        self.dashboard_task_list_card(ui, tokens, "Closed tasks", tasks, height, |task| {
-                            task.is_done()
-                        })
-                    }
-                    "worked_on" => {
-                        let week_ago = self.engine.today() - chrono::Duration::days(7);
-                        self.dashboard_task_list_card(ui, tokens, "Worked on (7 days)", tasks, height, |task| {
-                            task.closed_at.is_some_and(|closed| closed.date_naive() >= week_ago)
-                        })
-                    }
-                    "whos_behind" => self.dashboard_whos_behind_card(ui, tokens, tasks, height),
-                    "workspace_points" => {
-                        self.dashboard_points_card(ui, tokens, tasks, height)
-                    }
-                    "table_card" => {
-                        self.dashboard_task_list_card(ui, tokens, "Tasks", tasks, height, |_| true)
-                    }
-                    "discussion" => self.dashboard_discussion_card(ui, tokens, height),
-                    "sprint_progress" => {
-                        self.dashboard_sprint_progress_card(ui, tokens, height)
-                    }
-                    "view_embed" => {
-                        self.dashboard_view_embed_card(ui, tokens, config, height)
-                    }
-                    "notes" => self.dashboard_notes_card(ui, tokens, height),
-                    "bookmark" => self.dashboard_bookmark_card(ui, tokens, height),
-                    _ => {}
-                }
-            })
+                        if height > 0.0 {
+                            ui.set_min_height(height);
+                        }
+                        match config.kind.as_str() {
+                            "status_donut" => self.dashboard_status_donut_card(
+                                ui,
+                                tokens,
+                                tasks,
+                                drill,
+                                remove_card,
+                                &config.id,
+                                duplicate_card,
+                                wide_card,
+                                config.wide,
+                                height,
+                            ),
+                            "priority_bars" => self.dashboard_priority_bars_card(
+                                ui,
+                                tokens,
+                                tasks,
+                                drill,
+                                remove_card,
+                                &config.id,
+                                duplicate_card,
+                                wide_card,
+                                config.wide,
+                                height,
+                            ),
+                            "assignee_stack" => self.dashboard_assignee_stack_card(
+                                ui,
+                                tokens,
+                                tasks,
+                                drill,
+                                remove_card,
+                                &config.id,
+                                duplicate_card,
+                                wide_card,
+                                config.wide,
+                                height,
+                            ),
+                            "status_timeline" => self.dashboard_status_timeline_card(
+                                ui,
+                                tokens,
+                                tasks,
+                                remove_card,
+                                &config.id,
+                                duplicate_card,
+                                wide_card,
+                                config.wide,
+                                height,
+                            ),
+                            "time_tracked" => self.dashboard_time_tracked_card(
+                                ui,
+                                tokens,
+                                tasks,
+                                remove_card,
+                                &config.id,
+                                duplicate_card,
+                                wide_card,
+                                config.wide,
+                                height,
+                            ),
+                            "status" => {
+                                self.dashboard_status_card(ui, tokens, tasks, drill, height)
+                            }
+                            "priority" => {
+                                self.dashboard_priority_card(ui, tokens, tasks, drill, height)
+                            }
+                            "workload" => {
+                                self.dashboard_workload_card(ui, tokens, tasks, drill, height)
+                            }
+                            "activity" => self.dashboard_activity_card(ui, tokens, tasks, height),
+                            "goals" => self.dashboard_goals_card(ui, tokens, open_goals, height),
+                            "tags" => self.dashboard_tags_card(ui, tokens, tasks, drill, height),
+                            "completed_week" => {
+                                self.dashboard_completed_week_card(ui, tokens, tasks, drill, height)
+                            }
+                            "status_workload" => self
+                                .dashboard_status_workload_card(ui, tokens, tasks, drill, height),
+                            "assignment" => {
+                                self.dashboard_assignment_card(ui, tokens, tasks, height)
+                            }
+                            "in_progress" => self.dashboard_task_list_card(
+                                ui,
+                                tokens,
+                                "Tasks in progress",
+                                tasks,
+                                height,
+                                |task| task.status_kind == Status::InProgress,
+                            ),
+                            "closed_summary" => self.dashboard_task_list_card(
+                                ui,
+                                tokens,
+                                "Closed tasks",
+                                tasks,
+                                height,
+                                |task| task.is_done(),
+                            ),
+                            "worked_on" => {
+                                let week_ago = self.engine.today() - chrono::Duration::days(7);
+                                self.dashboard_task_list_card(
+                                    ui,
+                                    tokens,
+                                    "Worked on (7 days)",
+                                    tasks,
+                                    height,
+                                    |task| {
+                                        task.closed_at
+                                            .is_some_and(|closed| closed.date_naive() >= week_ago)
+                                    },
+                                )
+                            }
+                            "whos_behind" => {
+                                self.dashboard_whos_behind_card(ui, tokens, tasks, height)
+                            }
+                            "workspace_points" => {
+                                self.dashboard_points_card(ui, tokens, tasks, height)
+                            }
+                            "table_card" => self.dashboard_task_list_card(
+                                ui,
+                                tokens,
+                                "Tasks",
+                                tasks,
+                                height,
+                                |_| true,
+                            ),
+                            "discussion" => self.dashboard_discussion_card(ui, tokens, height),
+                            "sprint_progress" => {
+                                self.dashboard_sprint_progress_card(ui, tokens, height)
+                            }
+                            "view_embed" => {
+                                self.dashboard_view_embed_card(ui, tokens, config, height)
+                            }
+                            "notes" => self.dashboard_notes_card(ui, tokens, height),
+                            "bookmark" => self.dashboard_bookmark_card(ui, tokens, height),
+                            _ => {}
+                        }
+                    },
+                )
             })
             .inner;
         if !had_drill {
@@ -16384,22 +16551,15 @@ impl MahamApp {
             for offset in [0.0, 4.0, 8.0] {
                 ui.painter().line_segment(
                     [
-                        egui::pos2(
-                            grip_rect.right() - 4.0 - offset,
-                            grip_rect.bottom() - 10.0,
-                        ),
-                        egui::pos2(
-                            grip_rect.right() - 10.0,
-                            grip_rect.bottom() - 4.0 - offset,
-                        ),
+                        egui::pos2(grip_rect.right() - 4.0 - offset, grip_rect.bottom() - 10.0),
+                        egui::pos2(grip_rect.right() - 10.0, grip_rect.bottom() - 4.0 - offset),
                     ],
                     Stroke::new(1.0, tokens.text_faint),
                 );
             }
         }
         if grip.drag_started() {
-            self.dashboard_card_resize =
-                Some((config.id.clone(), height.max(rect.height())));
+            self.dashboard_card_resize = Some((config.id.clone(), height.max(rect.height())));
         }
         if grip.dragged() {
             if let Some((id, start)) = &self.dashboard_card_resize {
@@ -16477,9 +16637,7 @@ impl MahamApp {
             egui::DragAndDrop::set_payload(ui.ctx(), config.id.clone());
         }
         if let Some(drag) = egui::DragAndDrop::payload::<String>(ui.ctx()) {
-            if drag.as_str() != config.id
-                && ui.ctx().rect_contains_pointer(ui.layer_id(), rect)
-            {
+            if drag.as_str() != config.id && ui.ctx().rect_contains_pointer(ui.layer_id(), rect) {
                 ui.painter().rect_stroke(
                     rect,
                     CornerRadius::same(8),
@@ -16528,12 +16686,10 @@ impl MahamApp {
             .collect();
         let people = self.engine.assignees();
         let list_options: Vec<(String, String)> = {
-            let mut options = vec![
-                (
-                    encode_card_list(&ListFilter::Inbox).unwrap_or_else(|| "inbox".to_owned()),
-                    "Inbox".to_owned(),
-                ),
-            ];
+            let mut options = vec![(
+                encode_card_list(&ListFilter::Inbox).unwrap_or_else(|| "inbox".to_owned()),
+                "Inbox".to_owned(),
+            )];
             for (key, _) in self.engine.list_summaries() {
                 let name = maham_engine::list_name(&key).to_owned();
                 options.push((format!("list:{key}"), name));
@@ -16701,10 +16857,7 @@ impl MahamApp {
                                     .width(118.0)
                                     .show_ui(ui, |ui| {
                                         if ui
-                                            .selectable_label(
-                                                status_pick.is_none(),
-                                                "Any status",
-                                            )
+                                            .selectable_label(status_pick.is_none(), "Any status")
                                             .clicked()
                                         {
                                             status_pick = None;
@@ -16733,9 +16886,9 @@ impl MahamApp {
                                     let priority_label = priority_pick
                                         .as_deref()
                                         .and_then(|key| {
-                                            Priority::ALL.iter().find(|p| {
-                                                p.as_str().eq_ignore_ascii_case(key)
-                                            })
+                                            Priority::ALL
+                                                .iter()
+                                                .find(|p| p.as_str().eq_ignore_ascii_case(key))
                                         })
                                         .map_or("Any priority", |p| p.label());
                                     ComboBox::from_id_salt(format!(
@@ -16778,16 +16931,11 @@ impl MahamApp {
                                     ComboBox::from_id_salt(format!(
                                         "dashboard-card-assignee-{prefs_index}"
                                     ))
-                                    .selected_text(
-                                        assignee_pick.as_deref().unwrap_or("Anyone"),
-                                    )
+                                    .selected_text(assignee_pick.as_deref().unwrap_or("Anyone"))
                                     .width(118.0)
                                     .show_ui(ui, |ui| {
                                         if ui
-                                            .selectable_label(
-                                                assignee_pick.is_none(),
-                                                "Anyone",
-                                            )
+                                            .selectable_label(assignee_pick.is_none(), "Anyone")
                                             .clicked()
                                         {
                                             assignee_pick = None;
@@ -16795,7 +16943,8 @@ impl MahamApp {
                                         for person in &people {
                                             if ui
                                                 .selectable_label(
-                                                    assignee_pick.as_deref() == Some(person.as_str()),
+                                                    assignee_pick.as_deref()
+                                                        == Some(person.as_str()),
                                                     person,
                                                 )
                                                 .clicked()
@@ -16829,10 +16978,7 @@ impl MahamApp {
                                     .width(118.0)
                                     .show_ui(ui, |ui| {
                                         if ui
-                                            .selectable_label(
-                                                list_pick.is_none(),
-                                                "Any list",
-                                            )
+                                            .selectable_label(list_pick.is_none(), "Any list")
                                             .clicked()
                                         {
                                             list_pick = None;
@@ -16877,16 +17023,16 @@ impl MahamApp {
                                             false,
                                         )
                                         .clicked()
+                                    {
+                                        if let Some(card) =
+                                            self.prefs.dashboard_cards.get_mut(prefs_index)
                                         {
-                                            if let Some(card) =
-                                                self.prefs.dashboard_cards.get_mut(prefs_index)
-                                            {
-                                                card.status = None;
-                                                card.priority = None;
-                                                card.assignee = None;
-                                                card.list = None;
-                                            }
+                                            card.status = None;
+                                            card.priority = None;
+                                            card.assignee = None;
+                                            card.list = None;
                                         }
+                                    }
                                 });
                             });
                         ui.add_space(4.0);
@@ -16961,7 +17107,9 @@ impl MahamApp {
                 }
             }
             Some(CardAction::Add(id)) => {
-                self.prefs.dashboard_cards.push(DashboardCardConfig::new(&id));
+                self.prefs
+                    .dashboard_cards
+                    .push(DashboardCardConfig::new(&id));
             }
             Some(CardAction::Close) => self.dashboard_cards_open = false,
             None => {}
@@ -17286,7 +17434,7 @@ impl MahamApp {
                 if let Some(priority) = crate::dashboard::show_priority_breakdown(ui, tokens, tasks)
                 {
                     *drill = Some(DashboardDrill {
-        filter: None,
+                        filter: None,
                         title: priority.label().to_owned(),
                         kind: DashboardDrillKind::Priority(priority),
                     });
@@ -17429,7 +17577,7 @@ impl MahamApp {
                     "status",
                 ) {
                     *drill = Some(DashboardDrill {
-        filter: None,
+                        filter: None,
                         title: status.name.clone(),
                         kind: DashboardDrillKind::Status(status.id.clone()),
                     });
@@ -17470,7 +17618,7 @@ impl MahamApp {
                     "tag",
                 ) {
                     *drill = Some(DashboardDrill {
-        filter: None,
+                        filter: None,
                         title: label,
                         kind: DashboardDrillKind::Tag(tag),
                     });
@@ -17536,7 +17684,7 @@ impl MahamApp {
             });
             if response.clicked() {
                 *drill = Some(DashboardDrill {
-        filter: None,
+                    filter: None,
                     title: "Completed this week".to_owned(),
                     kind: DashboardDrillKind::CompletedThisWeek,
                 });
@@ -17574,7 +17722,7 @@ impl MahamApp {
                     "status-workload",
                 ) {
                     *drill = Some(DashboardDrill {
-        filter: None,
+                        filter: None,
                         title: status.name.clone(),
                         kind: DashboardDrillKind::Status(status.id.clone()),
                     });
@@ -17637,7 +17785,11 @@ impl MahamApp {
                 if task.is_done() || !task.due_date.is_some_and(|date| date < today) {
                     continue;
                 }
-                for person in task.assignees.iter().chain(std::iter::once(&"Unassigned".to_owned())) {
+                for person in task
+                    .assignees
+                    .iter()
+                    .chain(std::iter::once(&"Unassigned".to_owned()))
+                {
                     if let Some(entry) = counts.iter_mut().find(|entry| &entry.0 == person) {
                         entry.1 += 1;
                     } else {
@@ -17663,7 +17815,10 @@ impl MahamApp {
 
     fn dashboard_points_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task], min_height: f32) {
         dashboard_card(ui, tokens, "Workspace points", min_height, |ui| {
-            let total: u32 = tasks.iter().map(|task| task.sprint_points.unwrap_or(0)).sum();
+            let total: u32 = tasks
+                .iter()
+                .map(|task| task.sprint_points.unwrap_or(0))
+                .sum();
             let done: u32 = tasks
                 .iter()
                 .filter(|task| task.is_done())
@@ -17807,7 +17962,13 @@ impl MahamApp {
         });
     }
 
-    fn dashboard_assignment_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task], min_height: f32) {
+    fn dashboard_assignment_card(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        tasks: &[Task],
+        min_height: f32,
+    ) {
         dashboard_card(ui, tokens, "Assigned and unassigned", min_height, |ui| {
             if tasks.is_empty() {
                 dashboard_empty_state(ui, tokens, "No tasks match this dashboard");
@@ -17999,7 +18160,7 @@ impl MahamApp {
                     "priority",
                 ) {
                     *drill = Some(DashboardDrill {
-        filter: None,
+                        filter: None,
                         title: priority.label().to_owned(),
                         kind: DashboardDrillKind::Priority(priority),
                     });
@@ -18058,7 +18219,7 @@ impl MahamApp {
                 let is_unassigned = name == "Unassigned";
                 if dashboard_bar(ui, tokens, &name, count, max, tokens.accent, "workload") {
                     *drill = Some(DashboardDrill {
-        filter: None,
+                        filter: None,
                         title: name.clone(),
                         kind: if is_unassigned {
                             DashboardDrillKind::Unassigned
@@ -18071,7 +18232,13 @@ impl MahamApp {
         });
     }
 
-    fn dashboard_goals_card(&self, ui: &mut Ui, tokens: &Tokens, open_goals: &mut bool, min_height: f32) {
+    fn dashboard_goals_card(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        open_goals: &mut bool,
+        min_height: f32,
+    ) {
         dashboard_card(ui, tokens, "Goals", min_height, |ui| {
             let mut goals: Vec<&maham_engine::Goal> = self
                 .engine
@@ -18150,7 +18317,13 @@ impl MahamApp {
         });
     }
 
-    fn dashboard_activity_card(&self, ui: &mut Ui, tokens: &Tokens, tasks: &[Task], min_height: f32) {
+    fn dashboard_activity_card(
+        &self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        tasks: &[Task],
+        min_height: f32,
+    ) {
         dashboard_card(ui, tokens, "Recent activity", min_height, |ui| {
             let mut entries: Vec<(&Task, &maham_engine::ActivityEntry)> = tasks
                 .iter()
@@ -18383,6 +18556,8 @@ impl MahamApp {
                 .map(|due| format!(" is due {}", due.format("%b %-d")))
                 .unwrap_or_default();
             self.toast.info(format!("Reminder · {title}{due_label}"));
+            self.platform
+                .notify("Maham reminder", &format!("{title}{due_label}"));
         }
     }
 
@@ -18830,10 +19005,15 @@ impl MahamApp {
         // High-priority notifications stay at the top; each band keeps its
         // newest-first order from collect_inbox_items.
         filtered.sort_by_key(|item| {
-            !self.prefs.inbox_high_priority_entries.contains(&item.entry.id)
+            !self
+                .prefs
+                .inbox_high_priority_entries
+                .contains(&item.entry.id)
         });
-        let visible_ids: HashSet<String> = filtered.iter().map(|item| item.entry.id.clone()).collect();
-        self.inbox_selected_entries.retain(|id| visible_ids.contains(id));
+        let visible_ids: HashSet<String> =
+            filtered.iter().map(|item| item.entry.id.clone()).collect();
+        self.inbox_selected_entries
+            .retain(|id| visible_ids.contains(id));
         let selected_ids: Vec<String> = filtered
             .iter()
             .filter(|item| self.inbox_selected_entries.contains(&item.entry.id))
@@ -19034,8 +19214,10 @@ impl MahamApp {
                         && !self.prefs.inbox_read_entries.contains(&item.entry.id)
                         && item.entry.created_at.timestamp_millis() > marked;
                     let is_selected = self.inbox_selected_entries.contains(&item.entry.id);
-                    let is_high_priority =
-                        self.prefs.inbox_high_priority_entries.contains(&item.entry.id);
+                    let is_high_priority = self
+                        .prefs
+                        .inbox_high_priority_entries
+                        .contains(&item.entry.id);
                     let (rect, response) = ui.allocate_exact_size(
                         egui::vec2(ui.available_width(), 58.0),
                         Sense::click(),
@@ -19045,10 +19227,8 @@ impl MahamApp {
                         egui::vec2(18.0, 18.0),
                     );
                     let mut checked = is_selected;
-                    let checkbox_response = ui.put(
-                        checkbox_rect,
-                        egui::Checkbox::new(&mut checked, ""),
-                    );
+                    let checkbox_response =
+                        ui.put(checkbox_rect, egui::Checkbox::new(&mut checked, ""));
                     checkbox_response.widget_info(|| {
                         egui::WidgetInfo::selected(
                             egui::Role::CheckBox,
@@ -19171,8 +19351,7 @@ impl MahamApp {
                             labels.insert(0, ("Mark unread", "Mark unread", 64.0));
                         }
                         let widths: Vec<f32> = labels.iter().map(|(_, _, w)| *w).collect();
-                        let mut action_x =
-                            rect.right() - 10.0 - widths.iter().sum::<f32>() - 8.0;
+                        let mut action_x = rect.right() - 10.0 - widths.iter().sum::<f32>() - 8.0;
                         for (label, hint, width) in &labels {
                             let w = *width;
                             let action_rect = Rect::from_min_size(
@@ -19181,10 +19360,7 @@ impl MahamApp {
                             );
                             let action_response = ui.interact(
                                 action_rect,
-                                ui.make_persistent_id(format!(
-                                    "inbox-{label}-{}",
-                                    item.entry.id
-                                )),
+                                ui.make_persistent_id(format!("inbox-{label}-{}", item.entry.id)),
                                 Sense::click(),
                             );
                             action_response.widget_info(|| {
@@ -19244,9 +19420,7 @@ impl MahamApp {
                     }
                 }
                 if let Some(id) = unread_entry {
-                    self.prefs
-                        .inbox_read_entries
-                        .retain(|entry| entry != &id);
+                    self.prefs.inbox_read_entries.retain(|entry| entry != &id);
                     // Ensure it counts as unread even if it predates the
                     // last-seen sweep: only the read-set gates it in
                     // unread_inbox_count besides the timestamp.
@@ -19258,8 +19432,7 @@ impl MahamApp {
                     self.prefs.inbox_snoozed_entries.remove(&id);
                 }
                 if let Some(id) = snooze_entry {
-                    let until =
-                        chrono::Utc::now().timestamp_millis() + 24 * 60 * 60 * 1000;
+                    let until = chrono::Utc::now().timestamp_millis() + 24 * 60 * 60 * 1000;
                     self.prefs.inbox_snoozed_entries.insert(id.clone(), until);
                     if !self.prefs.inbox_read_entries.contains(&id) {
                         self.prefs.inbox_read_entries.push(id);
@@ -20594,9 +20767,9 @@ impl MahamApp {
                         // CreateTask focuses the new task and its list; keep the
                         // user on Home so quick-add stays a quick add.
                         self.home_view = true;
-        self.forms_view = false;
-        self.chat_view = false;
-        self.sprints_view = false;
+                        self.forms_view = false;
+                        self.chat_view = false;
+                        self.sprints_view = false;
                         self.task_expanded = false;
                         let _ = self.engine.execute(Command::SetFilter {
                             filter: Filter::All,
@@ -21051,10 +21224,9 @@ impl MahamApp {
                 self.fill_down_cells();
                 return;
             }
-            let shift_down = ui
-                .input_mut(|input| input.consume_key(Modifiers::SHIFT, Key::ArrowDown));
-            let shift_up =
-                ui.input_mut(|input| input.consume_key(Modifiers::SHIFT, Key::ArrowUp));
+            let shift_down =
+                ui.input_mut(|input| input.consume_key(Modifiers::SHIFT, Key::ArrowDown));
+            let shift_up = ui.input_mut(|input| input.consume_key(Modifiers::SHIFT, Key::ArrowUp));
             let shift_right =
                 ui.input_mut(|input| input.consume_key(Modifiers::SHIFT, Key::ArrowRight));
             let shift_left =
@@ -24388,11 +24560,13 @@ impl MahamApp {
                                         ));
                                     }
                                     {
-                                        let watcher_free = self.engine.conditions().iter().all(
-                                            |condition| {
-                                                !matches!(condition, FilterCondition::Watcher { .. })
-                                            },
-                                        );
+                                        let watcher_free =
+                                            self.engine.conditions().iter().all(|condition| {
+                                                !matches!(
+                                                    condition,
+                                                    FilterCondition::Watcher { .. }
+                                                )
+                                            });
                                         let person = self
                                             .engine
                                             .assignees()
@@ -24414,11 +24588,13 @@ impl MahamApp {
                                             .current_person()
                                             .map(|person| person.name.clone())
                                             .unwrap_or_else(|| "You".to_owned());
-                                        let creator_free = self.engine.conditions().iter().all(
-                                            |condition| {
-                                                !matches!(condition, FilterCondition::Creator { .. })
-                                            },
-                                        );
+                                        let creator_free =
+                                            self.engine.conditions().iter().all(|condition| {
+                                                !matches!(
+                                                    condition,
+                                                    FilterCondition::Creator { .. }
+                                                )
+                                            });
                                         fields.push((
                                             creator_free,
                                             Icon::UserCheck,
@@ -24427,14 +24603,13 @@ impl MahamApp {
                                                 person: me.clone(),
                                             }),
                                         ));
-                                        let comment_free = self.engine.conditions().iter().all(
-                                            |condition| {
+                                        let comment_free =
+                                            self.engine.conditions().iter().all(|condition| {
                                                 !matches!(
                                                     condition,
                                                     FilterCondition::CommentAssignee { .. }
                                                 )
-                                            },
-                                        );
+                                            });
                                         fields.push((
                                             comment_free,
                                             Icon::Comment,
@@ -24518,20 +24693,16 @@ impl MahamApp {
                             } else if *label == "Today" {
                                 format!(
                                     "{label} ({})",
-                                    self.engine.count_with_condition(
-                                        &FilterCondition::Due {
-                                            due: DueFilter::Today,
-                                        }
-                                    )
+                                    self.engine.count_with_condition(&FilterCondition::Due {
+                                        due: DueFilter::Today,
+                                    })
                                 )
                             } else {
                                 format!(
                                     "{label} ({})",
-                                    self.engine.count_with_condition(
-                                        &FilterCondition::Status {
-                                            status: label.to_string(),
-                                        }
-                                    )
+                                    self.engine.count_with_condition(&FilterCondition::Status {
+                                        status: label.to_string(),
+                                    })
                                 )
                             }
                         })
@@ -24611,9 +24782,10 @@ impl MahamApp {
                         labels.push(format!(
                             "{} ({})",
                             value.label(),
-                            self.engine.count_with_condition(&FilterCondition::Priority {
-                                priority: value,
-                            })
+                            self.engine
+                                .count_with_condition(&FilterCondition::Priority {
+                                    priority: value,
+                                })
                         ));
                     }
                     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
@@ -24682,17 +24854,19 @@ impl MahamApp {
                         "Anyone".to_owned(),
                         format!(
                             "Me ({})",
-                            self.engine.count_with_condition(&FilterCondition::Assignee {
-                                person: "me".to_owned(),
-                            })
+                            self.engine
+                                .count_with_condition(&FilterCondition::Assignee {
+                                    person: "me".to_owned(),
+                                })
                         ),
                     ];
                     for name in self.engine.assignees() {
                         labels.push(format!(
                             "{name} ({})",
-                            self.engine.count_with_condition(&FilterCondition::Assignee {
-                                person: name.clone(),
-                            })
+                            self.engine
+                                .count_with_condition(&FilterCondition::Assignee {
+                                    person: name.clone(),
+                                })
                         ));
                     }
                     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
@@ -24703,10 +24877,7 @@ impl MahamApp {
                         change = Some(match action {
                             FilterRowAction::Select(0) => FilterChange::Assignee(None),
                             FilterRowAction::Select(index) => FilterChange::Assignee(
-                                values
-                                    .get(index)
-                                    .filter(|value| !value.is_empty())
-                                    .cloned(),
+                                values.get(index).filter(|value| !value.is_empty()).cloned(),
                             ),
                             FilterRowAction::Remove => FilterChange::Assignee(None),
                         });
@@ -24720,9 +24891,8 @@ impl MahamApp {
                     for name in self.engine.tags() {
                         labels.push(format!(
                             "{name} ({})",
-                            self.engine.count_with_condition(&FilterCondition::Tag {
-                                tag: name.clone(),
-                            })
+                            self.engine
+                                .count_with_condition(&FilterCondition::Tag { tag: name.clone() })
                         ));
                     }
                     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
@@ -24733,10 +24903,7 @@ impl MahamApp {
                         change = Some(match action {
                             FilterRowAction::Select(0) => FilterChange::Tag(None),
                             FilterRowAction::Select(index) => FilterChange::Tag(
-                                values
-                                    .get(index)
-                                    .filter(|value| !value.is_empty())
-                                    .cloned(),
+                                values.get(index).filter(|value| !value.is_empty()).cloned(),
                             ),
                             FilterRowAction::Remove => FilterChange::Tag(None),
                         });
@@ -24791,8 +24958,7 @@ impl MahamApp {
                                 labels.extend(self.engine.assignees());
                                 let label_refs: Vec<&str> =
                                     labels.iter().map(String::as_str).collect();
-                                let selected =
-                                    labels.iter().position(|name| name == person);
+                                let selected = labels.iter().position(|name| name == person);
                                 if let Some(action) = self.filter_row(
                                     ui,
                                     Icon::Eye,
@@ -24803,8 +24969,7 @@ impl MahamApp {
                                 ) {
                                     let mut next = conditions.clone();
                                     match action {
-                                        FilterRowAction::Select(0)
-                                        | FilterRowAction::Remove => {
+                                        FilterRowAction::Select(0) | FilterRowAction::Remove => {
                                             next.remove(index);
                                         }
                                         FilterRowAction::Select(pick) => {
@@ -24824,8 +24989,7 @@ impl MahamApp {
                                 labels.extend(self.engine.assignees());
                                 let label_refs: Vec<&str> =
                                     labels.iter().map(String::as_str).collect();
-                                let selected =
-                                    labels.iter().position(|name| name == person);
+                                let selected = labels.iter().position(|name| name == person);
                                 if let Some(action) = self.filter_row(
                                     ui,
                                     Icon::UserCheck,
@@ -24836,8 +25000,7 @@ impl MahamApp {
                                 ) {
                                     let mut next = conditions.clone();
                                     match action {
-                                        FilterRowAction::Select(0)
-                                        | FilterRowAction::Remove => {
+                                        FilterRowAction::Select(0) | FilterRowAction::Remove => {
                                             next.remove(index);
                                         }
                                         FilterRowAction::Select(pick) => {
@@ -24857,8 +25020,7 @@ impl MahamApp {
                                 labels.extend(self.engine.assignees());
                                 let label_refs: Vec<&str> =
                                     labels.iter().map(String::as_str).collect();
-                                let selected =
-                                    labels.iter().position(|name| name == person);
+                                let selected = labels.iter().position(|name| name == person);
                                 if let Some(action) = self.filter_row(
                                     ui,
                                     Icon::Comment,
@@ -24869,8 +25031,7 @@ impl MahamApp {
                                 ) {
                                     let mut next = conditions.clone();
                                     match action {
-                                        FilterRowAction::Select(0)
-                                        | FilterRowAction::Remove => {
+                                        FilterRowAction::Select(0) | FilterRowAction::Remove => {
                                             next.remove(index);
                                         }
                                         FilterRowAction::Select(pick) => {
@@ -24896,19 +25057,14 @@ impl MahamApp {
                                     .field(field)
                                     .map(|def| def.name.clone())
                                     .unwrap_or_else(|| field.clone());
-                                let field_icon = self
-                                    .engine
-                                    .config()
-                                    .field(field)
-                                    .map_or(Icon::List, |def| {
+                                let field_icon =
+                                    self.engine.config().field(field).map_or(Icon::List, |def| {
                                         crate::columns::field_kind_icon(def.kind)
                                     });
                                 let current_value = match condition {
                                     FilterCondition::FieldEquals { value, .. }
                                     | FilterCondition::FieldNotEquals { value, .. }
-                                    | FilterCondition::FieldContains { value, .. } => {
-                                        value.clone()
-                                    }
+                                    | FilterCondition::FieldContains { value, .. } => value.clone(),
                                     _ => String::new(),
                                 };
                                 let needs_value = matches!(
@@ -24924,7 +25080,8 @@ impl MahamApp {
                                     FilterCondition::FieldIsEmpty { .. } => 3,
                                     _ => 4,
                                 };
-                                let operators = ["is", "is not", "contains", "is empty", "is not empty"];
+                                let operators =
+                                    ["is", "is not", "contains", "is empty", "is not empty"];
                                 let mut remove = false;
                                 ui.horizontal(|ui| {
                                     let (icon_rect, _) = ui.allocate_exact_size(
@@ -24946,16 +25103,14 @@ impl MahamApp {
                                             .font(fonts::regular(12.0))
                                             .color(tokens.text),
                                     );
-                                    ComboBox::from_id_salt(format!(
-                                        "filter-field-op-{index}"
-                                    ))
-                                    .selected_text(operators[operator])
-                                    .width(110.0)
-                                    .show_ui(ui, |ui| {
-                                        for (pick, name) in operators.iter().enumerate() {
-                                            ui.selectable_value(&mut operator, pick, *name);
-                                        }
-                                    });
+                                    ComboBox::from_id_salt(format!("filter-field-op-{index}"))
+                                        .selected_text(operators[operator])
+                                        .width(110.0)
+                                        .show_ui(ui, |ui| {
+                                            for (pick, name) in operators.iter().enumerate() {
+                                                ui.selectable_value(&mut operator, pick, *name);
+                                            }
+                                        });
                                     if widgets::icon_button(
                                         ui,
                                         tokens,
@@ -25015,9 +25170,7 @@ impl MahamApp {
                                             .font(fonts::regular(12.0))
                                             .hint_text("Value")
                                             .desired_width(180.0)
-                                            .id_salt(format!(
-                                                "filter-field-value-{index}"
-                                            )),
+                                            .id_salt(format!("filter-field-value-{index}")),
                                     );
                                     response.widget_info(|| {
                                         WidgetInfo::labeled(
@@ -25028,9 +25181,7 @@ impl MahamApp {
                                     });
                                     let commit = response.lost_focus()
                                         || (response.has_focus()
-                                            && ui.input(|input| {
-                                                input.key_pressed(Key::Enter)
-                                            }));
+                                            && ui.input(|input| input.key_pressed(Key::Enter)));
                                     if commit {
                                         let mut next = conditions.clone();
                                         next[index] = build(draft);
@@ -25042,8 +25193,7 @@ impl MahamApp {
                         }
                     }
                     if let Some(next) = updated {
-                        change =
-                            Some(FilterChange::Conditions(next, match_any));
+                        change = Some(FilterChange::Conditions(next, match_any));
                     }
                     {
                         let groups = self.engine.condition_groups().to_vec();
@@ -25068,10 +25218,7 @@ impl MahamApp {
                                         .font(fonts::regular(12.0))
                                         .color(tokens.text_muted),
                                 );
-                                if ui
-                                    .small_button("+ Assignee: Me")
-                                    .clicked()
-                                {
+                                if ui.small_button("+ Assignee: Me").clicked() {
                                     let mut next = groups.clone();
                                     next[group_index].push(FilterCondition::Assignee {
                                         person: "Me".to_owned(),
@@ -25092,14 +25239,8 @@ impl MahamApp {
                                 }
                             });
                         }
-                        if widgets::button(
-                            ui,
-                            tokens,
-                            "Add OR group",
-                            ButtonStyle::Ghost,
-                            false,
-                        )
-                        .clicked()
+                        if widgets::button(ui, tokens, "Add OR group", ButtonStyle::Ghost, false)
+                            .clicked()
                         {
                             let mut next = groups.clone();
                             next.push(vec![FilterCondition::Assignee {
@@ -25122,18 +25263,10 @@ impl MahamApp {
                                     .color(tokens.text_muted),
                             );
                             let mut any_on = match_any;
-                            if widgets::switch(
-                                ui,
-                                tokens,
-                                "Match any condition",
-                                &mut any_on,
-                            )
-                            .clicked()
+                            if widgets::switch(ui, tokens, "Match any condition", &mut any_on)
+                                .clicked()
                             {
-                                change = Some(FilterChange::Conditions(
-                                    conditions.clone(),
-                                    any_on,
-                                ));
+                                change = Some(FilterChange::Conditions(conditions.clone(), any_on));
                             }
                         });
                         ui.label(
@@ -25634,15 +25767,19 @@ impl MahamApp {
             target_index + 1
         };
         keys.insert(insert.min(keys.len()), dragged.clone());
-        match self.engine.execute(Command::SetTaskOrder { keys: keys.clone() }) {
+        match self
+            .engine
+            .execute(Command::SetTaskOrder { keys: keys.clone() })
+        {
             Err(err) => self.toast.error(format!("Could not reorder task: {err}")),
             Ok(_) => {
                 let _ = self.engine.execute(Command::SetManualOrder { keys });
                 if let Some(view_id) = self.active_view_id() {
                     let settings = self.current_view_settings();
-                    let _ = self
-                        .engine
-                        .execute(Command::SaveViewSettings { id: view_id, settings });
+                    let _ = self.engine.execute(Command::SaveViewSettings {
+                        id: view_id,
+                        settings,
+                    });
                 }
             }
         }
@@ -26431,6 +26568,17 @@ impl MahamApp {
                         draft: title,
                         focus: true,
                     });
+                }
+                MindMapAction::ConvertToStandalone(key) => {
+                    match self.engine.execute(Command::SetTaskParent {
+                        key: key.clone(),
+                        parent: None,
+                    }) {
+                        Ok(_) => self.toast.success("Converted to a standalone task"),
+                        Err(err) => self
+                            .toast
+                            .error(format!("Could not convert the task: {err}")),
+                    }
                 }
                 MindMapAction::Delete(key) => {
                     if let Err(err) = self.engine.execute(Command::SelectTask {
@@ -30617,8 +30765,7 @@ impl MahamApp {
                             let current = VIEW_COLORS
                                 .iter()
                                 .position(|color| *color == view.color.as_deref());
-                            let next =
-                                VIEW_COLORS[(current.unwrap_or(0) + 1) % VIEW_COLORS.len()];
+                            let next = VIEW_COLORS[(current.unwrap_or(0) + 1) % VIEW_COLORS.len()];
                             let _ = self.engine.execute(Command::SetViewColor {
                                 view_id: view.id.clone(),
                                 color: next.map(str::to_owned),
@@ -30670,15 +30817,11 @@ impl MahamApp {
                         )
                         .clicked()
                         {
-                            everything_request =
-                                Some((view.id.clone(), !view.settings.everything));
+                            everything_request = Some((view.id.clone(), !view.settings.everything));
                             ui.close();
                         }
                         if let ListFilter::List(current_list) = self.engine.list_filter() {
-                            let linked = view
-                                .linked_lists
-                                .iter()
-                                .any(|list| list == current_list);
+                            let linked = view.linked_lists.iter().any(|list| list == current_list);
                             if widgets::menu_item(
                                 ui,
                                 tokens,
@@ -30858,9 +31001,10 @@ impl MahamApp {
                         .map(|view| view.settings.clone())
                     {
                         settings.everything = everything;
-                        let _ = self
-                            .engine
-                            .execute(Command::SaveViewSettings { id: id.clone(), settings });
+                        let _ = self.engine.execute(Command::SaveViewSettings {
+                            id: id.clone(),
+                            settings,
+                        });
                         if self.active_view_id().as_deref() == Some(id.as_str()) {
                             let _ = self
                                 .engine
@@ -30885,10 +31029,9 @@ impl MahamApp {
                             } else {
                                 lists.push(current_list);
                             }
-                            let _ = self.engine.execute(Command::SetViewLinkedLists {
-                                view_id: id,
-                                lists,
-                            });
+                            let _ = self
+                                .engine
+                                .execute(Command::SetViewLinkedLists { view_id: id, lists });
                         }
                     }
                 }
@@ -31938,14 +32081,9 @@ impl MahamApp {
                     .font(fonts::semibold(13.0))
                     .color(tokens.text),
                 );
-                let mini_button = widgets::button(
-                    ui,
-                    tokens,
-                    "Mini calendar",
-                    ButtonStyle::Ghost,
-                    false,
-                )
-                .accessible_name("Mini calendar");
+                let mini_button =
+                    widgets::button(ui, tokens, "Mini calendar", ButtonStyle::Ghost, false)
+                        .accessible_name("Mini calendar");
                 let mut chosen_day: Option<NaiveDate> = None;
                 egui::Popup::menu(&mini_button).show(|ui| {
                     let first = month_start(self.calendar_month);
@@ -31973,6 +32111,59 @@ impl MahamApp {
                 if let Some(date) = chosen_day {
                     self.calendar_anchor = date;
                     self.calendar_month = month_start(date);
+                }
+                let glance_button =
+                    widgets::button(ui, tokens, "Glance", ButtonStyle::Ghost, false)
+                        .accessible_name("Calendar Glance");
+                let mut glance_chosen: Option<String> = None;
+                egui::Popup::menu(&glance_button).show(|ui| {
+                    widgets::menu_ui(ui, tokens);
+                    let today = chrono::Local::now().date_naive();
+                    for (label, day) in [
+                        ("Today", today),
+                        ("Tomorrow", today + chrono::Duration::days(1)),
+                    ] {
+                        ui.label(
+                            RichText::new(format!("{label} · {}", day.format("%b %-d")))
+                                .font(fonts::semibold(12.0))
+                                .color(tokens.text),
+                        );
+                        let mut day_tasks: Vec<&Task> = self
+                            .engine
+                            .visible_tasks()
+                            .into_iter()
+                            .filter(|task| calendar_task_on(task, day))
+                            .collect();
+                        day_tasks.sort_by_key(|task| {
+                            calendar_task_time(task, day).unwrap_or_else(|| {
+                                chrono::NaiveTime::from_hms_opt(23, 59, 59).unwrap()
+                            })
+                        });
+                        if day_tasks.is_empty() {
+                            ui.label(
+                                RichText::new("Nothing scheduled")
+                                    .font(fonts::regular(11.0))
+                                    .color(tokens.text_faint),
+                            );
+                        }
+                        for task in day_tasks {
+                            let when = calendar_task_time(task, day)
+                                .map(|time| format!("{} · ", time.format("%H:%M")))
+                                .unwrap_or_default();
+                            if ui
+                                .selectable_label(false, format!("{when}{}", task.title))
+                                .clicked()
+                            {
+                                glance_chosen = Some(task.key().to_string());
+                            }
+                        }
+                        ui.add_space(4.0);
+                    }
+                });
+                if let Some(key) = glance_chosen {
+                    let _ = self.engine.execute(Command::SelectTask { key: Some(key) });
+                    self.task_expanded = true;
+                    self.editor.set_expanded(true);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let customize =
@@ -32155,7 +32346,8 @@ impl MahamApp {
                 .filter(|task| calendar_task_on(task, date))
                 .collect();
             day_tasks.sort_by_key(|task| {
-                calendar_task_time(task, date).unwrap_or(chrono::NaiveTime::from_hms_opt(23, 59, 59).unwrap())
+                calendar_task_time(task, date)
+                    .unwrap_or(chrono::NaiveTime::from_hms_opt(23, 59, 59).unwrap())
             });
             for task in day_tasks {
                 let projected = task.due_date != Some(date);
@@ -32298,7 +32490,10 @@ impl MahamApp {
             .iter()
             .filter(|task| calendar_task_on(task, date))
             .collect();
-        tasks.sort_by_key(|task| calendar_task_time(task, date).unwrap_or(chrono::NaiveTime::from_hms_opt(23, 59, 59).unwrap()));
+        tasks.sort_by_key(|task| {
+            calendar_task_time(task, date)
+                .unwrap_or(chrono::NaiveTime::from_hms_opt(23, 59, 59).unwrap())
+        });
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.label(
@@ -32317,9 +32512,15 @@ impl MahamApp {
                 .color(tokens.text_faint),
             );
             ui.add_space(8.0);
-            if widgets::button(ui, tokens, "New task for this day", ButtonStyle::Secondary, false)
-                .accessible_name("New task for this day")
-                .clicked()
+            if widgets::button(
+                ui,
+                tokens,
+                "New task for this day",
+                ButtonStyle::Secondary,
+                false,
+            )
+            .accessible_name("New task for this day")
+            .clicked()
             {
                 create_for_day = true;
             }
@@ -33890,7 +34091,8 @@ impl MahamApp {
                 .filter(|task| calendar_task_on(task, date))
                 .collect();
             day_tasks.sort_by_key(|task| {
-                calendar_task_time(task, date).unwrap_or(chrono::NaiveTime::from_hms_opt(23, 59, 59).unwrap())
+                calendar_task_time(task, date)
+                    .unwrap_or(chrono::NaiveTime::from_hms_opt(23, 59, 59).unwrap())
             });
             for task in day_tasks {
                 let projected = task.due_date != Some(date);
@@ -34144,8 +34346,7 @@ impl MahamApp {
                         )
                     }
                 } else {
-                    "Create a task and Maham will write its Markdown file inside tasks/."
-                        .to_owned()
+                    "Create a task and Maham will write its Markdown file inside tasks/.".to_owned()
                 })
                 .font(fonts::regular(12.5))
                 .color(tokens.text_muted),
@@ -34177,9 +34378,9 @@ impl MahamApp {
                         conditions: Vec::new(),
                         match_any: false,
                     });
-                    let _ = self.engine.execute(Command::SetConditionGroups {
-                        groups: Vec::new(),
-                    });
+                    let _ = self
+                        .engine
+                        .execute(Command::SetConditionGroups { groups: Vec::new() });
                     let _ = self.engine.execute(Command::SetMeMode { on: false });
                     self.search_draft.clear();
                 }
@@ -34271,7 +34472,9 @@ impl MahamApp {
                 .followed_comment_threads
                 .contains(&change.root_id)
             {
-                self.prefs.followed_comment_threads.push(change.root_id.clone());
+                self.prefs
+                    .followed_comment_threads
+                    .push(change.root_id.clone());
             }
             let now = change.seen_at.unwrap_or(0);
             let entry = self
@@ -34318,7 +34521,9 @@ impl MahamApp {
                     self.toast.success(notice);
                 }
             }
-            Err(err) => self.toast.error(format!("Could not save printable page: {err}")),
+            Err(err) => self
+                .toast
+                .error(format!("Could not save printable page: {err}")),
         }
     }
 
@@ -34451,7 +34656,7 @@ impl MahamApp {
                 self.handle_comment_follow_request();
                 self.handle_open_doc_request();
                 self.handle_editor_open_window();
-        self.handle_editor_print_request();
+                self.handle_editor_print_request();
                 if self.editor.take_expand_request() {
                     self.task_expanded = true;
                     self.prefs.task_panel_expanded = true;
@@ -34642,15 +34847,9 @@ impl MahamApp {
                     cancel = true;
                 }
                 let import_label = format!("Import {} tasks", pending.total);
-                if widgets::button(
-                    ui,
-                    &tokens,
-                    &import_label,
-                    ButtonStyle::Primary,
-                    false,
-                )
-                .accessible_name("Confirm import")
-                .clicked()
+                if widgets::button(ui, &tokens, &import_label, ButtonStyle::Primary, false)
+                    .accessible_name("Confirm import")
+                    .clicked()
                 {
                     confirm = true;
                 }
@@ -35322,14 +35521,16 @@ impl MahamApp {
                 }
                 Err(err) => self.toast.error(format!("Could not empty trash: {err}")),
             },
-            SettingsAction::RestoreAllTrash => match self.engine.execute(Command::RestoreAllTrash) {
-                Ok(outcome) => {
-                    if let Some(notice) = outcome.notice {
-                        self.toast.success(notice);
+            SettingsAction::RestoreAllTrash => {
+                match self.engine.execute(Command::RestoreAllTrash) {
+                    Ok(outcome) => {
+                        if let Some(notice) = outcome.notice {
+                            self.toast.success(notice);
+                        }
                     }
+                    Err(err) => self.toast.error(format!("Could not restore trash: {err}")),
                 }
-                Err(err) => self.toast.error(format!("Could not restore trash: {err}")),
-            },
+            }
             SettingsAction::SetTrashRetention(days) => {
                 match self.engine.execute(Command::SetTrashRetention { days }) {
                     Ok(outcome) => {
@@ -35337,14 +35538,15 @@ impl MahamApp {
                             self.toast.success(notice);
                         }
                     }
-                    Err(err) => {
-                        self.toast.error(format!("Could not update trash retention: {err}"))
-                    }
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not update trash retention: {err}")),
                 }
             }
             SettingsAction::ImportXlsx => {
                 if !self.platform.supports_file_export() {
-                    self.toast.info("Importing is only available in the desktop app");
+                    self.toast
+                        .info("Importing is only available in the desktop app");
                     return;
                 }
                 let Some(path) = self.platform.pick_files().into_iter().next() else {
@@ -35359,12 +35561,15 @@ impl MahamApp {
                         }
                         Err(err) => self.toast.error(format!("Could not import Excel: {err}")),
                     },
-                    Err(err) => self.toast.error(format!("Could not read the import file: {err}")),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not read the import file: {err}")),
                 }
             }
             SettingsAction::ImportTasksNamed(kind) => {
                 if !self.platform.supports_file_export() {
-                    self.toast.info("Importing is only available in the desktop app");
+                    self.toast
+                        .info("Importing is only available in the desktop app");
                     return;
                 }
                 let Some(path) = self.platform.pick_files().into_iter().next() else {
@@ -35372,7 +35577,10 @@ impl MahamApp {
                 };
                 match std::fs::read_to_string(&path) {
                     Ok(content) => {
-                        match self.engine.execute(Command::ImportTasksNamed { content, kind }) {
+                        match self
+                            .engine
+                            .execute(Command::ImportTasksNamed { content, kind })
+                        {
                             Ok(outcome) => {
                                 if let Some(notice) = outcome.notice {
                                     self.toast.success(notice);
@@ -35381,12 +35589,15 @@ impl MahamApp {
                             Err(err) => self.toast.error(format!("Could not import tasks: {err}")),
                         }
                     }
-                    Err(err) => self.toast.error(format!("Could not read the import file: {err}")),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not read the import file: {err}")),
                 }
             }
             SettingsAction::ImportHtmlDocs => {
                 if !self.platform.supports_file_export() {
-                    self.toast.info("Importing is only available in the desktop app");
+                    self.toast
+                        .info("Importing is only available in the desktop app");
                     return;
                 }
                 let paths = self.platform.pick_files();
@@ -35403,7 +35614,8 @@ impl MahamApp {
                             content,
                         )),
                         Err(err) => {
-                            self.toast.error(format!("Could not read the import file: {err}"));
+                            self.toast
+                                .error(format!("Could not read the import file: {err}"));
                             return;
                         }
                     }
@@ -35419,7 +35631,8 @@ impl MahamApp {
             }
             SettingsAction::ImportDocxFiles => {
                 if !self.platform.supports_file_export() {
-                    self.toast.info("Importing is only available in the desktop app");
+                    self.toast
+                        .info("Importing is only available in the desktop app");
                     return;
                 }
                 let paths = self.platform.pick_files();
@@ -35436,7 +35649,8 @@ impl MahamApp {
                             bytes,
                         )),
                         Err(err) => {
-                            self.toast.error(format!("Could not read the import file: {err}"));
+                            self.toast
+                                .error(format!("Could not read the import file: {err}"));
                             return;
                         }
                     }
@@ -35452,7 +35666,8 @@ impl MahamApp {
             }
             SettingsAction::ImportWorkspaceZip => {
                 if !self.platform.supports_file_export() {
-                    self.toast.info("Importing is only available in the desktop app");
+                    self.toast
+                        .info("Importing is only available in the desktop app");
                     return;
                 }
                 let Some(path) = self.platform.pick_files().into_iter().next() else {
@@ -35464,7 +35679,9 @@ impl MahamApp {
                             self.toast.success(notice);
                         }
                     }
-                    Err(err) => self.toast.error(format!("Could not import workspace ZIP: {err}")),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not import workspace ZIP: {err}")),
                 }
             }
             SettingsAction::CreateBackup => match self.engine.execute(Command::CreateBackup) {
@@ -35526,40 +35743,38 @@ impl MahamApp {
                     return;
                 };
                 match std::fs::read_to_string(&path) {
-                    Ok(content) => {
-                        match self.engine.import_preview(&content, format) {
-                            Ok(rows) => {
-                                let total = rows.len();
-                                self.pending_import = Some(PendingImport {
-                                    format,
-                                    rows: rows
-                                        .iter()
-                                        .take(10)
-                                        .map(|row| {
-                                            let mut place = row.space.clone();
-                                            if !row.folder.is_empty() {
-                                                place = format!("{place}/{}", row.folder);
-                                            }
-                                            if !row.list.is_empty() {
-                                                place = format!("{place}/{}", row.list);
-                                            }
-                                            if place.is_empty() {
-                                                row.title.clone()
-                                            } else {
-                                                format!("{} → {place}", row.title)
-                                            }
-                                        })
-                                        .collect(),
-                                    total,
-                                    content,
-                                });
-                            }
-                            Err(err) => {
-                                self.toast.error(format!("Could not import tasks: {err}"))
-                            }
+                    Ok(content) => match self.engine.import_preview(&content, format) {
+                        Ok(rows) => {
+                            let total = rows.len();
+                            self.pending_import = Some(PendingImport {
+                                format,
+                                rows: rows
+                                    .iter()
+                                    .take(10)
+                                    .map(|row| {
+                                        let mut place = row.space.clone();
+                                        if !row.folder.is_empty() {
+                                            place = format!("{place}/{}", row.folder);
+                                        }
+                                        if !row.list.is_empty() {
+                                            place = format!("{place}/{}", row.list);
+                                        }
+                                        if place.is_empty() {
+                                            row.title.clone()
+                                        } else {
+                                            format!("{} → {place}", row.title)
+                                        }
+                                    })
+                                    .collect(),
+                                total,
+                                content,
+                            });
                         }
-                    }
-                    Err(err) => self.toast.error(format!("Could not read the import file: {err}")),
+                        Err(err) => self.toast.error(format!("Could not import tasks: {err}")),
+                    },
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not read the import file: {err}")),
                 }
             }
             SettingsAction::ImportMarkdownFiles => {
@@ -35608,13 +35823,18 @@ impl MahamApp {
                 let Some(destination) = self.platform.pick_export_folder() else {
                     return;
                 };
-                match self.engine.execute(Command::ExportCalendarIcs { destination }) {
+                match self
+                    .engine
+                    .execute(Command::ExportCalendarIcs { destination })
+                {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {
                             self.toast.success(notice);
                         }
                     }
-                    Err(err) => self.toast.error(format!("Could not export calendar: {err}")),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not export calendar: {err}")),
                 }
             }
             SettingsAction::ImportCalendarIcs => {
@@ -35634,12 +35854,14 @@ impl MahamApp {
                                     self.toast.success(notice);
                                 }
                             }
-                            Err(err) => {
-                                self.toast.error(format!("Could not import calendar: {err}"))
-                            }
+                            Err(err) => self
+                                .toast
+                                .error(format!("Could not import calendar: {err}")),
                         }
                     }
-                    Err(err) => self.toast.error(format!("Could not read the import file: {err}")),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not read the import file: {err}")),
                 }
             }
             SettingsAction::ExportWorkspaceZip => {
@@ -35651,13 +35873,18 @@ impl MahamApp {
                 let Some(destination) = self.platform.pick_export_folder() else {
                     return;
                 };
-                match self.engine.execute(Command::ExportWorkspaceZip { destination }) {
+                match self
+                    .engine
+                    .execute(Command::ExportWorkspaceZip { destination })
+                {
                     Ok(outcome) => {
                         if let Some(notice) = outcome.notice {
                             self.toast.success(notice);
                         }
                     }
-                    Err(err) => self.toast.error(format!("Could not export workspace: {err}")),
+                    Err(err) => self
+                        .toast
+                        .error(format!("Could not export workspace: {err}")),
                 }
             }
             SettingsAction::RestoreBackup(name) => {
@@ -35991,10 +36218,7 @@ impl MahamApp {
         if let Some(task) = tasks.iter().find(|task| task.key() == source_key) {
             for col in col_lo..=col_hi {
                 if let Some(column) = self.table_slots.get(col) {
-                    values.push((
-                        col,
-                        table::cell_copy_text(task, column, &layout, &tasks),
-                    ));
+                    values.push((col, table::cell_copy_text(task, column, &layout, &tasks)));
                 }
             }
         }
@@ -36068,10 +36292,10 @@ impl MahamApp {
 
     fn paste_cell_value(&mut self, key: &str, column: &str, text: &str) {
         use maham_engine::{
-            COL_ASSIGNEE, COL_CLOSED_AT, COL_COMMENTS, COL_CREATED_AT, COL_CREATED_BY, COL_CUSTOM_ID,
-            COL_DUE_DATE,
-            COL_LIST, COL_PRIORITY, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS, COL_TASK_TYPE,
-            COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME, COL_UPDATED_AT, COL_WATCHERS,
+            COL_ASSIGNEE, COL_CLOSED_AT, COL_COMMENTS, COL_CREATED_AT, COL_CREATED_BY,
+            COL_CUSTOM_ID, COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_SPRINT_POINTS, COL_STATUS,
+            COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
+            COL_UPDATED_AT, COL_WATCHERS,
         };
         let Some(task) = self.engine.task(key).cloned() else {
             self.cell_paste_error("The task no longer exists".to_owned());
@@ -36245,8 +36469,7 @@ impl MahamApp {
                 }
             }
             COL_COMMENTS | COL_CREATED_AT | COL_CREATED_BY | COL_CUSTOM_ID | COL_UPDATED_AT
-            | COL_CLOSED_AT
-            | COL_TRACKED_TIME => {
+            | COL_CLOSED_AT | COL_TRACKED_TIME => {
                 self.cell_paste_info("This column is read-only");
             }
             other => {
@@ -37300,8 +37523,14 @@ fn dashboard_chart_card(
                     egui::Popup::menu(&more).show(|ui| {
                         ui.set_min_width(170.0);
                         widgets::menu_ui(ui, tokens);
-                        if widgets::menu_item(ui, tokens, Icon::Layers, "Duplicate card", tokens.text)
-                            .clicked()
+                        if widgets::menu_item(
+                            ui,
+                            tokens,
+                            Icon::Layers,
+                            "Duplicate card",
+                            tokens.text,
+                        )
+                        .clicked()
                         {
                             *duplicate_card = Some(card_id.to_owned());
                             ui.close();
@@ -37332,8 +37561,7 @@ fn dashboard_chart_card(
             let body_top = ui.cursor().top();
             add(ui);
             let body_height = ui.cursor().top() - body_top;
-            let target_body =
-                (min_height - 64.0).max(crate::dashboard::CHART_BODY_MIN_HEIGHT);
+            let target_body = (min_height - 64.0).max(crate::dashboard::CHART_BODY_MIN_HEIGHT);
             if body_height < target_body {
                 ui.add_space(target_body - body_height);
             }
@@ -37343,7 +37571,7 @@ fn dashboard_chart_card(
 fn dashboard_chart_drill(action: crate::dashboard::ChartAction) -> DashboardDrill {
     match action {
         crate::dashboard::ChartAction::Status { title, id } => DashboardDrill {
-        filter: None,
+            filter: None,
             title,
             kind: DashboardDrillKind::Status(id),
         },
@@ -37352,7 +37580,7 @@ fn dashboard_chart_drill(action: crate::dashboard::ChartAction) -> DashboardDril
             person,
             status_id,
         } => DashboardDrill {
-        filter: None,
+            filter: None,
             title,
             kind: match (person, status_id) {
                 (Some(assignee), Some(status)) => DashboardDrillKind::AssigneeStatus {
@@ -38284,7 +38512,10 @@ fn parse_sheet_rows(body: &str) -> Vec<Vec<String>> {
             .split('|')
             .map(|cell| cell.trim().to_owned())
             .collect();
-        if cells.iter().all(|cell| cell.is_empty() || cell.chars().all(|ch| ch == '-')) {
+        if cells
+            .iter()
+            .all(|cell| cell.is_empty() || cell.chars().all(|ch| ch == '-'))
+        {
             continue;
         }
         rows.push(cells);
@@ -38372,7 +38603,10 @@ fn eval_sheet_rows(rows: &[Vec<String>]) -> Vec<Vec<String>> {
                     return Some(-self.factor()?);
                 }
                 let start = self.pos;
-                while self.peek().is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '.') {
+                while self
+                    .peek()
+                    .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '.')
+                {
                     self.pos += 1;
                 }
                 if start == self.pos {
@@ -38383,7 +38617,10 @@ fn eval_sheet_rows(rows: &[Vec<String>]) -> Vec<Vec<String>> {
                     return Some(number);
                 }
                 // Cell reference like B12.
-                let letters: String = token.chars().take_while(|ch| ch.is_ascii_alphabetic()).collect();
+                let letters: String = token
+                    .chars()
+                    .take_while(|ch| ch.is_ascii_alphabetic())
+                    .collect();
                 let digits: String = token.chars().skip(letters.len()).collect();
                 if letters.is_empty() || digits.is_empty() {
                     return None;
@@ -38420,10 +38657,11 @@ fn eval_sheet_rows(rows: &[Vec<String>]) -> Vec<Vec<String>> {
                 let inner = &expr[inner_start..inner_start + close];
                 let (range_start, range_end) = inner.split_once(':')?;
                 let parse_ref = |reference: &str| -> Option<(usize, usize)> {
-                    let letters: String =
-                        reference.chars().take_while(|ch| ch.is_ascii_alphabetic()).collect();
-                    let digits: String =
-                        reference.chars().skip(letters.len()).collect();
+                    let letters: String = reference
+                        .chars()
+                        .take_while(|ch| ch.is_ascii_alphabetic())
+                        .collect();
+                    let digits: String = reference.chars().skip(letters.len()).collect();
                     Some((
                         digits.parse::<usize>().ok()?.checked_sub(1)?,
                         col_index(&letters).checked_sub(1)?,
@@ -38441,11 +38679,19 @@ fn eval_sheet_rows(rows: &[Vec<String>]) -> Vec<Vec<String>> {
                     return None;
                 }
                 let joined = if func == "SUM(" {
-                    values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("+")
+                    values
+                        .iter()
+                        .map(|v| v.to_string())
+                        .collect::<Vec<_>>()
+                        .join("+")
                 } else {
                     format!(
                         "({})/{}",
-                        values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join("+"),
+                        values
+                            .iter()
+                            .map(|v| v.to_string())
+                            .collect::<Vec<_>>()
+                            .join("+"),
                         values.len()
                     )
                 };
@@ -38491,7 +38737,10 @@ fn eval_sheet_rows(rows: &[Vec<String>]) -> Vec<Vec<String>> {
                                 if value.fract() == 0.0 && value.abs() < 1e15 {
                                     format!("{}", value as i64)
                                 } else {
-                                    format!("{value:.2}").trim_end_matches('0').trim_end_matches('.').to_owned()
+                                    format!("{value:.2}")
+                                        .trim_end_matches('0')
+                                        .trim_end_matches('.')
+                                        .to_owned()
                                 }
                             }
                             None => cell.clone(),
@@ -38514,7 +38763,12 @@ fn serialize_sheet_rows(rows: &[Vec<String>]) -> String {
     let mut out = String::new();
     for (index, row) in rows.iter().enumerate() {
         out.push_str("| ");
-        out.push_str(&row.iter().map(|cell| clean(cell)).collect::<Vec<_>>().join(" | "));
+        out.push_str(
+            &row.iter()
+                .map(|cell| clean(cell))
+                .collect::<Vec<_>>()
+                .join(" | "),
+        );
         out.push_str(" |\n");
         if index == 0 {
             out.push_str("|");

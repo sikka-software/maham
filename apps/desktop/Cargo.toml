@@ -48,6 +48,18 @@ icons = [
     "assets/icons/icon.icns",
 ]
 
+[[package.metadata.packager.file-associations]]
+extensions = ["md"]
+name = "Markdown"
+description = "Maham task files"
+role = "Editor"
+mime-type = "text/markdown"
+
+[[package.metadata.packager.deep-link-protocols]]
+schemes = ["maham"]
+name = "Maham"
+role = "Viewer"
+
 [package.metadata.packager.deb]
 depends = [
     "libxkbcommon0",

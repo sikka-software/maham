@@ -395,6 +395,8 @@ pub enum MindMapAction {
     AddSubtask(String),
     Rename(String),
     Delete(String),
+    /// Detaches a subtask node into a standalone top-level task.
+    ConvertToStandalone(String),
 }
 
 /// Paints the canvas and handles pan, zoom, selection, and collapse.
@@ -590,6 +592,19 @@ pub fn show(
                     .clicked()
                 {
                     actions.push(MindMapAction::Rename(node.key.clone()));
+                    ui.close();
+                }
+                if node.parent.is_some()
+                    && widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Panel,
+                        "Convert to standalone task",
+                        tokens.text_muted,
+                    )
+                    .clicked()
+                {
+                    actions.push(MindMapAction::ConvertToStandalone(node.key.clone()));
                     ui.close();
                 }
                 widgets::menu_separator(ui, tokens);

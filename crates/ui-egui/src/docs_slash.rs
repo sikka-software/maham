@@ -187,8 +187,7 @@ impl SlashCommand {
                 })
             }
             Self::SyncBlock => plain(
-                "<!-- sync:summary -->\nWrite the synced text once.\n\n{{sync:summary}}"
-                    .to_owned(),
+                "<!-- sync:summary -->\nWrite the synced text once.\n\n{{sync:summary}}".to_owned(),
                 23,
             ),
             Self::Image | Self::File | Self::Mention => None,
@@ -527,11 +526,23 @@ pub fn parse_callout(line: &str) -> Option<(CalloutKind, &str)> {
     Some((kind, inner[close + 1..].trim()))
 }
 
-/// A person that can be mentioned and the colour shown in the preview.
+/// A person, task, Doc, or list that can be mentioned and the colour shown
+/// in the preview. `insert` overrides the default `@Name` snippet (used for
+/// `maham://` Markdown links to tasks, Docs, and lists).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mention {
     pub name: String,
     pub color: String,
+    pub insert: Option<String>,
+}
+
+impl Mention {
+    /// The text inserted into the document when this mention is chosen.
+    pub fn snippet(&self) -> String {
+        self.insert
+            .clone()
+            .unwrap_or_else(|| format!("@{}", self.name))
+    }
 }
 
 /// One matched `@Full Name` in a line of Markdown.
@@ -806,7 +817,7 @@ pub fn show_mention_menu(
                 .show(ui, |ui| {
                     ui.set_width(width - 16.0);
                     ui.label(
-                        RichText::new("Mention person")
+                        RichText::new("Mention")
                             .font(fonts::semibold(11.0))
                             .color(tokens.text_muted),
                     );
@@ -819,7 +830,7 @@ pub fn show_mention_menu(
                             if people.is_empty() {
                                 ui.label(
                                     RichText::new(
-                                        "No people yet. Add people in the People directory.",
+                                        "No people, tasks, Docs, or lists to mention yet.",
                                     )
                                     .font(fonts::regular(10.5))
                                     .color(tokens.text_faint),
@@ -828,9 +839,9 @@ pub fn show_mention_menu(
                             for (index, person) in people.iter().enumerate() {
                                 let (rect, clicked) =
                                     mention_row(ui, tokens, person, index == selected);
-                                rows.push((rect, person.name.clone()));
+                                rows.push((rect, person.snippet()));
                                 if clicked {
-                                    chosen = Some(person.name.clone());
+                                    chosen = Some(person.snippet());
                                 }
                             }
                         });
@@ -917,10 +928,12 @@ mod tests {
             Mention {
                 name: "Layla Haddad".to_owned(),
                 color: "#7B68EE".to_owned(),
+                insert: None,
             },
             Mention {
                 name: "Omar".to_owned(),
                 color: "#4A9EFF".to_owned(),
+                insert: None,
             },
         ]
     }

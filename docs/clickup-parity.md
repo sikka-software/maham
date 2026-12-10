@@ -1859,6 +1859,29 @@ short list below is the immediate sequence from that document.
   `assert_widget` step; `accessibility-smoke.txt` passes 11
   accessible-name assertions across the main screens.
 
+## Platform essentials, mentions, calendar glance, embeds & certification
+
+- **Platform (desktop).** `maham://` deep links (task/doc/view/list/space/
+  dashboard) and `.md` file associations are registered in packager
+  metadata; opening a task `.md` file resolves its workspace and opens the
+  task. Task, Doc, and Dashboard windows spawn separate processes
+  (`--task`/`--doc`/`--dashboard`, `--view` at startup); reminder firings
+  also raise a native OS notification (Windows toast / macOS / Linux,
+  best-effort). CI now runs a Windows/macOS/Ubuntu matrix.
+- **Mentions.** Description and Doc mention autocomplete covers people,
+  tasks, Docs, and lists; non-people insert `maham://` Markdown links that
+  open in-app from previews. The cover picker is a workspace-wide gallery,
+  and missing attachment files are flagged in the Files list.
+- **Views.** Calendar Glance (Today/Tomorrow popup, click-to-open), Doc
+  embeds gained inline advance-status (›) on Board columns and rows, and
+  Mind Map subtask nodes can convert to standalone tasks.
+- **§22.** `certification-batch.txt` now also captures Calendar and the
+  Glance popup at 1920×1040; `docs/ui-lab/calendar-glance.txt` asserts the
+  toolbar controls by accessible name. `accessibility-smoke.txt` passes 13
+  assertions. Golden diffs (`certify_1920.py`) are unchanged from the prior
+  baseline (menu MAD 4.55, workspace bar 4.12, rail 11.02, tabs 10.21,
+  table header 2.71, panel 6.40).
+
 ## What "pixel identical" can mean
 
 Every layout coordinate ClickUp exposes — panel edges, row heights, label

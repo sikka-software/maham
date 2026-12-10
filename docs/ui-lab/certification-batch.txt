@@ -10,6 +10,11 @@ resize 1920x1040
 shot home
 click "Spaces"
 shot spaces-sidebar
+click "Errands"
+click_nth "Calendar" 1
+shot calendar
+click "Calendar Glance"
+shot calendar-glance
 click "Docs"
 shot docs
 click "Dashboard"

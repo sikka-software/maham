@@ -632,6 +632,9 @@ pub enum PreviewAction {
     OpenAsset(String),
     OpenView(String),
     OpenTask(String),
+    /// Advances the task to the next status in the workspace catalogue
+    /// (inline Board/Table embed interaction).
+    AdvanceTaskStatus(String),
 }
 
 pub fn render_target(

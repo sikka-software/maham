@@ -863,8 +863,10 @@ building more screens.
       quick add, and the same-list `parent:` frontmatter tree.
 - [ ] **Partial:** six emoji reactions with grouped chips and an "add reaction"
       picker; custom emoji are not supported.
-- [ ] @mentions of people, teams, tasks, Docs, and lists with autocomplete and
-      notifications.
+- [x] **Partial:** @mentions with autocomplete cover people, tasks, Docs,
+      and lists in task descriptions and Docs (tasks/Docs/lists insert
+      `maham://` links that open in-app). Teams and mention notifications
+      remain.
 - [x] **Partial:** attach files/images to existing task comments through the
      file picker (`AttachCommentBytes`/`RemoveCommentAttachment`, frontmatter
      `attachments:` per comment, image previews); paste/drag uploads and
@@ -878,8 +880,8 @@ building more screens.
 - [x] **Partial:** global Replies and Assigned Comments pages list local threads
       with task context and open the task's Comments tab. Notifications and
       unread state remain.
-- [ ] Save comment for later.
-- [ ] Schedule a comment to send later.
+- [x] Save comment for later (drafts persist in preferences).
+- [x] Schedule a comment to send later (processed on the next command).
 - [x] Follow/unfollow a thread from its comment actions, with persisted
       per-thread unread counts and jump-to-first-unread scrolling.
 - [x] Comment search and comment filters (All, Open, Resolved).
@@ -908,13 +910,15 @@ building more screens.
       Non-image versions are not applicable until a non-image edit flow exists.
 - [x] **Partial:** “Export all” copies every attachment into
       `<workspace>/exports/<task>/` on native; a true ZIP download remains.
-- [ ] Cover image selection from attachments and gallery.
+- [x] Cover image selection from attachments and the workspace-wide gallery
+      (the cover picker lists images from every task).
 - [ ] Attachment share links and permission checks.
 - [ ] Clips: record screen/webcam/mic, trim, embed, timestamped comments,
       transcript placeholder (transcription is AI and excluded).
 - [ ] Voice clips and voice notes in comments.
 - [ ] Clips hub: browse, search, replay, and manage recordings.
-- [ ] Attachment storage limits, cleanup, and missing-file recovery.
+- [x] **Partial:** missing attachment files are surfaced in the Files list
+      ("Missing file" with restore/remove guidance). Storage limits remain.
 
 ## 5. Fields, statuses, tags, and task types
 
@@ -1219,7 +1223,8 @@ Implement every non-AI ClickUp field type:
       view, date picker, workload, timeline, and weekly totals. Weekends,
       working hours, holidays, and timezone settings remain.
 - [ ] Event creation/editing, reminders, attendees, locations, video links.
-- [ ] Calendar Glance in the toolbar.
+- [x] Calendar Glance in the toolbar (Today/Tomorrow agenda popup; entries
+      open the task expanded).
 - [ ] Standalone personal calendar of connected events, separate from task
       views.
 - [ ] Public Calendar view and print.
@@ -1303,7 +1308,9 @@ Implement every non-AI ClickUp field type:
 - [x] Render tasks as connected nodes.
 - [x] Create, rename, collapse, expand, and delete nodes. Indent, outdent, and
       drag-to-reparent remain.
-- [ ] Convert nodes into tasks and tasks into nodes.
+- [x] **Partial:** nodes are tasks (add-subtask creates a task, Open edits
+      it); subtask nodes gain "Convert to standalone task" (detaches the
+      parent). Tasks-into-nodes conversion from other views remains.
 - [x] Tree layout, zoom, pan, and fit. Export remains.
 - [ ] Public Mind Map.
 
@@ -1320,7 +1327,9 @@ Implement every non-AI ClickUp field type:
       adds a Docs view tab that lists non-archived pages scoped to the current
       Space, Folder, or List, creates pages with that location, and opens a
       page in the Docs hub. Form, Whiteboard, Embed, and Dashboard views remain.
-- [ ] Embedded live List/Board/Table views inside Docs.
+- [x] **Partial:** embedded List/Board/Table views inside Docs render live
+      rows with click-to-open tasks, "Open view", and inline advance-status
+      (›) actions. Full drag interactions remain.
 
 ## 7. Search and command navigation
 
@@ -2050,12 +2059,19 @@ Implement every non-AI ClickUp card:
 
 - [ ] System tray and close-to-tray behaviour.
 - [ ] Launch at login.
-- [ ] Native system notifications.
+- [x] **Partial:** native system notifications for task reminders (Windows
+      toast, macOS osascript, Linux notify-send; best-effort shell calls).
 - [ ] Global quick-add shortcut.
 - [ ] Auto-update with channels (stable/beta) and rollback.
-- [ ] Multi-window: open task, Doc, view, or Dashboard in a new window.
-- [ ] Deep links (`maham://task/...`, `maham://doc/...`).
-- [ ] File drag/drop and file associations for `.md` workspaces.
+- [x] **Partial:** multi-window for task, Doc, and Dashboard (separate
+      processes via `--task`/`--doc`/`--dashboard`, with in-app open buttons);
+      a saved-view window opens via `--view` but has no in-app entry point yet.
+- [x] **Partial:** deep links (`maham://task/...`, `maham://doc/...`,
+      `view/`, `list/`, `space/`, `dashboard`) parsed at startup, with the
+      `maham` scheme registered in packager metadata.
+- [x] **Partial:** file associations for `.md` registered in packager
+      metadata; opening a `.md` task file (or `file://` URL) resolves its
+      workspace and opens the task. Drag/drop already shipped.
 - [ ] Native menus and keyboard accelerators.
 - [ ] Clipboard history.
 - [ ] Desktop command bar that opens from any app, searches the workspace, and
@@ -2161,7 +2177,8 @@ touch-specific navigation are not planned at this time.
 - [ ] Colour is never the only signal (status, priority, errors, capacity).
 - [ ] Accessible tables, trees, charts, calendars, and kanban boards.
 - [x] **Partial:** `assert_widget` lab step + accessibility smoke script
-      (11 assertions across Home/Spaces/Docs/Dashboard/Forms/Chat/Sprints).
+      (13 assertions across Home/Spaces/Docs/Dashboard/Forms/Chat/Sprints/
+      Calendar Glance).
 
 ### 21.2 Localisation (out of scope for now)
 
@@ -2191,7 +2208,9 @@ a future localisation effort; they are not part of the local single-user build.
 - [ ] Golden screenshot diffs for every screen, dark and light.
 - [ ] Interaction tests: create/edit/delete, drag, bulk, keyboard, undo, sync,
       offline, permissions.
-- [ ] Cross-platform CI: Windows, macOS, Linux, wasm.
+- [x] **Partial:** cross-platform CI matrix (Ubuntu, Windows, macOS) runs
+      fmt/clippy/engine+CLI tests and the native check; wasm check and web
+      build run on Ubuntu. Full test suite on every OS remains.
 - [ ] Performance regression benchmarks.
 - [ ] Import/export fixture corpus.
 - [ ] Accessibility regression tests.

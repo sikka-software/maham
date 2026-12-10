@@ -16,10 +16,10 @@ use maham_engine::{
     Status, Task, TaskPatch, TimeEntry,
 };
 
+use crate::app::truncate_text;
 use crate::fonts;
 use crate::formats::{DateFormat, Formats};
 use crate::markdown_format::{number_markdown_lines, prefix_markdown_lines, wrap_markdown};
-use crate::app::truncate_text;
 use crate::settings::WeekStart;
 use crate::theme::{Tokens, RADIUS_LG, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4};
 use crate::widgets::{self, ButtonStyle, Icon, ToastState};
@@ -67,6 +67,63 @@ pub struct CommentThreadFollowChange {
 pub struct DueShiftRequest {
     pub key: String,
     pub days: i64,
+}
+
+/// Mention candidates for description and Doc editors: active people first,
+/// then tasks, Docs, and lists (capped so huge workspaces stay responsive).
+/// Tasks, Docs, and lists insert a `maham://` Markdown link that opens the
+/// target in-app when clicked in the preview.
+pub(crate) fn mention_candidates(engine: &Engine) -> Vec<crate::docs_slash::Mention> {
+    let mut candidates: Vec<crate::docs_slash::Mention> = engine
+        .people()
+        .iter()
+        .filter(|person| person.is_active())
+        .map(|person| crate::docs_slash::Mention {
+            name: person.name.clone(),
+            color: person.color.clone(),
+            insert: None,
+        })
+        .collect();
+    let mut tasks: Vec<&maham_engine::Task> = engine
+        .tasks()
+        .iter()
+        .filter(|task| !task.archived)
+        .collect();
+    tasks.sort_by_key(|task| task.title.to_lowercase());
+    candidates.extend(
+        tasks
+            .into_iter()
+            .take(50)
+            .map(|task| crate::docs_slash::Mention {
+                name: format!("Task · {}", task.title),
+                color: "#4A9EFF".to_owned(),
+                insert: Some(format!("[{}](maham://task/{})", task.title, task.key())),
+            }),
+    );
+    let mut docs: Vec<&maham_engine::Doc> =
+        engine.docs().iter().filter(|doc| !doc.archived).collect();
+    docs.sort_by_key(|doc| doc.title.to_lowercase());
+    candidates.extend(
+        docs.into_iter()
+            .take(50)
+            .map(|doc| crate::docs_slash::Mention {
+                name: format!("Doc · {}", doc.title),
+                color: "#7B68EE".to_owned(),
+                insert: Some(format!("[{}](maham://doc/{})", doc.title, doc.id)),
+            }),
+    );
+    candidates.extend(
+        engine
+            .lists()
+            .iter()
+            .take(50)
+            .map(|list| crate::docs_slash::Mention {
+                name: format!("List · {list}"),
+                color: "#888888".to_owned(),
+                insert: Some(format!("[{list}](maham://list/{list})")),
+            }),
+    );
+    candidates
 }
 
 #[derive(Default)]
@@ -551,10 +608,12 @@ impl EditorState {
         };
         let set_cursor = |ui: &Ui, range: (usize, usize)| {
             if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {
-                state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(range.0),
-                    egui::text::CCursor::new(range.1),
-                )));
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(range.0),
+                        egui::text::CCursor::new(range.1),
+                    )));
                 state.store(ui.ctx(), id);
             }
         };
@@ -584,14 +643,16 @@ impl EditorState {
             return;
         }
         let space_typed = ui.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(event, egui::Event::Text(text) if text.contains(' '))
-            })
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Text(text) if text.contains(' ')))
         });
         let backtick_typed = ui.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(event, egui::Event::Text(text) if text.contains('`'))
-            })
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Text(text) if text.contains('`')))
         });
         if let Some((next, range)) =
             crate::docs_slash::apply_markdown_shortcut(text, start, space_typed, backtick_typed)
@@ -1285,7 +1346,10 @@ impl EditorState {
                                     "{} · {}",
                                     comment
                                         .scheduled_at
-                                        .map(|at| at.with_timezone(&Local).format("%b %-d, %H:%M").to_string())
+                                        .map(|at| at
+                                            .with_timezone(&Local)
+                                            .format("%b %-d, %H:%M")
+                                            .to_string())
                                         .unwrap_or_default(),
                                     truncate_text(&comment.body, 60)
                                 ))
@@ -1419,10 +1483,8 @@ impl EditorState {
                                 if let Some(output) = &reply_output {
                                     let reply_response = output.response.response.clone();
                                     if let Some(range) = output.cursor_range {
-                                        self.reply_selection = Some((
-                                            range.primary.index.0,
-                                            range.secondary.index.0,
-                                        ));
+                                        self.reply_selection =
+                                            Some((range.primary.index.0, range.secondary.index.0));
                                     }
                                     let reply_changed = reply_response.changed();
                                     let reply_focused = reply_response.has_focus();
@@ -1678,7 +1740,11 @@ impl EditorState {
             comment.id.clone()
         };
         let jump_target = self.comment_thread_jump.as_deref() == Some(thread_root.as_str())
-            && self.comment_thread_last_seen.get(&thread_root).copied().unwrap_or(0)
+            && self
+                .comment_thread_last_seen
+                .get(&thread_root)
+                .copied()
+                .unwrap_or(0)
                 < comment.created_at.timestamp_millis();
         let pinned = self.open_comment_tools.as_deref() == Some(comment.id.as_str());
         let tools_visible = pinned || self.hovered_comment.as_deref() == Some(comment.id.as_str());
@@ -1857,6 +1923,7 @@ impl EditorState {
                         .map(|name| crate::docs_slash::Mention {
                             name: name.clone(),
                             color: String::new(),
+                            insert: None,
                         })
                         .collect();
                     crate::docs_format::render_inline(ui, tokens, &comment.body, &mentions);
@@ -1875,18 +1942,13 @@ impl EditorState {
                                     &attachment.name,
                                 ) {
                                     ui.add(
-                                        egui::Image::new((
-                                            texture.id(),
-                                            egui::vec2(120.0, 72.0),
-                                        ))
-                                        .corner_radius(CornerRadius::same(6)),
+                                        egui::Image::new((texture.id(), egui::vec2(120.0, 72.0)))
+                                            .corner_radius(CornerRadius::same(6)),
                                     );
                                 }
                             } else {
-                                let (icon, _) = ui.allocate_exact_size(
-                                    vec2(14.0, 14.0),
-                                    Sense::hover(),
-                                );
+                                let (icon, _) =
+                                    ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
                                 widgets::paint_icon(
                                     ui.painter(),
                                     icon,
@@ -2017,9 +2079,10 @@ impl EditorState {
             self.comment_follow_request = Some(CommentThreadFollowChange {
                 root_id: thread_root.clone(),
                 following: true,
-                seen_at: Some(self.comment_thread_jump_latest.max(
-                    comment.created_at.timestamp_millis(),
-                )),
+                seen_at: Some(
+                    self.comment_thread_jump_latest
+                        .max(comment.created_at.timestamp_millis()),
+                ),
             });
         }
         if entry.response.contains_pointer() {
@@ -2124,8 +2187,7 @@ impl EditorState {
             .accessible_name("Write a comment");
         if let Some(state) = TextEdit::load_state(ui.ctx(), composer_response.id) {
             if let Some(range) = state.cursor.char_range() {
-                self.comment_selection =
-                    Some((range.primary.index.0, range.secondary.index.0));
+                self.comment_selection = Some((range.primary.index.0, range.secondary.index.0));
             }
         }
         let composer_changed = composer_response.changed();
@@ -2335,7 +2397,11 @@ impl EditorState {
                 }
                 let next_monday = {
                     let dow = Local::now().weekday().num_days_from_monday() as i64;
-                    if dow == 0 { 7 } else { 7 - dow }
+                    if dow == 0 {
+                        7
+                    } else {
+                        7 - dow
+                    }
                 };
                 if widgets::menu_item(
                     ui,
@@ -2349,14 +2415,8 @@ impl EditorState {
                     schedule_at = Some(at_nine(next_monday));
                     ui.close();
                 }
-                if widgets::menu_item(
-                    ui,
-                    tokens,
-                    Icon::Star,
-                    "Save for later",
-                    tokens.text_muted,
-                )
-                .clicked()
+                if widgets::menu_item(ui, tokens, Icon::Star, "Save for later", tokens.text_muted)
+                    .clicked()
                 {
                     save_for_later = true;
                     ui.close();
@@ -3520,10 +3580,8 @@ impl EditorState {
         // Keep the draft texts in step with the assignee list: new
         // assignees start empty, removed ones drop out, and an explicit
         // share always wins over a draft entry.
-        let known: std::collections::HashSet<String> = assignees
-            .iter()
-            .map(|name| name.to_lowercase())
-            .collect();
+        let known: std::collections::HashSet<String> =
+            assignees.iter().map(|name| name.to_lowercase()).collect();
         self.assignee_estimate_texts
             .retain(|person, _| known.contains(&person.to_lowercase()));
         self.assignee_estimate_invalid
@@ -3650,13 +3708,12 @@ impl EditorState {
                     // sit below it and need focus first).
                     let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
                     let share_enter = assignees.iter().any(|person| {
-                        ui.ctx()
-                            .memory(|memory| {
-                                memory.focused()
-                                    == Some(ui.make_persistent_id(format!(
-                                        "editor-assignee-estimate-{person}"
-                                    )))
-                            })
+                        ui.ctx().memory(|memory| {
+                            memory.focused()
+                                == Some(ui.make_persistent_id(format!(
+                                    "editor-assignee-estimate-{person}"
+                                )))
+                        })
                     }) && enter;
                     if share_enter || (enter && field.has_focus()) {
                         apply = Some(self.time_estimate_text.clone());
@@ -3876,14 +3933,15 @@ impl EditorState {
                         );
                     }
                     let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
-                    let share_enter = assignees.iter().any(|person| {
-                        ui.ctx().memory(|memory| {
-                            memory.focused()
-                                == Some(ui.make_persistent_id(format!(
-                                    "editor-assignee-points-{person}"
-                                )))
-                        })
-                    }) && enter;
+                    let share_enter =
+                        assignees.iter().any(|person| {
+                            ui.ctx().memory(|memory| {
+                                memory.focused()
+                                    == Some(ui.make_persistent_id(format!(
+                                        "editor-assignee-points-{person}"
+                                    )))
+                            })
+                        }) && enter;
                     if share_enter || (enter && field.has_focus()) {
                         apply = true;
                         ui.close();
@@ -3963,8 +4021,7 @@ impl EditorState {
                 ..Default::default()
             },
         ) {
-            self.sprint_points_text =
-                total.map(|points| points.to_string()).unwrap_or_default();
+            self.sprint_points_text = total.map(|points| points.to_string()).unwrap_or_default();
             self.sprint_points_invalid = false;
             self.assignee_points_invalid.clear();
         }
@@ -4921,9 +4978,7 @@ impl EditorState {
                         .tasks()
                         .iter()
                         .filter(|task| {
-                            task.recurrence
-                                .as_ref()
-                                .and_then(|r| r.series.as_deref())
+                            task.recurrence.as_ref().and_then(|r| r.series.as_deref())
                                 == Some(series_id.as_str())
                         })
                         .count();
@@ -4932,9 +4987,7 @@ impl EditorState {
                         .tasks()
                         .iter()
                         .filter(|task| {
-                            task.recurrence
-                                .as_ref()
-                                .and_then(|r| r.series.as_deref())
+                            task.recurrence.as_ref().and_then(|r| r.series.as_deref())
                                 == Some(series_id.as_str())
                                 && base_due.is_some_and(|due| {
                                     task.due_date.is_some_and(|task_due| task_due >= due)
@@ -5210,11 +5263,7 @@ impl EditorState {
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut ends_kind, EndsKind::Never, "Never");
                     ui.selectable_value(&mut ends_kind, EndsKind::OnDate, "On date");
-                    ui.selectable_value(
-                        &mut ends_kind,
-                        EndsKind::AfterCount,
-                        "After occurrences",
-                    );
+                    ui.selectable_value(&mut ends_kind, EndsKind::AfterCount, "After occurrences");
                 });
             let current_ends = if rule.ends_on.is_some() {
                 EndsKind::OnDate
@@ -5286,11 +5335,8 @@ impl EditorState {
             } else if ends_kind == EndsKind::AfterCount {
                 ui.horizontal(|ui| {
                     let mut left = rule.occurrences_left.unwrap_or(0);
-                    let response = ui.add(
-                        egui::DragValue::new(&mut left)
-                            .speed(1.0)
-                            .range(0..=999),
-                    );
+                    let response =
+                        ui.add(egui::DragValue::new(&mut left).speed(1.0).range(0..=999));
                     ui.label(
                         RichText::new("more occurrences")
                             .font(fonts::regular(11.0))
@@ -5429,7 +5475,8 @@ impl EditorState {
                             .font(fonts::regular(12.5))
                             .color(tokens.text_muted),
                     );
-                    response.on_hover_text("Computed from other fields; it cannot be edited directly.");
+                    response
+                        .on_hover_text("Computed from other fields; it cannot be edited directly.");
                 }
                 FieldKind::Text
                 | FieldKind::LongText
@@ -5853,7 +5900,10 @@ impl EditorState {
                     let response = value_pill(ui, tokens, &label, tokens.text_muted);
                     let mut options = engine.assignees();
                     for name in &current {
-                        if !options.iter().any(|option| option.eq_ignore_ascii_case(name)) {
+                        if !options
+                            .iter()
+                            .any(|option| option.eq_ignore_ascii_case(name))
+                        {
                             options.push(name.clone());
                         }
                     }
@@ -6315,9 +6365,7 @@ impl EditorState {
         let reverse_docs: Vec<(String, String)> = engine
             .tasks()
             .iter()
-            .filter(|candidate| {
-                candidate.key() != key && candidate.linked_docs.contains(&task.id)
-            })
+            .filter(|candidate| candidate.key() != key && candidate.linked_docs.contains(&task.id))
             .map(|candidate| (candidate.key(), candidate.title.clone()))
             .collect();
 
@@ -6514,9 +6562,7 @@ impl EditorState {
         let doc_candidates: Vec<(String, String)> = engine
             .docs()
             .iter()
-            .filter(|candidate| {
-                !candidate.archived && !task.linked_docs.contains(&candidate.id)
-            })
+            .filter(|candidate| !candidate.archived && !task.linked_docs.contains(&candidate.id))
             .map(|candidate| (candidate.id.clone(), candidate.title.clone()))
             .collect();
         ui.horizontal(|ui| {
@@ -6533,8 +6579,7 @@ impl EditorState {
                     );
                 }
                 for (candidate_id, title) in &doc_candidates {
-                    if widgets::menu_item(ui, tokens, Icon::Doc, title, tokens.text_muted)
-                        .clicked()
+                    if widgets::menu_item(ui, tokens, Icon::Doc, title, tokens.text_muted).clicked()
                     {
                         let mut next = task.linked_docs.clone();
                         next.push(candidate_id.clone());
@@ -6706,8 +6751,7 @@ impl EditorState {
                             format!("Drag to reorder subtask {title}"),
                         )
                     });
-                    let payload_active =
-                        egui::DragAndDrop::payload::<String>(ui.ctx()).is_some();
+                    let payload_active = egui::DragAndDrop::payload::<String>(ui.ctx()).is_some();
                     if grip.hovered() || grip.dragged() || payload_active {
                         widgets::paint_icon(
                             ui.painter(),
@@ -6756,14 +6800,9 @@ impl EditorState {
                         Some(name) => name.clone(),
                         None => "Unassigned".to_owned(),
                     };
-                    let chip = widgets::button(
-                        ui,
-                        tokens,
-                        &assignee_label,
-                        ButtonStyle::Ghost,
-                        false,
-                    )
-                    .accessible_name(format!("Assignee for subtask {title}"));
+                    let chip =
+                        widgets::button(ui, tokens, &assignee_label, ButtonStyle::Ghost, false)
+                            .accessible_name(format!("Assignee for subtask {title}"));
                     egui::Popup::menu(&chip)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| {
@@ -6813,14 +6852,9 @@ impl EditorState {
                     let due_label = row_due
                         .map(|due| self.formats.relative_date(due, self.today))
                         .unwrap_or_else(|| "No due date".to_owned());
-                    let due_chip = widgets::button(
-                        ui,
-                        tokens,
-                        &due_label,
-                        ButtonStyle::Ghost,
-                        false,
-                    )
-                    .accessible_name(format!("Due date for subtask {title}"));
+                    let due_chip =
+                        widgets::button(ui, tokens, &due_label, ButtonStyle::Ghost, false)
+                            .accessible_name(format!("Due date for subtask {title}"));
                     egui::Popup::menu(&due_chip)
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| {
@@ -6836,7 +6870,9 @@ impl EditorState {
                                     .desired_width(160.0)
                                     .id_salt(format!("subtask-due-{key}")),
                             );
-                            let _ = input.clone().accessible_name(format!("New due date for {title}"));
+                            let _ = input
+                                .clone()
+                                .accessible_name(format!("New due date for {title}"));
                             let mut apply_patch: Option<TaskPatch> = None;
                             let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
                             if input.lost_focus() || enter {
@@ -6844,21 +6880,19 @@ impl EditorState {
                                     if draft.trim().is_empty() {
                                         Some(None)
                                     } else {
-                                        chrono::NaiveDate::parse_from_str(
-                                            draft.trim(),
-                                            "%Y-%m-%d",
-                                        )
-                                        .ok()
-                                        .map(Some)
+                                        chrono::NaiveDate::parse_from_str(draft.trim(), "%Y-%m-%d")
+                                            .ok()
+                                            .map(Some)
                                     };
                                 match parsed {
-                                    Some(due) => apply_patch = Some(TaskPatch {
-                                        due_date: Some(due),
-                                        ..Default::default()
-                                    }),
-                                    None => toast.error(format!(
-                                        "Use YYYY-MM-DD for {title}'s due date"
-                                    )),
+                                    Some(due) => {
+                                        apply_patch = Some(TaskPatch {
+                                            due_date: Some(due),
+                                            ..Default::default()
+                                        })
+                                    }
+                                    None => toast
+                                        .error(format!("Use YYYY-MM-DD for {title}'s due date")),
                                 }
                                 ui.close();
                             }
@@ -8254,12 +8288,25 @@ impl EditorState {
         let Some(task) = engine.task(&key).cloned() else {
             return;
         };
-        let images: Vec<(String, String)> = task
+        // Gallery: this task's images first, then other workspace images.
+        let mut images: Vec<(String, String)> = task
             .attachments
             .iter()
             .filter(|attachment| is_image_name(&attachment.name))
             .map(|attachment| (attachment.path.clone(), attachment.name.clone()))
             .collect();
+        let own_paths: std::collections::HashSet<String> =
+            images.iter().map(|(path, _)| path.clone()).collect();
+        for other in engine.tasks() {
+            if other.id == task.id {
+                continue;
+            }
+            for attachment in &other.attachments {
+                if is_image_name(&attachment.name) && !own_paths.contains(&attachment.path) {
+                    images.push((attachment.path.clone(), attachment.name.clone()));
+                }
+            }
+        }
         let mut chosen: Option<String> = None;
         let mut remove = false;
         let mut close = false;
@@ -8287,9 +8334,11 @@ impl EditorState {
                 );
                 ui.add_space(SPACE_1);
                 ui.label(
-                    RichText::new("Choose an image attached to this task.")
-                        .font(fonts::regular(11.5))
-                        .color(tokens.text_muted),
+                    RichText::new(
+                        "Choose an image attached to this task or anywhere in the workspace.",
+                    )
+                    .font(fonts::regular(11.5))
+                    .color(tokens.text_muted),
                 );
                 ui.add_space(SPACE_3);
                 if images.is_empty() {
@@ -8532,6 +8581,20 @@ impl EditorState {
                         .font(fonts::regular(10.0))
                         .color(tokens.text_faint),
                 );
+                if engine.read_asset(&attachment.path).is_err() {
+                    // Missing-file recovery: surface the broken reference so
+                    // it can be removed (x) or restored by re-adding the file
+                    // at the same workspace-relative path.
+                    ui.label(
+                        RichText::new("Missing file")
+                            .font(fonts::regular(10.0))
+                            .color(tokens.danger),
+                    )
+                    .on_hover_text(format!(
+                        "The file at {} could not be read. Restore it there or remove the attachment.",
+                        attachment.path
+                    ));
+                }
                 if ui
                     .small_button("Copy path")
                     .on_hover_text("Copy the workspace-relative asset path")
@@ -9654,12 +9717,9 @@ impl EditorState {
                 (self.body_selection, self.body_selection_anchor)
             {
                 if sel_start != sel_end {
-                    if let Some(format) = crate::selection_toolbar::show_selection_toolbar(
-                        &ctx,
-                        tokens,
-                        anchor,
-                        true,
-                    ) {
+                    if let Some(format) =
+                        crate::selection_toolbar::show_selection_toolbar(&ctx, tokens, anchor, true)
+                    {
                         self.apply_body_selection_format(&ctx, format, engine);
                     }
                 }
@@ -9687,12 +9747,22 @@ impl EditorState {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_button(ui, tokens, Icon::Maximize, "Open full-screen editor", false)
-                    .clicked()
+                if widgets::icon_button(
+                    ui,
+                    tokens,
+                    Icon::Maximize,
+                    "Open full-screen editor",
+                    false,
+                )
+                .clicked()
                 {
                     self.body_fullscreen = true;
                     self.body_preview = false;
-                    self.body_assets = engine.list_assets().unwrap_or_default().into_iter().collect();
+                    self.body_assets = engine
+                        .list_assets()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .collect();
                     self.body_focus = true;
                 }
             });
@@ -9783,6 +9853,7 @@ impl EditorState {
                         .map(|person| crate::docs_slash::Mention {
                             name: person.name.clone(),
                             color: person.color.clone(),
+                            insert: None,
                         })
                         .collect();
                     let mut actions = Vec::new();
@@ -9814,7 +9885,8 @@ impl EditorState {
                                 self.open_asset_request = Some(path);
                             }
                             crate::docs_media::PreviewAction::OpenView(_)
-                            | crate::docs_media::PreviewAction::OpenTask(_) => {}
+                            | crate::docs_media::PreviewAction::OpenTask(_)
+                            | crate::docs_media::PreviewAction::AdvanceTaskStatus(_) => {}
                         }
                     }
                 } else {
@@ -9885,49 +9957,47 @@ impl EditorState {
             self.mark_edited();
         }
         let space_typed = ui.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(event, egui::Event::Text(text) if text.contains(' '))
-            })
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Text(text) if text.contains(' ')))
         });
         let backtick_typed = ui.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(event, egui::Event::Text(text) if text.contains('`'))
-            })
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Text(text) if text.contains('`')))
         });
         if changed {
             if let Some(cursor) = self
                 .body_selection
                 .and_then(|(start, end)| (start == end).then_some(start))
             {
-                if let Some((body, selection)) =
-                    crate::docs_slash::apply_markdown_shortcut(
-                        &self.body,
-                        cursor,
-                        space_typed,
-                        backtick_typed,
-                    )
-                {
+                if let Some((body, selection)) = crate::docs_slash::apply_markdown_shortcut(
+                    &self.body,
+                    cursor,
+                    space_typed,
+                    backtick_typed,
+                ) {
                     self.set_body_text(&ctx, body, selection);
                 }
             }
         }
         self.handle_body_menu_pointer(&ctx);
         let slash_typed = ui.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(event, egui::Event::Text(text) if text.contains('/'))
-            })
+            input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Text(text) if text.contains('/')))
         });
         let collapsed = self
             .body_selection
             .and_then(|(start, end)| (start == end).then_some(start));
         if self.body_slash_open {
-            match collapsed.and_then(|cursor| {
-                crate::docs_slash::slash_query(&self.body, cursor)
-            }) {
+            match collapsed.and_then(|cursor| crate::docs_slash::slash_query(&self.body, cursor)) {
                 Some(query) if Some(query.start) == self.body_slash_start => {
                     self.body_slash_query = query.query;
-                    let count =
-                        crate::docs_slash::filtered(&self.body_slash_query).len();
+                    let count = crate::docs_slash::filtered(&self.body_slash_query).len();
                     self.body_slash_selected = if count == 0 {
                         0
                     } else {
@@ -9944,9 +10014,7 @@ impl EditorState {
         }
         if !self.body_slash_open && slash_typed && changed {
             if let Some(cursor) = collapsed {
-                if let Some(query) =
-                    crate::docs_slash::slash_query(&self.body, cursor)
-                {
+                if let Some(query) = crate::docs_slash::slash_query(&self.body, cursor) {
                     self.body_slash_open = true;
                     self.body_slash_start = Some(query.start);
                     self.body_slash_query = query.query;
@@ -10024,10 +10092,7 @@ impl EditorState {
                     SelectionFormat::Link | SelectionFormat::CreateSubtask => unreachable!(),
                 };
                 if let Some(range) = crate::markdown_format::toggle_inline_delimiters(
-                    &mut body,
-                    start,
-                    end,
-                    delimiter,
+                    &mut body, start, end, delimiter,
                 ) {
                     self.set_body_text(ctx, body, range);
                 }
@@ -10040,9 +10105,7 @@ impl EditorState {
     fn handle_body_slash_keys(&mut self, ctx: &egui::Context) {
         let commands = crate::docs_slash::filtered(&self.body_slash_query);
         if commands.is_empty() {
-            if ctx.input_mut(|input| {
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-            }) {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.body_slash_open = false;
             }
             return;
@@ -10100,16 +10163,12 @@ impl EditorState {
     }
 
     fn handle_body_mention_keys(&mut self, ctx: &egui::Context, engine: &Engine) {
-        let people: Vec<String> = engine
-            .people()
+        let people: Vec<String> = mention_candidates(engine)
             .iter()
-            .filter(|person| person.is_active())
-            .map(|person| person.name.clone())
+            .map(|candidate| candidate.snippet())
             .collect();
         if people.is_empty() {
-            if ctx.input_mut(|input| {
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-            }) {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
                 self.body_mention_open = false;
             }
             return;
@@ -10210,13 +10269,18 @@ impl EditorState {
     }
 
     fn insert_body_mention(&mut self, ctx: &egui::Context, name: &str) {
-        let snippet = format!("@{name}");
+        // Callers pass either a bare person name or a ready-made snippet
+        // (`@Name` / `[Title](maham://…)`).
+        let snippet = if name.starts_with('@') || name.starts_with('[') {
+            name.to_owned()
+        } else {
+            format!("@{name}")
+        };
         let selection = self
             .body_mention_at
             .map(|at| (at, at))
             .or(self.body_selection);
-        let (body, selection) =
-            crate::docs_slash::insert_inline(&self.body, selection, &snippet);
+        let (body, selection) = crate::docs_slash::insert_inline(&self.body, selection, &snippet);
         self.body_mention_open = false;
         self.body_mention_at = None;
         self.body_mention_rows.clear();
@@ -10258,12 +10322,7 @@ impl EditorState {
         }
     }
 
-    fn show_body_slash_menu(
-        &mut self,
-        ctx: &egui::Context,
-        tokens: &Tokens,
-        _engine: &Engine,
-    ) {
+    fn show_body_slash_menu(&mut self, ctx: &egui::Context, tokens: &Tokens, _engine: &Engine) {
         if !self.body_slash_open {
             return;
         }
@@ -10287,32 +10346,24 @@ impl EditorState {
         }
     }
 
-    fn show_body_mention_menu(
-        &mut self,
-        ctx: &egui::Context,
-        tokens: &Tokens,
-        engine: &Engine,
-    ) {
+    fn show_body_mention_menu(&mut self, ctx: &egui::Context, tokens: &Tokens, engine: &Engine) {
         if !self.body_mention_open {
             return;
         }
-        let people: Vec<crate::docs_slash::Mention> = engine
-            .people()
-            .iter()
-            .filter(|person| person.is_active())
-            .map(|person| crate::docs_slash::Mention {
-                name: person.name.clone(),
-                color: person.color.clone(),
-            })
-            .collect();
+        let people: Vec<crate::docs_slash::Mention> = mention_candidates(engine);
         let selected = if people.is_empty() {
             0
         } else {
             self.body_mention_selected.min(people.len() - 1)
         };
         self.body_mention_selected = selected;
-        let (chosen, rows) =
-            crate::docs_slash::show_mention_menu(ctx, tokens, self.body_caret_anchor, &people, selected);
+        let (chosen, rows) = crate::docs_slash::show_mention_menu(
+            ctx,
+            tokens,
+            self.body_caret_anchor,
+            &people,
+            selected,
+        );
         self.body_mention_rows = rows;
         if let Some(name) = chosen {
             self.insert_body_mention(ctx, &name);
@@ -10320,12 +10371,7 @@ impl EditorState {
     }
 
     /// Replaces the description body and puts the caret on the returned range.
-    fn set_body_text(
-        &mut self,
-        ctx: &egui::Context,
-        body: String,
-        selection: (usize, usize),
-    ) {
+    fn set_body_text(&mut self, ctx: &egui::Context, body: String, selection: (usize, usize)) {
         let (start, end) = selection;
         self.body = body;
         self.body_selection = Some((start, end));
@@ -10525,9 +10571,9 @@ impl EditorState {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if self.timesheet_monthly {
-                    let month = self
-                        .timesheet_month
-                        .unwrap_or_else(|| NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap());
+                    let month = self.timesheet_month.unwrap_or_else(|| {
+                        NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
+                    });
                     format!("{} {}", month.format("%B"), month.year())
                 } else {
                     let start = week_start.start_of_week(today);
@@ -10550,11 +10596,9 @@ impl EditorState {
                     .accessible_name("Next period");
                 if next_resp.clicked() {
                     if self.timesheet_monthly {
-                        let cur = self
-                            .timesheet_month
-                            .unwrap_or_else(|| {
-                                NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
-                            });
+                        let cur = self.timesheet_month.unwrap_or_else(|| {
+                            NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
+                        });
                         self.timesheet_month = Some(
                             NaiveDate::from_ymd_opt(
                                 if cur.month() == 12 {
@@ -10562,7 +10606,11 @@ impl EditorState {
                                 } else {
                                     cur.year()
                                 },
-                                if cur.month() == 12 { 1 } else { cur.month() + 1 },
+                                if cur.month() == 12 {
+                                    1
+                                } else {
+                                    cur.month() + 1
+                                },
                                 1,
                             )
                             .unwrap(),
@@ -10573,11 +10621,9 @@ impl EditorState {
                     .accessible_name("Previous period");
                 if prev_resp.clicked() {
                     if self.timesheet_monthly {
-                        let cur = self
-                            .timesheet_month
-                            .unwrap_or_else(|| {
-                                NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
-                            });
+                        let cur = self.timesheet_month.unwrap_or_else(|| {
+                            NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
+                        });
                         self.timesheet_month = Some(
                             NaiveDate::from_ymd_opt(
                                 if cur.month() == 1 {
@@ -10585,7 +10631,11 @@ impl EditorState {
                                 } else {
                                     cur.year()
                                 },
-                                if cur.month() == 1 { 12 } else { cur.month() - 1 },
+                                if cur.month() == 1 {
+                                    12
+                                } else {
+                                    cur.month() - 1
+                                },
                                 1,
                             )
                             .unwrap(),
@@ -10602,15 +10652,12 @@ impl EditorState {
         ui.add_space(4.0);
 
         // Day cells.
-        let totals: BTreeMap<NaiveDate, u64> = sheet
-            .days
-            .iter()
-            .map(|day| (day.date, day.total))
-            .collect();
+        let totals: BTreeMap<NaiveDate, u64> =
+            sheet.days.iter().map(|day| (day.date, day.total)).collect();
         let (start, cell_count) = if self.timesheet_monthly {
-            let month = self
-                .timesheet_month
-                .unwrap_or_else(|| NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap());
+            let month = self.timesheet_month.unwrap_or_else(|| {
+                NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
+            });
             let grid = month_grid(week_start, month);
             let first = month - chrono::Duration::days(grid.leading as i64);
             // Whole weeks covering the month.
@@ -10634,8 +10681,7 @@ impl EditorState {
         ui.horizontal(|ui| {
             ui.add_space(14.0);
             for label in grid.labels {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(cell_w, 16.0), Sense::hover());
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(cell_w, 16.0), Sense::hover());
                 ui.painter().text(
                     rect.center(),
                     Align2::CENTER_CENTER,
@@ -10652,12 +10698,13 @@ impl EditorState {
                 for offset in 0..7usize {
                     let date = start + chrono::Duration::days((row_start + offset) as i64);
                     let in_month = !self.timesheet_monthly
-                        || date.month() == self
-                            .timesheet_month
-                            .unwrap_or_else(|| {
-                                NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
-                            })
-                            .month();
+                        || date.month()
+                            == self
+                                .timesheet_month
+                                .unwrap_or_else(|| {
+                                    NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()
+                                })
+                                .month();
                     let total = totals.get(&date).copied().unwrap_or(0);
                     let is_today = date == today;
                     let is_selected = self.timesheet_selected_day == Some(date);
@@ -11822,7 +11869,14 @@ fn collect_subtask_rows(
     engine: &Engine,
     parent: &str,
     depth: usize,
-    out: &mut Vec<(String, String, bool, usize, Vec<String>, Option<chrono::NaiveDate>)>,
+    out: &mut Vec<(
+        String,
+        String,
+        bool,
+        usize,
+        Vec<String>,
+        Option<chrono::NaiveDate>,
+    )>,
 ) {
     let mut visited = BTreeSet::from([parent.to_owned()]);
     collect_subtask_rows_inner(engine, parent, depth, out, &mut visited);
@@ -11832,7 +11886,14 @@ fn collect_subtask_rows_inner(
     engine: &Engine,
     parent: &str,
     depth: usize,
-    out: &mut Vec<(String, String, bool, usize, Vec<String>, Option<chrono::NaiveDate>)>,
+    out: &mut Vec<(
+        String,
+        String,
+        bool,
+        usize,
+        Vec<String>,
+        Option<chrono::NaiveDate>,
+    )>,
     visited: &mut BTreeSet<String>,
 ) {
     for task in engine.subtasks(parent) {

@@ -326,7 +326,15 @@ pub fn render_with_media(
             match synced.get(id) {
                 Some(text) => {
                     for sync_line in text.lines() {
-                        inline_label(ui, tokens, sync_line, 12.5, tokens.text_muted, false, mentions);
+                        inline_label(
+                            ui,
+                            tokens,
+                            sync_line,
+                            12.5,
+                            tokens.text_muted,
+                            false,
+                            mentions,
+                        );
                     }
                 }
                 None => {
@@ -399,9 +407,8 @@ pub fn render_with_media(
                                             ))
                                             .clicked()
                                         {
-                                            actions.push(PreviewAction::OpenView(
-                                                view_id.to_owned(),
-                                            ));
+                                            actions
+                                                .push(PreviewAction::OpenView(view_id.to_owned()));
                                         }
                                     },
                                 );
@@ -416,19 +423,35 @@ pub fn render_with_media(
                                                     .color(tokens.text_muted),
                                             );
                                             for (entry_key, entry) in titles {
-                                                if ui
-                                                    .selectable_label(
-                                                        false,
-                                                        RichText::new(entry)
-                                                            .font(fonts::regular(11.5))
-                                                            .color(tokens.text),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    actions.push(PreviewAction::OpenTask(
-                                                        entry_key.clone(),
-                                                    ));
-                                                }
+                                                ui.horizontal(|ui| {
+                                                    if ui
+                                                        .selectable_label(
+                                                            false,
+                                                            RichText::new(entry)
+                                                                .font(fonts::regular(11.5))
+                                                                .color(tokens.text),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        actions.push(PreviewAction::OpenTask(
+                                                            entry_key.clone(),
+                                                        ));
+                                                    }
+                                                    if ui
+                                                        .small_button("›")
+                                                        .accessible_name(format!(
+                                                            "Advance status of {entry}"
+                                                        ))
+                                                        .on_hover_text("Advance to next status")
+                                                        .clicked()
+                                                    {
+                                                        actions.push(
+                                                            PreviewAction::AdvanceTaskStatus(
+                                                                entry_key.clone(),
+                                                            ),
+                                                        );
+                                                    }
+                                                });
                                             }
                                             ui.add_space(10.0);
                                         });
@@ -438,19 +461,27 @@ pub fn render_with_media(
                             }
                             for (key, title, status, due) in &embed.rows {
                                 ui.add_space(2.0);
-                                if ui
-                                    .selectable_label(
-                                        false,
-                                        RichText::new(format!(
-                                            "{title} · {status} · {due}"
-                                        ))
-                                        .font(fonts::regular(11.5))
-                                        .color(tokens.text_muted),
-                                    )
-                                    .clicked()
-                                {
-                                    actions.push(PreviewAction::OpenTask(key.clone()));
-                                }
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .selectable_label(
+                                            false,
+                                            RichText::new(format!("{title} · {status} · {due}"))
+                                                .font(fonts::regular(11.5))
+                                                .color(tokens.text_muted),
+                                        )
+                                        .clicked()
+                                    {
+                                        actions.push(PreviewAction::OpenTask(key.clone()));
+                                    }
+                                    if ui
+                                        .small_button("›")
+                                        .accessible_name(format!("Advance status of {title}"))
+                                        .on_hover_text("Advance to next status")
+                                        .clicked()
+                                    {
+                                        actions.push(PreviewAction::AdvanceTaskStatus(key.clone()));
+                                    }
+                                });
                             }
                             if embed.total > embed.rows.len() {
                                 ui.add_space(2.0);

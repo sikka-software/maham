@@ -74,6 +74,44 @@ pub trait Platform: 'static {
         false
     }
 
+    /// A Doc id passed by the shell at startup (deep link / second window).
+    fn initial_doc(&mut self) -> Option<String> {
+        None
+    }
+
+    /// A saved-view id passed by the shell at startup.
+    fn initial_view(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Encoded location passed at startup: `list:<key>` or `space:<name>`.
+    fn initial_location(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Opens a Doc in a separate native window.
+    fn open_doc_window(&mut self, _workspace: Option<&Path>, _id: &str) -> bool {
+        false
+    }
+
+    /// Opens a saved view in a separate native window.
+    fn open_view_window(&mut self, _workspace: Option<&Path>, _view_id: &str) -> bool {
+        false
+    }
+
+    /// True when the shell was started as a Dashboard window (`--dashboard`).
+    fn initial_dashboard(&mut self) -> bool {
+        false
+    }
+
+    /// Opens the Dashboard in a separate native window.
+    fn open_dashboard_window(&mut self, _workspace: Option<&Path>) -> bool {
+        false
+    }
+
+    /// Shows a native OS notification (best effort; shells without one no-op).
+    fn notify(&mut self, _title: &str, _body: &str) {}
+
     /// Loaded at startup so theme and layout choices survive a restart.
     fn load_preferences(&mut self) -> Option<String> {
         None
