@@ -21,6 +21,20 @@ pub struct Release {
 /// Releases shown by the What's new window.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.6.0",
+        date: "December 10, 2026",
+        items: &[
+            "ClickUp-parity views: Gantt, Timeline, Workload, Map, Mind Map, Gallery, and Team",
+            "Docs hub with Pages, Notepads, Sheets, synced blocks, and embedded live views",
+            "Whiteboards with pen, frames, images, layers, and a minimap",
+            "Forms, local Chat channels, and Sprints over your Lists",
+            "Importers for Excel, Todoist, Trello, Asana, HTML, and Word documents",
+            "Inbox Mentions and Reminders tabs, personal reminders, and focus mode",
+            "Desktop polish: system tray, launch at login, Ctrl+Shift+M quick-add, deep links",
+            "Stronger data safety: atomic writes with backup recovery, workspace locking, schema migration",
+        ],
+    },
+    Release {
         version: "0.5.0",
         date: "December 6, 2026",
         items: &[
