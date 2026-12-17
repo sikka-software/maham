@@ -80,6 +80,8 @@ struct Frontmatter {
     #[serde(default)]
     archived: bool,
     #[serde(default)]
+    favorite: bool,
+    #[serde(default)]
     milestone: bool,
     #[serde(default)]
     private: bool,
@@ -876,6 +878,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         closed_at: frontmatter.closed_at,
         order: frontmatter.order,
         archived: frontmatter.archived,
+        favorite: frontmatter.favorite,
         milestone: frontmatter.milestone,
         private: frontmatter.private,
         body,
@@ -948,6 +951,9 @@ pub fn serialize_task(task: &Task) -> String {
     let _ = writeln!(out, "priority: {}", yaml_string(task.priority.as_str()));
     if task.archived {
         out.push_str("archived: true\n");
+    }
+    if task.favorite {
+        out.push_str("favorite: true\n");
     }
     if task.milestone {
         out.push_str("milestone: true\n");

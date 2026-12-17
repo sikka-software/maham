@@ -2083,6 +2083,9 @@ pub struct Task {
     /// Archived tasks stay on disk but disappear from normal views.
     #[serde(default)]
     pub archived: bool,
+    /// Starred tasks appear in the always-visible Favorites bar.
+    #[serde(default)]
+    pub favorite: bool,
     /// Milestones render as diamonds instead of task dots/bars.
     #[serde(default)]
     pub milestone: bool,
@@ -2594,6 +2597,7 @@ impl Task {
             closed_at: None,
             order: None,
             archived: false,
+            favorite: false,
             milestone: false,
             private: false,
             body: String::new(),
@@ -3034,6 +3038,19 @@ impl Task {
         if let Some(body) = &patch.body {
             self.body = body.clone();
         }
+        if let Some(favorite) = patch.favorite {
+            if favorite != self.favorite {
+                self.activity.push(ActivityEntry::new(
+                    "favorite",
+                    if favorite {
+                        "added this task to Favorites"
+                    } else {
+                        "removed this task from Favorites"
+                    },
+                ));
+                self.favorite = favorite;
+            }
+        }
         if let Some(milestone) = patch.milestone {
             if milestone != self.milestone {
                 self.activity.push(ActivityEntry::new(
@@ -3384,9 +3401,18 @@ pub struct GoalTarget {
     #[serde(default)]
     pub kind: GoalTargetKind,
     /// For task-completion targets, the list to track. `None` tracks every
-    /// task in the workspace.
-    #[serde(default)]
+    /// task in the workspace unless [`Self::linked_task`] is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_list: Option<String>,
+    /// For task-completion targets, one task whose subtasks (or its own
+    /// completion when it has no subtasks) are tracked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_task: Option<TaskKey>,
+    /// Whether subtasks count toward task-completion targets. Old goals
+    /// default to `true` so list and workspace targets keep counting
+    /// subtasks.
+    #[serde(default = "default_true")]
+    pub include_subtasks: bool,
     #[serde(default)]
     pub start: f64,
     pub target: f64,
@@ -3408,6 +3434,8 @@ impl GoalTarget {
             unit: String::new(),
             kind: GoalTargetKind::Number,
             linked_list: None,
+            linked_task: None,
+            include_subtasks: true,
             start: 0.0,
             target,
             current: 0.0,
@@ -3555,6 +3583,7 @@ pub struct TaskPatch {
     pub sprint_points: Option<Option<u32>>,
     /// `Some(None)` clears all per-assignee point shares.
     pub assignee_points: Option<Option<Vec<AssigneePoints>>>,
+    pub favorite: Option<bool>,
     pub milestone: Option<bool>,
     pub private: Option<bool>,
     /// `Some(None)` clears the cover focus.
@@ -3584,6 +3613,7 @@ impl TaskPatch {
             && self.assignee_estimates.is_none()
             && self.sprint_points.is_none()
             && self.assignee_points.is_none()
+            && self.favorite.is_none()
             && self.milestone.is_none()
             && self.private.is_none()
             && self.cover_position.is_none()

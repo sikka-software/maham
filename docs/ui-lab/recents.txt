@@ -1,17 +1,18 @@
-# Recent strip: open three Lists, pin one recent chip, then remove another.
+# Favorites bar: star two Lists, confirm the bar keeps them in order when
+# visiting another List, then remove one from the bar's context menu.
 # Run from the repository root with a populated workspace:
 #
 #   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
-#       --workspace target/ui-lab/recents-workspace `
-#       --script docs/ui-lab/recents.txt --out target/ui-lab/recents
+#       --workspace target/ui-lab/favorites-workspace `
+#       --script docs/ui-lab/recents.txt --out target/ui-lab/favorites-bar
 resize 1440x1000
 click "Design"
+click "Add to Favorites"
 click "General"
+click "Add to Favorites"
 click "Marketing"
-shot recents-strip
-right_click_nth "Recent Design" 0
-click "Pin"
-shot recents-pinned
-right_click_nth "Recent General" 0
-click "Remove"
-shot recents-removed
+shot favorites-strip
+right_click_nth "Favorite Design" 0
+shot favorites-menu
+click "Remove from Favorites"
+shot favorites-removed

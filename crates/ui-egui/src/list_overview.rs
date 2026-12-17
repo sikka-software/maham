@@ -291,7 +291,10 @@ impl ListOverview {
             });
         });
 
-        if action == Some(ListOverviewAction::Close) {
+        if matches!(
+            action,
+            Some(ListOverviewAction::Close) | Some(ListOverviewAction::OpenSettings(_))
+        ) {
             self.open = false;
         }
         action

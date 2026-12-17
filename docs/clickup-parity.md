@@ -311,14 +311,17 @@ still TODO.
   workspace` row in a bordered hierarchy tile, coloured Space initial tiles,
   folder and list rows with indent guides, and a `New Space` footer. `Home`
   switches back to the Home sidebar; the active mode persists.
-- The recent strip is 28 px tall and the top chrome ends in a 1 px `#2A2A2A`
-  rule across the full window width, with the sidebar and content starting below
-  it, exactly as in ClickUp. There is no rule above the strip. Chips come from
-  real List history (newest first, deduplicated, capped at eight); right-click
-  offers **Pin**/**Unpin** and **Remove**, and pinned Lists render before the
-  rest. The sidebar has square corners and 1 px left/right rules. Reference:
-  `target/ui-lab/recents/recents-strip.png`, `recents-pinned.png`, and
-  `recents-removed.png`.
+- The always-visible **Favorites** strip is 28 px tall and the top chrome ends
+  in a 1 px `#2A2A2A` rule across the full window width, with the sidebar and
+  content starting below it, exactly as in ClickUp. There is no rule above the
+  strip. It lists only explicitly starred items — favorite Lists (in
+  `favorite_lists` order), favorite Docs (title order), and favorite tasks
+  (title order, stored as `favorite: true` in the task frontmatter) — so
+  navigating around never reorders, adds, or removes chips. Clicking a chip
+  opens the List, Doc, or task; right-clicking removes only that favorite
+  explicitly. The sidebar has square corners and 1 px left/right rules.
+  Reference: `target/ui-lab/favorites-bar/favorites-strip.png`,
+  `favorites-menu.png`, and `favorites-removed.png`.
 - Workspace storage: `tasks/<Space>/<List>/<task>.md`,
   `tasks/<Space>/<Folder>/<List>/<task>.md`, or
   `tasks/<Space>/<Folder>/<Subfolder>/<List>/<task>.md`. Spaces are top-level
@@ -614,18 +617,28 @@ still TODO.
   bottom of their group instead of jumping to the top. The group header `+`
   and group menu `Add task` open the same draft. Ungrouped lists keep one Add
   Task footer row.
-- The toolbar **New task** dialog is a 560 px modal: title stays pinned above a
-  scrollable property area, then Priority, Status, Task type, Assignees, List,
-  Due date, Tags, and Notes, with a Cancel/Create footer, Create & add another,
-  and keyboard hints. Creating a Bug/Feature/Idea writes the matching
-  `task_type` in the same update as the other chosen properties. Opening it
-  prefills the fields from the active filters: a concrete Status, Priority,
-  Assignee, Tag, Task type, and Today's due date. Board columns and grouped
-  List drafts keep their own status or group value. Reference:
-  `target/ui-lab/filter-prefill/new-task-prefilled.png`,
-  `target/ui-lab/filter-prefill/new-task-prefilled-tags.png`,
-  `target/ui-lab/new-task/new-task-modal.png`, and
-  `target/ui-lab/create-another/create-another.png`.
+- The **New task** dialog follows ClickUp's create modal: a header with Task,
+  Doc, Reminder, Whiteboard, and Dashboard tabs (Task active with an underline),
+  an expand button, and a circular close button; list and task-type selector
+  chips; a large title input with a warm focus ring and the placeholder
+  `Task Name or type '/' for commands`; a description area; and a pill toolbar
+  for Status, Assignee, Due date, Priority, Tags, and + More. The Fields section
+  toggles Show/Hide custom fields, renders per-kind inputs for the selected
+  List's custom fields, and offers + Create new field (which opens the Fields
+  panel on its Create new tab). The footer holds Templates, attachment and
+  watch controls, and a Create task split button whose menu offers Create & add
+  another. Creating a task applies the typed custom-field values and
+  attachments after creation, and "Create & add another" preserves the chosen
+  properties while clearing the text. Doc, Reminder, Whiteboard, and Dashboard
+  tabs open their create flows directly. Creating a Bug/Feature/Idea writes the
+  matching `task_type` in the same update as the other chosen properties.
+  Opening the dialog prefills the fields from the active filters: a concrete
+  Status, Priority, Assignee, Tag, Task type, and Today's due date. Board
+  columns and grouped List drafts keep their own status or group value.
+  Keyboard submit (Enter in the title, Ctrl/Cmd+Enter anywhere) and Esc still
+  work. Reference: `target/ui-lab/new-task-redesign/01-default.png`,
+  `target/ui-lab/new-task-redesign/03-fields-open.png`, and
+  `target/ui-lab/new-task-redesign/27-required-error.png`.
 - The **Fields** panel is ClickUp's right-side 320 px surface: search, Create
   new / Add existing tabs, a `Shown` section with accent switches, a
   `Properties` section for hidden fields, and custom-field edit/delete context
@@ -695,8 +708,12 @@ still TODO.
   `target/ui-lab/recurrence-series/recurrence-scope-all.png`.
 - List header star toggles a list in the sidebar **Favorites** section. Favorites
   are stored under `favorite_lists:` in `tasks/.maham.yaml`, render with the
-  list icon and task count, and open the list on click.
-  Reference: `target/ui-lab/favorites/favorite-after.png`.
+  list icon and task count, and open the list on click. The top Favorites bar
+  shows favorite Lists, Docs, and tasks together without changing order as the
+  user navigates; task favorites are stored as `favorite: true` in task
+  frontmatter and toggle from the task row menu or task-panel header star.
+  Reference: `target/ui-lab/favorites/favorite-after.png` and
+  `target/ui-lab/favorites-bar/favorites-strip.png`.
 - Task templates save a task's title, priority, tags, assignees, watchers, body,
   checklists, fields, and estimate into `task_templates:` in
   `tasks/.maham.yaml`. The New task dialog offers a Templates menu that creates
@@ -1509,8 +1526,10 @@ still TODO.
   `tasks/.maham-archive/` without deleting files; archived Spaces list under
   **Archived** with a name search and **Restore**. The GitHub-backed web build
   leaves archive hidden. A **Private Space** checkbox records a local label and explains that
-  Maham has no accounts or access control. The sidebar Space menu →
-  **Space settings** opens this section with that Space selected. A private
+  Maham has no accounts or access control. The sidebar Space menu, Space
+  overview, and Spaces browser → **Space settings** open an in-place Space
+  settings dialog with that Space selected, without leaving the current page.
+  A private
   Space shows a small lock badge on its sidebar tile. Space settings also
   accepts a **Task ID prefix** that Lists without their own prefix inherit.
   Reference:
@@ -1541,8 +1560,9 @@ still TODO.
 - Settings → **Lists** edits local List Info: description, `#RRGGBB` colour,
   built-in icon, start date, due date, and owner, persisted in `list_meta` in
   the workspace config. The colour and icon paint that List’s sidebar row, and
-  metadata follows list, folder, and Space renames. The sidebar List menu →
-  **List settings** opens this section with that List selected. In the desktop
+  metadata follows list, folder, and Space renames. The sidebar List menu and
+  List overview → **List settings** open an in-place List settings dialog with
+  that List selected. In the desktop
   app, **Archive List** moves the List directory to
   `tasks/.maham-list-archive/` without deleting files, and **Archived lists**
   restores it; metadata survives the round trip. **Duplicate list** copies its
@@ -1611,8 +1631,9 @@ still TODO.
   done/overdue counts, effective status breakdown, recent tasks, and a shortcut
   to List settings. Reference:
   `target/ui-lab/list-overview/list-overview.png`.
-- Settings → **Folders** edits a local Folder description, colour, icon, and
-  **Private Folder** label. The colour and icon paint the sidebar folder glyph;
+- The sidebar Folder menu, Folder overview, and Settings → **Folders** open an
+  in-place **Folder settings** dialog for a local Folder description, colour,
+  icon, and **Private Folder** label. The colour and icon paint the sidebar folder glyph;
   private folders get a lock. Metadata follows Folder renames and Space renames,
   and is removed when the Folder is deleted. Reference:
   `target/ui-lab/folder-settings/folder-settings.png` and `folder-sidebar.png`.

@@ -498,12 +498,22 @@ pub fn search_input(
     child.spacing_mut().interact_size.y = 20.0;
 
     let pad = 9.0;
-    let hint_width = 20.0;
     let icon_gap = 10.0;
+    let hint_width = opts
+        .hint
+        .map(|hint| {
+            let galley = child.painter().layout_no_wrap(
+                hint.to_owned(),
+                fonts::regular(opts.text_size),
+                tokens.text_faint,
+            );
+            (galley.size().x + 14.0).max(32.0)
+        })
+        .unwrap_or(0.0);
     let edit_left = outer.left() + pad + opts.icon_size + icon_gap;
     let edit_right = outer.right()
         - if opts.hint.is_some() {
-            hint_width + 12.0
+            hint_width + 14.0
         } else {
             10.0
         };
@@ -542,44 +552,36 @@ pub fn search_input(
         )
         .accessible_name(opts.placeholder);
 
-    let placeholder_rect = if text.is_empty() {
+    if text.is_empty() {
         let offset = if text_response.has_focus() { 2.0 } else { 0.0 };
         let galley = child.painter().layout_no_wrap(
             opts.placeholder.to_owned(),
             fonts::regular(opts.text_size),
             tokens.text_muted,
         );
-        let rect = Rect::from_min_size(
+        let clip = Rect::from_min_max(
+            edit_rect.min,
+            pos2(edit_rect.right() - 2.0, edit_rect.bottom() + 4.0),
+        );
+        child.painter().with_clip_rect(clip).galley(
             pos2(
                 edit_rect.left() + offset,
                 edit_rect.center().y - galley.size().y / 2.0,
             ),
-            galley.size(),
+            galley,
+            tokens.text_muted,
         );
-        child.painter().galley(rect.min, galley, tokens.text_muted);
-        Some(rect)
-    } else {
-        None
-    };
+    }
 
     let mut hint_clicked = false;
     if let Some(hint) = opts.hint {
-        let (hint_rect, boxed) = match placeholder_rect {
-            Some(placeholder) => (
-                Rect::from_min_size(
-                    pos2(placeholder.right() + 6.0, edit_rect.center().y - 10.0),
-                    vec2(hint_width.max(28.0), 20.0),
-                ),
-                false,
+        let hint_rect = Rect::from_center_size(
+            pos2(
+                outer.right() - 8.0 - hint_width / 2.0,
+                edit_rect.center().y,
             ),
-            None => (
-                Rect::from_center_size(
-                    pos2(outer.right() - 16.0, edit_rect.center().y),
-                    vec2(hint_width, 20.0),
-                ),
-                true,
-            ),
-        };
+            vec2(hint_width, 20.0),
+        );
         let hint_response = child
             .interact(
                 hint_rect,
@@ -588,18 +590,9 @@ pub fn search_input(
             )
             .on_hover_text(opts.hint_tooltip.unwrap_or_default());
         let hovered = hint_response.hovered();
-        if boxed {
-            child.painter().rect(
-                hint_rect,
-                CornerRadius::same(5),
-                tokens.panel_alt,
-                Stroke::new(1.0, tokens.border),
-                StrokeKind::Inside,
-            );
-        }
         child.painter().text(
-            pos2(hint_rect.left(), hint_rect.center().y),
-            Align2::LEFT_CENTER,
+            hint_rect.center(),
+            Align2::CENTER_CENTER,
             hint,
             fonts::regular(opts.text_size),
             if hovered {
@@ -790,15 +783,6 @@ pub fn selectable_pill(
         text_color,
     );
     response.on_hover_cursor(CursorIcon::PointingHand)
-}
-
-/// The bordered container used for text inputs in the inspector.
-pub fn input_frame(tokens: &Tokens) -> Frame {
-    Frame::NONE
-        .fill(tokens.panel_alt)
-        .stroke(Stroke::new(1.0, tokens.border))
-        .corner_radius(CornerRadius::same(RADIUS_SM))
-        .inner_margin(Margin::symmetric(10, 6))
 }
 
 pub fn paint_focus_ring(ui: &Ui, tokens: &Tokens, rect: Rect) {
@@ -1687,7 +1671,7 @@ pub fn menu_ui(ui: &mut Ui, tokens: &Tokens) {
 /// A full-width menu row with a leading icon, matching ClickUp's popup items.
 pub fn menu_item(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, tint: Color32) -> Response {
     let padding = ui.spacing().button_padding;
-    ui.spacing_mut().button_padding.x = 32.0;
+    ui.spacing_mut().button_padding.x = 28.0;
     let response = ui.add(
         egui::Button::new(
             RichText::new(label)
@@ -1701,8 +1685,8 @@ pub fn menu_item(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, tint: Co
     paint_icon(
         ui.painter(),
         Rect::from_center_size(
-            pos2(response.rect.left() + 16.0, response.rect.center().y),
-            vec2(16.0, 16.0),
+            pos2(response.rect.left() + 14.0, response.rect.center().y),
+            vec2(15.0, 15.0),
         ),
         icon,
         tint,

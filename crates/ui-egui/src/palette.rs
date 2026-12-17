@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use chrono::{Local, NaiveDate};
 use egui::{
     epaint::Shadow, os::OperatingSystem, Align, Align2, Color32, CornerRadius, Frame, Id, Key,
-    Layout, Margin, Modal, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
+    Label, Layout, Margin, Modal, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
 };
 use maham_engine::{
-    list_folder, list_name, list_space, Engine, Filter, ListFilter, ListTemplate, Priority,
-    TaskTypeDef, WorkspaceConfig,
+    list_folder, list_name, list_space, Engine, FieldDef, FieldKind, Filter, ListFilter,
+    ListTemplate, Priority, TaskTypeDef, WorkspaceConfig,
 };
 
 use crate::fonts;
@@ -42,14 +42,6 @@ fn modal_frame(tokens: &Tokens) -> Frame {
         })
 }
 
-fn field_frame(tokens: &Tokens) -> Frame {
-    Frame::NONE
-        .fill(tokens.panel_alt)
-        .stroke(Stroke::new(1.0, tokens.border))
-        .corner_radius(CornerRadius::same(RADIUS_SM))
-        .inner_margin(Margin::symmetric(12, 9))
-}
-
 fn status_field(
     ui: &mut egui::Ui,
     tokens: &Tokens,
@@ -68,8 +60,8 @@ fn status_field(
     let galley = ui
         .painter()
         .layout_no_wrap(name.clone(), fonts::semibold(10.5), tokens.text);
-    let width = (galley.size().x + 54.0).max(92.0);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 24.0), Sense::click());
+    let width = (galley.size().x + 58.0).max(98.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Status: {name}"))
     });
@@ -80,22 +72,22 @@ fn status_field(
     };
     ui.painter().rect(
         rect,
-        CornerRadius::same(RADIUS_SM),
+        CornerRadius::same(8),
         fill,
         Stroke::new(1.0, tokens.border),
         StrokeKind::Inside,
     );
     ui.painter()
-        .circle_filled(egui::pos2(rect.left() + 11.0, rect.center().y), 4.0, color);
+        .circle_filled(egui::pos2(rect.left() + 14.0, rect.center().y), 4.0, color);
     ui.painter().galley(
-        egui::pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0),
+        egui::pos2(rect.left() + 25.0, rect.center().y - galley.size().y / 2.0),
         galley,
         tokens.text,
     );
     widgets::paint_icon(
         ui.painter(),
         Rect::from_center_size(
-            egui::pos2(rect.right() - 11.0, rect.center().y),
+            egui::pos2(rect.right() - 12.0, rect.center().y),
             egui::vec2(9.0, 9.0),
         ),
         Icon::ChevronDown,
@@ -1089,11 +1081,340 @@ fn build_items(
 // ---------------------------------------------------------------------------
 // New task
 
+fn new_task_tab(ui: &mut egui::Ui, tokens: &Tokens, label: &str, active: bool) -> bool {
+    let font = if active {
+        fonts::semibold(13.0)
+    } else {
+        fonts::regular(13.0)
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let width = (galley.size().x + 16.0).max(36.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 54.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
+    let color = if active || response.hovered() {
+        tokens.text
+    } else {
+        tokens.text_muted
+    };
+    ui.painter().galley(
+        egui::pos2(
+            rect.center().x - galley.size().x / 2.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        color,
+    );
+    if active {
+        ui.painter().hline(
+            (rect.left() + 5.0)..=(rect.right() - 5.0),
+            rect.bottom() - 1.0,
+            Stroke::new(2.0, tokens.text),
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+fn new_task_focus_color(tokens: &Tokens) -> Color32 {
+    // The New task dialog echoes ClickUp's warm focus outline on the title
+    // field regardless of the workspace accent scheme.
+    if tokens.dark {
+        Color32::from_rgb(245, 139, 59)
+    } else {
+        Color32::from_rgb(222, 107, 25)
+    }
+}
+
+fn task_close_button(ui: &mut egui::Ui, tokens: &Tokens, label: &str) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let fill = if response.hovered() {
+        tokens.panel_hover
+    } else {
+        tokens.panel_alt
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(14),
+        fill,
+        Stroke::new(1.0, tokens.border),
+        StrokeKind::Inside,
+    );
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), egui::vec2(13.0, 13.0)),
+        Icon::Close,
+        tokens.text_muted,
+        fill,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+}
+
+fn task_icon_button(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    label: &str,
+    active: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let hovered = response.hovered();
+    let fill = if active {
+        tokens.accent_soft
+    } else if hovered {
+        tokens.panel_hover
+    } else {
+        Color32::TRANSPARENT
+    };
+    if fill != Color32::TRANSPARENT {
+        ui.painter().rect_filled(rect, CornerRadius::same(14), fill);
+    }
+    let color = if active {
+        tokens.accent
+    } else if hovered {
+        tokens.text
+    } else {
+        tokens.text_muted
+    };
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), egui::vec2(15.0, 15.0)),
+        icon,
+        color,
+        fill,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
+}
+
+fn task_chip(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    label: &str,
+    tint: Color32,
+    accessible_name: &str,
+) -> egui::Response {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), fonts::medium(11.5), Color32::PLACEHOLDER);
+    let width = 52.0 + galley.size().x;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, accessible_name));
+    let fill = if response.hovered() {
+        tokens.panel_hover
+    } else {
+        tokens.panel_alt
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(8),
+        fill,
+        Stroke::new(1.0, tokens.border),
+        StrokeKind::Inside,
+    );
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(rect.left() + 16.0, rect.center().y),
+            egui::vec2(13.0, 13.0),
+        ),
+        icon,
+        tint,
+        fill,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        tokens.text,
+    );
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(
+            egui::pos2(rect.right() - 12.0, rect.center().y),
+            egui::vec2(9.0, 9.0),
+        ),
+        Icon::ChevronDown,
+        tokens.text_faint,
+        fill,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn task_soft_button(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    icon: Option<Icon>,
+    label: &str,
+    accessible_name: &str,
+) -> egui::Response {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), fonts::medium(11.5), Color32::PLACEHOLDER);
+    let icon_space = if icon.is_some() { 18.0 } else { 0.0 };
+    let width = (24.0 + icon_space + galley.size().x).max(36.0);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 28.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, accessible_name));
+    let fill = if response.hovered() {
+        tokens.panel_hover
+    } else {
+        tokens.panel_alt
+    };
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(8),
+        fill,
+        Stroke::new(1.0, tokens.border),
+        StrokeKind::Inside,
+    );
+    if let Some(icon) = icon {
+        widgets::paint_icon(
+            ui.painter(),
+            Rect::from_center_size(
+                egui::pos2(rect.left() + 16.0, rect.center().y),
+                egui::vec2(12.0, 12.0),
+            ),
+            icon,
+            tokens.text_muted,
+            fill,
+        );
+    }
+    ui.painter().galley(
+        egui::pos2(
+            rect.left() + 12.0 + icon_space,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        tokens.text_muted,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn task_create_split(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    enabled: bool,
+) -> (egui::Response, egui::Response) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(146.0, 34.0), Sense::hover());
+    let split_x = rect.right() - 30.0;
+    let primary_rect = Rect::from_min_max(rect.min, egui::pos2(split_x, rect.bottom()));
+    let chevron_rect = Rect::from_min_max(egui::pos2(split_x, rect.top()), rect.max);
+    let mut primary = ui.interact(
+        primary_rect,
+        ui.scope_id().with("new-task-create"),
+        Sense::click(),
+    );
+    let mut chevron = ui.interact(
+        chevron_rect,
+        ui.scope_id().with("new-task-create-more"),
+        Sense::click(),
+    );
+    primary.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "Create task"));
+    chevron.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, enabled, "More create options")
+    });
+    let (fill, text_color, icon_color) = if !enabled {
+        (tokens.panel_alt, tokens.text_faint, tokens.text_faint)
+    } else if primary.hovered() || chevron.hovered() {
+        (tokens.accent_hover, tokens.on_accent, tokens.on_accent)
+    } else {
+        (tokens.accent, tokens.on_accent, tokens.on_accent)
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    if enabled && chevron.hovered() {
+        ui.painter().rect_filled(
+            chevron_rect,
+            CornerRadius {
+                nw: 0,
+                ne: 6,
+                sw: 0,
+                se: 6,
+            },
+            Tokens::with_alpha(tokens.on_accent, 28),
+        );
+    }
+    ui.painter().vline(
+        split_x,
+        (rect.top() + 6.0)..=(rect.bottom() - 6.0),
+        Stroke::new(
+            1.0,
+            Tokens::with_alpha(
+                if enabled {
+                    Color32::BLACK
+                } else {
+                    tokens.border
+                },
+                70,
+            ),
+        ),
+    );
+    let galley = ui.painter().layout_no_wrap(
+        "Create task".to_owned(),
+        fonts::medium(12.5),
+        Color32::PLACEHOLDER,
+    );
+    ui.painter().galley(
+        egui::pos2(
+            primary_rect.center().x - galley.size().x / 2.0,
+            primary_rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        text_color,
+    );
+    widgets::paint_icon(
+        ui.painter(),
+        Rect::from_center_size(chevron_rect.center(), egui::vec2(12.0, 12.0)),
+        Icon::ChevronDown,
+        icon_color,
+        fill,
+    );
+    if enabled {
+        primary = primary.on_hover_cursor(egui::CursorIcon::PointingHand);
+        chevron = chevron.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    (primary, chevron)
+}
+
+fn field_kind_hint(kind: FieldKind) -> &'static str {
+    match kind {
+        FieldKind::LongText => "Add text",
+        FieldKind::Number => "0",
+        FieldKind::Currency => "0.00",
+        FieldKind::Date => "YYYY-MM-DD",
+        FieldKind::Labels => "Comma-separated labels",
+        FieldKind::Email => "name@example.com",
+        FieldKind::Phone => "Phone number",
+        FieldKind::Url => "https://",
+        FieldKind::Rating => "0-5",
+        FieldKind::Progress | FieldKind::Percent => "0-100",
+        FieldKind::Location => "lat,lng,label",
+        FieldKind::DateRange => "start,end",
+        FieldKind::People => "Comma-separated names",
+        FieldKind::Relationship => "Comma-separated task ids",
+        _ => "Value",
+    }
+}
+
 /// Status a fresh New task dialog starts on before the workspace default or a
 /// filter is applied.
 const NEUTRAL_STATUS: &str = "todo";
 /// Task type a fresh New task dialog starts on.
 const DEFAULT_TASK_TYPE: &str = "task";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewTaskOther {
+    Doc,
+    Reminder,
+    Whiteboard,
+    Dashboard,
+}
 
 #[derive(Default)]
 pub struct NewTaskState {
@@ -1110,6 +1431,11 @@ pub struct NewTaskState {
     due_invalid: bool,
     focus: bool,
     error: Option<String>,
+    expanded: bool,
+    show_custom_fields: bool,
+    field_values: BTreeMap<String, String>,
+    attachments: Vec<std::path::PathBuf>,
+    watch: bool,
 }
 
 /// Everything the user filled in before the task file is created.
@@ -1126,6 +1452,9 @@ pub struct NewTaskDraft {
     pub notes: String,
     /// Keep the modal open with the same properties after creating.
     pub another: bool,
+    pub fields: BTreeMap<String, String>,
+    pub attachments: Vec<std::path::PathBuf>,
+    pub watchers: Vec<String>,
 }
 
 pub enum NewTaskOutcome {
@@ -1134,6 +1463,9 @@ pub enum NewTaskOutcome {
         template: String,
         list: Option<String>,
     },
+    OpenOther(NewTaskOther),
+    OpenFieldManager,
+    PickAttachments,
 }
 
 impl NewTaskState {
@@ -1159,6 +1491,11 @@ impl NewTaskState {
         self.due_invalid = false;
         self.focus = true;
         self.error = None;
+        self.expanded = false;
+        self.show_custom_fields = false;
+        self.field_values.clear();
+        self.attachments.clear();
+        self.watch = true;
     }
 
     /// Current title/notes for draft persistence.
@@ -1176,18 +1513,44 @@ impl NewTaskState {
         }
     }
 
+    /// Reopens the dialog with every property from a draft that failed
+    /// validation (for example a missing required custom field).
+    pub fn restore_draft_state(&mut self, draft: &NewTaskDraft, message: String) {
+        self.open = true;
+        self.title = draft.title.clone();
+        self.notes = draft.notes.clone();
+        self.list = draft.list.clone();
+        self.priority = draft.priority;
+        self.status = draft.status.clone();
+        self.task_type = draft.task_type.clone();
+        self.assignees = draft.assignees.clone();
+        self.due_text = draft
+            .due_date
+            .map(|date| date.format("%Y-%m-%d").to_string())
+            .unwrap_or_default();
+        self.tags_text = draft.tags.join(", ");
+        self.due_invalid = false;
+        self.focus = true;
+        self.error = Some(message);
+        self.show_custom_fields = true;
+        self.field_values = draft.fields.clone();
+        self.attachments = draft.attachments.clone();
+        self.watch = !draft.watchers.is_empty();
+    }
+
     /// Prefills the due-date text (calendar click-to-create).
     pub fn set_due_text(&mut self, text: String) {
         self.due_text = text;
         self.due_invalid = false;
     }
 
-    /// Reopens with an error banner (for example required-field failures),
-    /// keeping whatever the user typed.
-    pub fn reopen_with_error(&mut self, message: String) {
-        self.open = true;
-        self.error = Some(message);
-        self.focus = true;
+    /// Adds files chosen by the shell's attachment picker.
+    pub fn add_attachments(&mut self, paths: Vec<std::path::PathBuf>) {
+        for path in paths {
+            if !self.attachments.contains(&path) {
+                self.attachments.push(path);
+            }
+        }
     }
 
     /// Applies the list's default task type unless a filter already chose one.
@@ -1253,6 +1616,11 @@ impl NewTaskState {
         self.tags_text.clear();
         self.due_invalid = false;
         self.focus = false;
+        self.expanded = false;
+        self.show_custom_fields = false;
+        self.field_values.clear();
+        self.attachments.clear();
+        self.watch = true;
     }
 
     /// Reopens the dialog after "Create & add another", keeping the chosen
@@ -1265,6 +1633,9 @@ impl NewTaskState {
         self.due_text.clear();
         self.due_invalid = false;
         self.focus = true;
+        self.error = None;
+        self.field_values.clear();
+        self.attachments.clear();
     }
 
     /// Returns the finished draft when the user confirms.
@@ -1296,6 +1667,15 @@ impl NewTaskState {
                 .map(|task_type| task_type.id.clone())
                 .unwrap_or_else(|| DEFAULT_TASK_TYPE.to_owned());
         }
+        let field_defs: Vec<FieldDef> = config
+            .fields_for_list(self.list.as_deref())
+            .into_iter()
+            .filter(|field| !matches!(field.kind, FieldKind::Formula | FieldKind::Rollup))
+            .cloned()
+            .collect();
+        self.field_values
+            .retain(|id, _| field_defs.iter().any(|field| &field.id == id));
+        let focus_color = new_task_focus_color(tokens);
 
         let escape = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
         if escape {
@@ -1310,418 +1690,921 @@ impl NewTaskState {
         let mut close = false;
         let mut another = false;
         let mut template_request: Option<String> = None;
+        let mut other_tab: Option<NewTaskOther> = None;
+        let mut open_field_manager = false;
+        let mut pick_attachments = false;
+        let mut remove_attachment: Option<usize> = None;
 
         let modal = Modal::new(Id::unique("new-task"))
             .backdrop_color(tokens.overlay)
-            .frame(modal_frame(tokens))
+            .frame(
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_XL))
+                    .inner_margin(Margin::ZERO)
+                    .shadow(Shadow {
+                        offset: [0, 16],
+                        blur: 48,
+                        spread: 0,
+                        color: tokens.shadow,
+                    }),
+            )
             .area(
                 Modal::default_area(Id::unique("new-task"))
+                    .default_size(egui::vec2(690.0, 580.0))
                     .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
             );
 
         let response = modal.show(ctx, |ui| {
-            ui.set_width(560.0);
-            ui.label(
-                RichText::new("New task")
-                    .font(fonts::semibold(18.0))
-                    .color(tokens.text),
-            );
-            ui.add_space(SPACE_1);
-            ui.label(
-                RichText::new("Add the details now, or leave them for later.")
-                    .font(fonts::regular(12.0))
-                    .color(tokens.text_muted),
-            );
-            if !config.task_templates.is_empty() {
-                ui.add_space(SPACE_3);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Start from a template")
-                            .font(fonts::regular(12.0))
-                            .color(tokens.text_muted),
-                    );
-                    let templates =
-                        widgets::button(ui, tokens, "Templates", ButtonStyle::Secondary, false);
-                    egui::Popup::menu(&templates).show(|ui| {
-                        ui.set_min_width(200.0);
-                        widgets::menu_ui(ui, tokens);
-                        for template in &config.task_templates {
-                            if widgets::menu_item(
-                                ui,
-                                tokens,
-                                Icon::Layers,
-                                &template.name,
-                                tokens.text,
-                            )
-                            .clicked()
-                            {
-                                template_request = Some(template.id.clone());
-                                close = true;
-                                ui.close();
-                            }
-                        }
-                    });
-                });
-            }
-            ui.add_space(SPACE_4);
+            let width = if self.expanded { 860.0 } else { 650.0 };
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
 
-            let field = field_frame(tokens).show(ui, |ui| {
-                let response = ui
-                    .add(
-                        TextEdit::singleline(&mut self.title)
-                            .font(fonts::regular(14.0))
-                            .text_color(tokens.text)
-                            .hint_text("What needs doing?")
-                            .frame(Frame::NONE)
-                            .margin(Margin::ZERO)
-                            .desired_width(f32::INFINITY)
-                            .id_salt("new-task-title"),
-                    )
-                    .accessible_name("New task title");
-                if self.focus {
-                    response.request_focus();
-                    self.focus = false;
+            // Header tabs + window actions.
+            let header_width = ui.available_width();
+            let (header_rect, _) =
+                ui.allocate_exact_size(egui::vec2(header_width, 54.0), Sense::hover());
+            ui.painter().hline(
+                header_rect.x_range(),
+                header_rect.bottom(),
+                Stroke::new(1.0, tokens.border),
+            );
+            let inner_header = Rect::from_min_max(
+                egui::pos2(header_rect.left() + 22.0, header_rect.top()),
+                egui::pos2(header_rect.right() - 18.0, header_rect.bottom()),
+            );
+            let mut header_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(inner_header)
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            header_ui.spacing_mut().item_spacing.x = 8.0;
+            for (label, other) in [
+                ("Task", None),
+                ("Doc", Some(NewTaskOther::Doc)),
+                ("Reminder", Some(NewTaskOther::Reminder)),
+                ("Whiteboard", Some(NewTaskOther::Whiteboard)),
+                ("Dashboard", Some(NewTaskOther::Dashboard)),
+            ] {
+                if new_task_tab(&mut header_ui, tokens, label, other.is_none()) {
+                    if let Some(other) = other {
+                        other_tab = Some(other);
+                    }
                 }
-                if enter && response.has_focus() && !self.title.trim().is_empty() {
-                    submitted = true;
+            }
+            header_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if task_close_button(ui, tokens, "Close new task").clicked() {
                     close = true;
                 }
-                response
+                if task_icon_button(
+                    ui,
+                    tokens,
+                    Icon::Maximize,
+                    if self.expanded {
+                        "Collapse new task dialog"
+                    } else {
+                        "Expand new task dialog"
+                    },
+                    self.expanded,
+                )
+                .clicked()
+                {
+                    self.expanded = !self.expanded;
+                }
             });
-            if field.inner.has_focus() {
-                widgets::paint_focus_ring(ui, tokens, field.response.rect);
-            }
 
-            ui.add_space(SPACE_4);
+            // Scrollable body.
+            let body_height = if self.expanded { 620.0 } else { 424.0 };
             egui::ScrollArea::vertical()
-                .id_salt("new-task-form")
-                .max_height(430.0)
+                .id_salt("new-task-body")
+                .max_height(body_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    widgets::field_label(ui, tokens, "Priority");
-                    ui.add_space(SPACE_2);
-                    let priority_options: Vec<(&str, Option<Color32>)> = Priority::ALL
-                        .iter()
-                        .map(|priority| (priority.label(), Some(tokens.priority_color(*priority))))
-                        .collect();
-                    let priority_selected = Priority::ALL
-                        .iter()
-                        .position(|priority| *priority == self.priority);
-                    if let Some(index) = widgets::segmented(
-                        ui,
-                        tokens,
-                        "new-task-priority",
-                        &priority_options,
-                        priority_selected,
-                    ) {
-                        self.priority = Priority::ALL[index];
-                    }
-
-                    ui.add_space(SPACE_3);
-                    widgets::field_label(ui, tokens, "Status");
-                    ui.add_space(SPACE_2);
-                    status_field(ui, tokens, &statuses, &mut self.status);
-
-                    if !task_types.is_empty() {
-                        ui.add_space(SPACE_3);
-                        widgets::field_label(ui, tokens, "Task type");
-                        ui.add_space(SPACE_2);
-                        let type_options: Vec<(&str, Option<Color32>)> = task_types
-                            .iter()
-                            .map(|task_type| {
-                                (
-                                    task_type.name.as_str(),
-                                    Some(
-                                        crate::theme::parse_color(&task_type.color)
-                                            .unwrap_or(tokens.accent),
-                                    ),
-                                )
-                            })
-                            .collect();
-                        let type_selected = task_types
-                            .iter()
-                            .position(|task_type| task_type.id == self.task_type);
-                        if let Some(index) = widgets::segmented(
-                            ui,
-                            tokens,
-                            "new-task-type",
-                            &type_options,
-                            type_selected,
-                        ) {
-                            self.task_type = task_types[index].id.clone();
-                        }
-                    }
-
-                    let active_people: Vec<_> = config
-                        .people
-                        .iter()
-                        .filter(|person| person.is_active())
-                        .collect();
-                    if !active_people.is_empty() {
-                        ui.add_space(SPACE_3);
-                        widgets::field_label(ui, tokens, "Assignees");
-                        ui.add_space(SPACE_2);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            for person in active_people {
-                                let selected = self
-                                    .assignees
-                                    .iter()
-                                    .any(|assignee| assignee.eq_ignore_ascii_case(&person.name));
-                                let color = crate::theme::parse_color(&person.color)
-                                    .unwrap_or(tokens.accent);
-                                let label = if person.is_agent() {
-                                    format!("{} · AI", person.name)
-                                } else {
-                                    person.name.clone()
-                                };
-                                if widgets::selectable_pill(ui, tokens, &label, selected, color)
-                                    .clicked()
-                                {
-                                    if selected {
-                                        self.assignees.retain(|assignee| {
-                                            !assignee.eq_ignore_ascii_case(&person.name)
-                                        });
-                                    } else {
-                                        self.assignees.push(person.name.clone());
-                                    }
-                                }
-                            }
-                        });
-                    }
-
-                    ui.add_space(SPACE_3);
-                    widgets::field_label(ui, tokens, "List");
-                    ui.add_space(SPACE_2);
-                    egui::ScrollArea::vertical()
-                        .id_salt("new-task-lists")
-                        .max_height(84.0)
-                        .auto_shrink([false, true])
+                    Frame::NONE
+                        .inner_margin(Margin {
+                            left: 24,
+                            right: 24,
+                            top: 16,
+                            bottom: 10,
+                        })
                         .show(ui, |ui| {
-                            if lists.is_empty() {
-                                ui.label(
-                                    RichText::new("No lists yet — create one from the sidebar.")
-                                        .font(fonts::regular(11.5))
-                                        .color(tokens.text_faint),
-                                );
-                            }
-                            ui.horizontal_wrapped(|ui| {
-                                if widgets::selectable_pill(
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.y = 0.0;
+
+                            // List and task type chips.
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                let list_label =
+                                    self.list.as_deref().map(list_name).unwrap_or("Inbox");
+                                let list_response = task_chip(
                                     ui,
                                     tokens,
-                                    "Inbox",
-                                    self.list.is_none(),
-                                    tokens.text_faint,
-                                )
-                                .clicked()
-                                {
-                                    self.list = None;
-                                }
-                                for name in lists {
-                                    let selected = self.list.as_deref() == Some(name.as_str());
-                                    if widgets::selectable_pill(
+                                    Icon::List,
+                                    list_label,
+                                    tokens.text_muted,
+                                    &format!("List: {list_label}"),
+                                );
+                                egui::Popup::menu(&list_response).show(|ui| {
+                                    widgets::menu_ui(ui, tokens);
+                                    ui.set_min_width(240.0);
+                                    widgets::menu_header(ui, tokens, "Select list");
+                                    if widgets::menu_item_selected(
                                         ui,
                                         tokens,
-                                        &display_list(name),
-                                        selected,
-                                        tokens.accent,
+                                        Icon::Inbox,
+                                        "Inbox",
+                                        tokens.text_muted,
+                                        self.list.is_none(),
                                     )
                                     .clicked()
                                     {
-                                        self.list = Some(name.clone());
+                                        self.list = None;
+                                        ui.close();
                                     }
+                                    for name in lists {
+                                        let label = display_list(name);
+                                        if widgets::menu_item_selected(
+                                            ui,
+                                            tokens,
+                                            Icon::List,
+                                            &label,
+                                            tokens.text_muted,
+                                            self.list.as_deref() == Some(name.as_str()),
+                                        )
+                                        .clicked()
+                                        {
+                                            self.list = Some(name.clone());
+                                            ui.close();
+                                        }
+                                    }
+                                });
+
+                                let current_type =
+                                    task_types.iter().find(|item| item.id == self.task_type);
+                                let type_label = current_type
+                                    .map(|item| item.name.as_str())
+                                    .unwrap_or("Task");
+                                let type_icon = current_type
+                                    .map(|item| widgets::task_type_icon(&item.icon))
+                                    .unwrap_or(Icon::List);
+                                let type_color = current_type
+                                    .and_then(|item| crate::theme::parse_color(&item.color))
+                                    .unwrap_or(tokens.text_muted);
+                                let type_response = task_chip(
+                                    ui,
+                                    tokens,
+                                    type_icon,
+                                    type_label,
+                                    type_color,
+                                    &format!("Task type: {type_label}"),
+                                );
+                                egui::Popup::menu(&type_response).show(|ui| {
+                                    widgets::menu_ui(ui, tokens);
+                                    ui.set_min_width(210.0);
+                                    for task_type in task_types {
+                                        let icon = widgets::task_type_icon(&task_type.icon);
+                                        let color = crate::theme::parse_color(&task_type.color)
+                                            .unwrap_or(tokens.text_muted);
+                                        if widgets::menu_item_selected(
+                                            ui,
+                                            tokens,
+                                            icon,
+                                            &task_type.name,
+                                            color,
+                                            task_type.id == self.task_type,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.task_type = task_type.id.clone();
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(10.0);
+
+                            // Title input.
+                            let title_frame = Frame::NONE
+                                .fill(tokens.bg)
+                                .stroke(Stroke::new(1.0, tokens.border_strong))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(12, 11));
+                            let title_field = title_frame.show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let response = ui
+                                    .add(
+                                        TextEdit::singleline(&mut self.title)
+                                            .font(fonts::semibold(15.0))
+                                            .text_color(tokens.text)
+                                            .hint_text("Task Name or type '/' for commands")
+                                            .frame(Frame::NONE)
+                                            .margin(Margin::ZERO)
+                                            .desired_width(f32::INFINITY)
+                                            .id_salt("new-task-title"),
+                                    )
+                                    .accessible_name("New task title");
+                                if self.focus {
+                                    response.request_focus();
+                                    self.focus = false;
+                                }
+                                if response.changed() {
+                                    self.error = None;
+                                }
+                                if enter && response.has_focus() && !self.title.trim().is_empty() {
+                                    submitted = true;
+                                    close = true;
+                                }
+                                response
+                            });
+                            if title_field.inner.has_focus() {
+                                ui.painter().rect_stroke(
+                                    title_field.response.rect,
+                                    CornerRadius::same(8),
+                                    Stroke::new(1.5, focus_color),
+                                    StrokeKind::Inside,
+                                );
+                            }
+                            ui.add_space(8.0);
+
+                            // Description / notes.
+                            let notes_response = ui.add(
+                                TextEdit::multiline(&mut self.notes)
+                                    .font(fonts::regular(13.0))
+                                    .text_color(tokens.text)
+                                    .hint_text("Add description, or write with AI")
+                                    .frame(Frame::NONE)
+                                    .margin(Margin::symmetric(2, 6))
+                                    .desired_width(f32::INFINITY)
+                                    .desired_rows(4)
+                                    .id_salt("new-task-notes"),
+                            );
+                            notes_response.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::Role::TextInput,
+                                    true,
+                                    "New task notes",
+                                )
+                            });
+                            ui.add_space(10.0);
+
+                            // Compact property chips.
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                                status_field(ui, tokens, &statuses, &mut self.status);
+
+                                let active_people: Vec<_> = config
+                                    .people
+                                    .iter()
+                                    .filter(|person| person.is_active())
+                                    .collect();
+                                if !active_people.is_empty() {
+                                    let assignee_tint = if self.assignees.is_empty() {
+                                        tokens.text_muted
+                                    } else {
+                                        tokens.accent
+                                    };
+                                    let assignee_response = task_chip(
+                                        ui,
+                                        tokens,
+                                        Icon::Users,
+                                        "Assignee",
+                                        assignee_tint,
+                                        "Assignee",
+                                    );
+                                    egui::Popup::menu(&assignee_response).show(|ui| {
+                                        widgets::menu_ui(ui, tokens);
+                                        ui.set_min_width(220.0);
+                                        widgets::menu_header(ui, tokens, "Assignees");
+                                        for person in &active_people {
+                                            let selected = self.assignees.iter().any(|assignee| {
+                                                assignee.eq_ignore_ascii_case(&person.name)
+                                            });
+                                            let color = crate::theme::parse_color(&person.color)
+                                                .unwrap_or(tokens.accent);
+                                            let label = if person.is_agent() {
+                                                format!("{} · AI", person.name)
+                                            } else {
+                                                person.name.clone()
+                                            };
+                                            if widgets::menu_item_selected(
+                                                ui,
+                                                tokens,
+                                                Icon::Users,
+                                                &label,
+                                                color,
+                                                selected,
+                                            )
+                                            .clicked()
+                                            {
+                                                if selected {
+                                                    self.assignees.retain(|assignee| {
+                                                        !assignee.eq_ignore_ascii_case(&person.name)
+                                                    });
+                                                } else {
+                                                    self.assignees.push(person.name.clone());
+                                                }
+                                            }
+                                        }
+                                    });
+                                }
+
+                                let due_valid = parse_due(&self.due_text).ok().flatten();
+                                let due_label = if self.due_text.trim().is_empty() {
+                                    "Due date".to_owned()
+                                } else if let Some(date) = due_valid {
+                                    date.format("%b %-d").to_string()
+                                } else {
+                                    "Due date".to_owned()
+                                };
+                                let due_tint = if self.due_invalid {
+                                    tokens.danger
+                                } else if due_valid.is_some() {
+                                    tokens.accent
+                                } else {
+                                    tokens.text_muted
+                                };
+                                let due_response = task_chip(
+                                    ui,
+                                    tokens,
+                                    Icon::Calendar,
+                                    &due_label,
+                                    due_tint,
+                                    "Due date",
+                                );
+                                egui::Popup::menu(&due_response)
+                                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                    .show(|ui| {
+                                        widgets::menu_ui(ui, tokens);
+                                        ui.set_min_width(240.0);
+                                        widgets::menu_header(ui, tokens, "Due date");
+                                        let edit = ui
+                                            .add(
+                                                TextEdit::singleline(&mut self.due_text)
+                                                    .hint_text("YYYY-MM-DD")
+                                                    .font(fonts::regular(12.5))
+                                                    .desired_width(f32::INFINITY)
+                                                    .margin(Margin::symmetric(8, 6))
+                                                    .id_salt("new-task-due"),
+                                            )
+                                            .accessible_name("New task due date");
+                                        if edit.changed() {
+                                            self.due_invalid = false;
+                                        }
+                                        if self.due_invalid {
+                                            ui.label(
+                                                RichText::new("Use a date like 2026-12-01.")
+                                                    .font(fonts::regular(10.5))
+                                                    .color(tokens.danger),
+                                            );
+                                        }
+                                        ui.add_space(4.0);
+                                        ui.horizontal(|ui| {
+                                            if widgets::button(
+                                                ui,
+                                                tokens,
+                                                "Today",
+                                                ButtonStyle::Secondary,
+                                                false,
+                                            )
+                                            .clicked()
+                                            {
+                                                self.due_text =
+                                                    Local::now().format("%Y-%m-%d").to_string();
+                                                self.due_invalid = false;
+                                                ui.close();
+                                            }
+                                            if widgets::button(
+                                                ui,
+                                                tokens,
+                                                "Tomorrow",
+                                                ButtonStyle::Secondary,
+                                                false,
+                                            )
+                                            .clicked()
+                                            {
+                                                self.due_text = (Local::now().date_naive()
+                                                    + chrono::Duration::days(1))
+                                                .format("%Y-%m-%d")
+                                                .to_string();
+                                                self.due_invalid = false;
+                                                ui.close();
+                                            }
+                                            if widgets::button(
+                                                ui,
+                                                tokens,
+                                                "Clear",
+                                                ButtonStyle::Ghost,
+                                                false,
+                                            )
+                                            .clicked()
+                                            {
+                                                self.due_text.clear();
+                                                self.due_invalid = false;
+                                                ui.close();
+                                            }
+                                        });
+                                    });
+
+                                let priority_label = if self.priority == Priority::None {
+                                    "Priority".to_owned()
+                                } else {
+                                    self.priority.label().to_owned()
+                                };
+                                let priority_tint = if self.priority == Priority::None {
+                                    tokens.text_muted
+                                } else {
+                                    tokens.priority_color(self.priority)
+                                };
+                                let priority_response = task_chip(
+                                    ui,
+                                    tokens,
+                                    Icon::Flag,
+                                    &priority_label,
+                                    priority_tint,
+                                    "Priority",
+                                );
+                                egui::Popup::menu(&priority_response).show(|ui| {
+                                    widgets::menu_ui(ui, tokens);
+                                    ui.set_min_width(200.0);
+                                    for priority in Priority::ALL {
+                                        let color = tokens.priority_color(priority);
+                                        if widgets::menu_item_selected(
+                                            ui,
+                                            tokens,
+                                            Icon::Flag,
+                                            priority.label(),
+                                            color,
+                                            priority == self.priority,
+                                        )
+                                        .clicked()
+                                        {
+                                            self.priority = priority;
+                                            ui.close();
+                                        }
+                                    }
+                                });
+
+                                let tags = parse_tags(&self.tags_text);
+                                let tags_label = if tags.is_empty() {
+                                    "Tags".to_owned()
+                                } else if tags.len() == 1 {
+                                    tags[0].clone()
+                                } else {
+                                    format!("Tags · {}", tags.len())
+                                };
+                                let tags_tint = if tags.is_empty() {
+                                    tokens.text_muted
+                                } else {
+                                    tokens.accent
+                                };
+                                let tags_response = task_chip(
+                                    ui,
+                                    tokens,
+                                    Icon::Tag,
+                                    &tags_label,
+                                    tags_tint,
+                                    "Tags",
+                                );
+                                egui::Popup::menu(&tags_response)
+                                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                    .show(|ui| {
+                                        widgets::menu_ui(ui, tokens);
+                                        ui.set_min_width(240.0);
+                                        widgets::menu_header(ui, tokens, "Tags");
+                                        ui.add(
+                                            TextEdit::singleline(&mut self.tags_text)
+                                                .font(fonts::regular(12.5))
+                                                .hint_text("Comma-separated, e.g. design, launch")
+                                                .desired_width(f32::INFINITY)
+                                                .margin(Margin::symmetric(8, 6))
+                                                .id_salt("new-task-tags"),
+                                        )
+                                        .accessible_name("New task tags");
+                                        ui.label(
+                                            RichText::new("Separate tags with commas.")
+                                                .font(fonts::regular(10.0))
+                                                .color(tokens.text_faint),
+                                        );
+                                    });
+
+                                let more_response = task_chip(
+                                    ui,
+                                    tokens,
+                                    Icon::Plus,
+                                    "More",
+                                    tokens.text_muted,
+                                    "More task options",
+                                );
+                                egui::Popup::menu(&more_response).show(|ui| {
+                                    widgets::menu_ui(ui, tokens);
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::Plus,
+                                        "Create & add another",
+                                        tokens.text,
+                                    )
+                                    .clicked()
+                                    {
+                                        if !self.title.trim().is_empty() {
+                                            submitted = true;
+                                            another = true;
+                                        }
+                                        ui.close();
+                                    }
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::Sliders,
+                                        if self.show_custom_fields {
+                                            "Hide custom fields"
+                                        } else {
+                                            "Show custom fields"
+                                        },
+                                        tokens.text_muted,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.show_custom_fields = !self.show_custom_fields;
+                                        ui.close();
+                                    }
+                                    if widgets::menu_item(
+                                        ui,
+                                        tokens,
+                                        Icon::Close,
+                                        "Clear details",
+                                        tokens.text_muted,
+                                    )
+                                    .clicked()
+                                    {
+                                        self.priority = Priority::None;
+                                        self.assignees.clear();
+                                        self.due_text.clear();
+                                        self.tags_text.clear();
+                                        self.due_invalid = false;
+                                        self.field_values.clear();
+                                        ui.close();
+                                    }
+                                });
+                            });
+
+                            if self.due_invalid {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new("Use a date like 2026-12-01.")
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.danger),
+                                );
+                            }
+                            if let Some(error) = &self.error {
+                                ui.add_space(6.0);
+                                ui.label(
+                                    RichText::new(error)
+                                        .font(fonts::regular(11.5))
+                                        .color(tokens.danger),
+                                );
+                            }
+
+                            ui.add_space(18.0);
+                            ui.label(
+                                RichText::new("Fields")
+                                    .font(fonts::semibold(11.0))
+                                    .color(tokens.text_muted),
+                            );
+                            ui.add_space(8.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                                if task_soft_button(
+                                    ui,
+                                    tokens,
+                                    None,
+                                    if self.show_custom_fields {
+                                        "Hide custom fields"
+                                    } else {
+                                        "Show custom fields"
+                                    },
+                                    "Show custom fields",
+                                )
+                                .clicked()
+                                {
+                                    self.show_custom_fields = !self.show_custom_fields;
+                                }
+                                if task_soft_button(
+                                    ui,
+                                    tokens,
+                                    Some(Icon::Plus),
+                                    "Create new field",
+                                    "Create new field",
+                                )
+                                .clicked()
+                                {
+                                    open_field_manager = true;
                                 }
                             });
-                        });
 
-                    if let Some(error) = &self.error {
-                        ui.label(
-                            RichText::new(error)
-                                .font(fonts::regular(12.0))
-                                .color(tokens.danger),
-                        );
-                        ui.add_space(SPACE_2);
-                    }
-                    ui.add_space(SPACE_3);
-                    widgets::field_label(ui, tokens, "Due date");
-                    ui.add_space(SPACE_2);
-                    let invalid = self.due_invalid;
-                    let due_frame = if invalid {
-                        widgets::input_frame(tokens).stroke(Stroke::new(1.0, tokens.danger))
-                    } else {
-                        widgets::input_frame(tokens)
-                    };
-                    due_frame.show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            let (icon_rect, _) =
-                                ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
-                            widgets::paint_icon(
-                                ui.painter(),
-                                icon_rect,
-                                Icon::Calendar,
-                                if invalid {
-                                    tokens.danger
-                                } else {
-                                    tokens.text_faint
-                                },
-                                tokens.panel_alt,
-                            );
-                            let clear_width = if self.due_text.is_empty() { 0.0 } else { 24.0 };
-                            let field_width = (ui.available_width() - clear_width - 8.0).max(80.0);
-                            let response = ui
-                                .add_sized(
-                                    [field_width, 18.0],
-                                    TextEdit::singleline(&mut self.due_text)
-                                        .font(fonts::regular(12.5))
-                                        .text_color(tokens.text)
-                                        .hint_text("YYYY-MM-DD")
-                                        .frame(Frame::NONE)
-                                        .margin(Margin::ZERO)
-                                        .desired_width(field_width)
-                                        .id_salt("new-task-due"),
-                                )
-                                .accessible_name("New task due date");
-                            if response.changed() {
-                                self.due_invalid = false;
+                            if self.show_custom_fields {
+                                ui.add_space(8.0);
+                                Frame::NONE
+                                    .fill(tokens.panel_alt)
+                                    .stroke(Stroke::new(1.0, tokens.border))
+                                    .corner_radius(CornerRadius::same(6))
+                                    .inner_margin(Margin::same(12))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        if field_defs.is_empty() {
+                                            ui.label(
+                                                RichText::new(
+                                                    "No custom fields for this list yet.",
+                                                )
+                                                .font(fonts::regular(11.0))
+                                                .color(tokens.text_faint),
+                                            );
+                                        }
+                                        for field in &field_defs {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 10.0;
+                                                let label = if field.required {
+                                                    format!("{} *", field.name)
+                                                } else {
+                                                    field.name.clone()
+                                                };
+                                                ui.allocate_ui_with_layout(
+                                                    egui::vec2(150.0, 24.0),
+                                                    Layout::left_to_right(Align::Center),
+                                                    |ui| {
+                                                        ui.add(Label::new(
+                                                            RichText::new(label)
+                                                                .font(fonts::regular(11.5))
+                                                                .color(tokens.text_muted),
+                                                        ));
+                                                    },
+                                                );
+                                                let value = self
+                                                    .field_values
+                                                    .entry(field.id.clone())
+                                                    .or_default();
+                                                match field.kind {
+                                                    FieldKind::Checkbox => {
+                                                        let mut checked = matches!(
+                                                            value
+                                                                .trim()
+                                                                .to_ascii_lowercase()
+                                                                .as_str(),
+                                                            "true" | "yes" | "done" | "1"
+                                                        );
+                                                        if widgets::checkbox(
+                                                            ui,
+                                                            tokens,
+                                                            &field.name,
+                                                            &mut checked,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            *value = if checked {
+                                                                "true".to_owned()
+                                                            } else {
+                                                                "false".to_owned()
+                                                            };
+                                                        }
+                                                    }
+                                                    FieldKind::Select => {
+                                                        let selected = if value.is_empty() {
+                                                            "Empty"
+                                                        } else {
+                                                            value.as_str()
+                                                        };
+                                                        egui::ComboBox::from_id_salt((
+                                                            "new-task-field-select",
+                                                            &field.id,
+                                                        ))
+                                                        .selected_text(selected)
+                                                        .width(220.0)
+                                                        .show_ui(ui, |ui| {
+                                                            ui.selectable_value(
+                                                                value,
+                                                                String::new(),
+                                                                "Empty",
+                                                            );
+                                                            for option in &field.options {
+                                                                ui.selectable_value(
+                                                                    value,
+                                                                    option.clone(),
+                                                                    option,
+                                                                );
+                                                            }
+                                                        });
+                                                    }
+                                                    _ => {
+                                                        ui.add(
+                                                            TextEdit::singleline(value)
+                                                                .font(fonts::regular(12.0))
+                                                                .hint_text(field_kind_hint(
+                                                                    field.kind,
+                                                                ))
+                                                                .desired_width(230.0)
+                                                                .margin(Margin::symmetric(8, 5))
+                                                                .id_salt((
+                                                                    "new-task-field-input",
+                                                                    &field.id,
+                                                                )),
+                                                        )
+                                                        .accessible_name(format!(
+                                                            "New task {}",
+                                                            field.name
+                                                        ));
+                                                    }
+                                                }
+                                            });
+                                            ui.add_space(4.0);
+                                        }
+                                    });
                             }
-                            if !self.due_text.is_empty() {
-                                let (rect, clear) =
-                                    ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
-                                let hovered = clear.hovered();
-                                let clear = if hovered {
-                                    clear.on_hover_cursor(egui::CursorIcon::PointingHand)
-                                } else {
-                                    clear
-                                };
-                                if hovered {
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        CornerRadius::same(4),
-                                        tokens.panel_hover,
+
+                            if !self.attachments.is_empty() {
+                                ui.add_space(10.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                    ui.label(
+                                        RichText::new("Attachments")
+                                            .font(fonts::medium(11.0))
+                                            .color(tokens.text_muted),
                                     );
-                                }
-                                ui.painter().text(
-                                    rect.center(),
-                                    Align2::CENTER_CENTER,
-                                    "×",
-                                    fonts::medium(12.0),
-                                    tokens.text_faint,
-                                );
-                                if clear.clicked() {
-                                    self.due_text.clear();
-                                    self.due_invalid = false;
-                                }
+                                    for (index, path) in self.attachments.iter().enumerate() {
+                                        let name = path
+                                            .file_name()
+                                            .and_then(|name| name.to_str())
+                                            .unwrap_or("file")
+                                            .to_owned();
+                                        Frame::NONE
+                                            .fill(tokens.panel_alt)
+                                            .stroke(Stroke::new(1.0, tokens.border))
+                                            .corner_radius(CornerRadius::same(4))
+                                            .inner_margin(Margin::symmetric(8, 4))
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                                    ui.label(
+                                                        RichText::new(name)
+                                                            .font(fonts::regular(10.5))
+                                                            .color(tokens.text_muted),
+                                                    );
+                                                    if widgets::icon_button_sized(
+                                                        ui,
+                                                        tokens,
+                                                        Icon::Close,
+                                                        "Remove attachment",
+                                                        false,
+                                                        16.0,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        remove_attachment = Some(index);
+                                                    }
+                                                });
+                                            });
+                                    }
+                                });
                             }
                         });
-                    });
-                    if invalid {
-                        ui.add_space(SPACE_1);
-                        ui.label(
-                            RichText::new("Use a date like 2026-12-01.")
-                                .font(fonts::regular(11.0))
-                                .color(tokens.danger),
-                        );
-                    }
-
-                    ui.add_space(SPACE_3);
-                    widgets::field_label(ui, tokens, "Tags");
-                    ui.add_space(SPACE_2);
-                    widgets::input_frame(tokens).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            let (icon_rect, _) =
-                                ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::hover());
-                            widgets::paint_icon(
-                                ui.painter(),
-                                icon_rect,
-                                Icon::Tag,
-                                tokens.text_faint,
-                                tokens.panel_alt,
-                            );
-                            ui.add(
-                                TextEdit::singleline(&mut self.tags_text)
-                                    .font(fonts::regular(12.5))
-                                    .text_color(tokens.text)
-                                    .hint_text("Comma-separated, e.g. design, launch")
-                                    .frame(Frame::NONE)
-                                    .margin(Margin::ZERO)
-                                    .desired_width(f32::INFINITY)
-                                    .id_salt("new-task-tags"),
-                            )
-                            .accessible_name("New task tags");
-                        });
-                    });
-
-                    ui.add_space(SPACE_3);
-                    widgets::field_label(ui, tokens, "Notes");
-                    ui.add_space(SPACE_2);
-                    widgets::input_frame(tokens).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.add(
-                            TextEdit::multiline(&mut self.notes)
-                                .font(fonts::regular(12.5))
-                                .text_color(tokens.text)
-                                .hint_text("Context, links, or a checklist…")
-                                .frame(Frame::NONE)
-                                .margin(Margin::ZERO)
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(3)
-                                .id_salt("new-task-notes"),
-                        )
-                        .accessible_name("New task notes");
-                    });
                 });
 
-            if submit_combo && !self.title.trim().is_empty() {
-                submitted = true;
-                close = true;
-            }
-
-            ui.add_space(SPACE_4);
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let can_create = !self.title.trim().is_empty();
-                    ui.add_enabled_ui(can_create, |ui| {
-                        if widgets::button(ui, tokens, "Create task", ButtonStyle::Primary, false)
-                            .clicked()
-                        {
-                            submitted = true;
-                            close = true;
-                        }
-                    });
-                    ui.add_enabled_ui(can_create, |ui| {
-                        if widgets::button(
+            // Footer.
+            let footer_width = ui.available_width();
+            let (rule, _) = ui.allocate_exact_size(egui::vec2(footer_width, 1.0), Sense::hover());
+            ui.painter().hline(
+                rule.x_range(),
+                rule.center().y,
+                Stroke::new(1.0, tokens.border),
+            );
+            Frame::NONE
+                .inner_margin(Margin {
+                    left: 24,
+                    right: 24,
+                    top: 10,
+                    bottom: 12,
+                })
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let templates_response = task_soft_button(
                             ui,
                             tokens,
-                            "Create & add another",
-                            ButtonStyle::Secondary,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            submitted = true;
-                            another = true;
-                        }
+                            Some(Icon::Sparkles),
+                            "Templates",
+                            "Templates",
+                        );
+                        egui::Popup::menu(&templates_response).show(|ui| {
+                            ui.set_min_width(220.0);
+                            widgets::menu_ui(ui, tokens);
+                            if config.task_templates.is_empty() {
+                                widgets::menu_header(ui, tokens, "No task templates yet");
+                            }
+                            for template in &config.task_templates {
+                                if widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::Layers,
+                                    &template.name,
+                                    tokens.text,
+                                )
+                                .clicked()
+                                {
+                                    template_request = Some(template.id.clone());
+                                    close = true;
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let can_create = !self.title.trim().is_empty();
+                            let (create_response, more_response) =
+                                task_create_split(ui, tokens, can_create);
+                            egui::Popup::menu(&more_response).show(|ui| {
+                                widgets::menu_ui(ui, tokens);
+                                if widgets::menu_item(
+                                    ui,
+                                    tokens,
+                                    Icon::Plus,
+                                    "Create & add another",
+                                    if can_create {
+                                        tokens.text
+                                    } else {
+                                        tokens.text_faint
+                                    },
+                                )
+                                .clicked()
+                                {
+                                    if can_create {
+                                        submitted = true;
+                                        another = true;
+                                    }
+                                    ui.close();
+                                }
+                            });
+                            if create_response.clicked() && can_create {
+                                submitted = true;
+                                close = true;
+                            }
+                            if self.watch {
+                                ui.label(
+                                    RichText::new("1")
+                                        .font(fonts::regular(11.0))
+                                        .color(tokens.text_muted),
+                                );
+                            }
+                            if task_icon_button(
+                                ui,
+                                tokens,
+                                Icon::Bell,
+                                if self.watch {
+                                    "Stop watching task"
+                                } else {
+                                    "Watch task"
+                                },
+                                self.watch,
+                            )
+                            .clicked()
+                            {
+                                self.watch = !self.watch;
+                            }
+                            if task_icon_button(
+                                ui,
+                                tokens,
+                                Icon::Paperclip,
+                                "Attach files",
+                                !self.attachments.is_empty(),
+                            )
+                            .clicked()
+                            {
+                                pick_attachments = true;
+                            }
+                        });
                     });
-                    if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
-                        close = true;
-                    }
                 });
-            });
-            ui.add_space(SPACE_2);
-            ui.label(
-                RichText::new(
-                    "Enter in the title creates · Ctrl/Cmd + Enter from anywhere · Esc closes",
-                )
-                .font(fonts::regular(10.5))
-                .color(tokens.text_faint),
-            );
         });
 
         if response.backdrop_response.clicked() {
+            close = true;
+        }
+        if let Some(index) = remove_attachment {
+            if index < self.attachments.len() {
+                self.attachments.remove(index);
+            }
+        }
+        if pick_attachments {
+            return Some(NewTaskOutcome::PickAttachments);
+        }
+        if open_field_manager {
+            return Some(NewTaskOutcome::OpenFieldManager);
+        }
+        if let Some(other) = other_tab {
+            self.close();
+            return Some(NewTaskOutcome::OpenOther(other));
+        }
+        if submit_combo && !self.title.trim().is_empty() {
+            submitted = true;
             close = true;
         }
 
@@ -1729,6 +2612,17 @@ impl NewTaskState {
         if submitted {
             match parse_due(&self.due_text) {
                 Ok(due_date) => {
+                    let watcher = config
+                        .people
+                        .iter()
+                        .find(|person| person.id == "you" && person.is_active())
+                        .or_else(|| config.people.iter().find(|person| person.is_active()))
+                        .map(|person| person.name.clone());
+                    let watchers: Vec<String> = if self.watch {
+                        watcher.into_iter().collect()
+                    } else {
+                        Vec::new()
+                    };
                     draft = Some(NewTaskDraft {
                         title: self.title.trim().to_owned(),
                         list: self.list.clone(),
@@ -1740,6 +2634,14 @@ impl NewTaskState {
                         tags: parse_tags(&self.tags_text),
                         notes: self.notes.clone(),
                         another,
+                        fields: self
+                            .field_values
+                            .iter()
+                            .filter(|(_, value)| !value.trim().is_empty())
+                            .map(|(id, value)| (id.clone(), value.clone()))
+                            .collect(),
+                        attachments: self.attachments.clone(),
+                        watchers,
                     });
                 }
                 Err(()) => {

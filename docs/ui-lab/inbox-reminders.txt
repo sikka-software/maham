@@ -17,7 +17,9 @@ click "Create personal reminder"
 shot inbox-reminder-created
 click "Snooze reminder Water the plants"
 shot inbox-reminder-snoozed
-click "Labs"
+hotkey ctrl+k
+type "settings"
+key Enter
 click "Notifications"
 assert_widget "Focus mode for 1 hour"
 click "Focus mode for 1 hour"

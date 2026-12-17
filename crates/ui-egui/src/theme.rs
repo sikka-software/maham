@@ -455,12 +455,7 @@ fn configure_style(style: &mut Style, _t: &Tokens) {
     style.spacing.button_padding = egui::vec2(SPACE_3, 6.0);
     style.spacing.interact_size = egui::vec2(32.0, CONTROL_HEIGHT);
     style.spacing.window_margin = Margin::same(12);
-    style.spacing.menu_margin = Margin {
-        left: 0,
-        right: 0,
-        top: 8,
-        bottom: 8,
-    };
+    style.spacing.menu_margin = Margin::same(4);
     style.spacing.indent = 16.0;
     style.spacing.combo_width = 200.0;
     style.spacing.text_edit_width = 260.0;

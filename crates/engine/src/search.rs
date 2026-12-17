@@ -5,7 +5,7 @@
 //! workspace, ranks title matches above metadata and body matches, and returns
 //! plain hit records that any front end can render.
 
-use crate::model::{Doc, Goal, Person, Task, Whiteboard};
+use crate::model::{Doc, Goal, GoalTarget, GoalTargetKind, Person, Task, Whiteboard};
 use crate::view::ViewConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -459,6 +459,103 @@ pub fn search_dashboard(query: &str, limit: usize) -> Vec<SearchHit> {
     }]
 }
 
+fn goal_live_progress(goals: &[Goal], tasks: &[Task], goal: &Goal, depth: usize) -> f32 {
+    if depth > 16 {
+        return 0.0;
+    }
+    if !goal.targets.is_empty() {
+        return goal
+            .targets
+            .iter()
+            .map(|target| goal_target_live_progress(tasks, target))
+            .sum::<f32>()
+            / goal.targets.len() as f32;
+    }
+    let children: Vec<&Goal> = goals
+        .iter()
+        .filter(|candidate| {
+            candidate.parent.as_deref() == Some(goal.id.as_str())
+                && !candidate.archived
+                && candidate.id != goal.id
+        })
+        .collect();
+    if children.is_empty() {
+        return 0.0;
+    }
+    children
+        .iter()
+        .map(|child| goal_live_progress(goals, tasks, child, depth + 1))
+        .sum::<f32>()
+        / children.len() as f32
+}
+
+fn goal_target_live_progress(tasks: &[Task], target: &GoalTarget) -> f32 {
+    if target.kind != GoalTargetKind::Tasks {
+        return target.progress();
+    }
+    let mut counted: Vec<&Task> = Vec::new();
+    if let Some(task_key) = target.linked_task.as_deref() {
+        let Some(parent) = tasks.iter().find(|task| task.key() == task_key) else {
+            return 0.0;
+        };
+        if target.include_subtasks {
+            let mut visited = std::collections::HashSet::new();
+            visited.insert(task_key.to_owned());
+            let mut frontier = vec![task_key.to_owned()];
+            while !frontier.is_empty() {
+                let mut next = Vec::new();
+                for task in tasks {
+                    if task.archived {
+                        continue;
+                    }
+                    let Some(parent_key) = task.parent.as_deref() else {
+                        continue;
+                    };
+                    if !frontier.iter().any(|key| key == parent_key) {
+                        continue;
+                    }
+                    let key = task.key();
+                    if visited.insert(key.clone()) {
+                        counted.push(task);
+                        next.push(key);
+                    }
+                }
+                if next.is_empty() {
+                    break;
+                }
+                frontier = next;
+            }
+        } else {
+            counted.extend(
+                tasks
+                    .iter()
+                    .filter(|task| !task.archived && task.parent.as_deref() == Some(task_key)),
+            );
+        }
+        if counted.is_empty() {
+            counted.push(parent);
+        }
+    } else {
+        counted.extend(
+            tasks
+                .iter()
+                .filter(|task| !task.archived)
+                .filter(|task| target.include_subtasks || task.parent.is_none())
+                .filter(|task| {
+                    target
+                        .linked_list
+                        .as_deref()
+                        .is_none_or(|list| task.list.as_deref() == Some(list))
+                }),
+        );
+    }
+    if counted.is_empty() {
+        0.0
+    } else {
+        counted.iter().filter(|task| task.is_done()).count() as f32 / counted.len() as f32
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn search_workspace(
     query: &str,
@@ -732,7 +829,10 @@ fn search_workspace_inner(
             kind: SearchKind::Goal,
             id: goal.id.clone(),
             title: goal.name.clone(),
-            subtitle: format!("{}% complete", (goal.progress() * 100.0).round() as i32),
+            subtitle: format!(
+                "{}% complete",
+                (goal_live_progress(goals, tasks, goal, 0) * 100.0).round() as i32
+            ),
             snippet,
             score,
         });

@@ -39,11 +39,36 @@ use maham_ui::{MahamApp, Platform};
 struct LabPlatform {
     workspace: Option<PathBuf>,
     preferences: Option<String>,
+    /// Fake newer release tag from `MAHAM_UI_FAKE_UPDATE`, for banner shots.
+    fake_update: Option<String>,
+    pending_update: Option<Result<Option<String>, String>>,
 }
 
 impl Platform for LabPlatform {
     fn supports_folder_picking(&self) -> bool {
         false
+    }
+
+    fn supports_update_checks(&self) -> bool {
+        self.fake_update.is_some()
+    }
+
+    fn begin_update_check(&mut self) {
+        self.pending_update = Some(Ok(self.fake_update.clone()));
+    }
+
+    fn poll_update_check(&mut self) -> Option<Result<Option<String>, String>> {
+        self.pending_update.take()
+    }
+
+    fn update_via_reload(&self) -> bool {
+        std::env::var_os("MAHAM_UI_FAKE_UPDATE_RELOAD").is_some()
+    }
+
+    fn reload_for_update(&mut self) -> bool {
+        // The lab has no page to reload; report success so the banner
+        // action path stays exercised.
+        true
     }
 
     fn supports_file_export(&self) -> bool {
@@ -257,6 +282,8 @@ fn run() -> Result<(), String> {
     let platform = LabPlatform {
         workspace: args.workspace.clone(),
         preferences,
+        fake_update: std::env::var("MAHAM_UI_FAKE_UPDATE").ok().filter(|tag| !tag.is_empty()),
+        pending_update: None,
     };
 
     let mut harness = Harness::builder()
@@ -483,6 +510,28 @@ fn run_script(
                     harness.event(egui::Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                harness.run();
+                Ok(())
+            }
+            "right_click_at" => {
+                let [x, y] = rest else {
+                    return Err("right_click_at expects X Y".to_owned());
+                };
+                let pos = egui::pos2(
+                    x.parse()
+                        .map_err(|_| "right_click_at: bad x".to_owned())?,
+                    y.parse()
+                        .map_err(|_| "right_click_at: bad y".to_owned())?,
+                );
+                harness.event(egui::Event::PointerMoved(pos));
+                for pressed in [true, false] {
+                    harness.event(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Secondary,
                         pressed,
                         modifiers: egui::Modifiers::NONE,
                     });

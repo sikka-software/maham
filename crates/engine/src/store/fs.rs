@@ -168,6 +168,21 @@ impl FsTaskStore {
         &self.root
     }
 
+    /// Releases the advisory lock on clean shutdown so reopening the workspace
+    /// right away never reports that another Maham window still owns it.
+    fn release_lock(&self) {
+        let lock_path = self.tasks_dir.join(LOCK_FILE);
+        if let Ok(contents) = fs::read_to_string(&lock_path) {
+            let owner = contents
+                .split_whitespace()
+                .next()
+                .and_then(|pid| pid.parse::<u32>().ok());
+            if owner == Some(std::process::id()) {
+                let _ = fs::remove_file(lock_path);
+            }
+        }
+    }
+
     pub fn tasks_dir(&self) -> &Path {
         &self.tasks_dir
     }
@@ -337,6 +352,12 @@ impl FsTaskStore {
             }
         }
         Ok(())
+    }
+}
+
+impl Drop for FsTaskStore {
+    fn drop(&mut self) {
+        self.release_lock();
     }
 }
 

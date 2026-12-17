@@ -216,6 +216,9 @@ pub struct Engine {
     last_created_key: Option<TaskKey>,
     /// Trash entry created by undoing the last task creation.
     last_created_trash: Option<String>,
+    /// Monotonic counter bumped whenever engine state may have changed.
+    /// Lets immediate-mode views cache derived task collections cheaply.
+    revision: u64,
 }
 
 impl Default for Engine {
@@ -269,6 +272,7 @@ impl Engine {
             redo_tasks: Vec::new(),
             last_created_key: None,
             last_created_trash: None,
+            revision: 0,
         }
     }
 
@@ -332,6 +336,7 @@ impl Engine {
             redo_tasks: Vec::new(),
             last_created_key: None,
             last_created_trash: None,
+            revision: 0,
         };
         // The demo mirrors ClickUp's default "Category" grouping. Persist it in
         // the memory store as well so reloads (folder/list renames, watches)
@@ -420,6 +425,7 @@ impl Engine {
             redo_tasks: Vec::new(),
             last_created_key: None,
             last_created_trash: None,
+            revision: 0,
         };
         engine.selected_key = engine.first_open_task_key();
         Ok(engine)
@@ -435,6 +441,15 @@ impl Engine {
 
     pub fn tasks(&self) -> &[Task] {
         &self.tasks
+    }
+
+    /// Monotonic counter bumped whenever engine state may have changed.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn bump_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub fn undo_depth(&self) -> usize {
@@ -616,24 +631,73 @@ impl Engine {
         self.goals.iter().find(|goal| goal.id == id)
     }
 
+    /// Tasks counted by a task-completion target, in display order.
+    ///
+    /// A task target counts its non-archived subtasks (every descendant by
+    /// default, direct children when `include_subtasks` is false). When the
+    /// task has no subtasks it counts the task itself as one item. List and
+    /// workspace targets count matching tasks, optionally excluding subtasks.
+    pub fn goal_target_tasks(&self, target: &GoalTarget) -> Vec<&Task> {
+        if target.kind != GoalTargetKind::Tasks {
+            return Vec::new();
+        }
+        if let Some(task_key) = target.linked_task.as_deref() {
+            let Some(parent) = self.task(task_key) else {
+                return Vec::new();
+            };
+            let mut visited = std::collections::HashSet::new();
+            visited.insert(task_key.to_owned());
+            let mut frontier = vec![task_key.to_owned()];
+            let mut ordered: Vec<&Task> = Vec::new();
+            while !frontier.is_empty() {
+                let mut next = Vec::new();
+                for task in &self.tasks {
+                    if task.archived {
+                        continue;
+                    }
+                    let Some(parent_key) = task.parent.as_deref() else {
+                        continue;
+                    };
+                    if !frontier.iter().any(|key| key == parent_key) {
+                        continue;
+                    }
+                    let key = task.key();
+                    if visited.insert(key.clone()) {
+                        ordered.push(task);
+                        next.push(key);
+                    }
+                }
+                if !target.include_subtasks || next.is_empty() {
+                    break;
+                }
+                frontier = next;
+            }
+            if ordered.is_empty() {
+                return vec![parent];
+            }
+            return ordered;
+        }
+        self.tasks
+            .iter()
+            .filter(|task| !task.archived)
+            .filter(|task| target.include_subtasks || task.parent.is_none())
+            .filter(|task| {
+                target
+                    .linked_list
+                    .as_deref()
+                    .is_none_or(|list| task.list.as_deref() == Some(list))
+            })
+            .collect()
+    }
+
     /// Current and goal values for a target, resolving task-completion targets
     /// against the live task store.
     pub fn goal_target_values(&self, target: &GoalTarget) -> (f64, f64) {
         match target.kind {
             GoalTargetKind::Tasks => {
-                let matching: Vec<&Task> = self
-                    .tasks
-                    .iter()
-                    .filter(|task| !task.archived)
-                    .filter(|task| {
-                        target
-                            .linked_list
-                            .as_deref()
-                            .is_none_or(|list| task.list.as_deref() == Some(list))
-                    })
-                    .collect();
-                let done = matching.iter().filter(|task| task.is_done()).count();
-                (done as f64, matching.len() as f64)
+                let tasks = self.goal_target_tasks(target);
+                let done = tasks.iter().filter(|task| task.is_done()).count();
+                (done as f64, tasks.len() as f64)
             }
             GoalTargetKind::Boolean => (if target.current >= 1.0 { 1.0 } else { 0.0 }, 1.0),
             GoalTargetKind::Number | GoalTargetKind::Currency => {
@@ -784,14 +848,19 @@ impl Engine {
 
     /// Task counts per list, in the same order as [`Engine::lists`].
     pub fn list_summaries(&self) -> Vec<(String, usize)> {
+        // One pass over tasks instead of one pass per list: the sidebar asks
+        // for this every frame and large workspaces have many lists.
+        let mut counts: std::collections::HashMap<&str, usize> =
+            std::collections::HashMap::new();
+        for task in &self.tasks {
+            if let Some(list) = task.list.as_deref() {
+                *counts.entry(list).or_default() += 1;
+            }
+        }
         self.lists
             .iter()
             .map(|name| {
-                let count = self
-                    .tasks
-                    .iter()
-                    .filter(|task| task.list.as_deref() == Some(name.as_str()))
-                    .count();
+                let count = counts.get(name.as_str()).copied().unwrap_or(0);
                 (name.clone(), count)
             })
             .collect()
@@ -1487,13 +1556,11 @@ impl Engine {
     }
 
     pub fn counts(&self) -> Counts {
-        let tasks: Vec<Task> = self
-            .tasks
-            .iter()
-            .filter(|task| !task.archived)
-            .cloned()
-            .collect();
-        Counts::from_tasks(&tasks, self.today())
+        let today = self.today();
+        Counts::from_tasks(
+            self.tasks.iter().filter(|task| !task.archived),
+            today,
+        )
     }
 
     /// Counts restricted to the active list scope, for headers.
@@ -1501,14 +1568,14 @@ impl Engine {
         if matches!(self.list_filter, ListFilter::Any) {
             return self.counts();
         }
-        let tasks: Vec<Task> = self
-            .tasks
-            .iter()
-            .filter(|task| !task.archived)
-            .filter(|task| self.list_filter.matches(task))
-            .cloned()
-            .collect();
-        Counts::from_tasks(&tasks, self.today())
+        let today = self.today();
+        Counts::from_tasks(
+            self.tasks
+                .iter()
+                .filter(|task| !task.archived)
+                .filter(|task| self.list_filter.matches(task)),
+            today,
+        )
     }
 
     /// Tags across the whole workspace, ordered by frequency then name.
@@ -1645,6 +1712,7 @@ impl Engine {
             self.last_created_key = None;
             self.last_created_trash = None;
             self.selected_key = self.first_open_task_key();
+            self.bump_revision();
             Ok(Outcome::notice("Workspace opened"))
         }
     }
@@ -1682,7 +1750,7 @@ impl Engine {
         let _ = self.process_scheduled_automations();
         let _ = self.process_scheduled_comments();
         let pending = self.prepare_audit(&command);
-        match self.dispatch(command) {
+        let result = match self.dispatch(command) {
             Ok(outcome) => {
                 if let Some(pending) = pending {
                     self.commit_audit(pending, &outcome);
@@ -1690,7 +1758,9 @@ impl Engine {
                 Ok(outcome)
             }
             Err(err) => Err(err),
-        }
+        };
+        self.bump_revision();
+        result
     }
 
     fn dispatch(&mut self, command: Command) -> Result<Outcome, EngineError> {
@@ -4411,6 +4481,7 @@ impl Engine {
             patch.reminders.is_some(),
             patch.body.is_some(),
             patch.time_estimate.is_some(),
+            patch.favorite.is_some(),
             patch.milestone.is_some(),
             patch.private.is_some(),
             patch.cover_position.is_some(),
@@ -4496,6 +4567,13 @@ impl Engine {
         }
         if patch.time_estimate.is_some() {
             return format!("Updated the time estimate for \"{title}\"");
+        }
+        if let Some(favorite) = patch.favorite {
+            return if favorite {
+                format!("Added \"{title}\" to Favorites")
+            } else {
+                format!("Removed \"{title}\" from Favorites")
+            };
         }
         if patch.milestone.is_some() {
             return format!("Updated the milestone flag on \"{title}\"");
@@ -6515,9 +6593,20 @@ impl Engine {
                 .linked_list
                 .map(|list| list.trim().to_owned())
                 .filter(|list| !list.is_empty());
+            target.linked_task = target
+                .linked_task
+                .map(|task| task.trim().to_owned())
+                .filter(|task| !task.is_empty());
+            if target.linked_task.is_some() {
+                target.linked_list = None;
+            }
             if target.kind == GoalTargetKind::Boolean {
                 target.target = 1.0;
                 target.current = if target.current >= 1.0 { 1.0 } else { 0.0 };
+            }
+            if target.kind != GoalTargetKind::Tasks {
+                target.linked_list = None;
+                target.linked_task = None;
             }
             target.id = target.id.trim().to_owned();
             if target.id.is_empty() || !seen.insert(target.id.clone()) {
@@ -15159,6 +15248,7 @@ impl Engine {
                 }
             }
         }
+        self.bump_revision();
         Ok(())
     }
 
@@ -21489,6 +21579,217 @@ mod tests {
     }
 
     #[test]
+    fn goal_list_target_counts_tasks_and_subtasks() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        engine
+            .execute(Command::CreateSpace {
+                name: "Work".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Work".to_owned(),
+                folder: None,
+                name: "Launch".to_owned(),
+            })
+            .unwrap();
+        let list_key = engine
+            .list_summaries()
+            .into_iter()
+            .find(|(key, _)| list_name(key) == "Launch")
+            .unwrap()
+            .0;
+        let parent = engine
+            .execute(Command::CreateTask {
+                title: "Ship".to_owned(),
+                list: Some(list_key.clone()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let other = engine
+            .execute(Command::CreateTask {
+                title: "Document".to_owned(),
+                list: Some(list_key.clone()),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::CreateSubtask {
+                parent: parent.clone(),
+                title: "QA pass".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: other.clone(),
+                patch: TaskPatch {
+                    status: Some("done".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        let id = engine
+            .execute(Command::CreateGoal {
+                name: "Launch the list".to_owned(),
+            })
+            .unwrap()
+            .goal
+            .unwrap();
+        let mut target = GoalTarget::new("Launch", 1.0);
+        target.kind = GoalTargetKind::Tasks;
+        target.linked_list = Some(list_key.clone());
+        target.include_subtasks = true;
+        engine
+            .execute(Command::SetGoalTargets {
+                goal: id.clone(),
+                targets: vec![target.clone()],
+            })
+            .unwrap();
+        let goal = engine.goal(&id).unwrap();
+        assert_eq!(engine.goal_target_values(&goal.targets[0]), (1.0, 3.0));
+        assert!((engine.goal_progress(goal) - (1.0 / 3.0)).abs() < 0.01);
+
+        target.include_subtasks = false;
+        engine
+            .execute(Command::SetGoalTargets {
+                goal: id.clone(),
+                targets: vec![target],
+            })
+            .unwrap();
+        let goal = engine.goal(&id).unwrap();
+        assert_eq!(goal.targets[0].linked_list.as_deref(), Some(list_key.as_str()));
+        assert!(!goal.targets[0].include_subtasks);
+        assert_eq!(engine.goal_target_values(&goal.targets[0]), (1.0, 2.0));
+        assert!((engine.goal_progress(goal) - 0.5).abs() < 0.01);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let goal = reopened.goal(&id).unwrap();
+        assert_eq!(goal.targets[0].linked_list.as_deref(), Some(list_key.as_str()));
+        assert!(!goal.targets[0].include_subtasks);
+        assert!((reopened.goal_progress(goal) - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn goal_task_target_follows_subtasks() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let parent = engine
+            .execute(Command::CreateTask {
+                title: "Launch the product".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let first = engine
+            .execute(Command::CreateSubtask {
+                parent: parent.clone(),
+                title: "Write notes".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let second = engine
+            .execute(Command::CreateSubtask {
+                parent: parent.clone(),
+                title: "Record demo".to_owned(),
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::CreateSubtask {
+                parent: first.clone(),
+                title: "Review draft".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: first.clone(),
+                patch: TaskPatch {
+                    status: Some("done".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+
+        let id = engine
+            .execute(Command::CreateGoal {
+                name: "Launch the product".to_owned(),
+            })
+            .unwrap()
+            .goal
+            .unwrap();
+        let mut target = GoalTarget::new("Launch subtasks", 1.0);
+        target.kind = GoalTargetKind::Tasks;
+        target.linked_task = Some(parent.clone());
+        target.include_subtasks = true;
+        engine
+            .execute(Command::SetGoalTargets {
+                goal: id.clone(),
+                targets: vec![target.clone()],
+            })
+            .unwrap();
+        let goal = engine.goal(&id).unwrap();
+        assert_eq!(engine.goal_target_values(&goal.targets[0]), (1.0, 3.0));
+        assert!((engine.goal_progress(goal) - (1.0 / 3.0)).abs() < 0.01);
+
+        target.include_subtasks = false;
+        engine
+            .execute(Command::SetGoalTargets {
+                goal: id.clone(),
+                targets: vec![target],
+            })
+            .unwrap();
+        let goal = engine.goal(&id).unwrap();
+        assert_eq!(engine.goal_target_values(&goal.targets[0]), (1.0, 2.0));
+        assert!((engine.goal_progress(goal) - 0.5).abs() < 0.01);
+
+        // A task without subtasks is tracked by its own completion state.
+        let solo = engine
+            .execute(Command::CreateTask {
+                title: "Standalone deliverable".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let mut solo_target = GoalTarget::new("Solo task", 1.0);
+        solo_target.kind = GoalTargetKind::Tasks;
+        solo_target.linked_task = Some(solo.clone());
+        engine
+            .execute(Command::SetGoalTargets {
+                goal: id.clone(),
+                targets: vec![solo_target],
+            })
+            .unwrap();
+        let goal = engine.goal(&id).unwrap();
+        assert_eq!(engine.goal_target_values(&goal.targets[0]), (0.0, 1.0));
+        engine
+            .execute(Command::UpdateTask {
+                key: solo,
+                patch: TaskPatch {
+                    status: Some("done".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let goal = engine.goal(&id).unwrap();
+        assert_eq!(engine.goal_target_values(&goal.targets[0]), (1.0, 1.0));
+        assert!((engine.goal_progress(goal) - 1.0).abs() < 0.01);
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let goal = reopened.goal(&id).unwrap();
+        assert!(goal.targets[0].linked_task.is_some());
+        assert!((reopened.goal_progress(goal) - 1.0).abs() < 0.01);
+        let _ = (second, list_name);
+    }
+
+    #[test]
     fn recurring_task_creates_next_occurrence() {
         let (mut engine, dir) = engine_with_temp_workspace();
         let key = engine
@@ -22819,6 +23120,57 @@ mod tests {
         assert!(!reopened.task(&key).unwrap().private);
         let raw = std::fs::read_to_string(&path).unwrap();
         assert!(!raw.contains("private: true"));
+    }
+
+    #[test]
+    fn task_favorite_round_trips() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Pinned work".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert!(!engine.task(&key).unwrap().favorite);
+
+        engine
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    favorite: Some(true),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let task = engine.task(&key).unwrap();
+        assert!(task.favorite);
+        assert!(task
+            .activity
+            .iter()
+            .any(|entry| entry.message == "added this task to Favorites"));
+
+        let path = dir.path().join("tasks").join(format!("{key}.md"));
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("favorite: true\n"));
+
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert!(reopened.task(&key).unwrap().favorite);
+
+        reopened
+            .execute(Command::UpdateTask {
+                key: key.clone(),
+                patch: TaskPatch {
+                    favorite: Some(false),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert!(!reopened.task(&key).unwrap().favorite);
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("favorite: true"));
     }
 
     #[test]

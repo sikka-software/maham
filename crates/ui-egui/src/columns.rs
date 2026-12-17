@@ -110,6 +110,15 @@ impl ColumnManagerState {
         self.delete_confirm = None;
     }
 
+    /// Opens the panel on the Create new tab, used from New task's
+    /// "+ Create new field" shortcut.
+    pub fn open_create(&mut self) {
+        self.open = true;
+        self.editing = None;
+        self.delete_confirm = None;
+        self.create_tab = true;
+    }
+
     pub fn close(&mut self) {
         self.open = false;
         self.editing = None;

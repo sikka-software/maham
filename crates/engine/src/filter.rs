@@ -564,7 +564,11 @@ pub struct Counts {
 }
 
 impl Counts {
-    pub fn from_tasks(tasks: &[Task], today: NaiveDate) -> Self {
+    /// Counts a borrowed task stream without cloning every task first.
+    pub fn from_tasks<'a>(
+        tasks: impl IntoIterator<Item = &'a Task>,
+        today: NaiveDate,
+    ) -> Self {
         let mut counts = Counts::default();
         for task in tasks {
             counts.all += 1;

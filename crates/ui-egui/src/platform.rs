@@ -2,6 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
+/// GitHub API endpoint for the newest published Maham release.
+pub const LATEST_RELEASE_API_URL: &str =
+    "https://api.github.com/repos/sikka-software/maham/releases/latest";
+
+/// Release page for one tag, or the list when the tag is empty.
+pub const RELEASES_PAGE_URL: &str = "https://github.com/sikka-software/maham/releases";
+
 /// An action requested from the system tray menu or a global hotkey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
@@ -144,10 +151,34 @@ pub trait Platform: 'static {
         false
     }
 
-    /// Checks the release channel for a newer version. `Ok(Some(tag))` when
-    /// a newer release exists, `Ok(None)` when current, `Err` on failure.
-    fn check_for_updates(&self) -> Result<Option<String>, String> {
-        Err("Update checks are only available in the desktop app".to_owned())
+    /// Whether this shell can check the release channel for a newer version.
+    fn supports_update_checks(&self) -> bool {
+        false
+    }
+
+    /// Starts a background update check. Shells must never block the UI
+    /// thread on the network: the desktop shell fetches on a worker thread
+    /// and the browser shell with an async fetch, reporting the outcome
+    /// through [`Platform::poll_update_check`].
+    fn begin_update_check(&mut self) {}
+
+    /// Takes a finished update check, if any. `Ok(Some(tag))` when a newer
+    /// release exists, `Ok(None)` when this build is current, `Err` on
+    /// failure. `None` means no check has finished yet.
+    fn poll_update_check(&mut self) -> Option<Result<Option<String>, String>> {
+        None
+    }
+
+    /// Whether applying an update means reloading the app (the browser
+    /// build) rather than downloading a new build (the desktop shell).
+    fn update_via_reload(&self) -> bool {
+        false
+    }
+
+    /// Reloads the app so the latest release takes over. Returns false when
+    /// this shell cannot reload in place.
+    fn reload_for_update(&mut self) -> bool {
+        false
     }
 
     /// True when the shell was started for quick-add (`--quick-add` or the

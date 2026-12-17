@@ -43,5 +43,8 @@ mod whiteboards;
 mod widgets;
 
 pub use app::MahamApp;
-pub use platform::{Platform, TrayAction, WebPlatform};
+pub use changelog::{version_is_newer, CURRENT_VERSION};
+pub use platform::{
+    Platform, TrayAction, WebPlatform, LATEST_RELEASE_API_URL, RELEASES_PAGE_URL,
+};
 pub use settings::Preferences;

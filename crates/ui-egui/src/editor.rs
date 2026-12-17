@@ -2879,6 +2879,31 @@ impl EditorState {
                     {
                         self.expand_requested = true;
                     }
+                    let favorite_label = if task.favorite {
+                        "Remove from Favorites"
+                    } else {
+                        "Add to Favorites"
+                    };
+                    if header_icon_button_sized(
+                        ui,
+                        tokens,
+                        Icon::Star,
+                        favorite_label,
+                        task.favorite,
+                        28.0,
+                    )
+                    .clicked()
+                    {
+                        if let Err(err) = engine.execute(Command::UpdateTask {
+                            key: task.key(),
+                            patch: TaskPatch {
+                                favorite: Some(!task.favorite),
+                                ..Default::default()
+                            },
+                        }) {
+                            toast.error(format!("Could not update favorites: {err}"));
+                        }
+                    }
                     let more =
                         header_icon_button_sized(ui, tokens, Icon::Ellipsis, "More", false, 28.0);
                     egui::Popup::menu(&more).show(|ui| {

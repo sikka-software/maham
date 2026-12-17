@@ -392,9 +392,12 @@ building more screens.
       date plus an assigned comments/checklist summary.
 - [x] **Partial:** list favorites toggle from the list-header star, persist in
       `favorite_lists:`, and appear in the sidebar Favorites section. Doc rows
-      also toggle a persisted favorite star. Favorites for tasks, folders,
-      spaces, views, Dashboards, Whiteboards, Goals, forms, and chat;
-      reordering; and multiple sections remain.
+      also toggle a persisted favorite star. Tasks toggle `favorite: true` from
+      the task row menu and task-panel header star. The always-visible top
+      Favorites bar shows only starred Lists, Docs, and tasks in a stable order
+      (never auto-reordering from navigation) and opens them on click.
+      Favorites for folders, spaces, views, Dashboards, Whiteboards, Goals,
+      forms, and chat; reordering; and multiple sections remain.
 - [ ] Add custom sidebar sections: create, rename, reorder, collapse, hide, and
       drag items into them.
 - [ ] Add the "Tray": pin tasks/Docs to the bottom of the sidebar and reopen
@@ -636,10 +639,15 @@ building more screens.
 
 ### 4.1 Task creation
 
-- [x] **Partial:** quick-create modal with title, location, status, priority,
-      task type, assignees, due date, tags, notes, templates, keyboard submit,
-      and "Create & add another" preserving the chosen properties. Custom
-      fields remain.
+- [x] **Partial:** quick-create modal follows ClickUp's layout with Task, Doc,
+      Reminder, Whiteboard, and Dashboard tabs; list and task-type chips; a
+      large title input; description; Status, Assignee, Due date, Priority,
+      Tags, and + More pills; a Fields section with custom-field inputs and
+      "+ Create new field"; Templates, attachment and watch controls; and a
+      Create task split button with "Create & add another" preserving chosen
+      properties. Doc, Reminder, Whiteboard, and Dashboard tabs open their own
+      create flows, and the dialog stays compatible with filter prefill and
+      keyboard submit. Additional creation entry points remain.
 - [x] **Partial:** inline create at the bottom of a List group and a Board
       column, with the group/column value pre-filled and the draft kept open.
       Calendar/Gantt/Timeline/Table/Workload views remain.
@@ -656,8 +664,10 @@ building more screens.
       is restored when the dialog reopens (crash/navigation recovery).
       Task-panel edits already autosave through the engine.
 - [x] **Partial:** creation is blocked with a reopened dialog and an error
-      when required fields without defaults are empty for the target List.
-      The modal has no custom-field inputs yet.
+      when required fields without defaults are empty for the target List;
+      the dialog reopens with custom fields visible and preserves the rest of
+      the draft. Required custom fields can also be filled directly in the
+      dialog before creating.
 - [x] "Create task" keyboard shortcut (Ctrl/Cmd+N) works from every screen.
 
 ### 4.2 Core task properties

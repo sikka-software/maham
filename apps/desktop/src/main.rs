@@ -4,7 +4,26 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use maham_engine::Engine;
-use maham_ui::{MahamApp, Platform};
+use maham_ui::{version_is_newer, MahamApp, Platform, LATEST_RELEASE_API_URL};
+
+/// Helper commands (curl, reg, powershell) are console programs. Without
+/// `CREATE_NO_WINDOW`, launching one from this GUI process flashes a console
+/// window and can steal focus from the app.
+trait QuietCommand {
+    fn quiet(&mut self) -> &mut Self;
+}
+
+impl QuietCommand for std::process::Command {
+    fn quiet(&mut self) -> &mut Self {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            self.creation_flags(CREATE_NO_WINDOW);
+        }
+        self
+    }
+}
 
 struct DesktopPlatform {
     initial_workspace: Option<PathBuf>,
@@ -19,6 +38,11 @@ struct DesktopPlatform {
     /// or is unsupported (macOS needs run-loop integration).
     tray: Option<tray_icon::TrayIcon>,
     tray_actions: std::sync::mpsc::Receiver<String>,
+    /// Background update-check result channel and its in-flight flag. The
+    /// check itself runs on a worker thread so the UI never blocks on curl.
+    update_tx: std::sync::mpsc::Sender<Result<Option<String>, String>>,
+    update_rx: std::sync::mpsc::Receiver<Result<Option<String>, String>>,
+    update_in_flight: bool,
 }
 
 /// Creates the tray icon and menu, forwarding menu ids to `sender`.
@@ -112,6 +136,7 @@ fn launch_at_login_state() -> Option<bool> {
     #[cfg(target_os = "windows")]
     {
         let ok = std::process::Command::new("reg")
+            .quiet()
             .args([
                 "query",
                 r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -162,6 +187,7 @@ fn set_launch_at_login_state(enabled: bool) -> bool {
     {
         if enabled {
             std::process::Command::new("reg")
+                .quiet()
                 .args([
                     "add",
                     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -180,6 +206,7 @@ fn set_launch_at_login_state(enabled: bool) -> bool {
                 .unwrap_or(false)
         } else {
             std::process::Command::new("reg")
+                .quiet()
                 .args([
                     "delete",
                     r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -256,15 +283,15 @@ fn latest_release_tag(payload: &str) -> Option<String> {
 }
 
 fn check_for_updates_inner() -> Result<Option<String>, String> {
-    let url = "https://api.github.com/repos/sikka-software/maham/releases/latest";
     let output = std::process::Command::new("curl")
+        .quiet()
         .args([
             "-s",
             "--max-time",
             "10",
             "-H",
             "Accept: application/vnd.github+json",
-            url,
+            LATEST_RELEASE_API_URL,
         ])
         .output()
         .map_err(|err| format!("could not run curl: {err}"))?;
@@ -274,11 +301,10 @@ fn check_for_updates_inner() -> Result<Option<String>, String> {
     let payload = String::from_utf8_lossy(&output.stdout);
     let tag = latest_release_tag(&payload)
         .ok_or_else(|| "unexpected response from the update server".to_owned())?;
-    let current = format!("v{}", env!("CARGO_PKG_VERSION"));
-    if tag == current {
-        Ok(None)
-    } else {
+    if version_is_newer(&tag, env!("CARGO_PKG_VERSION")) {
         Ok(Some(tag))
+    } else {
+        Ok(None)
     }
 }
 
@@ -348,6 +374,7 @@ fn notify_desktop(title: &str, body: &str) {
             escape(body)
         );
         let _ = std::process::Command::new("powershell")
+            .quiet()
             .args(["-NoProfile", "-Command", &script])
             .spawn();
     }
@@ -571,8 +598,29 @@ impl Platform for DesktopPlatform {
         set_launch_at_login_state(enabled)
     }
 
-    fn check_for_updates(&self) -> Result<Option<String>, String> {
-        check_for_updates_inner()
+    fn supports_update_checks(&self) -> bool {
+        true
+    }
+
+    fn begin_update_check(&mut self) {
+        if self.update_in_flight {
+            return;
+        }
+        self.update_in_flight = true;
+        let sender = self.update_tx.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(check_for_updates_inner());
+        });
+    }
+
+    fn poll_update_check(&mut self) -> Option<Result<Option<String>, String>> {
+        match self.update_rx.try_recv() {
+            Ok(result) => {
+                self.update_in_flight = false;
+                Some(result)
+            }
+            Err(_) => None,
+        }
     }
 
     fn initial_quick_add(&mut self) -> bool {
@@ -808,6 +856,7 @@ fn main() -> eframe::Result<()> {
         "Maham",
         native_options,
         Box::new(move |cc| {
+            let (update_tx, update_rx) = std::sync::mpsc::channel();
             Ok(Box::new(MahamApp::new(
                 cc,
                 Engine::new(),
@@ -822,6 +871,9 @@ fn main() -> eframe::Result<()> {
                     active_workspace: None,
                     tray,
                     tray_actions: tray_rx,
+                    update_tx,
+                    update_rx,
+                    update_in_flight: false,
                 }),
             )))
         }),

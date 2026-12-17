@@ -27,5 +27,7 @@ click "Chat"
 shot chat
 click "Sprints"
 shot sprints
-click "Labs"
+hotkey ctrl+k
+type "settings"
+key Enter
 shot settings

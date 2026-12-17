@@ -1,8 +1,10 @@
 #![cfg(target_arch = "wasm32")]
 
 mod github;
+mod updates;
 
 use github::{Auth, GitHubRuntime, GitHubTaskStore};
+use updates::WebUpdatePlatform;
 use maham_engine::Engine;
 use maham_ui::MahamApp;
 use wasm_bindgen::prelude::*;
@@ -119,7 +121,7 @@ impl WebApp {
         state: std::sync::Arc<std::sync::Mutex<github::GitHubState>>,
     ) -> Self {
         Self {
-            inner: MahamApp::new(cc, engine, Box::new(maham_ui::WebPlatform)),
+            inner: MahamApp::new(cc, engine, Box::new(WebUpdatePlatform::default())),
             git: GitHubRuntime::new(auth, state),
         }
     }

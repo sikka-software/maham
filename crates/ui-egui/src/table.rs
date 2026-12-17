@@ -949,6 +949,7 @@ pub enum CellAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowContextAction {
     Open,
+    ToggleFavorite,
     CopyId,
     CopyLink,
     CopyTask,
@@ -958,6 +959,7 @@ pub enum RowContextAction {
     ToggleArchive,
     ToggleStatus,
     AdvanceStatus,
+    TrackGoal,
 }
 
 #[derive(Debug, Default)]
@@ -1276,6 +1278,27 @@ pub fn row(
                         result.context_action = Some(RowContextAction::Open);
                         ui.close();
                     }
+                    let favorite_label = if task.favorite {
+                        "Remove from Favorites"
+                    } else {
+                        "Add to Favorites"
+                    };
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Star,
+                        favorite_label,
+                        if task.favorite {
+                            tokens.warning
+                        } else {
+                            tokens.text_muted
+                        },
+                    )
+                    .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::ToggleFavorite);
+                        ui.close();
+                    }
                     if widgets::menu_item(ui, tokens, Icon::Doc, "Copy task ID", tokens.text_muted)
                         .clicked()
                     {
@@ -1368,6 +1391,12 @@ pub fn row(
                     .clicked()
                     {
                         result.context_action = Some(RowContextAction::AdvanceStatus);
+                        ui.close();
+                    }
+                    if widgets::menu_item(ui, tokens, Icon::Trophy, "Track as goal", tokens.text_muted)
+                        .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::TrackGoal);
                         ui.close();
                     }
                 });

@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike, Utc};
 use egui::{
     os::OperatingSystem, vec2, Align, Align2, CentralPanel, Checkbox, Color32, ComboBox,
-    CornerRadius, Event, Frame, Grid, Key, Label, Layout, Margin, Modifiers, Rect, RichText,
-    ScrollArea, Sense, Stroke, TextEdit, Ui,
+    CornerRadius, Event, Frame, Grid, Key, Label, Layout, Margin, Modal, Modifiers, Rect,
+    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
 };
 use maham_engine::{
     slugify, AttachmentUsage, AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine,
@@ -25,12 +25,13 @@ use crate::fonts;
 use crate::formats::{self, Currency, DateFormat, Formats, TimeFormat, TimeZone};
 use crate::shortcuts::{self, Binding, ShortcutAction};
 use crate::theme::{
-    AccentScheme, Tokens, CONTROL_HEIGHT, RADIUS_LG, RADIUS_SM, SPACE_1, SPACE_2, SPACE_3, SPACE_4,
-    SPACE_5,
+    AccentScheme, Tokens, CONTROL_HEIGHT, RADIUS_LG, RADIUS_SM, RADIUS_XL, SPACE_1, SPACE_2,
+    SPACE_3, SPACE_4, SPACE_5,
 };
 use crate::widgets::{self, ButtonStyle, Icon};
 
 const CONTENT_WIDTH: f32 = 760.0;
+const SETTINGS_NAV_WIDTH: f32 = 214.0;
 
 /// Documentation and release pages opened from Settings.
 pub const USER_GUIDE_URL: &str = "https://github.com/sikka-software/maham#readme";
@@ -382,6 +383,9 @@ pub struct Preferences {
     /// Spaces hidden from the sidebar from the Spaces Home page.
     #[serde(default)]
     pub hidden_spaces: Vec<String>,
+    /// Built-in sidebar rows and sections hidden by the Customize sidebar dialog.
+    #[serde(default)]
+    pub hidden_sidebar_items: Vec<String>,
     /// Show the hierarchy-only Spaces sidebar instead of the Home sidebar.
     pub spaces_sidebar: bool,
     /// Millisecond timestamp of the last time the Inbox was marked read.
@@ -509,6 +513,10 @@ pub struct Preferences {
     /// user has never dismissed one, so the current release notes are shown.
     #[serde(default)]
     pub whats_new_seen_version: String,
+    /// Latest release tag whose update banner was dismissed. The banner
+    /// returns when a newer release than this one is found.
+    #[serde(default)]
+    pub dismissed_update_version: String,
     /// Whether the local lock screen is enabled. A stored passcode is required.
     #[serde(default)]
     pub app_lock_enabled: bool,
@@ -759,6 +767,7 @@ impl Default for Preferences {
             collapsed_spaces: Vec::new(),
             collapsed_folders: Vec::new(),
             hidden_spaces: Vec::new(),
+            hidden_sidebar_items: Vec::new(),
             spaces_sidebar: false,
             last_inbox_seen: 0,
             inbox_read_entries: Vec::new(),
@@ -804,6 +813,7 @@ impl Default for Preferences {
             workspace_color: String::new(),
             shortcuts: BTreeMap::new(),
             whats_new_seen_version: String::new(),
+            dismissed_update_version: String::new(),
             app_lock_enabled: false,
             app_lock_hash: String::new(),
             app_lock_salt: String::new(),
@@ -1015,6 +1025,14 @@ impl Preferences {
         self.workspace_color = normalize_hex_color(&self.workspace_color).unwrap_or_default();
         self.shortcuts = shortcuts::normalize_overrides(&self.shortcuts);
         self.whats_new_seen_version = self.whats_new_seen_version.trim().to_owned();
+        self.dismissed_update_version = self.dismissed_update_version.trim().to_owned();
+        let mut seen_items = std::collections::BTreeSet::new();
+        self.hidden_sidebar_items = self
+            .hidden_sidebar_items
+            .into_iter()
+            .map(|item| item.trim().to_owned())
+            .filter(|item| !item.is_empty() && seen_items.insert(item.clone()))
+            .collect();
         let mut seen = std::collections::BTreeSet::new();
         self.home_cards = self
             .home_cards
@@ -1952,9 +1970,127 @@ struct CustomCommandDraft {
     error: Option<String>,
 }
 
+/// Sidebar pages inside Settings. Each page holds a small group of sections so
+/// the page stays short instead of requiring one long scroll through everything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum SettingsSection {
+    #[default]
+    General,
+    Appearance,
+    Spaces,
+    Folders,
+    Lists,
+    Shortcuts,
+    DateTime,
+    Tasks,
+    Notifications,
+    TypesAndTags,
+    Templates,
+    Storage,
+    Backups,
+    Security,
+    Audit,
+    Labs,
+    Help,
+    About,
+}
+
+impl SettingsSection {
+    const ALL: [SettingsSection; 18] = [
+        SettingsSection::General,
+        SettingsSection::Appearance,
+        SettingsSection::Spaces,
+        SettingsSection::Folders,
+        SettingsSection::Lists,
+        SettingsSection::Shortcuts,
+        SettingsSection::DateTime,
+        SettingsSection::Tasks,
+        SettingsSection::Notifications,
+        SettingsSection::TypesAndTags,
+        SettingsSection::Templates,
+        SettingsSection::Security,
+        SettingsSection::Storage,
+        SettingsSection::Backups,
+        SettingsSection::Audit,
+        SettingsSection::Labs,
+        SettingsSection::Help,
+        SettingsSection::About,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            SettingsSection::General => "General",
+            SettingsSection::Appearance => "Appearance",
+            SettingsSection::Spaces => "Spaces",
+            SettingsSection::Folders => "Folders",
+            SettingsSection::Lists => "Lists",
+            SettingsSection::Shortcuts => "Shortcuts & commands",
+            SettingsSection::DateTime => "Date & time",
+            SettingsSection::Tasks => "Tasks",
+            SettingsSection::Notifications => "Notifications",
+            SettingsSection::TypesAndTags => "Task types & tags",
+            SettingsSection::Templates => "Templates",
+            SettingsSection::Storage => "Trash & storage",
+            SettingsSection::Backups => "Backups & export",
+            SettingsSection::Security => "Security",
+            SettingsSection::Audit => "Audit log & API",
+            SettingsSection::Labs => "Labs",
+            SettingsSection::Help => "Help",
+            SettingsSection::About => "About",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            SettingsSection::General => {
+                "Workspace and profile details, plus the open workspace folder."
+            }
+            SettingsSection::Appearance => "Theme, accent colour, density, and motion.",
+            SettingsSection::Spaces => "Space details, fields, statuses, and archives.",
+            SettingsSection::Folders => "Folder details, fields, statuses, and archives.",
+            SettingsSection::Lists => "List details, fields, statuses, and archives.",
+            SettingsSection::Shortcuts => "Keyboard bindings and custom commands.",
+            SettingsSection::DateTime => "Date, time zone, currency, and week start.",
+            SettingsSection::Tasks => "Defaults for new tasks and how tasks behave.",
+            SettingsSection::Notifications => {
+                "Quiet hours, inbox alerts, and desktop notifications."
+            }
+            SettingsSection::TypesAndTags => "Manage task types and workspace tags.",
+            SettingsSection::Templates => "Task, List, Folder, and Space templates.",
+            SettingsSection::Storage => "Trash retention, attachments, and local storage.",
+            SettingsSection::Backups => "Workspace backups and import/export.",
+            SettingsSection::Security => "Local app lock and passcode.",
+            SettingsSection::Audit => "History of changes and local API notes.",
+            SettingsSection::Labs => "Experimental features that may change.",
+            SettingsSection::Help => "Quick answers, user guide, and bug reports.",
+            SettingsSection::About => "Version, build, and local-first details.",
+        }
+    }
+
+    fn group(self) -> &'static str {
+        match self {
+            SettingsSection::General
+            | SettingsSection::Appearance
+            | SettingsSection::Spaces
+            | SettingsSection::Folders
+            | SettingsSection::Lists => "Workspace",
+            SettingsSection::Shortcuts
+            | SettingsSection::DateTime
+            | SettingsSection::Tasks
+            | SettingsSection::Notifications
+            | SettingsSection::TypesAndTags
+            | SettingsSection::Templates
+            | SettingsSection::Security => "Preferences",
+            SettingsSection::Storage | SettingsSection::Backups | SettingsSection::Audit => "Data",
+            SettingsSection::Labs | SettingsSection::Help | SettingsSection::About => "More",
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct SettingsPage {
     open: bool,
+    section: SettingsSection,
     custom_command: CustomCommandDraft,
     space_meta: SpaceMetaDraft,
     folder_meta: FolderMetaDraft,
@@ -2015,34 +2151,11 @@ impl SettingsPage {
         self.audit.copied_example = false;
     }
 
-    /// Opens Settings and scrolls to the keyboard shortcut editor.
+    /// Opens Settings on the keyboard shortcuts page.
     pub fn open_shortcuts(&mut self) {
         self.open();
+        self.section = SettingsSection::Shortcuts;
         self.scroll_to_shortcuts = true;
-    }
-
-    /// Opens Settings on the Spaces section with `space` selected.
-    pub fn open_space(&mut self, space: &str) {
-        self.open();
-        self.space_meta.space = Some(space.to_owned());
-        self.space_meta.loaded_for = None;
-        self.scroll_to_spaces = true;
-    }
-
-    /// Opens Settings on the Lists section with `list` selected.
-    pub fn open_list(&mut self, list: &str) {
-        self.open();
-        self.list_meta.list = Some(list.to_owned());
-        self.list_meta.loaded_for = None;
-        self.scroll_to_lists = true;
-    }
-
-    /// Opens Settings on the Folders section with `folder` selected.
-    pub fn open_folder(&mut self, folder: &str) {
-        self.open();
-        self.folder_meta.folder = Some(folder.to_owned());
-        self.folder_meta.loaded_for = None;
-        self.scroll_to_folders = true;
     }
 
     pub fn close(&mut self) {
@@ -2189,6 +2302,7 @@ impl SettingsPage {
             .unwrap_or("Maham");
         let workspace_name = prefs.workspace_name(folder_label);
         let workspace_color = crate::theme::parse_color(&prefs.workspace_color);
+        let mut section = self.section;
 
         CentralPanel::default()
             .frame(
@@ -2197,7 +2311,8 @@ impl SettingsPage {
                     .inner_margin(Margin::symmetric(32, 22)),
             )
             .show(ui, |ui| {
-                let width = CONTENT_WIDTH.min(ui.available_width());
+                let width =
+                    (CONTENT_WIDTH + SETTINGS_NAV_WIDTH + 18.0).min(ui.available_width());
                 centered_column(ui, width, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -2227,165 +2342,740 @@ impl SettingsPage {
                             }
                         });
                     });
-                    ui.add_space(SPACE_5);
-
-                    ScrollArea::vertical()
-                        .id_salt("settings-scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            workspace_profile(ui, tokens, prefs, &mut workspace_draft, &mut action);
-                            let spaces_response = space_meta(
-                                ui,
-                                tokens,
-                                engine,
-                                can_export,
-                                &mut self.space_meta,
-                                &mut self.archive_search,
-                                &mut self.space_archive_confirm,
-                                &mut action,
-                            );
-                            if self.scroll_to_spaces {
-                                spaces_response.scroll_to_me(Some(Align::TOP));
-                                ui.ctx().request_repaint();
-                                self.scroll_to_spaces = false;
-                            }
-                            let folders_response = folder_meta(
-                                ui,
-                                tokens,
-                                engine,
-                                can_export,
-                                &mut self.folder_meta,
-                                &mut self.archive_search,
-                                &mut self.folder_archive_confirm,
-                                &mut action,
-                            );
-                            if self.scroll_to_folders {
-                                folders_response.scroll_to_me(Some(Align::TOP));
-                                ui.ctx().request_repaint();
-                                self.scroll_to_folders = false;
-                            }
-                            let lists_response = list_settings(
-                                ui,
-                                tokens,
-                                engine,
-                                prefs,
-                                can_export,
-                                &mut self.list_meta,
-                                &mut self.archive_search,
-                                &mut self.list_archive_confirm,
-                                &mut action,
-                            );
-                            if self.scroll_to_lists {
-                                lists_response.scroll_to_me(Some(Align::TOP));
-                                ui.ctx().request_repaint();
-                                self.scroll_to_lists = false;
-                            }
-                            personal_profile(ui, tokens, person_draft.as_mut(), &mut action);
-                            appearance(
-                                ui,
-                                tokens,
-                                prefs,
-                                can_close_to_tray,
-                                launch_at_login,
-                                &mut action,
-                            );
-                            custom_commands(ui, tokens, prefs, &mut self.custom_command);
-                            app_lock(
-                                ui,
-                                tokens,
-                                prefs,
-                                &mut self.app_lock,
-                                preferences_path.as_deref(),
-                                &mut action,
-                            );
-                            let shortcuts_response = keyboard_shortcuts(
-                                ui,
-                                tokens,
-                                prefs,
-                                &mut self.shortcut_capture,
-                                &mut self.shortcut_warning,
-                                &mut self.shortcuts_reset_confirm,
-                            );
-                            date_time(ui, tokens, prefs);
-                            tasks(ui, tokens, prefs);
-                            notifications(
-                                ui,
-                                tokens,
-                                prefs,
-                                &mut self.quiet_start_draft,
-                                &mut self.quiet_end_draft,
-                            );
-                            task_types(ui, tokens, engine, &mut action);
-                            tags(ui, tokens, engine, &mut action);
-                            task_templates(ui, tokens, engine, &mut action);
-                            list_templates(ui, tokens, engine, &mut action);
-                            folder_templates(ui, tokens, engine, &mut action);
-                            space_templates(ui, tokens, engine, &mut action);
-                            trash(
-                                ui,
-                                tokens,
-                                engine,
-                                &mut self.trash_confirm,
-                                &mut self.trash_confirm_empty,
-                                &mut action,
-                            );
-                            storage(ui, tokens, engine, &self.backups.usage, &mut action);
-                            backups_and_export(
-                                ui,
-                                tokens,
-                                engine,
-                                can_export,
-                                &mut self.backups,
-                                &mut action,
-                            );
-                            audit_log(
-                                ui,
-                                tokens,
-                                engine,
-                                can_save_text,
-                                &mut self.audit,
-                                &mut action,
-                            );
-                            api_and_webhooks(ui, tokens, &mut self.audit);
-                            labs(ui, tokens, prefs);
-                            help(
-                                ui,
-                                tokens,
-                                prefs,
-                                &mut self.scroll_to_shortcuts,
-                                &mut action,
-                            );
-                            bug_report(
-                                ui,
-                                tokens,
-                                workspace_root.as_deref(),
-                                can_save_text,
-                                &mut self.bug_report,
-                                &mut action,
-                            );
-                            workspace(ui, tokens, engine, can_pick_folder, &mut action);
-                            about(
-                                ui,
-                                tokens,
-                                workspace_root.as_deref(),
-                                preferences_path.as_deref(),
-                                &mut self.about_copied,
-                                &mut action,
-                            );
-                            if self.scroll_to_shortcuts {
-                                shortcuts_response.scroll_to_me(Some(Align::TOP));
-                                ui.ctx().request_repaint();
-                                self.scroll_to_shortcuts = false;
+                    ui.add_space(SPACE_4);
+                    let body_height = ui.available_height().max(240.0);
+                    let mut switch_to: Option<SettingsSection> = None;
+                    ui.horizontal_top(|ui| {
+                        ui.allocate_ui_with_layout(
+                            vec2(SETTINGS_NAV_WIDTH, body_height),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                settings_nav_sidebar(ui, tokens, &mut section);
+                            },
+                        );
+                        ui.add_space(18.0);
+                        let content_width =
+                            (width - SETTINGS_NAV_WIDTH - 18.0).max(320.0);
+                        ui.allocate_ui_with_layout(
+                            vec2(content_width, body_height),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(content_width);
+                                let active_section = section;
+                                ui.label(
+                                    RichText::new(active_section.label())
+                                        .font(fonts::semibold(20.0))
+                                        .color(tokens.text),
+                                );
+                                ui.add_space(SPACE_1);
+                                ui.label(
+                                    RichText::new(active_section.description())
+                                        .font(fonts::regular(12.0))
+                                        .color(tokens.text_muted),
+                                );
+                                ui.add_space(SPACE_4);
+                                ScrollArea::vertical()
+                                    .id_salt(("settings-page", active_section.label()))
+                                    .max_height(ui.available_height())
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                            match active_section {
+                                SettingsSection::General => {
+                                    workspace_profile(
+                                        ui,
+                                        tokens,
+                                        prefs,
+                                        &mut workspace_draft,
+                                        &mut action,
+                                    );
+                                    personal_profile(
+                                        ui,
+                                        tokens,
+                                        person_draft.as_mut(),
+                                        &mut action,
+                                    );
+                                    workspace(ui, tokens, engine, can_pick_folder, &mut action);
+                                }
+                                SettingsSection::Appearance => {
+                                    appearance(
+                                        ui,
+                                        tokens,
+                                        prefs,
+                                        can_close_to_tray,
+                                        launch_at_login,
+                                        &mut action,
+                                    );
+                                }
+                                SettingsSection::Spaces => {
+                                    let spaces_response = space_meta(
+                                        ui,
+                                        tokens,
+                                        engine,
+                                        can_export,
+                                        &mut self.space_meta,
+                                        &mut self.archive_search,
+                                        &mut self.space_archive_confirm,
+                                        &mut action,
+                                    );
+                                    if self.scroll_to_spaces {
+                                        spaces_response.scroll_to_me(Some(Align::TOP));
+                                        ui.ctx().request_repaint();
+                                        self.scroll_to_spaces = false;
+                                    }
+                                }
+                                SettingsSection::Folders => {
+                                    let folders_response = folder_meta(
+                                        ui,
+                                        tokens,
+                                        engine,
+                                        can_export,
+                                        &mut self.folder_meta,
+                                        &mut self.archive_search,
+                                        &mut self.folder_archive_confirm,
+                                        &mut action,
+                                    );
+                                    if self.scroll_to_folders {
+                                        folders_response.scroll_to_me(Some(Align::TOP));
+                                        ui.ctx().request_repaint();
+                                        self.scroll_to_folders = false;
+                                    }
+                                }
+                                SettingsSection::Lists => {
+                                    let lists_response = list_settings(
+                                        ui,
+                                        tokens,
+                                        engine,
+                                        prefs,
+                                        can_export,
+                                        &mut self.list_meta,
+                                        &mut self.archive_search,
+                                        &mut self.list_archive_confirm,
+                                        &mut action,
+                                    );
+                                    if self.scroll_to_lists {
+                                        lists_response.scroll_to_me(Some(Align::TOP));
+                                        ui.ctx().request_repaint();
+                                        self.scroll_to_lists = false;
+                                    }
+                                }
+                                SettingsSection::Shortcuts => {
+                                    let shortcuts_response = keyboard_shortcuts(
+                                        ui,
+                                        tokens,
+                                        prefs,
+                                        &mut self.shortcut_capture,
+                                        &mut self.shortcut_warning,
+                                        &mut self.shortcuts_reset_confirm,
+                                    );
+                                    custom_commands(
+                                        ui,
+                                        tokens,
+                                        prefs,
+                                        &mut self.custom_command,
+                                    );
+                                    if self.scroll_to_shortcuts {
+                                        shortcuts_response.scroll_to_me(Some(Align::TOP));
+                                        ui.ctx().request_repaint();
+                                        self.scroll_to_shortcuts = false;
+                                    }
+                                }
+                                SettingsSection::DateTime => {
+                                    date_time(ui, tokens, prefs);
+                                }
+                                SettingsSection::Tasks => {
+                                    tasks(ui, tokens, prefs);
+                                }
+                                SettingsSection::Notifications => {
+                                    notifications(
+                                        ui,
+                                        tokens,
+                                        prefs,
+                                        &mut self.quiet_start_draft,
+                                        &mut self.quiet_end_draft,
+                                    );
+                                }
+                                SettingsSection::TypesAndTags => {
+                                    task_types(ui, tokens, engine, &mut action);
+                                    tags(ui, tokens, engine, &mut action);
+                                }
+                                SettingsSection::Templates => {
+                                    task_templates(ui, tokens, engine, &mut action);
+                                    list_templates(ui, tokens, engine, &mut action);
+                                    folder_templates(ui, tokens, engine, &mut action);
+                                    space_templates(ui, tokens, engine, &mut action);
+                                }
+                                SettingsSection::Storage => {
+                                    trash(
+                                        ui,
+                                        tokens,
+                                        engine,
+                                        &mut self.trash_confirm,
+                                        &mut self.trash_confirm_empty,
+                                        &mut action,
+                                    );
+                                    storage(
+                                        ui,
+                                        tokens,
+                                        engine,
+                                        &self.backups.usage,
+                                        &mut action,
+                                    );
+                                }
+                                SettingsSection::Backups => {
+                                    backups_and_export(
+                                        ui,
+                                        tokens,
+                                        engine,
+                                        can_export,
+                                        &mut self.backups,
+                                        &mut action,
+                                    );
+                                }
+                                SettingsSection::Security => {
+                                    app_lock(
+                                        ui,
+                                        tokens,
+                                        prefs,
+                                        &mut self.app_lock,
+                                        preferences_path.as_deref(),
+                                        &mut action,
+                                    );
+                                }
+                                SettingsSection::Audit => {
+                                    audit_log(
+                                        ui,
+                                        tokens,
+                                        engine,
+                                        can_save_text,
+                                        &mut self.audit,
+                                        &mut action,
+                                    );
+                                    api_and_webhooks(ui, tokens, &mut self.audit);
+                                }
+                                SettingsSection::Labs => {
+                                    labs(ui, tokens, prefs);
+                                }
+                                SettingsSection::Help => {
+                                    let mut jump_to_shortcuts = false;
+                                    help(
+                                        ui,
+                                        tokens,
+                                        prefs,
+                                        &mut jump_to_shortcuts,
+                                        &mut action,
+                                    );
+                                    if jump_to_shortcuts {
+                                        switch_to = Some(SettingsSection::Shortcuts);
+                                        self.scroll_to_shortcuts = true;
+                                    }
+                                    bug_report(
+                                        ui,
+                                        tokens,
+                                        workspace_root.as_deref(),
+                                        can_save_text,
+                                        &mut self.bug_report,
+                                        &mut action,
+                                    );
+                                }
+                                SettingsSection::About => {
+                                    about(
+                                        ui,
+                                        tokens,
+                                        workspace_root.as_deref(),
+                                        preferences_path.as_deref(),
+                                        &mut self.about_copied,
+                                        &mut action,
+                                    );
+                                }
                             }
                             ui.add_space(SPACE_5);
                         });
+                            },
+                        );
+                    });
+                    if let Some(next) = switch_to {
+                        section = next;
+                    }
                 });
             });
 
+        self.section = section;
         self.workspace_draft = Some(workspace_draft);
         self.person_draft = person_draft;
         action
     }
+}
+/// In-place List settings modal opened from a List menu or List overview.
+/// Mirrors ClickUp's List settings dialog instead of navigating to app Settings.
+#[derive(Debug, Default)]
+pub struct ListSettingsDialog {
+    open: bool,
+    draft: ListMetaDraft,
+    archive_search: String,
+    archive_confirm: Option<String>,
+}
+
+impl ListSettingsDialog {
+    pub fn open(&mut self, list: &str) {
+        self.open = true;
+        self.draft = ListMetaDraft::default();
+        self.draft.list = Some(list.to_owned());
+        self.draft.loaded_for = None;
+        self.archive_search.clear();
+        self.archive_confirm = None;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.draft.error = None;
+        self.archive_confirm = None;
+    }
+
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        tokens: &Tokens,
+        engine: &Engine,
+        prefs: &Preferences,
+        can_export: bool,
+    ) -> Option<SettingsAction> {
+        if !self.open {
+            return None;
+        }
+        let Some(list) = self.draft.list.clone() else {
+            self.open = false;
+            return None;
+        };
+        if !engine.lists().iter().any(|existing| existing == &list)
+            && !engine.archived_lists().iter().any(|existing| existing == &list)
+        {
+            self.open = false;
+            return None;
+        }
+        let mut close = false;
+        let mut action: Option<SettingsAction> = None;
+        let modal = Modal::new(egui::Id::unique("list-settings-dialog"))
+            .backdrop_color(tokens.overlay)
+            .frame(
+                Frame::NONE
+                    .fill(tokens.card)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(CornerRadius::same(RADIUS_XL))
+                    .inner_margin(Margin::same(20))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 16],
+                        blur: 48,
+                        spread: 0,
+                        color: tokens.shadow,
+                    }),
+            )
+            .area(
+                Modal::default_area(egui::Id::unique("list-settings-dialog"))
+                    .default_size(vec2(780.0, 860.0))
+                    .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+            );
+        let response = modal.show(ctx, |ui| {
+            ui.set_width(720.0);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("List settings")
+                            .font(fonts::semibold(18.0))
+                            .color(tokens.text),
+                    );
+                    let mut breadcrumb = Vec::new();
+                    if let Some(space) = maham_engine::list_space(&list) {
+                        breadcrumb.push(space.to_owned());
+                    }
+                    if let Some(folder) = maham_engine::list_folder(&list) {
+                        breadcrumb.push(folder.to_owned());
+                    }
+                    breadcrumb.push(maham_engine::list_name(&list).to_owned());
+                    ui.label(
+                        RichText::new(breadcrumb.join(" / "))
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_muted),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::button(ui, tokens, "Done", ButtonStyle::Primary, false).clicked() {
+                        close = true;
+                    }
+                    if widgets::icon_button(ui, tokens, Icon::Close, "Close list settings", false)
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+            ui.add_space(10.0);
+            let (rule, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().hline(
+                rule.x_range(),
+                rule.center().y,
+                Stroke::new(1.0, tokens.border),
+            );
+            ui.add_space(10.0);
+            egui::ScrollArea::vertical()
+                .id_salt(("list-settings-dialog-scroll", list.clone()))
+                .max_height(560.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    list_settings_body(
+                        ui,
+                        tokens,
+                        engine,
+                        prefs,
+                        can_export,
+                        Some(&list),
+                        false,
+                        &mut self.draft,
+                        &mut self.archive_search,
+                        &mut self.archive_confirm,
+                        &mut action,
+                    );
+                });
+        });
+        if response.should_close() {
+            close = true;
+        }
+        if let Some(action) = action {
+            return Some(action);
+        }
+        if close {
+            self.open = false;
+        }
+        None
+    }
+}
+
+/// Shared modal shell for in-place List, Folder, and Space settings dialogs.
+fn settings_dialog_shell(
+    ctx: &egui::Context,
+    tokens: &Tokens,
+    id_salt: &str,
+    scroll_salt: impl std::hash::Hash + std::fmt::Debug,
+    title: &str,
+    breadcrumb: &str,
+    close_label: &str,
+    body: impl FnOnce(&mut Ui, &mut Option<SettingsAction>),
+) -> (bool, Option<SettingsAction>) {
+    let mut close = false;
+    let mut action: Option<SettingsAction> = None;
+    let modal_id = egui::Id::unique(id_salt);
+    let modal = Modal::new(modal_id)
+        .backdrop_color(tokens.overlay)
+        .frame(
+            Frame::NONE
+                .fill(tokens.card)
+                .stroke(Stroke::new(1.0, tokens.border))
+                .corner_radius(CornerRadius::same(RADIUS_XL))
+                .inner_margin(Margin::same(20))
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 16],
+                    blur: 48,
+                    spread: 0,
+                    color: tokens.shadow,
+                }),
+        )
+        .area(
+            Modal::default_area(modal_id)
+                .default_size(vec2(780.0, 860.0))
+                .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)),
+        );
+    let response = modal.show(ctx, |ui| {
+        ui.set_width(720.0);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(title)
+                        .font(fonts::semibold(18.0))
+                        .color(tokens.text),
+                );
+                ui.label(
+                    RichText::new(breadcrumb)
+                        .font(fonts::regular(11.5))
+                        .color(tokens.text_muted),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::button(ui, tokens, "Done", ButtonStyle::Primary, false).clicked() {
+                    close = true;
+                }
+                if widgets::icon_button(ui, tokens, Icon::Close, close_label, false).clicked() {
+                    close = true;
+                }
+            });
+        });
+        ui.add_space(10.0);
+        let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().hline(
+            rule.x_range(),
+            rule.center().y,
+            Stroke::new(1.0, tokens.border),
+        );
+        ui.add_space(10.0);
+        egui::ScrollArea::vertical()
+            .id_salt(scroll_salt)
+            .max_height(560.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                body(ui, &mut action);
+            });
+    });
+    if response.should_close() {
+        close = true;
+    }
+    (close, action)
+}
+
+/// In-place Space settings modal opened from a Space menu, overview, or the
+/// Spaces browser. Mirrors ClickUp's Space settings dialog.
+#[derive(Debug, Default)]
+pub struct SpaceSettingsDialog {
+    open: bool,
+    draft: SpaceMetaDraft,
+    archive_search: String,
+    archive_confirm: Option<String>,
+}
+
+impl SpaceSettingsDialog {
+    pub fn open(&mut self, space: &str) {
+        self.open = true;
+        self.draft = SpaceMetaDraft::default();
+        self.draft.space = Some(space.to_owned());
+        self.draft.loaded_for = None;
+        self.archive_search.clear();
+        self.archive_confirm = None;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.archive_confirm = None;
+    }
+
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        tokens: &Tokens,
+        engine: &Engine,
+        can_export: bool,
+    ) -> Option<SettingsAction> {
+        if !self.open {
+            return None;
+        }
+        let Some(space) = self.draft.space.clone() else {
+            self.open = false;
+            return None;
+        };
+        if !engine.spaces().iter().any(|existing| existing == &space)
+            && !engine
+                .archived_spaces()
+                .iter()
+                .any(|existing| existing == &space)
+        {
+            self.open = false;
+            return None;
+        }
+        let (close, action) = settings_dialog_shell(
+            ctx,
+            tokens,
+            "space-settings-dialog",
+            ("space-settings-dialog-scroll", space.clone()),
+            "Space settings",
+            &space,
+            "Close space settings",
+            |ui, action| {
+                space_settings_body(
+                    ui,
+                    tokens,
+                    engine,
+                    can_export,
+                    Some(&space),
+                    false,
+                    &mut self.draft,
+                    &mut self.archive_search,
+                    &mut self.archive_confirm,
+                    action,
+                );
+            },
+        );
+        if let Some(action) = action {
+            return Some(action);
+        }
+        if close {
+            self.open = false;
+        }
+        None
+    }
+}
+
+/// In-place Folder settings modal opened from a Folder menu or overview.
+#[derive(Debug, Default)]
+pub struct FolderSettingsDialog {
+    open: bool,
+    draft: FolderMetaDraft,
+    archive_search: String,
+    archive_confirm: Option<String>,
+}
+
+impl FolderSettingsDialog {
+    pub fn open(&mut self, folder: &str) {
+        self.open = true;
+        self.draft = FolderMetaDraft::default();
+        self.draft.folder = Some(folder.to_owned());
+        self.draft.loaded_for = None;
+        self.archive_search.clear();
+        self.archive_confirm = None;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.archive_confirm = None;
+    }
+
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        tokens: &Tokens,
+        engine: &Engine,
+        can_export: bool,
+    ) -> Option<SettingsAction> {
+        if !self.open {
+            return None;
+        }
+        let Some(folder) = self.draft.folder.clone() else {
+            self.open = false;
+            return None;
+        };
+        if !engine.folders().iter().any(|existing| existing == &folder)
+            && !engine
+                .archived_folders()
+                .iter()
+                .any(|existing| existing == &folder)
+        {
+            self.open = false;
+            return None;
+        }
+        let breadcrumb = folder.replace('/', " / ");
+        let (close, action) = settings_dialog_shell(
+            ctx,
+            tokens,
+            "folder-settings-dialog",
+            ("folder-settings-dialog-scroll", folder.clone()),
+            "Folder settings",
+            &breadcrumb,
+            "Close folder settings",
+            |ui, action| {
+                folder_settings_body(
+                    ui,
+                    tokens,
+                    engine,
+                    can_export,
+                    Some(&folder),
+                    false,
+                    &mut self.draft,
+                    &mut self.archive_search,
+                    &mut self.archive_confirm,
+                    action,
+                );
+            },
+        );
+        if let Some(action) = action {
+            return Some(action);
+        }
+        if close {
+            self.open = false;
+        }
+        None
+    }
+}
+
+/// Left-hand page list for Settings. Pages are grouped so the user can jump
+/// straight to a section instead of scrolling through one long column.
+fn settings_nav_sidebar(ui: &mut Ui, tokens: &Tokens, section: &mut SettingsSection) {
+    let height = ui.available_height();
+    Frame::NONE
+        .fill(tokens.panel)
+        .stroke(Stroke::new(1.0, tokens.border))
+        .corner_radius(CornerRadius::same(RADIUS_LG))
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(SETTINGS_NAV_WIDTH - 20.0);
+            ui.set_min_height((height - 20.0).max(200.0));
+            ScrollArea::vertical()
+                .id_salt("settings-nav-scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    let mut last_group = "";
+                    for page in SettingsSection::ALL {
+                        if page.group() != last_group {
+                            if !last_group.is_empty() {
+                                ui.add_space(6.0);
+                            }
+                            last_group = page.group();
+                            ui.horizontal(|ui| {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(last_group)
+                                        .font(fonts::medium(10.5))
+                                        .color(tokens.text_faint),
+                                );
+                            });
+                            ui.add_space(2.0);
+                        }
+                        if settings_nav_row(ui, tokens, page.label(), *section == page) {
+                            *section = page;
+                        }
+                    }
+                });
+        });
+}
+
+fn settings_nav_row(ui: &mut Ui, tokens: &Tokens, label: &str, selected: bool) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 27.0), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, label)
+    });
+    let hovered = response.hovered();
+    if selected || hovered {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(6),
+            if selected {
+                tokens.accent_soft
+            } else {
+                tokens.panel_hover
+            },
+        );
+    }
+    if selected {
+        let marker = Rect::from_min_size(
+            rect.min + vec2(0.0, 5.0),
+            vec2(3.0, rect.height() - 10.0),
+        );
+        ui.painter()
+            .rect_filled(marker, CornerRadius::same(2), tokens.accent);
+    }
+    let color = if selected {
+        tokens.text
+    } else {
+        tokens.text_muted
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), fonts::medium(12.5), color);
+    ui.painter().galley(
+        egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Centers a fixed-width column in the available space.
@@ -2551,406 +3241,440 @@ fn space_meta(
         "Spaces",
         "Local description, colour, and icon for each Space.",
         |ui| {
-            let spaces = engine.spaces().to_vec();
-            let can_archive = !matches!(
-                engine.workspace().map(|workspace| workspace.kind),
-                Some(StoreKind::GitHub)
+            space_settings_body(
+                ui,
+                tokens,
+                engine,
+                can_export,
+                None,
+                true,
+                draft,
+                archive_search,
+                archive_confirm,
+                action,
             );
-            if spaces.is_empty() {
-                ui.label(
-                    RichText::new("No Spaces yet.")
-                        .font(fonts::regular(11.5))
-                        .color(tokens.text_faint),
-                );
-                ui.add_space(SPACE_4);
-                archived_spaces(ui, tokens, engine, archive_search, action);
-                return;
-            }
-            let selected = draft
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn space_settings_body(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    can_export: bool,
+    locked_space: Option<&str>,
+    show_picker: bool,
+    draft: &mut SpaceMetaDraft,
+    archive_search: &mut String,
+    archive_confirm: &mut Option<String>,
+    action: &mut Option<SettingsAction>,
+) {
+    let spaces = engine.spaces().to_vec();
+    let can_archive = !matches!(
+        engine.workspace().map(|workspace| workspace.kind),
+        Some(StoreKind::GitHub)
+    );
+    if spaces.is_empty() {
+        ui.label(
+            RichText::new("No Spaces yet.")
+                .font(fonts::regular(11.5))
+                .color(tokens.text_faint),
+        );
+        ui.add_space(SPACE_4);
+        archived_spaces(ui, tokens, engine, archive_search, action);
+        return;
+    }
+    let selected = locked_space
+        .filter(|space| spaces.iter().any(|candidate| candidate == space))
+        .map(str::to_owned)
+        .or_else(|| {
+            draft
                 .space
                 .clone()
                 .filter(|space| spaces.iter().any(|candidate| candidate == space))
-                .unwrap_or_else(|| spaces[0].clone());
-            if draft.loaded_for.as_deref() != Some(selected.as_str()) {
-                draft.space = Some(selected.clone());
-                draft.loaded_for = Some(selected.clone());
-                let meta = engine.config().space_meta.get(&selected).cloned();
-                draft.description = meta
-                    .as_ref()
-                    .map(|m| m.description.clone())
-                    .unwrap_or_default();
-                draft.color = meta.as_ref().map(|m| m.color.clone()).unwrap_or_default();
-                draft.icon = meta.as_ref().map(|m| m.icon.clone()).unwrap_or_default();
-                draft.id_prefix = meta
-                    .as_ref()
-                    .and_then(|m| m.id_prefix.clone())
-                    .unwrap_or_default();
-                draft.default_view = meta.as_ref().and_then(|m| m.default_view.clone());
-                draft.view_order = meta
-                    .as_ref()
-                    .map(|m| m.view_order.clone())
-                    .unwrap_or_default();
-                draft.required_views = meta
-                    .as_ref()
-                    .map(|m| m.required_views.clone())
-                    .unwrap_or_default();
-                draft.default_task_type = meta.as_ref().and_then(|m| m.default_task_type.clone());
-                draft.required_fields = meta
-                    .as_ref()
-                    .map(|m| m.required_fields.clone())
-                    .unwrap_or_default();
-                draft.field_order = meta
-                    .as_ref()
-                    .map(|m| m.field_order.clone())
-                    .unwrap_or_default();
-                draft.hidden_fields = meta
-                    .as_ref()
-                    .map(|m| m.hidden_fields.clone())
-                    .unwrap_or_default();
-            }
-            ui.horizontal_wrapped(|ui| {
-                for space in &spaces {
-                    if ui
-                        .selectable_label(draft.space.as_deref() == Some(space.as_str()), space)
-                        .clicked()
-                        && draft.space.as_deref() != Some(space.as_str())
-                    {
-                        draft.space = Some(space.clone());
-                    }
+        })
+        .unwrap_or_else(|| spaces[0].clone());
+    if draft.loaded_for.as_deref() != Some(selected.as_str()) {
+        draft.space = Some(selected.clone());
+        draft.loaded_for = Some(selected.clone());
+        let meta = engine.config().space_meta.get(&selected).cloned();
+        draft.description = meta
+            .as_ref()
+            .map(|m| m.description.clone())
+            .unwrap_or_default();
+        draft.color = meta.as_ref().map(|m| m.color.clone()).unwrap_or_default();
+        draft.icon = meta.as_ref().map(|m| m.icon.clone()).unwrap_or_default();
+        draft.id_prefix = meta
+            .as_ref()
+            .and_then(|m| m.id_prefix.clone())
+            .unwrap_or_default();
+        draft.default_view = meta.as_ref().and_then(|m| m.default_view.clone());
+        draft.view_order = meta
+            .as_ref()
+            .map(|m| m.view_order.clone())
+            .unwrap_or_default();
+        draft.required_views = meta
+            .as_ref()
+            .map(|m| m.required_views.clone())
+            .unwrap_or_default();
+        draft.default_task_type = meta.as_ref().and_then(|m| m.default_task_type.clone());
+        draft.required_fields = meta
+            .as_ref()
+            .map(|m| m.required_fields.clone())
+            .unwrap_or_default();
+        draft.field_order = meta
+            .as_ref()
+            .map(|m| m.field_order.clone())
+            .unwrap_or_default();
+        draft.hidden_fields = meta
+            .as_ref()
+            .map(|m| m.hidden_fields.clone())
+            .unwrap_or_default();
+    }
+    if show_picker {
+        ui.horizontal_wrapped(|ui| {
+            for space in &spaces {
+                if ui
+                    .selectable_label(draft.space.as_deref() == Some(space.as_str()), space)
+                    .clicked()
+                    && draft.space.as_deref() != Some(space.as_str())
+                {
+                    draft.space = Some(space.clone());
                 }
-            });
-            ui.add_space(SPACE_2);
+            }
+        });
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Description")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    ui.add(
+        TextEdit::multiline(&mut draft.description)
+            .desired_rows(2)
+            .desired_width(380.0)
+            .hint_text("What this Space is for"),
+    )
+    .accessible_name("Space description");
+    ui.add_space(SPACE_2);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
             ui.label(
-                RichText::new("Description")
+                RichText::new("Colour")
                     .font(fonts::medium(11.0))
                     .color(tokens.text_muted),
             );
             ui.add(
-                TextEdit::multiline(&mut draft.description)
-                    .desired_rows(2)
-                    .desired_width(380.0)
-                    .hint_text("What this Space is for"),
+                TextEdit::singleline(&mut draft.color)
+                    .desired_width(120.0)
+                    .hint_text("#RRGGBB"),
             )
-            .accessible_name("Space description");
-            ui.add_space(SPACE_2);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Colour")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut draft.color)
-                            .desired_width(120.0)
-                            .hint_text("#RRGGBB"),
-                    )
-                    .accessible_name("Space colour");
-                });
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Icon")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut draft.icon)
-                            .desired_width(160.0)
-                            .hint_text("sparkles"),
-                    )
-                    .accessible_name("Space icon");
-                });
-            });
-            ui.add_space(SPACE_2);
+            .accessible_name("Space colour");
+        });
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
             ui.label(
-                RichText::new("Task ID prefix")
+                RichText::new("Icon")
                     .font(fonts::medium(11.0))
                     .color(tokens.text_muted),
             );
-            ui.horizontal(|ui| {
-                ui.add(
-                    TextEdit::singleline(&mut draft.id_prefix)
-                        .desired_width(100.0)
-                        .hint_text("OPS"),
+            ui.add(
+                TextEdit::singleline(&mut draft.icon)
+                    .desired_width(160.0)
+                    .hint_text("sparkles"),
+            )
+            .accessible_name("Space icon");
+        });
+    });
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Task ID prefix")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    ui.horizontal(|ui| {
+        ui.add(
+            TextEdit::singleline(&mut draft.id_prefix)
+                .desired_width(100.0)
+                .hint_text("OPS"),
+        )
+        .accessible_name("Space task ID prefix");
+        ui.label(
+            RichText::new("Default for lists without their own prefix.")
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
+        );
+    });
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Default view")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    let views = engine.config().views.clone();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(draft.default_view.is_none(), "Default")
+            .clicked()
+        {
+            draft.default_view = None;
+        }
+        for view in &views {
+            if ui
+                .selectable_label(
+                    draft.default_view.as_deref() == Some(view.id.as_str()),
+                    format!("{} view", view.name),
                 )
-                .accessible_name("Space task ID prefix");
-                ui.label(
-                    RichText::new("Default for lists without their own prefix.")
-                        .font(fonts::regular(10.5))
-                        .color(tokens.text_faint),
-                );
-            });
-            ui.add_space(SPACE_2);
-            ui.label(
-                RichText::new("Default view")
-                    .font(fonts::medium(11.0))
-                    .color(tokens.text_muted),
-            );
-            let views = engine.config().views.clone();
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(draft.default_view.is_none(), "Default")
-                    .clicked()
-                {
-                    draft.default_view = None;
-                }
-                for view in &views {
-                    if ui
-                        .selectable_label(
-                            draft.default_view.as_deref() == Some(view.id.as_str()),
-                            format!("{} view", view.name),
-                        )
-                        .clicked()
-                    {
-                        draft.default_view = Some(view.id.clone());
-                    }
-                }
-            });
-            draft
-                .view_order
-                .retain(|id| views.iter().any(|view| &view.id == id));
-            draft
-                .required_views
-                .retain(|id| views.iter().any(|view| &view.id == id));
-            for view in &views {
-                if !draft.view_order.contains(&view.id) {
-                    draft.view_order.push(view.id.clone());
-                }
+                .clicked()
+            {
+                draft.default_view = Some(view.id.clone());
             }
-            ui.add_space(SPACE_2);
-            ui.label(
-                RichText::new("View order and required views")
-                    .font(fonts::medium(11.0))
-                    .color(tokens.text_muted),
-            );
-            let ordered: Vec<_> = draft
-                .view_order
-                .iter()
-                .filter_map(|id| views.iter().find(|view| &view.id == id))
-                .collect();
-            for (index, view) in ordered.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let mut required = draft.required_views.contains(&view.id);
-                    if ui
-                        .checkbox(&mut required, format!("Require {}", view.name))
-                        .changed()
-                    {
-                        if required {
-                            draft.required_views.push(view.id.clone());
-                        } else {
-                            draft.required_views.retain(|id| id != &view.id);
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if index + 1 < ordered.len()
-                            && widgets::icon_button(
-                                ui,
-                                tokens,
-                                Icon::ChevronDown,
-                                &format!("Move {} view down", view.name),
-                                false,
-                            )
-                            .clicked()
-                        {
-                            draft.view_order.swap(index, index + 1);
-                        }
-                        if index > 0
-                            && widgets::icon_button(
-                                ui,
-                                tokens,
-                                Icon::ChevronUp,
-                                &format!("Move {} view up", view.name),
-                                false,
-                            )
-                            .clicked()
-                        {
-                            draft.view_order.swap(index, index - 1);
-                        }
-                    });
-                });
-            }
-            ui.add_space(SPACE_2);
-            ui.label(
-                RichText::new("Default task type")
-                    .font(fonts::medium(11.0))
-                    .color(tokens.text_muted),
-            );
-            let task_types: Vec<TaskTypeDef> = engine
-                .config()
-                .task_types_for_location(draft.space.as_deref(), None, None)
-                .into_iter()
-                .cloned()
-                .collect();
-            let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
-            options.extend(task_types.iter().map(|task_type| {
-                (
-                    task_type.name.as_str(),
-                    Some(crate::theme::parse_color(&task_type.color).unwrap_or(tokens.text_muted)),
-                )
-            }));
-            let selected_index = draft
-                .default_task_type
-                .as_deref()
-                .and_then(|id| task_types.iter().position(|task_type| task_type.id == id))
-                .map_or(0, |index| index + 1);
-            if let Some(index) = widgets::segmented(
-                ui,
-                tokens,
-                "space-default-task-type",
-                &options,
-                Some(selected_index),
-            ) {
-                draft.default_task_type = if index == 0 {
-                    None
+        }
+    });
+    draft
+        .view_order
+        .retain(|id| views.iter().any(|view| &view.id == id));
+    draft
+        .required_views
+        .retain(|id| views.iter().any(|view| &view.id == id));
+    for view in &views {
+        if !draft.view_order.contains(&view.id) {
+            draft.view_order.push(view.id.clone());
+        }
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("View order and required views")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    let ordered: Vec<_> = draft
+        .view_order
+        .iter()
+        .filter_map(|id| views.iter().find(|view| &view.id == id))
+        .collect();
+    for (index, view) in ordered.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let mut required = draft.required_views.contains(&view.id);
+            if ui
+                .checkbox(&mut required, format!("Require {}", view.name))
+                .changed()
+            {
+                if required {
+                    draft.required_views.push(view.id.clone());
                 } else {
-                    Some(task_types[index - 1].id.clone())
-                };
+                    draft.required_views.retain(|id| id != &view.id);
+                }
             }
-            custom_field_settings(
-                ui,
-                tokens,
-                engine,
-                &mut draft.required_fields,
-                &mut draft.field_order,
-                &mut draft.hidden_fields,
-                FieldSettingsContext {
-                    hint: "Completing a task in this Space warns when these fields are empty.",
-                    space: draft.space.as_deref(),
-                    folder: None,
-                    list: None,
-                },
-            );
-            ui.add_space(SPACE_2);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Statuses")
-                        .font(fonts::medium(11.0))
-                        .color(tokens.text_muted),
-                );
-                if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
-                    .clicked()
-                {
-                    *action = Some(SettingsAction::ManageSpaceStatuses(selected.clone()));
-                }
-            });
-            ui.add_space(SPACE_2);
-            ui.horizontal(|ui| {
-                if widgets::button(ui, tokens, "Save Space", ButtonStyle::Secondary, false)
-                    .clicked()
-                {
-                    *action = Some(SettingsAction::SetSpaceMeta {
-                        space: selected.clone(),
-                        description: draft.description.clone(),
-                        color: draft.color.clone(),
-                        icon: draft.icon.clone(),
-                        id_prefix: (!draft.id_prefix.trim().is_empty())
-                            .then(|| draft.id_prefix.clone()),
-                        default_view: draft.default_view.clone(),
-                        view_order: draft.view_order.clone(),
-                        required_views: draft.required_views.clone(),
-                        default_task_type: draft.default_task_type.clone(),
-                        required_fields: draft.required_fields.clone(),
-                        field_order: draft.field_order.clone(),
-                        hidden_fields: draft.hidden_fields.clone(),
-                    });
-                }
-                ui.add_space(SPACE_2);
-                if widgets::button(ui, tokens, "Duplicate Space", ButtonStyle::Ghost, false)
-                    .clicked()
-                {
-                    *action = Some(SettingsAction::DuplicateSpace(selected.clone()));
-                }
-                ui.add_space(SPACE_2);
-                if can_archive {
-                    if archive_confirm.as_deref() == Some(selected.as_str()) {
-                        if widgets::button(
-                            ui,
-                            tokens,
-                            "Confirm archive",
-                            ButtonStyle::Danger,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            *archive_confirm = None;
-                            *action = Some(SettingsAction::ArchiveSpace(selected.clone()));
-                        }
-                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
-                            .clicked()
-                        {
-                            *archive_confirm = None;
-                        }
-                    } else if widgets::button(
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if index + 1 < ordered.len()
+                    && widgets::icon_button(
                         ui,
                         tokens,
-                        "Archive Space",
-                        ButtonStyle::Ghost,
+                        Icon::ChevronDown,
+                        &format!("Move {} view down", view.name),
                         false,
                     )
                     .clicked()
-                    {
-                        *archive_confirm = Some(selected.clone());
-                    }
+                {
+                    draft.view_order.swap(index, index + 1);
+                }
+                if index > 0
+                    && widgets::icon_button(
+                        ui,
+                        tokens,
+                        Icon::ChevronUp,
+                        &format!("Move {} view up", view.name),
+                        false,
+                    )
+                    .clicked()
+                {
+                    draft.view_order.swap(index, index - 1);
                 }
             });
-            ui.add_space(SPACE_2);
-            let mut private = engine
-                .config()
-                .space_meta
-                .get(&selected)
-                .is_some_and(|meta| meta.private);
-            if ui
-                .checkbox(&mut private, "Private Space")
-                .on_hover_text("Local label only; there are no accounts or access rules.")
-                .changed()
-            {
-                *action = Some(SettingsAction::SetSpacePrivate {
-                    space: selected.clone(),
-                    private,
-                });
-            }
-            ui.label(
-                RichText::new(
-                    "Local label only. Maham has no accounts or access control, so files stay readable on disk.",
+        });
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Default task type")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    let task_types: Vec<TaskTypeDef> = engine
+        .config()
+        .task_types_for_location(draft.space.as_deref(), None, None)
+        .into_iter()
+        .cloned()
+        .collect();
+    let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
+    options.extend(task_types.iter().map(|task_type| {
+        (
+            task_type.name.as_str(),
+            Some(crate::theme::parse_color(&task_type.color).unwrap_or(tokens.text_muted)),
+        )
+    }));
+    let selected_index = draft
+        .default_task_type
+        .as_deref()
+        .and_then(|id| task_types.iter().position(|task_type| task_type.id == id))
+        .map_or(0, |index| index + 1);
+    if let Some(index) = widgets::segmented(
+        ui,
+        tokens,
+        "space-default-task-type",
+        &options,
+        Some(selected_index),
+    ) {
+        draft.default_task_type = if index == 0 {
+            None
+        } else {
+            Some(task_types[index - 1].id.clone())
+        };
+    }
+    custom_field_settings(
+        ui,
+        tokens,
+        engine,
+        &mut draft.required_fields,
+        &mut draft.field_order,
+        &mut draft.hidden_fields,
+        FieldSettingsContext {
+            hint: "Completing a task in this Space warns when these fields are empty.",
+            space: draft.space.as_deref(),
+            folder: None,
+            list: None,
+        },
+    );
+    ui.add_space(SPACE_2);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("Statuses")
+                .font(fonts::medium(11.0))
+                .color(tokens.text_muted),
+        );
+        if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
+            .clicked()
+        {
+            *action = Some(SettingsAction::ManageSpaceStatuses(selected.clone()));
+        }
+    });
+    ui.add_space(SPACE_2);
+    ui.horizontal(|ui| {
+        if widgets::button(ui, tokens, "Save Space", ButtonStyle::Secondary, false)
+            .clicked()
+        {
+            *action = Some(SettingsAction::SetSpaceMeta {
+                space: selected.clone(),
+                description: draft.description.clone(),
+                color: draft.color.clone(),
+                icon: draft.icon.clone(),
+                id_prefix: (!draft.id_prefix.trim().is_empty())
+                    .then(|| draft.id_prefix.clone()),
+                default_view: draft.default_view.clone(),
+                view_order: draft.view_order.clone(),
+                required_views: draft.required_views.clone(),
+                default_task_type: draft.default_task_type.clone(),
+                required_fields: draft.required_fields.clone(),
+                field_order: draft.field_order.clone(),
+                hidden_fields: draft.hidden_fields.clone(),
+            });
+        }
+        ui.add_space(SPACE_2);
+        if widgets::button(ui, tokens, "Duplicate Space", ButtonStyle::Ghost, false)
+            .clicked()
+        {
+            *action = Some(SettingsAction::DuplicateSpace(selected.clone()));
+        }
+        ui.add_space(SPACE_2);
+        if can_archive {
+            if archive_confirm.as_deref() == Some(selected.as_str()) {
+                if widgets::button(
+                    ui,
+                    tokens,
+                    "Confirm archive",
+                    ButtonStyle::Danger,
+                    false,
                 )
-                .font(fonts::regular(10.5))
-                .color(tokens.text_faint),
+                .clicked()
+                {
+                    *archive_confirm = None;
+                    *action = Some(SettingsAction::ArchiveSpace(selected.clone()));
+                }
+                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                    .clicked()
+                {
+                    *archive_confirm = None;
+                }
+            } else if widgets::button(
+                ui,
+                tokens,
+                "Archive Space",
+                ButtonStyle::Ghost,
+                false,
+            )
+            .clicked()
+            {
+                *archive_confirm = Some(selected.clone());
+            }
+        }
+    });
+    ui.add_space(SPACE_2);
+    let mut private = engine
+        .config()
+        .space_meta
+        .get(&selected)
+        .is_some_and(|meta| meta.private);
+    if ui
+        .checkbox(&mut private, "Private Space")
+        .on_hover_text("Local label only; there are no accounts or access rules.")
+        .changed()
+    {
+        *action = Some(SettingsAction::SetSpacePrivate {
+            space: selected.clone(),
+            private,
+        });
+    }
+    ui.label(
+        RichText::new(
+            "Local label only. Maham has no accounts or access control, so files stay readable on disk.",
+        )
+        .font(fonts::regular(10.5))
+        .color(tokens.text_faint),
+    );
+    if can_export {
+        ui.add_space(SPACE_2);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Export")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
             );
-            if can_export {
-                ui.add_space(SPACE_2);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Export")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ComboBox::from_id_salt("space-export-format")
-                        .selected_text(draft.export_format.label())
-                        .width(90.0)
-                        .show_ui(ui, |ui| {
-                            for format in ExportFormat::ALL {
-                                ui.selectable_value(
-                                    &mut draft.export_format,
-                                    format,
-                                    format.label(),
-                                );
-                            }
-                        });
-                    if widgets::button(ui, tokens, "Export Space", ButtonStyle::Ghost, false)
-                        .clicked()
-                    {
-                        *action = Some(SettingsAction::ExportSpace {
-                            space: selected.clone(),
-                            format: draft.export_format,
-                        });
+            ComboBox::from_id_salt("space-export-format")
+                .selected_text(draft.export_format.label())
+                .width(90.0)
+                .show_ui(ui, |ui| {
+                    for format in ExportFormat::ALL {
+                        ui.selectable_value(
+                            &mut draft.export_format,
+                            format,
+                            format.label(),
+                        );
                     }
                 });
+            if widgets::button(ui, tokens, "Export Space", ButtonStyle::Ghost, false)
+                .clicked()
+            {
+                *action = Some(SettingsAction::ExportSpace {
+                    space: selected.clone(),
+                    format: draft.export_format,
+                });
             }
-            ui.add_space(SPACE_4);
-            archived_spaces(ui, tokens, engine, archive_search, action);
-        },
-    )
+        });
+    }
+    ui.add_space(SPACE_4);
+    archived_spaces(ui, tokens, engine, archive_search, action);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2970,300 +3694,347 @@ fn folder_meta(
         "Folders",
         "Local description, colour, icon, and privacy for each Folder.",
         |ui| {
-            let can_archive = !matches!(
-                engine.workspace().map(|workspace| workspace.kind),
-                Some(StoreKind::GitHub)
+            folder_settings_body(
+                ui,
+                tokens,
+                engine,
+                can_export,
+                None,
+                true,
+                draft,
+                archive_search,
+                archive_confirm,
+                action,
             );
-            let folders = engine.folders().to_vec();
-            if folders.is_empty() {
-                ui.label(
-                    RichText::new("No Folders yet.")
-                        .font(fonts::regular(11.5))
-                        .color(tokens.text_faint),
-                );
-                ui.add_space(SPACE_4);
-                archived_folders(ui, tokens, engine, archive_search, action);
-                return;
-            }
-            let selected = draft
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn folder_settings_body(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    can_export: bool,
+    locked_folder: Option<&str>,
+    show_picker: bool,
+    draft: &mut FolderMetaDraft,
+    archive_search: &mut String,
+    archive_confirm: &mut Option<String>,
+    action: &mut Option<SettingsAction>,
+) {
+    let can_archive = !matches!(
+        engine.workspace().map(|workspace| workspace.kind),
+        Some(StoreKind::GitHub)
+    );
+    let folders = engine.folders().to_vec();
+    if folders.is_empty() {
+        ui.label(
+            RichText::new("No Folders yet.")
+                .font(fonts::regular(11.5))
+                .color(tokens.text_faint),
+        );
+        ui.add_space(SPACE_4);
+        archived_folders(ui, tokens, engine, archive_search, action);
+        return;
+    }
+    let selected = locked_folder
+        .filter(|folder| folders.iter().any(|candidate| candidate == folder))
+        .map(str::to_owned)
+        .or_else(|| {
+            draft
                 .folder
                 .clone()
                 .filter(|folder| folders.iter().any(|candidate| candidate == folder))
-                .unwrap_or_else(|| folders[0].clone());
-            if draft.loaded_for.as_deref() != Some(selected.as_str()) {
-                draft.folder = Some(selected.clone());
-                draft.loaded_for = Some(selected.clone());
-                let meta = engine
-                    .config()
-                    .folder_meta
-                    .get(&selected)
-                    .cloned()
-                    .unwrap_or_default();
-                draft.description = meta.description;
-                draft.color = meta.color;
-                draft.icon = meta.icon;
-                draft.default_view = meta.default_view;
-                draft.view_order = meta.view_order;
-                draft.required_views = meta.required_views;
-                draft.default_task_type = meta.default_task_type;
-                draft.required_fields = meta.required_fields;
-                draft.field_order = meta.field_order;
-                draft.hidden_fields = meta.hidden_fields;
-            }
-            ui.horizontal_wrapped(|ui| {
-                for folder in &folders {
-                    let label = maham_engine::list_space(folder)
-                        .and_then(|space| folder.strip_prefix(&format!("{space}/")))
-                        .unwrap_or(folder);
-                    if ui
-                        .selectable_label(draft.folder.as_deref() == Some(folder.as_str()), label)
-                        .clicked()
-                    {
-                        draft.folder = Some(folder.clone());
-                    }
+        })
+        .unwrap_or_else(|| folders[0].clone());
+    if draft.loaded_for.as_deref() != Some(selected.as_str()) {
+        draft.folder = Some(selected.clone());
+        draft.loaded_for = Some(selected.clone());
+        let meta = engine
+            .config()
+            .folder_meta
+            .get(&selected)
+            .cloned()
+            .unwrap_or_default();
+        draft.description = meta.description;
+        draft.color = meta.color;
+        draft.icon = meta.icon;
+        draft.default_view = meta.default_view;
+        draft.view_order = meta.view_order;
+        draft.required_views = meta.required_views;
+        draft.default_task_type = meta.default_task_type;
+        draft.required_fields = meta.required_fields;
+        draft.field_order = meta.field_order;
+        draft.hidden_fields = meta.hidden_fields;
+    }
+    if show_picker {
+        ui.horizontal_wrapped(|ui| {
+            for folder in &folders {
+                let label = maham_engine::list_space(folder)
+                    .and_then(|space| folder.strip_prefix(&format!("{space}/")))
+                    .unwrap_or(folder);
+                if ui
+                    .selectable_label(draft.folder.as_deref() == Some(folder.as_str()), label)
+                    .clicked()
+                {
+                    draft.folder = Some(folder.clone());
                 }
-            });
-            ui.add_space(SPACE_2);
+            }
+        });
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Description")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    ui.add(
+        TextEdit::multiline(&mut draft.description)
+            .desired_rows(2)
+            .desired_width(380.0)
+            .hint_text("What this Folder holds"),
+    )
+    .accessible_name("Folder description");
+    ui.add_space(SPACE_2);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
             ui.label(
-                RichText::new("Description")
+                RichText::new("Colour")
                     .font(fonts::medium(11.0))
                     .color(tokens.text_muted),
             );
             ui.add(
-                TextEdit::multiline(&mut draft.description)
-                    .desired_rows(2)
-                    .desired_width(380.0)
-                    .hint_text("What this Folder holds"),
+                TextEdit::singleline(&mut draft.color)
+                    .desired_width(120.0)
+                    .hint_text("#RRGGBB"),
             )
-            .accessible_name("Folder description");
-            ui.add_space(SPACE_2);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Colour")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut draft.color)
-                            .desired_width(120.0)
-                            .hint_text("#RRGGBB"),
-                    )
-                    .accessible_name("Folder colour");
-                });
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Icon")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut draft.icon)
-                            .desired_width(160.0)
-                            .hint_text("sparkles"),
-                    )
-                    .accessible_name("Folder icon");
-                });
-            });
-            ui.add_space(SPACE_2);
-            let mut private = engine
-                .config()
-                .folder_meta
-                .get(&selected)
-                .is_some_and(|meta| meta.private);
+            .accessible_name("Folder colour");
+        });
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new("Icon")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.add(
+                TextEdit::singleline(&mut draft.icon)
+                    .desired_width(160.0)
+                    .hint_text("sparkles"),
+            )
+            .accessible_name("Folder icon");
+        });
+    });
+    ui.add_space(SPACE_2);
+    let mut private = engine
+        .config()
+        .folder_meta
+        .get(&selected)
+        .is_some_and(|meta| meta.private);
+    if ui
+        .checkbox(&mut private, "Private Folder")
+        .on_hover_text("Local label only; there are no accounts or access rules.")
+        .changed()
+    {
+        *action = Some(SettingsAction::SetFolderPrivate {
+            folder: selected.clone(),
+            private,
+        });
+    }
+    ui.label(
+        RichText::new(
+            "Local label only. Maham has no accounts or access control, so files stay readable on disk.",
+        )
+        .font(fonts::regular(10.5))
+        .color(tokens.text_faint),
+    );
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Default view")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    let views = engine.config().views.clone();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(draft.default_view.is_none(), "Default")
+            .clicked()
+        {
+            draft.default_view = None;
+        }
+        for view in &views {
             if ui
-                .checkbox(&mut private, "Private Folder")
-                .on_hover_text("Local label only; there are no accounts or access rules.")
+                .selectable_label(
+                    draft.default_view.as_deref() == Some(view.id.as_str()),
+                    format!("{} view", view.name),
+                )
+                .clicked()
+            {
+                draft.default_view = Some(view.id.clone());
+            }
+        }
+    });
+    draft
+        .view_order
+        .retain(|id| views.iter().any(|view| &view.id == id));
+    draft
+        .required_views
+        .retain(|id| views.iter().any(|view| &view.id == id));
+    for view in &views {
+        if !draft.view_order.contains(&view.id) {
+            draft.view_order.push(view.id.clone());
+        }
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("View order and required views")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    let ordered: Vec<_> = draft
+        .view_order
+        .iter()
+        .filter_map(|id| views.iter().find(|view| &view.id == id))
+        .collect();
+    for (index, view) in ordered.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let mut required = draft.required_views.contains(&view.id);
+            if ui
+                .checkbox(&mut required, format!("Require {}", view.name))
                 .changed()
             {
-                *action = Some(SettingsAction::SetFolderPrivate {
-                    folder: selected.clone(),
-                    private,
-                });
-            }
-            ui.label(
-                RichText::new(
-                    "Local label only. Maham has no accounts or access control, so files stay readable on disk.",
-                )
-                .font(fonts::regular(10.5))
-                .color(tokens.text_faint),
-            );
-            ui.add_space(SPACE_2);
-            ui.label(
-                RichText::new("Default view")
-                    .font(fonts::medium(11.0))
-                    .color(tokens.text_muted),
-            );
-            let views = engine.config().views.clone();
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(draft.default_view.is_none(), "Default")
-                    .clicked()
-                {
-                    draft.default_view = None;
-                }
-                for view in &views {
-                    if ui
-                        .selectable_label(
-                            draft.default_view.as_deref() == Some(view.id.as_str()),
-                            format!("{} view", view.name),
-                        )
-                        .clicked()
-                    {
-                        draft.default_view = Some(view.id.clone());
-                    }
-                }
-            });
-            draft
-                .view_order
-                .retain(|id| views.iter().any(|view| &view.id == id));
-            draft
-                .required_views
-                .retain(|id| views.iter().any(|view| &view.id == id));
-            for view in &views {
-                if !draft.view_order.contains(&view.id) {
-                    draft.view_order.push(view.id.clone());
+                if required {
+                    draft.required_views.push(view.id.clone());
+                } else {
+                    draft.required_views.retain(|id| id != &view.id);
                 }
             }
-            ui.add_space(SPACE_2);
-            ui.label(
-                RichText::new("View order and required views")
-                    .font(fonts::medium(11.0))
-                    .color(tokens.text_muted),
-            );
-            let ordered: Vec<_> = draft
-                .view_order
-                .iter()
-                .filter_map(|id| views.iter().find(|view| &view.id == id))
-                .collect();
-            for (index, view) in ordered.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let mut required = draft.required_views.contains(&view.id);
-                    if ui
-                        .checkbox(&mut required, format!("Require {}", view.name))
-                        .changed()
-                    {
-                        if required {
-                            draft.required_views.push(view.id.clone());
-                        } else {
-                            draft.required_views.retain(|id| id != &view.id);
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if index + 1 < ordered.len()
-                            && widgets::icon_button(
-                                ui,
-                                tokens,
-                                Icon::ChevronDown,
-                                &format!("Move {} view down", view.name),
-                                false,
-                            )
-                            .clicked()
-                        {
-                            draft.view_order.swap(index, index + 1);
-                        }
-                        if index > 0
-                            && widgets::icon_button(
-                                ui,
-                                tokens,
-                                Icon::ChevronUp,
-                                &format!("Move {} view up", view.name),
-                                false,
-                            )
-                            .clicked()
-                        {
-                            draft.view_order.swap(index, index - 1);
-                        }
-                    });
-                });
-            }
-            if can_export {
-                ui.add_space(SPACE_2);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Export")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ComboBox::from_id_salt("folder-export-format")
-                        .selected_text(draft.export_format.label())
-                        .width(90.0)
-                        .show_ui(ui, |ui| {
-                            for format in ExportFormat::ALL {
-                                ui.selectable_value(
-                                    &mut draft.export_format,
-                                    format,
-                                    format.label(),
-                                );
-                            }
-                        });
-                    if widgets::button(ui, tokens, "Export Folder", ButtonStyle::Ghost, false)
-                        .clicked()
-                    {
-                        *action = Some(SettingsAction::ExportFolder {
-                            folder: selected.clone(),
-                            format: draft.export_format,
-                        });
-                    }
-                });
-            }
-            ui.add_space(SPACE_2);
-            ui.horizontal(|ui| {
-                if widgets::button(ui, tokens, "Save Folder", ButtonStyle::Secondary, false)
-                    .clicked()
-                {
-                    *action = Some(SettingsAction::SetFolderMeta {
-                        folder: selected.clone(),
-                        description: draft.description.clone(),
-                        color: draft.color.clone(),
-                        icon: draft.icon.clone(),
-                        default_view: draft.default_view.clone(),
-                        view_order: draft.view_order.clone(),
-                        required_views: draft.required_views.clone(),
-                        default_task_type: draft.default_task_type.clone(),
-                        required_fields: draft.required_fields.clone(),
-                        field_order: draft.field_order.clone(),
-                        hidden_fields: draft.hidden_fields.clone(),
-                    });
-                }
-                ui.add_space(SPACE_2);
-                if can_archive {
-                    if archive_confirm.as_deref() == Some(selected.as_str()) {
-                        if widgets::button(
-                            ui,
-                            tokens,
-                            "Confirm archive",
-                            ButtonStyle::Danger,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            *archive_confirm = None;
-                            *action = Some(SettingsAction::ArchiveFolder(selected.clone()));
-                        }
-                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
-                            .clicked()
-                        {
-                            *archive_confirm = None;
-                        }
-                    } else if widgets::button(
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if index + 1 < ordered.len()
+                    && widgets::icon_button(
                         ui,
                         tokens,
-                        "Archive Folder",
-                        ButtonStyle::Ghost,
+                        Icon::ChevronDown,
+                        &format!("Move {} view down", view.name),
                         false,
                     )
                     .clicked()
-                    {
-                        *archive_confirm = Some(selected.clone());
-                    }
+                {
+                    draft.view_order.swap(index, index + 1);
+                }
+                if index > 0
+                    && widgets::icon_button(
+                        ui,
+                        tokens,
+                        Icon::ChevronUp,
+                        &format!("Move {} view up", view.name),
+                        false,
+                    )
+                    .clicked()
+                {
+                    draft.view_order.swap(index, index - 1);
                 }
             });
-            ui.add_space(SPACE_4);
-            archived_folders(ui, tokens, engine, archive_search, action);
-        },
-    )
+        });
+    }
+    ui.add_space(SPACE_2);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new("Statuses")
+                .font(fonts::medium(11.0))
+                .color(tokens.text_muted),
+        );
+        if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
+            .clicked()
+        {
+            *action = Some(SettingsAction::ManageFolderStatuses(selected.clone()));
+        }
+    });
+    if can_export {
+        ui.add_space(SPACE_2);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Export")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ComboBox::from_id_salt("folder-export-format")
+                .selected_text(draft.export_format.label())
+                .width(90.0)
+                .show_ui(ui, |ui| {
+                    for format in ExportFormat::ALL {
+                        ui.selectable_value(
+                            &mut draft.export_format,
+                            format,
+                            format.label(),
+                        );
+                    }
+                });
+            if widgets::button(ui, tokens, "Export Folder", ButtonStyle::Ghost, false)
+                .clicked()
+            {
+                *action = Some(SettingsAction::ExportFolder {
+                    folder: selected.clone(),
+                    format: draft.export_format,
+                });
+            }
+        });
+    }
+    ui.add_space(SPACE_2);
+    ui.horizontal(|ui| {
+        if widgets::button(ui, tokens, "Save Folder", ButtonStyle::Secondary, false)
+            .clicked()
+        {
+            *action = Some(SettingsAction::SetFolderMeta {
+                folder: selected.clone(),
+                description: draft.description.clone(),
+                color: draft.color.clone(),
+                icon: draft.icon.clone(),
+                default_view: draft.default_view.clone(),
+                view_order: draft.view_order.clone(),
+                required_views: draft.required_views.clone(),
+                default_task_type: draft.default_task_type.clone(),
+                required_fields: draft.required_fields.clone(),
+                field_order: draft.field_order.clone(),
+                hidden_fields: draft.hidden_fields.clone(),
+            });
+        }
+        ui.add_space(SPACE_2);
+        if can_archive {
+            if archive_confirm.as_deref() == Some(selected.as_str()) {
+                if widgets::button(
+                    ui,
+                    tokens,
+                    "Confirm archive",
+                    ButtonStyle::Danger,
+                    false,
+                )
+                .clicked()
+                {
+                    *archive_confirm = None;
+                    *action = Some(SettingsAction::ArchiveFolder(selected.clone()));
+                }
+                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
+                    .clicked()
+                {
+                    *archive_confirm = None;
+                }
+            } else if widgets::button(
+                ui,
+                tokens,
+                "Archive Folder",
+                ButtonStyle::Ghost,
+                false,
+            )
+            .clicked()
+            {
+                *archive_confirm = Some(selected.clone());
+            }
+        }
+    });
+    ui.add_space(SPACE_4);
+    archived_folders(ui, tokens, engine, archive_search, action);
 }
 
 fn archive_search_field(ui: &mut Ui, search: &mut String, hint: &str, salt: &str) {
@@ -3348,660 +4119,630 @@ fn list_settings(
         "Lists",
         "Local List Info: description, colour, icon, dates, and owner. Stays in tasks/.maham.yaml.",
         |ui| {
-            let lists = engine.lists().to_vec();
-            let can_archive = !matches!(
-                engine.workspace().map(|workspace| workspace.kind),
-                Some(StoreKind::GitHub)
+            list_settings_body(
+                ui,
+                tokens,
+                engine,
+                prefs,
+                can_export,
+                None,
+                true,
+                draft,
+                archive_search,
+                archive_confirm,
+                action,
             );
-            if lists.is_empty() {
-                ui.label(
-                    RichText::new("No lists yet.")
-                        .font(fonts::regular(11.5))
-                        .color(tokens.text_faint),
-                );
-                ui.add_space(SPACE_4);
-                archived_lists(ui, tokens, engine, archive_search, action);
-                return;
-            }
-            let selected = draft
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn list_settings_body(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    engine: &Engine,
+    prefs: &Preferences,
+    can_export: bool,
+    locked_list: Option<&str>,
+    show_picker: bool,
+    draft: &mut ListMetaDraft,
+    archive_search: &mut String,
+    archive_confirm: &mut Option<String>,
+    action: &mut Option<SettingsAction>,
+) {
+    let lists = engine.lists().to_vec();
+    let can_archive = !matches!(
+        engine.workspace().map(|workspace| workspace.kind),
+        Some(StoreKind::GitHub)
+    );
+    if lists.is_empty() {
+        ui.label(
+            RichText::new("No lists yet.")
+                .font(fonts::regular(11.5))
+                .color(tokens.text_faint),
+        );
+        ui.add_space(SPACE_4);
+        archived_lists(ui, tokens, engine, archive_search, action);
+        return;
+    }
+    let selected = locked_list
+        .filter(|list| lists.iter().any(|candidate| candidate == list))
+        .map(str::to_owned)
+        .or_else(|| {
+            draft
                 .list
                 .clone()
                 .filter(|list| lists.iter().any(|candidate| candidate == list))
-                .unwrap_or_else(|| lists[0].clone());
-            if draft.loaded_for.as_deref() != Some(selected.as_str()) {
-                draft.list = Some(selected.clone());
-                draft.loaded_for = Some(selected.clone());
-                let meta = engine
-                    .config()
-                    .list_meta
-                    .get(&selected)
-                    .cloned()
-                    .unwrap_or_default();
-                let formats = prefs.formats();
-                draft.description = meta.description;
-                draft.color = meta.color;
-                draft.icon = meta.icon;
-                draft.start = meta
-                    .start_date
-                    .map(|date| formats.date(date))
-                    .unwrap_or_default();
-                draft.due = meta
-                    .due_date
-                    .map(|date| formats.date(date))
-                    .unwrap_or_default();
-                draft.assignee = meta.assignee;
-                draft.required_fields = meta.required_fields;
-                draft.field_order = meta.field_order;
-                draft.hidden_fields = meta.hidden_fields;
-                draft.default_task_type = meta.default_task_type;
-                draft.default_view = meta.default_view;
-                draft.view_order = meta.view_order;
-                draft.required_views = meta.required_views;
-                draft.id_prefix = meta.id_prefix.unwrap_or_default();
-                draft.error = None;
-            }
-            ui.horizontal_wrapped(|ui| {
-                for list in &lists {
-                    if ui
-                        .selectable_label(draft.list.as_deref() == Some(list.as_str()), list)
-                        .clicked()
-                    {
-                        draft.list = Some(list.clone());
-                    }
+        })
+        .unwrap_or_else(|| lists[0].clone());
+    if draft.loaded_for.as_deref() != Some(selected.as_str()) {
+        draft.list = Some(selected.clone());
+        draft.loaded_for = Some(selected.clone());
+        let meta = engine
+            .config()
+            .list_meta
+            .get(&selected)
+            .cloned()
+            .unwrap_or_default();
+        let formats = prefs.formats();
+        draft.description = meta.description;
+        draft.color = meta.color;
+        draft.icon = meta.icon;
+        draft.start = meta
+            .start_date
+            .map(|date| formats.date(date))
+            .unwrap_or_default();
+        draft.due = meta
+            .due_date
+            .map(|date| formats.date(date))
+            .unwrap_or_default();
+        draft.assignee = meta.assignee;
+        draft.required_fields = meta.required_fields;
+        draft.field_order = meta.field_order;
+        draft.hidden_fields = meta.hidden_fields;
+        draft.default_task_type = meta.default_task_type;
+        draft.default_view = meta.default_view;
+        draft.view_order = meta.view_order;
+        draft.required_views = meta.required_views;
+        draft.id_prefix = meta.id_prefix.unwrap_or_default();
+        draft.error = None;
+    }
+    if show_picker {
+        ui.horizontal_wrapped(|ui| {
+            for list in &lists {
+                if ui
+                    .selectable_label(draft.list.as_deref() == Some(list.as_str()), list)
+                    .clicked()
+                {
+                    draft.list = Some(list.clone());
                 }
-            });
-            ui.add_space(SPACE_2);
+            }
+        });
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Description")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    ui.add(
+        TextEdit::multiline(&mut draft.description)
+            .desired_rows(2)
+            .desired_width(380.0)
+            .hint_text("What this list is for"),
+    )
+    .accessible_name("List description");
+    ui.add_space(SPACE_2);
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
             ui.label(
-                RichText::new("Description")
+                RichText::new("Colour")
                     .font(fonts::medium(11.0))
                     .color(tokens.text_muted),
             );
             ui.add(
-                TextEdit::multiline(&mut draft.description)
-                    .desired_rows(2)
-                    .desired_width(380.0)
-                    .hint_text("What this list is for"),
+                TextEdit::singleline(&mut draft.color)
+                    .desired_width(120.0)
+                    .hint_text("#RRGGBB"),
             )
-            .accessible_name("List description");
-            ui.add_space(SPACE_2);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Colour")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut draft.color)
-                            .desired_width(120.0)
-                            .hint_text("#RRGGBB"),
-                    )
-                    .accessible_name("List colour");
-                });
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Icon")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut draft.icon)
-                            .desired_width(160.0)
-                            .hint_text("sparkles"),
-                    )
-                    .accessible_name("List icon");
-                });
-            });
-            ui.add_space(SPACE_2);
-            let formats = prefs.formats();
-            let hint = formats.date_format.input_hint();
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Start date")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut draft.start)
-                            .desired_width(160.0)
-                            .hint_text(hint),
-                    )
-                    .accessible_name("List start date");
-                });
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Due date")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ui.add(
-                        TextEdit::singleline(&mut draft.due)
-                            .desired_width(160.0)
-                            .hint_text(hint),
-                    )
-                    .accessible_name("List due date");
-                });
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Owner")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    let name = draft
-                        .assignee
-                        .as_deref()
-                        .and_then(|id| {
-                            engine
-                                .config()
-                                .people
-                                .iter()
-                                .find(|person| person.id == id)
-                                .map(|person| person.name.as_str())
-                        })
-                        .unwrap_or("Unassigned");
-                    ComboBox::from_id_salt("list-meta-assignee")
-                        .selected_text(name)
-                        .width(160.0)
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(draft.assignee.is_none(), "Unassigned")
-                                .clicked()
-                            {
-                                draft.assignee = None;
-                            }
-                            for person in engine
-                                .config()
-                                .people
-                                .iter()
-                                .filter(|person| !person.archived)
-                            {
-                                if ui
-                                    .selectable_label(
-                                        draft.assignee.as_deref() == Some(person.id.as_str()),
-                                        &person.name,
-                                    )
-                                    .clicked()
-                                {
-                                    draft.assignee = Some(person.id.clone());
-                                }
-                            }
-                        });
-                });
-            });
-            ui.add_space(SPACE_2);
+            .accessible_name("List colour");
+        });
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
             ui.label(
-                RichText::new("Default task type")
+                RichText::new("Icon")
                     .font(fonts::medium(11.0))
                     .color(tokens.text_muted),
             );
-            let task_types: Vec<TaskTypeDef> = engine.task_types_for_list(Some(&selected));
-            let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
-            options.extend(task_types.iter().map(|task_type| {
-                (
-                    task_type.name.as_str(),
-                    Some(crate::theme::parse_color(&task_type.color).unwrap_or(tokens.text_muted)),
-                )
-            }));
-            let selected_index = draft
-                .default_task_type
+            ui.add(
+                TextEdit::singleline(&mut draft.icon)
+                    .desired_width(160.0)
+                    .hint_text("sparkles"),
+            )
+            .accessible_name("List icon");
+        });
+    });
+    ui.add_space(SPACE_2);
+    let formats = prefs.formats();
+    let hint = formats.date_format.input_hint();
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new("Start date")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.add(
+                TextEdit::singleline(&mut draft.start)
+                    .desired_width(160.0)
+                    .hint_text(hint),
+            )
+            .accessible_name("List start date");
+        });
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new("Due date")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            ui.add(
+                TextEdit::singleline(&mut draft.due)
+                    .desired_width(160.0)
+                    .hint_text(hint),
+            )
+            .accessible_name("List due date");
+        });
+        ui.add_space(12.0);
+        ui.vertical(|ui| {
+            ui.label(
+                RichText::new("Owner")
+                    .font(fonts::medium(11.0))
+                    .color(tokens.text_muted),
+            );
+            let name = draft
+                .assignee
                 .as_deref()
-                .and_then(|id| task_types.iter().position(|task_type| task_type.id == id))
-                .map_or(0, |index| index + 1);
-            if let Some(index) = widgets::segmented(
-                ui,
-                tokens,
-                "list-default-task-type",
-                &options,
-                Some(selected_index),
-            ) {
-                draft.default_task_type = if index == 0 {
-                    None
-                } else {
-                    Some(task_types[index - 1].id.clone())
-                };
-            }
-            ui.add_space(SPACE_2);
-            ui.label(
-                RichText::new("Default view")
-                    .font(fonts::medium(11.0))
-                    .color(tokens.text_muted),
-            );
-            let views = engine.config().views.clone();
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .selectable_label(draft.default_view.is_none(), "Default")
-                    .clicked()
-                {
-                    draft.default_view = None;
-                }
-                for view in &views {
+                .and_then(|id| {
+                    engine
+                        .config()
+                        .people
+                        .iter()
+                        .find(|person| person.id == id)
+                        .map(|person| person.name.as_str())
+                })
+                .unwrap_or("Unassigned");
+            ComboBox::from_id_salt("list-meta-assignee")
+                .selected_text(name)
+                .width(160.0)
+                .show_ui(ui, |ui| {
                     if ui
-                        .selectable_label(
-                            draft.default_view.as_deref() == Some(view.id.as_str()),
-                            format!("{} view", view.name),
-                        )
+                        .selectable_label(draft.assignee.is_none(), "Unassigned")
                         .clicked()
                     {
-                        draft.default_view = Some(view.id.clone());
+                        draft.assignee = None;
                     }
-                }
-            });
-            draft
-                .view_order
-                .retain(|id| views.iter().any(|view| &view.id == id));
-            draft
-                .required_views
-                .retain(|id| views.iter().any(|view| &view.id == id));
-            for view in &views {
-                if !draft.view_order.contains(&view.id) {
-                    draft.view_order.push(view.id.clone());
-                }
-            }
-            ui.add_space(SPACE_2);
-            ui.label(
-                RichText::new("View order and required views")
-                    .font(fonts::medium(11.0))
-                    .color(tokens.text_muted),
-            );
-            let ordered: Vec<_> = draft
-                .view_order
-                .iter()
-                .filter_map(|id| views.iter().find(|view| &view.id == id))
-                .collect();
-            for (index, view) in ordered.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    let mut required = draft.required_views.contains(&view.id);
-                    if ui
-                        .checkbox(&mut required, format!("Require {}", view.name))
-                        .changed()
+                    for person in engine
+                        .config()
+                        .people
+                        .iter()
+                        .filter(|person| !person.archived)
                     {
-                        if required {
-                            draft.required_views.push(view.id.clone());
-                        } else {
-                            draft.required_views.retain(|id| id != &view.id);
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if index + 1 < ordered.len()
-                            && widgets::icon_button(
-                                ui,
-                                tokens,
-                                Icon::ChevronDown,
-                                &format!("Move {} view down", view.name),
-                                false,
-                            )
-                            .clicked()
-                        {
-                            draft.view_order.swap(index, index + 1);
-                        }
-                        if index > 0
-                            && widgets::icon_button(
-                                ui,
-                                tokens,
-                                Icon::ChevronUp,
-                                &format!("Move {} view up", view.name),
-                                false,
-                            )
-                            .clicked()
-                        {
-                            draft.view_order.swap(index, index - 1);
-                        }
-                    });
-                });
-            }
-            ui.add_space(SPACE_2);
-            ui.label(
-                RichText::new("Task ID prefix")
-                    .font(fonts::medium(11.0))
-                    .color(tokens.text_muted),
-            );
-            ui.horizontal(|ui| {
-                ui.add(
-                    TextEdit::singleline(&mut draft.id_prefix)
-                        .desired_width(100.0)
-                        .hint_text("DEV"),
-                )
-                .accessible_name("Task ID prefix");
-                ui.label(
-                    RichText::new("New task IDs look like DEV-2026-12-08-title.")
-                        .font(fonts::regular(10.5))
-                        .color(tokens.text_faint),
-                );
-            });
-            let custom_fields = engine
-                .config()
-                .fields_for_list(Some(selected.as_str()))
-                .into_iter()
-                .cloned()
-                .collect::<Vec<_>>();
-            if !custom_fields.is_empty() {
-                ui.add_space(SPACE_2);
-                ui.label(
-                    RichText::new("Required fields")
-                        .font(fonts::medium(11.0))
-                        .color(tokens.text_muted),
-                );
-                ui.horizontal_wrapped(|ui| {
-                    for field in &custom_fields {
-                        let mut required = draft.required_fields.contains(&field.id);
-                        if ui.checkbox(&mut required, &field.name).changed() {
-                            if required {
-                                draft.required_fields.push(field.id.clone());
-                            } else {
-                                draft.required_fields.retain(|id| id != &field.id);
-                            }
-                        }
-                    }
-                });
-                ui.label(
-                    RichText::new(
-                        "Completing a task in this list warns when these fields are empty.",
-                    )
-                    .font(fonts::regular(10.5))
-                    .color(tokens.text_faint),
-                );
-                draft
-                    .field_order
-                    .retain(|id| custom_fields.iter().any(|field| &field.id == id));
-                draft
-                    .hidden_fields
-                    .retain(|id| custom_fields.iter().any(|field| &field.id == id));
-                for field in &custom_fields {
-                    if !draft.field_order.contains(&field.id) {
-                        draft.field_order.push(field.id.clone());
-                    }
-                }
-                ui.add_space(SPACE_2);
-                ui.label(
-                    RichText::new("Field order and visibility")
-                        .font(fonts::medium(11.0))
-                        .color(tokens.text_muted),
-                );
-                let ordered: Vec<_> = draft
-                    .field_order
-                    .iter()
-                    .filter_map(|id| custom_fields.iter().find(|field| &field.id == id))
-                    .collect();
-                for (index, field) in ordered.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        let mut visible = !draft.hidden_fields.contains(&field.id);
                         if ui
-                            .checkbox(&mut visible, format!("Show {}", field.name))
-                            .changed()
+                            .selectable_label(
+                                draft.assignee.as_deref() == Some(person.id.as_str()),
+                                &person.name,
+                            )
+                            .clicked()
                         {
-                            if visible {
-                                draft.hidden_fields.retain(|id| id != &field.id);
-                            } else {
-                                draft.hidden_fields.push(field.id.clone());
-                            }
+                            draft.assignee = Some(person.id.clone());
                         }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if index + 1 < ordered.len()
-                                && widgets::icon_button(
-                                    ui,
-                                    tokens,
-                                    Icon::ChevronDown,
-                                    &format!("Move {} down", field.name),
-                                    false,
-                                )
-                                .clicked()
-                            {
-                                draft.field_order.swap(index, index + 1);
-                            }
-                            if index > 0
-                                && widgets::icon_button(
-                                    ui,
-                                    tokens,
-                                    Icon::ChevronUp,
-                                    &format!("Move {} up", field.name),
-                                    false,
-                                )
-                                .clicked()
-                            {
-                                draft.field_order.swap(index, index - 1);
-                            }
-                        });
-                    });
-                }
-            }
-            if let Some(error) = &draft.error {
-                ui.add_space(SPACE_1);
-                ui.label(
-                    RichText::new(error)
-                        .font(fonts::regular(10.5))
-                        .color(tokens.danger),
-                );
-            }
-            ui.add_space(SPACE_2);
-            let mut private = engine
-                .config()
-                .list_meta
-                .get(&selected)
-                .is_some_and(|meta| meta.private);
+                    }
+                });
+        });
+    });
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Default task type")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    let task_types: Vec<TaskTypeDef> = engine.task_types_for_list(Some(&selected));
+    let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
+    options.extend(task_types.iter().map(|task_type| {
+        (
+            task_type.name.as_str(),
+            Some(crate::theme::parse_color(&task_type.color).unwrap_or(tokens.text_muted)),
+        )
+    }));
+    let selected_index = draft
+        .default_task_type
+        .as_deref()
+        .and_then(|id| task_types.iter().position(|task_type| task_type.id == id))
+        .map_or(0, |index| index + 1);
+    if let Some(index) = widgets::segmented(
+        ui,
+        tokens,
+        "list-default-task-type",
+        &options,
+        Some(selected_index),
+    ) {
+        draft.default_task_type = if index == 0 {
+            None
+        } else {
+            Some(task_types[index - 1].id.clone())
+        };
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Default view")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    let views = engine.config().views.clone();
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(draft.default_view.is_none(), "Default")
+            .clicked()
+        {
+            draft.default_view = None;
+        }
+        for view in &views {
             if ui
-                .checkbox(&mut private, "Private List")
-                .on_hover_text("Local label only; there are no accounts or access rules.")
+                .selectable_label(
+                    draft.default_view.as_deref() == Some(view.id.as_str()),
+                    format!("{} view", view.name),
+                )
+                .clicked()
+            {
+                draft.default_view = Some(view.id.clone());
+            }
+        }
+    });
+    draft
+        .view_order
+        .retain(|id| views.iter().any(|view| &view.id == id));
+    draft
+        .required_views
+        .retain(|id| views.iter().any(|view| &view.id == id));
+    for view in &views {
+        if !draft.view_order.contains(&view.id) {
+            draft.view_order.push(view.id.clone());
+        }
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("View order and required views")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    let ordered: Vec<_> = draft
+        .view_order
+        .iter()
+        .filter_map(|id| views.iter().find(|view| &view.id == id))
+        .collect();
+    for (index, view) in ordered.iter().enumerate() {
+        ui.horizontal(|ui| {
+            let mut required = draft.required_views.contains(&view.id);
+            if ui
+                .checkbox(&mut required, format!("Require {}", view.name))
                 .changed()
             {
-                *action = Some(SettingsAction::SetListPrivate {
-                    list: selected.clone(),
-                    private,
-                });
+                if required {
+                    draft.required_views.push(view.id.clone());
+                } else {
+                    draft.required_views.retain(|id| id != &view.id);
+                }
             }
-            ui.label(
-                RichText::new(
-                    "Local label only. Maham has no accounts or access control, so files stay readable on disk.",
-                )
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if index + 1 < ordered.len()
+                    && widgets::icon_button(
+                        ui,
+                        tokens,
+                        Icon::ChevronDown,
+                        &format!("Move {} view down", view.name),
+                        false,
+                    )
+                    .clicked()
+                {
+                    draft.view_order.swap(index, index + 1);
+                }
+                if index > 0
+                    && widgets::icon_button(
+                        ui,
+                        tokens,
+                        Icon::ChevronUp,
+                        &format!("Move {} view up", view.name),
+                        false,
+                    )
+                    .clicked()
+                {
+                    draft.view_order.swap(index, index - 1);
+                }
+            });
+        });
+    }
+    ui.add_space(SPACE_2);
+    ui.label(
+        RichText::new("Task ID prefix")
+            .font(fonts::medium(11.0))
+            .color(tokens.text_muted),
+    );
+    ui.horizontal(|ui| {
+        ui.add(
+            TextEdit::singleline(&mut draft.id_prefix)
+                .desired_width(100.0)
+                .hint_text("DEV"),
+        )
+        .accessible_name("Task ID prefix");
+        ui.label(
+            RichText::new("New task IDs look like DEV-2026-12-08-title.")
                 .font(fonts::regular(10.5))
                 .color(tokens.text_faint),
-            );
-            ui.add_space(SPACE_2);
-            ui.horizontal(|ui| {
-                if widgets::button(ui, tokens, "Save List", ButtonStyle::Secondary, false).clicked()
-                {
-                    let start = if draft.start.trim().is_empty() {
-                        None
+        );
+    });
+    let custom_fields = engine
+        .config()
+        .fields_for_list(Some(selected.as_str()))
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    if !custom_fields.is_empty() {
+        ui.add_space(SPACE_2);
+        ui.label(
+            RichText::new("Required fields")
+                .font(fonts::medium(11.0))
+                .color(tokens.text_muted),
+        );
+        ui.horizontal_wrapped(|ui| {
+            for field in &custom_fields {
+                let mut required = draft.required_fields.contains(&field.id);
+                if ui.checkbox(&mut required, &field.name).changed() {
+                    if required {
+                        draft.required_fields.push(field.id.clone());
                     } else {
-                        formats.date_format.parse_date(&draft.start)
-                    };
-                    let due = if draft.due.trim().is_empty() {
-                        None
-                    } else {
-                        formats.date_format.parse_date(&draft.due)
-                    };
-                    if !draft.start.trim().is_empty() && start.is_none() {
-                        draft.error = Some(format!("Start date should look like {hint}"));
-                    } else if !draft.due.trim().is_empty() && due.is_none() {
-                        draft.error = Some(format!("Due date should look like {hint}"));
-                    } else if let (Some(start), Some(due)) = (start, due) {
-                        if due < start {
-                            draft.error =
-                                Some("Due date cannot be before the start date".to_owned());
-                        } else {
-                            draft.error = None;
-                            *action = Some(SettingsAction::SetListMeta {
-                                list: selected.clone(),
-                                meta: Box::new(ListMeta {
-                                    description: draft.description.clone(),
-                                    color: draft.color.clone(),
-                                    icon: draft.icon.clone(),
-                                    start_date: Some(start),
-                                    due_date: Some(due),
-                                    assignee: draft.assignee.clone(),
-                                    required_fields: draft.required_fields.clone(),
-                                    field_order: draft.field_order.clone(),
-                                    hidden_fields: draft.hidden_fields.clone(),
-                                    default_task_type: draft.default_task_type.clone(),
-                                    default_view: draft.default_view.clone(),
-                                    view_order: draft.view_order.clone(),
-                                    required_views: draft.required_views.clone(),
-                                    id_prefix: (!draft.id_prefix.trim().is_empty())
-                                        .then(|| draft.id_prefix.clone()),
-                                    ..Default::default()
-                                }),
-                            });
-                        }
-                    } else {
-                        draft.error = None;
-                        *action = Some(SettingsAction::SetListMeta {
-                            list: selected.clone(),
-                            meta: Box::new(ListMeta {
-                                description: draft.description.clone(),
-                                color: draft.color.clone(),
-                                icon: draft.icon.clone(),
-                                start_date: start,
-                                due_date: due,
-                                assignee: draft.assignee.clone(),
-                                required_fields: draft.required_fields.clone(),
-                                field_order: draft.field_order.clone(),
-                                hidden_fields: draft.hidden_fields.clone(),
-                                default_task_type: draft.default_task_type.clone(),
-                                default_view: draft.default_view.clone(),
-                                view_order: draft.view_order.clone(),
-                                required_views: draft.required_views.clone(),
-                                id_prefix: (!draft.id_prefix.trim().is_empty())
-                                    .then(|| draft.id_prefix.clone()),
-                                ..Default::default()
-                            }),
-                        });
+                        draft.required_fields.retain(|id| id != &field.id);
                     }
                 }
-                ui.add_space(SPACE_2);
-                if can_archive {
-                    if archive_confirm.as_deref() == Some(selected.as_str()) {
-                        if widgets::button(
+            }
+        });
+        ui.label(
+            RichText::new(
+                "Completing a task in this list warns when these fields are empty.",
+            )
+            .font(fonts::regular(10.5))
+            .color(tokens.text_faint),
+        );
+        draft
+            .field_order
+            .retain(|id| custom_fields.iter().any(|field| &field.id == id));
+        draft
+            .hidden_fields
+            .retain(|id| custom_fields.iter().any(|field| &field.id == id));
+        for field in &custom_fields {
+            if !draft.field_order.contains(&field.id) {
+                draft.field_order.push(field.id.clone());
+            }
+        }
+        ui.add_space(SPACE_2);
+        ui.label(
+            RichText::new("Field order and visibility")
+                .font(fonts::medium(11.0))
+                .color(tokens.text_muted),
+        );
+        let ordered: Vec<_> = draft
+            .field_order
+            .iter()
+            .filter_map(|id| custom_fields.iter().find(|field| &field.id == id))
+            .collect();
+        for (index, field) in ordered.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let mut visible = !draft.hidden_fields.contains(&field.id);
+                if ui
+                    .checkbox(&mut visible, format!("Show {}", field.name))
+                    .changed()
+                {
+                    if visible {
+                        draft.hidden_fields.retain(|id| id != &field.id);
+                    } else {
+                        draft.hidden_fields.push(field.id.clone());
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if index + 1 < ordered.len()
+                        && widgets::icon_button(
                             ui,
                             tokens,
-                            "Confirm archive",
-                            ButtonStyle::Danger,
+                            Icon::ChevronDown,
+                            &format!("Move {} down", field.name),
                             false,
                         )
                         .clicked()
-                        {
-                            *archive_confirm = None;
-                            *action = Some(SettingsAction::ArchiveList(selected.clone()));
-                        }
-                        if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
-                            .clicked()
-                        {
-                            *archive_confirm = None;
-                        }
-                    } else if widgets::button(ui, tokens, "Archive List", ButtonStyle::Ghost, false)
+                    {
+                        draft.field_order.swap(index, index + 1);
+                    }
+                    if index > 0
+                        && widgets::icon_button(
+                            ui,
+                            tokens,
+                            Icon::ChevronUp,
+                            &format!("Move {} up", field.name),
+                            false,
+                        )
                         .clicked()
                     {
-                        *archive_confirm = Some(selected.clone());
+                        draft.field_order.swap(index, index - 1);
                     }
+                });
+            });
+        }
+    }
+    if let Some(error) = &draft.error {
+        ui.add_space(SPACE_1);
+        ui.label(
+            RichText::new(error)
+                .font(fonts::regular(10.5))
+                .color(tokens.danger),
+        );
+    }
+    ui.add_space(SPACE_2);
+    let mut private = engine
+        .config()
+        .list_meta
+        .get(&selected)
+        .is_some_and(|meta| meta.private);
+    if ui
+        .checkbox(&mut private, "Private List")
+        .on_hover_text("Local label only; there are no accounts or access rules.")
+        .changed()
+    {
+        *action = Some(SettingsAction::SetListPrivate {
+            list: selected.clone(),
+            private,
+        });
+    }
+    ui.label(
+        RichText::new(
+            "Local label only. Maham has no accounts or access control, so files stay readable on disk.",
+        )
+        .font(fonts::regular(10.5))
+        .color(tokens.text_faint),
+    );
+    ui.add_space(SPACE_2);
+    ui.horizontal(|ui| {
+        if widgets::button(ui, tokens, "Save List", ButtonStyle::Secondary, false).clicked()
+        {
+            let start = if draft.start.trim().is_empty() {
+                None
+            } else {
+                formats.date_format.parse_date(&draft.start)
+            };
+            let due = if draft.due.trim().is_empty() {
+                None
+            } else {
+                formats.date_format.parse_date(&draft.due)
+            };
+            if !draft.start.trim().is_empty() && start.is_none() {
+                draft.error = Some(format!("Start date should look like {hint}"));
+            } else if !draft.due.trim().is_empty() && due.is_none() {
+                draft.error = Some(format!("Due date should look like {hint}"));
+            } else if let (Some(start), Some(due)) = (start, due) {
+                if due < start {
+                    draft.error =
+                        Some("Due date cannot be before the start date".to_owned());
+                } else {
+                    draft.error = None;
+                    *action = Some(SettingsAction::SetListMeta {
+                        list: selected.clone(),
+                        meta: Box::new(ListMeta {
+                            description: draft.description.clone(),
+                            color: draft.color.clone(),
+                            icon: draft.icon.clone(),
+                            start_date: Some(start),
+                            due_date: Some(due),
+                            assignee: draft.assignee.clone(),
+                            required_fields: draft.required_fields.clone(),
+                            field_order: draft.field_order.clone(),
+                            hidden_fields: draft.hidden_fields.clone(),
+                            default_task_type: draft.default_task_type.clone(),
+                            default_view: draft.default_view.clone(),
+                            view_order: draft.view_order.clone(),
+                            required_views: draft.required_views.clone(),
+                            id_prefix: (!draft.id_prefix.trim().is_empty())
+                                .then(|| draft.id_prefix.clone()),
+                            ..Default::default()
+                        }),
+                    });
                 }
-                if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
+            } else {
+                draft.error = None;
+                *action = Some(SettingsAction::SetListMeta {
+                    list: selected.clone(),
+                    meta: Box::new(ListMeta {
+                        description: draft.description.clone(),
+                        color: draft.color.clone(),
+                        icon: draft.icon.clone(),
+                        start_date: start,
+                        due_date: due,
+                        assignee: draft.assignee.clone(),
+                        required_fields: draft.required_fields.clone(),
+                        field_order: draft.field_order.clone(),
+                        hidden_fields: draft.hidden_fields.clone(),
+                        default_task_type: draft.default_task_type.clone(),
+                        default_view: draft.default_view.clone(),
+                        view_order: draft.view_order.clone(),
+                        required_views: draft.required_views.clone(),
+                        id_prefix: (!draft.id_prefix.trim().is_empty())
+                            .then(|| draft.id_prefix.clone()),
+                        ..Default::default()
+                    }),
+                });
+            }
+        }
+        ui.add_space(SPACE_2);
+        if can_archive {
+            if archive_confirm.as_deref() == Some(selected.as_str()) {
+                if widgets::button(
+                    ui,
+                    tokens,
+                    "Confirm archive",
+                    ButtonStyle::Danger,
+                    false,
+                )
+                .clicked()
+                {
+                    *archive_confirm = None;
+                    *action = Some(SettingsAction::ArchiveList(selected.clone()));
+                }
+                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
                     .clicked()
                 {
-                    *action = Some(SettingsAction::ManageListStatuses(selected.clone()));
+                    *archive_confirm = None;
                 }
-            });
-            ui.add_space(SPACE_2);
+            } else if widgets::button(ui, tokens, "Archive List", ButtonStyle::Ghost, false)
+                .clicked()
+            {
+                *archive_confirm = Some(selected.clone());
+            }
+        }
+        if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
+            .clicked()
+        {
+            *action = Some(SettingsAction::ManageListStatuses(selected.clone()));
+        }
+    });
+    if can_export {
+        ui.add_space(SPACE_2);
+        ui.horizontal(|ui| {
             ui.label(
-                RichText::new("Default task type")
+                RichText::new("Export")
                     .font(fonts::medium(11.0))
                     .color(tokens.text_muted),
             );
-            let (folder_space, folder_name) =
-                selected.split_once('/').unwrap_or(("", selected.as_str()));
-            let task_types: Vec<TaskTypeDef> = engine
-                .config()
-                .task_types_for_location(Some(folder_space), Some(folder_name), None)
-                .into_iter()
-                .cloned()
-                .collect();
-            let mut options: Vec<(&str, Option<Color32>)> = vec![("Default", None)];
-            options.extend(task_types.iter().map(|task_type| {
-                (
-                    task_type.name.as_str(),
-                    Some(crate::theme::parse_color(&task_type.color).unwrap_or(tokens.text_muted)),
-                )
-            }));
-            let selected_index = draft
-                .default_task_type
-                .as_deref()
-                .and_then(|id| task_types.iter().position(|task_type| task_type.id == id))
-                .map_or(0, |index| index + 1);
-            if let Some(index) = widgets::segmented(
-                ui,
-                tokens,
-                "folder-default-task-type",
-                &options,
-                Some(selected_index),
-            ) {
-                draft.default_task_type = if index == 0 {
-                    None
-                } else {
-                    Some(task_types[index - 1].id.clone())
-                };
-            }
-            custom_field_settings(
-                ui,
-                tokens,
-                engine,
-                &mut draft.required_fields,
-                &mut draft.field_order,
-                &mut draft.hidden_fields,
-                FieldSettingsContext {
-                    hint: "Completing a task in this Folder warns when these fields are empty.",
-                    space: Some(folder_space),
-                    folder: Some(folder_name),
-                    list: None,
-                },
-            );
-            ui.add_space(SPACE_2);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Statuses")
-                        .font(fonts::medium(11.0))
-                        .color(tokens.text_muted),
-                );
-                if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
-                    .clicked()
-                {
-                    *action = Some(SettingsAction::ManageFolderStatuses(selected.clone()));
-                }
-            });
-            if can_export {
-                ui.add_space(SPACE_2);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("Export")
-                            .font(fonts::medium(11.0))
-                            .color(tokens.text_muted),
-                    );
-                    ComboBox::from_id_salt("list-export-format")
-                        .selected_text(draft.export_format.label())
-                        .width(90.0)
-                        .show_ui(ui, |ui| {
-                            for format in ExportFormat::ALL {
-                                ui.selectable_value(
-                                    &mut draft.export_format,
-                                    format,
-                                    format.label(),
-                                );
-                            }
-                        });
-                    if widgets::button(ui, tokens, "Export List", ButtonStyle::Ghost, false)
-                        .clicked()
-                    {
-                        *action = Some(SettingsAction::ExportList {
-                            list: selected.clone(),
-                            format: draft.export_format,
-                        });
+            ComboBox::from_id_salt("list-export-format")
+                .selected_text(draft.export_format.label())
+                .width(90.0)
+                .show_ui(ui, |ui| {
+                    for format in ExportFormat::ALL {
+                        ui.selectable_value(
+                            &mut draft.export_format,
+                            format,
+                            format.label(),
+                        );
                     }
                 });
+            if widgets::button(ui, tokens, "Export List", ButtonStyle::Ghost, false)
+                .clicked()
+            {
+                *action = Some(SettingsAction::ExportList {
+                    list: selected.clone(),
+                    format: draft.export_format,
+                });
             }
-            ui.add_space(SPACE_4);
-            archived_lists(ui, tokens, engine, archive_search, action);
-        },
-    )
+        });
+    }
+    ui.add_space(SPACE_4);
+    archived_lists(ui, tokens, engine, archive_search, action);
 }
 
 /// Archived Lists with a restore action; files stay on disk while hidden.
@@ -8411,6 +9152,7 @@ mod tests {
             collapsed_spaces: vec!["Work".to_owned()],
             collapsed_folders: vec!["Work/Website".to_owned()],
             hidden_spaces: vec!["Archive".to_owned()],
+            hidden_sidebar_items: vec!["replies".to_owned()],
             spaces_sidebar: true,
             last_inbox_seen: 1_234_567,
             inbox_read_entries: vec!["e1".to_owned()],
@@ -8473,6 +9215,7 @@ mod tests {
                 ("toggle_theme".to_owned(), "Ctrl+Shift+T".to_owned()),
             ]),
             whats_new_seen_version: "0.5.0".to_owned(),
+            dismissed_update_version: "v0.6.0".to_owned(),
             app_lock_enabled: true,
             app_lock_hash,
             app_lock_salt,
