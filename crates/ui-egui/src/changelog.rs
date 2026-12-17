@@ -21,6 +21,18 @@ pub struct Release {
 /// Releases shown by the What's new window.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.7.0",
+        date: "December 17, 2026",
+        items: &[
+            "Goals track linked Lists and tasks with live progress, search, filters, and richer goal cards",
+            "New task dialog matches ClickUp with tabs, property pills, custom fields, attachments, and a split Create button",
+            "List, Folder, and Space settings open in place without leaving the current workspace page",
+            "Always-visible Favorites bar keeps starred Lists, Docs, and tasks in a stable order for one-click access",
+            "Customize navigation lets you hide and restore buttons in the sidebar and navigation rail",
+            "Empty List states center the New task action, and the browser build can check for and install updates",
+        ],
+    },
+    Release {
         version: "0.6.0",
         date: "December 10, 2026",
         items: &[
