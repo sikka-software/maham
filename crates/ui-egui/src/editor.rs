@@ -538,10 +538,7 @@ impl EditorState {
             .map(|points| points.to_string())
             .unwrap_or_default();
         self.sprint_points_invalid = false;
-        self.rank_text = task
-            .rank
-            .map(maham_engine::format_rank)
-            .unwrap_or_default();
+        self.rank_text = task.rank.map(maham_engine::format_rank).unwrap_or_default();
         self.rank_invalid = false;
         self.assignee_points_texts = task
             .assignee_points

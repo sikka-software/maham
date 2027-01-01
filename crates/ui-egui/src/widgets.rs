@@ -584,10 +584,7 @@ pub fn search_input(
     let mut hint_clicked = false;
     if let Some(hint) = opts.hint {
         let hint_rect = Rect::from_center_size(
-            pos2(
-                outer.right() - 8.0 - hint_width / 2.0,
-                edit_rect.center().y,
-            ),
+            pos2(outer.right() - 8.0 - hint_width / 2.0, edit_rect.center().y),
             vec2(hint_width, 20.0),
         );
         let hint_response = child

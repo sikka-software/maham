@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike, Utc};
 use egui::{
     os::OperatingSystem, vec2, Align, Align2, CentralPanel, Checkbox, Color32, ComboBox,
-    CornerRadius, Event, Frame, Grid, Key, Label, Layout, Margin, Modal, Modifiers, Rect,
-    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
+    CornerRadius, Event, Frame, Grid, Key, Label, Layout, Margin, Modal, Modifiers, Rect, RichText,
+    ScrollArea, Sense, Stroke, TextEdit, Ui,
 };
 use maham_engine::{
     slugify, AttachmentUsage, AuditEntry, AuditFilter, AuditStatus, BackupInfo, Engine,
@@ -1192,8 +1192,7 @@ impl Preferences {
                 };
                 item.id = item.id.trim().to_owned();
                 item.title = item.title.trim().to_owned();
-                !item.id.is_empty()
-                    && item_seen.insert((item.kind.clone(), item.id.clone()))
+                !item.id.is_empty() && item_seen.insert((item.kind.clone(), item.id.clone()))
             });
             !section.name.is_empty() || existing_sections == 0
         });
@@ -2572,8 +2571,7 @@ impl SettingsPage {
                     .inner_margin(Margin::symmetric(32, 22)),
             )
             .show(ui, |ui| {
-                let width =
-                    (CONTENT_WIDTH + SETTINGS_NAV_WIDTH + 18.0).min(ui.available_width());
+                let width = (CONTENT_WIDTH + SETTINGS_NAV_WIDTH + 18.0).min(ui.available_width());
                 centered_column(ui, width, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -2615,8 +2613,7 @@ impl SettingsPage {
                             },
                         );
                         ui.add_space(18.0);
-                        let content_width =
-                            (width - SETTINGS_NAV_WIDTH - 18.0).max(320.0);
+                        let content_width = (width - SETTINGS_NAV_WIDTH - 18.0).max(320.0);
                         ui.allocate_ui_with_layout(
                             vec2(content_width, body_height),
                             Layout::top_down(Align::Min),
@@ -2640,217 +2637,224 @@ impl SettingsPage {
                                     .max_height(ui.available_height())
                                     .auto_shrink([false, false])
                                     .show(ui, |ui| {
-                            match active_section {
-                                SettingsSection::General => {
-                                    workspace_profile(
-                                        ui,
-                                        tokens,
-                                        prefs,
-                                        &mut workspace_draft,
-                                        &mut action,
-                                    );
-                                    personal_profile(
-                                        ui,
-                                        tokens,
-                                        person_draft.as_mut(),
-                                        &mut action,
-                                    );
-                                    workspace(ui, tokens, engine, can_pick_folder, &mut action);
-                                }
-                                SettingsSection::Appearance => {
-                                    appearance(
-                                        ui,
-                                        tokens,
-                                        prefs,
-                                        can_close_to_tray,
-                                        launch_at_login,
-                                        &mut action,
-                                    );
-                                }
-                                SettingsSection::Spaces => {
-                                    let spaces_response = space_meta(
-                                        ui,
-                                        tokens,
-                                        engine,
-                                        can_export,
-                                        &mut self.space_meta,
-                                        &mut self.archive_search,
-                                        &mut self.space_archive_confirm,
-                                        &mut action,
-                                    );
-                                    if self.scroll_to_spaces {
-                                        spaces_response.scroll_to_me(Some(Align::TOP));
-                                        ui.ctx().request_repaint();
-                                        self.scroll_to_spaces = false;
-                                    }
-                                }
-                                SettingsSection::Folders => {
-                                    let folders_response = folder_meta(
-                                        ui,
-                                        tokens,
-                                        engine,
-                                        can_export,
-                                        &mut self.folder_meta,
-                                        &mut self.archive_search,
-                                        &mut self.folder_archive_confirm,
-                                        &mut action,
-                                    );
-                                    if self.scroll_to_folders {
-                                        folders_response.scroll_to_me(Some(Align::TOP));
-                                        ui.ctx().request_repaint();
-                                        self.scroll_to_folders = false;
-                                    }
-                                }
-                                SettingsSection::Lists => {
-                                    let lists_response = list_settings(
-                                        ui,
-                                        tokens,
-                                        engine,
-                                        prefs,
-                                        can_export,
-                                        &mut self.list_meta,
-                                        &mut self.archive_search,
-                                        &mut self.list_archive_confirm,
-                                        &mut action,
-                                    );
-                                    if self.scroll_to_lists {
-                                        lists_response.scroll_to_me(Some(Align::TOP));
-                                        ui.ctx().request_repaint();
-                                        self.scroll_to_lists = false;
-                                    }
-                                }
-                                SettingsSection::Shortcuts => {
-                                    let shortcuts_response = keyboard_shortcuts(
-                                        ui,
-                                        tokens,
-                                        prefs,
-                                        &mut self.shortcut_capture,
-                                        &mut self.shortcut_warning,
-                                        &mut self.shortcuts_reset_confirm,
-                                    );
-                                    custom_commands(
-                                        ui,
-                                        tokens,
-                                        prefs,
-                                        &mut self.custom_command,
-                                    );
-                                    if self.scroll_to_shortcuts {
-                                        shortcuts_response.scroll_to_me(Some(Align::TOP));
-                                        ui.ctx().request_repaint();
-                                        self.scroll_to_shortcuts = false;
-                                    }
-                                }
-                                SettingsSection::DateTime => {
-                                    date_time(ui, tokens, prefs);
-                                }
-                                SettingsSection::Tasks => {
-                                    tasks(ui, tokens, prefs);
-                                }
-                                SettingsSection::Notifications => {
-                                    notifications(
-                                        ui,
-                                        tokens,
-                                        prefs,
-                                        &mut self.quiet_start_draft,
-                                        &mut self.quiet_end_draft,
-                                    );
-                                }
-                                SettingsSection::TypesAndTags => {
-                                    task_types(ui, tokens, engine, &mut action);
-                                    tags(ui, tokens, engine, &mut action);
-                                }
-                                SettingsSection::Templates => {
-                                    task_templates(ui, tokens, engine, &mut action);
-                                    list_templates(ui, tokens, engine, &mut action);
-                                    folder_templates(ui, tokens, engine, &mut action);
-                                    space_templates(ui, tokens, engine, &mut action);
-                                }
-                                SettingsSection::Storage => {
-                                    trash(
-                                        ui,
-                                        tokens,
-                                        engine,
-                                        &mut self.trash_confirm,
-                                        &mut self.trash_confirm_empty,
-                                        &mut action,
-                                    );
-                                    storage(
-                                        ui,
-                                        tokens,
-                                        engine,
-                                        &self.backups.usage,
-                                        &mut action,
-                                    );
-                                }
-                                SettingsSection::Backups => {
-                                    backups_and_export(
-                                        ui,
-                                        tokens,
-                                        engine,
-                                        can_export,
-                                        &mut self.backups,
-                                        &mut action,
-                                    );
-                                }
-                                SettingsSection::Security => {
-                                    app_lock(
-                                        ui,
-                                        tokens,
-                                        prefs,
-                                        &mut self.app_lock,
-                                        preferences_path.as_deref(),
-                                        &mut action,
-                                    );
-                                }
-                                SettingsSection::Audit => {
-                                    audit_log(
-                                        ui,
-                                        tokens,
-                                        engine,
-                                        can_save_text,
-                                        &mut self.audit,
-                                        &mut action,
-                                    );
-                                    api_and_webhooks(ui, tokens, &mut self.audit);
-                                }
-                                SettingsSection::Labs => {
-                                    labs(ui, tokens, prefs);
-                                }
-                                SettingsSection::Help => {
-                                    let mut jump_to_shortcuts = false;
-                                    help(
-                                        ui,
-                                        tokens,
-                                        prefs,
-                                        &mut jump_to_shortcuts,
-                                        &mut action,
-                                    );
-                                    if jump_to_shortcuts {
-                                        switch_to = Some(SettingsSection::Shortcuts);
-                                        self.scroll_to_shortcuts = true;
-                                    }
-                                    bug_report(
-                                        ui,
-                                        tokens,
-                                        workspace_root.as_deref(),
-                                        can_save_text,
-                                        &mut self.bug_report,
-                                        &mut action,
-                                    );
-                                }
-                                SettingsSection::About => {
-                                    about(
-                                        ui,
-                                        tokens,
-                                        workspace_root.as_deref(),
-                                        preferences_path.as_deref(),
-                                        &mut self.about_copied,
-                                        &mut action,
-                                    );
-                                }
-                            }
-                            ui.add_space(SPACE_5);
-                        });
+                                        match active_section {
+                                            SettingsSection::General => {
+                                                workspace_profile(
+                                                    ui,
+                                                    tokens,
+                                                    prefs,
+                                                    &mut workspace_draft,
+                                                    &mut action,
+                                                );
+                                                personal_profile(
+                                                    ui,
+                                                    tokens,
+                                                    person_draft.as_mut(),
+                                                    &mut action,
+                                                );
+                                                workspace(
+                                                    ui,
+                                                    tokens,
+                                                    engine,
+                                                    can_pick_folder,
+                                                    &mut action,
+                                                );
+                                            }
+                                            SettingsSection::Appearance => {
+                                                appearance(
+                                                    ui,
+                                                    tokens,
+                                                    prefs,
+                                                    can_close_to_tray,
+                                                    launch_at_login,
+                                                    &mut action,
+                                                );
+                                            }
+                                            SettingsSection::Spaces => {
+                                                let spaces_response = space_meta(
+                                                    ui,
+                                                    tokens,
+                                                    engine,
+                                                    can_export,
+                                                    &mut self.space_meta,
+                                                    &mut self.archive_search,
+                                                    &mut self.space_archive_confirm,
+                                                    &mut action,
+                                                );
+                                                if self.scroll_to_spaces {
+                                                    spaces_response.scroll_to_me(Some(Align::TOP));
+                                                    ui.ctx().request_repaint();
+                                                    self.scroll_to_spaces = false;
+                                                }
+                                            }
+                                            SettingsSection::Folders => {
+                                                let folders_response = folder_meta(
+                                                    ui,
+                                                    tokens,
+                                                    engine,
+                                                    can_export,
+                                                    &mut self.folder_meta,
+                                                    &mut self.archive_search,
+                                                    &mut self.folder_archive_confirm,
+                                                    &mut action,
+                                                );
+                                                if self.scroll_to_folders {
+                                                    folders_response.scroll_to_me(Some(Align::TOP));
+                                                    ui.ctx().request_repaint();
+                                                    self.scroll_to_folders = false;
+                                                }
+                                            }
+                                            SettingsSection::Lists => {
+                                                let lists_response = list_settings(
+                                                    ui,
+                                                    tokens,
+                                                    engine,
+                                                    prefs,
+                                                    can_export,
+                                                    &mut self.list_meta,
+                                                    &mut self.archive_search,
+                                                    &mut self.list_archive_confirm,
+                                                    &mut action,
+                                                );
+                                                if self.scroll_to_lists {
+                                                    lists_response.scroll_to_me(Some(Align::TOP));
+                                                    ui.ctx().request_repaint();
+                                                    self.scroll_to_lists = false;
+                                                }
+                                            }
+                                            SettingsSection::Shortcuts => {
+                                                let shortcuts_response = keyboard_shortcuts(
+                                                    ui,
+                                                    tokens,
+                                                    prefs,
+                                                    &mut self.shortcut_capture,
+                                                    &mut self.shortcut_warning,
+                                                    &mut self.shortcuts_reset_confirm,
+                                                );
+                                                custom_commands(
+                                                    ui,
+                                                    tokens,
+                                                    prefs,
+                                                    &mut self.custom_command,
+                                                );
+                                                if self.scroll_to_shortcuts {
+                                                    shortcuts_response
+                                                        .scroll_to_me(Some(Align::TOP));
+                                                    ui.ctx().request_repaint();
+                                                    self.scroll_to_shortcuts = false;
+                                                }
+                                            }
+                                            SettingsSection::DateTime => {
+                                                date_time(ui, tokens, prefs);
+                                            }
+                                            SettingsSection::Tasks => {
+                                                tasks(ui, tokens, prefs);
+                                            }
+                                            SettingsSection::Notifications => {
+                                                notifications(
+                                                    ui,
+                                                    tokens,
+                                                    prefs,
+                                                    &mut self.quiet_start_draft,
+                                                    &mut self.quiet_end_draft,
+                                                );
+                                            }
+                                            SettingsSection::TypesAndTags => {
+                                                task_types(ui, tokens, engine, &mut action);
+                                                tags(ui, tokens, engine, &mut action);
+                                            }
+                                            SettingsSection::Templates => {
+                                                task_templates(ui, tokens, engine, &mut action);
+                                                list_templates(ui, tokens, engine, &mut action);
+                                                folder_templates(ui, tokens, engine, &mut action);
+                                                space_templates(ui, tokens, engine, &mut action);
+                                            }
+                                            SettingsSection::Storage => {
+                                                trash(
+                                                    ui,
+                                                    tokens,
+                                                    engine,
+                                                    &mut self.trash_confirm,
+                                                    &mut self.trash_confirm_empty,
+                                                    &mut action,
+                                                );
+                                                storage(
+                                                    ui,
+                                                    tokens,
+                                                    engine,
+                                                    &self.backups.usage,
+                                                    &mut action,
+                                                );
+                                            }
+                                            SettingsSection::Backups => {
+                                                backups_and_export(
+                                                    ui,
+                                                    tokens,
+                                                    engine,
+                                                    can_export,
+                                                    &mut self.backups,
+                                                    &mut action,
+                                                );
+                                            }
+                                            SettingsSection::Security => {
+                                                app_lock(
+                                                    ui,
+                                                    tokens,
+                                                    prefs,
+                                                    &mut self.app_lock,
+                                                    preferences_path.as_deref(),
+                                                    &mut action,
+                                                );
+                                            }
+                                            SettingsSection::Audit => {
+                                                audit_log(
+                                                    ui,
+                                                    tokens,
+                                                    engine,
+                                                    can_save_text,
+                                                    &mut self.audit,
+                                                    &mut action,
+                                                );
+                                                api_and_webhooks(ui, tokens, &mut self.audit);
+                                            }
+                                            SettingsSection::Labs => {
+                                                labs(ui, tokens, prefs);
+                                            }
+                                            SettingsSection::Help => {
+                                                let mut jump_to_shortcuts = false;
+                                                help(
+                                                    ui,
+                                                    tokens,
+                                                    prefs,
+                                                    &mut jump_to_shortcuts,
+                                                    &mut action,
+                                                );
+                                                if jump_to_shortcuts {
+                                                    switch_to = Some(SettingsSection::Shortcuts);
+                                                    self.scroll_to_shortcuts = true;
+                                                }
+                                                bug_report(
+                                                    ui,
+                                                    tokens,
+                                                    workspace_root.as_deref(),
+                                                    can_save_text,
+                                                    &mut self.bug_report,
+                                                    &mut action,
+                                                );
+                                            }
+                                            SettingsSection::About => {
+                                                about(
+                                                    ui,
+                                                    tokens,
+                                                    workspace_root.as_deref(),
+                                                    preferences_path.as_deref(),
+                                                    &mut self.about_copied,
+                                                    &mut action,
+                                                );
+                                            }
+                                        }
+                                        ui.add_space(SPACE_5);
+                                    });
                             },
                         );
                     });
@@ -2908,7 +2912,10 @@ impl ListSettingsDialog {
             return None;
         };
         if !engine.lists().iter().any(|existing| existing == &list)
-            && !engine.archived_lists().iter().any(|existing| existing == &list)
+            && !engine
+                .archived_lists()
+                .iter()
+                .any(|existing| existing == &list)
         {
             self.open = false;
             return None;
@@ -2970,8 +2977,7 @@ impl ListSettingsDialog {
                 });
             });
             ui.add_space(10.0);
-            let (rule, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
             ui.painter().hline(
                 rule.x_range(),
                 rule.center().y,
@@ -3298,9 +3304,7 @@ fn settings_nav_sidebar(ui: &mut Ui, tokens: &Tokens, section: &mut SettingsSect
 fn settings_nav_row(ui: &mut Ui, tokens: &Tokens, label: &str, selected: bool) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 27.0), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, true, selected, label)
-    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
     let hovered = response.hovered();
     if selected || hovered {
         ui.painter().rect_filled(
@@ -3314,10 +3318,8 @@ fn settings_nav_row(ui: &mut Ui, tokens: &Tokens, label: &str, selected: bool) -
         );
     }
     if selected {
-        let marker = Rect::from_min_size(
-            rect.min + vec2(0.0, 5.0),
-            vec2(3.0, rect.height() - 10.0),
-        );
+        let marker =
+            Rect::from_min_size(rect.min + vec2(0.0, 5.0), vec2(3.0, rect.height() - 10.0));
         ui.painter()
             .rect_filled(marker, CornerRadius::same(2), tokens.accent);
     }
@@ -3815,24 +3817,19 @@ fn space_settings_body(
                 .font(fonts::medium(11.0))
                 .color(tokens.text_muted),
         );
-        if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
-            .clicked()
-        {
+        if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false).clicked() {
             *action = Some(SettingsAction::ManageSpaceStatuses(selected.clone()));
         }
     });
     ui.add_space(SPACE_2);
     ui.horizontal(|ui| {
-        if widgets::button(ui, tokens, "Save Space", ButtonStyle::Secondary, false)
-            .clicked()
-        {
+        if widgets::button(ui, tokens, "Save Space", ButtonStyle::Secondary, false).clicked() {
             *action = Some(SettingsAction::SetSpaceMeta {
                 space: selected.clone(),
                 description: draft.description.clone(),
                 color: draft.color.clone(),
                 icon: draft.icon.clone(),
-                id_prefix: (!draft.id_prefix.trim().is_empty())
-                    .then(|| draft.id_prefix.clone()),
+                id_prefix: (!draft.id_prefix.trim().is_empty()).then(|| draft.id_prefix.clone()),
                 default_view: draft.default_view.clone(),
                 view_order: draft.view_order.clone(),
                 required_views: draft.required_views.clone(),
@@ -3843,39 +3840,23 @@ fn space_settings_body(
             });
         }
         ui.add_space(SPACE_2);
-        if widgets::button(ui, tokens, "Duplicate Space", ButtonStyle::Ghost, false)
-            .clicked()
-        {
+        if widgets::button(ui, tokens, "Duplicate Space", ButtonStyle::Ghost, false).clicked() {
             *action = Some(SettingsAction::DuplicateSpace(selected.clone()));
         }
         ui.add_space(SPACE_2);
         if can_archive {
             if archive_confirm.as_deref() == Some(selected.as_str()) {
-                if widgets::button(
-                    ui,
-                    tokens,
-                    "Confirm archive",
-                    ButtonStyle::Danger,
-                    false,
-                )
-                .clicked()
+                if widgets::button(ui, tokens, "Confirm archive", ButtonStyle::Danger, false)
+                    .clicked()
                 {
                     *archive_confirm = None;
                     *action = Some(SettingsAction::ArchiveSpace(selected.clone()));
                 }
-                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
-                    .clicked()
-                {
+                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
                     *archive_confirm = None;
                 }
-            } else if widgets::button(
-                ui,
-                tokens,
-                "Archive Space",
-                ButtonStyle::Ghost,
-                false,
-            )
-            .clicked()
+            } else if widgets::button(ui, tokens, "Archive Space", ButtonStyle::Ghost, false)
+                .clicked()
             {
                 *archive_confirm = Some(selected.clone());
             }
@@ -3917,16 +3898,10 @@ fn space_settings_body(
                 .width(90.0)
                 .show_ui(ui, |ui| {
                     for format in ExportFormat::ALL {
-                        ui.selectable_value(
-                            &mut draft.export_format,
-                            format,
-                            format.label(),
-                        );
+                        ui.selectable_value(&mut draft.export_format, format, format.label());
                     }
                 });
-            if widgets::button(ui, tokens, "Export Space", ButtonStyle::Ghost, false)
-                .clicked()
-            {
+            if widgets::button(ui, tokens, "Export Space", ButtonStyle::Ghost, false).clicked() {
                 *action = Some(SettingsAction::ExportSpace {
                     space: selected.clone(),
                     format: draft.export_format,
@@ -4206,9 +4181,7 @@ fn folder_settings_body(
                 .font(fonts::medium(11.0))
                 .color(tokens.text_muted),
         );
-        if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
-            .clicked()
-        {
+        if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false).clicked() {
             *action = Some(SettingsAction::ManageFolderStatuses(selected.clone()));
         }
     });
@@ -4225,16 +4198,10 @@ fn folder_settings_body(
                 .width(90.0)
                 .show_ui(ui, |ui| {
                     for format in ExportFormat::ALL {
-                        ui.selectable_value(
-                            &mut draft.export_format,
-                            format,
-                            format.label(),
-                        );
+                        ui.selectable_value(&mut draft.export_format, format, format.label());
                     }
                 });
-            if widgets::button(ui, tokens, "Export Folder", ButtonStyle::Ghost, false)
-                .clicked()
-            {
+            if widgets::button(ui, tokens, "Export Folder", ButtonStyle::Ghost, false).clicked() {
                 *action = Some(SettingsAction::ExportFolder {
                     folder: selected.clone(),
                     format: draft.export_format,
@@ -4244,9 +4211,7 @@ fn folder_settings_body(
     }
     ui.add_space(SPACE_2);
     ui.horizontal(|ui| {
-        if widgets::button(ui, tokens, "Save Folder", ButtonStyle::Secondary, false)
-            .clicked()
-        {
+        if widgets::button(ui, tokens, "Save Folder", ButtonStyle::Secondary, false).clicked() {
             *action = Some(SettingsAction::SetFolderMeta {
                 folder: selected.clone(),
                 description: draft.description.clone(),
@@ -4264,31 +4229,17 @@ fn folder_settings_body(
         ui.add_space(SPACE_2);
         if can_archive {
             if archive_confirm.as_deref() == Some(selected.as_str()) {
-                if widgets::button(
-                    ui,
-                    tokens,
-                    "Confirm archive",
-                    ButtonStyle::Danger,
-                    false,
-                )
-                .clicked()
+                if widgets::button(ui, tokens, "Confirm archive", ButtonStyle::Danger, false)
+                    .clicked()
                 {
                     *archive_confirm = None;
                     *action = Some(SettingsAction::ArchiveFolder(selected.clone()));
                 }
-                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
-                    .clicked()
-                {
+                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
                     *archive_confirm = None;
                 }
-            } else if widgets::button(
-                ui,
-                tokens,
-                "Archive Folder",
-                ButtonStyle::Ghost,
-                false,
-            )
-            .clicked()
+            } else if widgets::button(ui, tokens, "Archive Folder", ButtonStyle::Ghost, false)
+                .clicked()
             {
                 *archive_confirm = Some(selected.clone());
             }
@@ -4768,11 +4719,9 @@ fn list_settings_body(
             }
         });
         ui.label(
-            RichText::new(
-                "Completing a task in this list warns when these fields are empty.",
-            )
-            .font(fonts::regular(10.5))
-            .color(tokens.text_faint),
+            RichText::new("Completing a task in this list warns when these fields are empty.")
+                .font(fonts::regular(10.5))
+                .color(tokens.text_faint),
         );
         draft
             .field_order
@@ -4871,8 +4820,7 @@ fn list_settings_body(
     );
     ui.add_space(SPACE_2);
     ui.horizontal(|ui| {
-        if widgets::button(ui, tokens, "Save List", ButtonStyle::Secondary, false).clicked()
-        {
+        if widgets::button(ui, tokens, "Save List", ButtonStyle::Secondary, false).clicked() {
             let start = if draft.start.trim().is_empty() {
                 None
             } else {
@@ -4889,8 +4837,7 @@ fn list_settings_body(
                 draft.error = Some(format!("Due date should look like {hint}"));
             } else if let (Some(start), Some(due)) = (start, due) {
                 if due < start {
-                    draft.error =
-                        Some("Due date cannot be before the start date".to_owned());
+                    draft.error = Some("Due date cannot be before the start date".to_owned());
                 } else {
                     draft.error = None;
                     *action = Some(SettingsAction::SetListMeta {
@@ -4943,21 +4890,13 @@ fn list_settings_body(
         ui.add_space(SPACE_2);
         if can_archive {
             if archive_confirm.as_deref() == Some(selected.as_str()) {
-                if widgets::button(
-                    ui,
-                    tokens,
-                    "Confirm archive",
-                    ButtonStyle::Danger,
-                    false,
-                )
-                .clicked()
+                if widgets::button(ui, tokens, "Confirm archive", ButtonStyle::Danger, false)
+                    .clicked()
                 {
                     *archive_confirm = None;
                     *action = Some(SettingsAction::ArchiveList(selected.clone()));
                 }
-                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false)
-                    .clicked()
-                {
+                if widgets::button(ui, tokens, "Cancel", ButtonStyle::Ghost, false).clicked() {
                     *archive_confirm = None;
                 }
             } else if widgets::button(ui, tokens, "Archive List", ButtonStyle::Ghost, false)
@@ -4966,9 +4905,7 @@ fn list_settings_body(
                 *archive_confirm = Some(selected.clone());
             }
         }
-        if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false)
-            .clicked()
-        {
+        if widgets::button(ui, tokens, "Manage statuses", ButtonStyle::Ghost, false).clicked() {
             *action = Some(SettingsAction::ManageListStatuses(selected.clone()));
         }
     });
@@ -4985,16 +4922,10 @@ fn list_settings_body(
                 .width(90.0)
                 .show_ui(ui, |ui| {
                     for format in ExportFormat::ALL {
-                        ui.selectable_value(
-                            &mut draft.export_format,
-                            format,
-                            format.label(),
-                        );
+                        ui.selectable_value(&mut draft.export_format, format, format.label());
                     }
                 });
-            if widgets::button(ui, tokens, "Export List", ButtonStyle::Ghost, false)
-                .clicked()
-            {
+            if widgets::button(ui, tokens, "Export List", ButtonStyle::Ghost, false).clicked() {
                 *action = Some(SettingsAction::ExportList {
                     list: selected.clone(),
                     format: draft.export_format,

@@ -4,11 +4,11 @@
 //! `Work` lives at `<workspace>/tasks/Work/<task-id>.md`; unfiled tasks live
 //! at the root of `tasks/`.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::time::SystemTime;
 
 use notify::{RecursiveMode, Watcher};
@@ -61,7 +61,9 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> 
     if path.exists() {
         let backup = path.with_file_name(format!(
             "{}.bak",
-            path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
         ));
         let _ = fs::copy(path, backup);
     }
@@ -375,9 +377,8 @@ impl FsTaskStore {
         id: &str,
         list: Option<&str>,
     ) -> Result<Task, StoreError> {
-        let meta = fs::metadata(path).map_err(|err| {
-            StoreError::io(path.display().to_string(), err)
-        })?;
+        let meta =
+            fs::metadata(path).map_err(|err| StoreError::io(path.display().to_string(), err))?;
         let modified = meta.modified().ok();
         let len = meta.len();
         self.cache_seen.borrow_mut().insert(path.to_path_buf());
@@ -493,7 +494,9 @@ impl TaskStore for FsTaskStore {
         }
         // Forget notes that disappeared so the cache cannot grow without bound.
         let seen = self.cache_seen.borrow();
-        self.task_cache.borrow_mut().retain(|path, _| seen.contains(path));
+        self.task_cache
+            .borrow_mut()
+            .retain(|path, _| seen.contains(path));
         tasks.sort_by_key(|task| task.key());
         Ok(tasks)
     }
@@ -533,8 +536,8 @@ impl TaskStore for FsTaskStore {
         if !path.exists() {
             return Err(StoreError::NotFound(key.to_owned()));
         }
-        let removed = fs::remove_file(&path)
-            .map_err(|err| StoreError::io(path.display().to_string(), err));
+        let removed =
+            fs::remove_file(&path).map_err(|err| StoreError::io(path.display().to_string(), err));
         if removed.is_ok() {
             self.invalidate_task_cache(&path);
         }
@@ -1566,7 +1569,9 @@ fn migrate_legacy_lists(tasks_dir: &Path) {
 fn backup_path_for(path: &Path) -> PathBuf {
     path.with_file_name(format!(
         "{}.bak",
-        path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        path.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
     ))
 }
 
@@ -1644,10 +1649,8 @@ mod tests {
         task.tags = vec!["alpha".to_owned(), "beta".to_owned()];
         task.assignees = vec!["Layla".to_owned(), "Omar".to_owned()];
         task.body = "# Notes\n\n- [ ] one\n- [x] two\n".to_owned();
-        task.fields.insert(
-            "score".to_owned(),
-            crate::model::FieldValue::Number(42.5),
-        );
+        task.fields
+            .insert("score".to_owned(), crate::model::FieldValue::Number(42.5));
         store.write_task(&task).unwrap();
         let first = fs::read_to_string(dir.path().join("tasks/t-rich.md")).unwrap();
         let parsed = store.read_task("t-rich").unwrap();
@@ -1869,6 +1872,13 @@ mod tests {
         store.write_task(&task).unwrap();
         drop(store);
         assert_eq!(fs::read_to_string(&lock_path).unwrap(), lock_contents);
-        assert_eq!(FsTaskStore::open_shared(dir.path()).unwrap().list_tasks().unwrap().len(), 1);
+        assert_eq!(
+            FsTaskStore::open_shared(dir.path())
+                .unwrap()
+                .list_tasks()
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }

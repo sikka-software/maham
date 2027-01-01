@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 
 use crate::server::{
     doc_detail, list_target, optional_string, parse_field_kind, parse_optional_date,
-    required_string, resolve_checklist_id, resolve_checklist_item_id, resolve_doc,
-    resolve_goal_id, resolve_task, string_list, task_detail, task_summary, Server,
+    required_string, resolve_checklist_id, resolve_checklist_item_id, resolve_doc, resolve_goal_id,
+    resolve_task, string_list, task_detail, task_summary, Server,
 };
 
 impl Server {
@@ -203,13 +203,11 @@ impl Server {
         ];
         let meta_touched = meta_keys.iter().any(|key| args.get(*key).is_some());
         if meta_touched {
-            let description =
-                string_arg(args, "description", existing.description.clone())?;
+            let description = string_arg(args, "description", existing.description.clone())?;
             let color = string_arg(args, "color", existing.color.clone())?;
             let icon = string_arg(args, "icon", existing.icon.clone())?;
             let id_prefix = opt_string_arg(args, "id_prefix", existing.id_prefix.clone())?;
-            let default_view =
-                opt_string_arg(args, "default_view", existing.default_view.clone())?;
+            let default_view = opt_string_arg(args, "default_view", existing.default_view.clone())?;
             let default_task_type = opt_string_arg(
                 args,
                 "default_task_type",
@@ -362,7 +360,10 @@ impl Server {
         let space_raw = required_string(args, "space")?.to_owned();
         let (folder, space) = {
             let engine = self.engine()?;
-            (folder_target(engine, &folder_raw)?, canonical_space(engine, &space_raw)?)
+            (
+                folder_target(engine, &folder_raw)?,
+                canonical_space(engine, &space_raw)?,
+            )
         };
         let outcome = self.execute(maham_engine::Command::MoveFolder {
             from: folder,
@@ -382,7 +383,10 @@ impl Server {
         let parent_raw = required_string(args, "parent_folder")?.to_owned();
         let (folder, parent) = {
             let engine = self.engine()?;
-            (folder_target(engine, &folder_raw)?, folder_target(engine, &parent_raw)?)
+            (
+                folder_target(engine, &folder_raw)?,
+                folder_target(engine, &parent_raw)?,
+            )
         };
         let outcome = self.execute(maham_engine::Command::MoveSubfolder {
             from: folder,
@@ -415,8 +419,7 @@ impl Server {
             let description = string_arg(args, "description", existing.description.clone())?;
             let color = string_arg(args, "color", existing.color.clone())?;
             let icon = string_arg(args, "icon", existing.icon.clone())?;
-            let default_view =
-                opt_string_arg(args, "default_view", existing.default_view.clone())?;
+            let default_view = opt_string_arg(args, "default_view", existing.default_view.clone())?;
             let default_task_type = opt_string_arg(
                 args,
                 "default_task_type",
@@ -622,10 +625,11 @@ impl Server {
                             .unwrap_or_else(|| raw_person.to_owned()),
                     )
                 }
-                Some(_) => return Err("'assignee' must be a person id or name, or null.".to_owned()),
+                Some(_) => {
+                    return Err("'assignee' must be a person id or name, or null.".to_owned())
+                }
             };
-            let default_view =
-                opt_string_arg(args, "default_view", existing.default_view.clone())?;
+            let default_view = opt_string_arg(args, "default_view", existing.default_view.clone())?;
             let default_task_type = opt_string_arg(
                 args,
                 "default_task_type",
@@ -634,8 +638,7 @@ impl Server {
             let id_prefix = opt_string_arg(args, "id_prefix", existing.id_prefix.clone())?;
             let required_fields =
                 string_list_arg(args, "required_fields", existing.required_fields.clone())?;
-            let field_order =
-                string_list_arg(args, "field_order", existing.field_order.clone())?;
+            let field_order = string_list_arg(args, "field_order", existing.field_order.clone())?;
             let hidden_fields =
                 string_list_arg(args, "hidden_fields", existing.hidden_fields.clone())?;
             let _ = &icon;
@@ -680,17 +683,13 @@ impl Server {
             let engine = self.engine()?;
             list_identity(engine, &raw)?
         };
-        let outcome = self.execute(maham_engine::Command::ArchiveList {
-            name: list.clone(),
-        })?;
+        let outcome = self.execute(maham_engine::Command::ArchiveList { name: list.clone() })?;
         Ok(json!({ "archived": list, "notice": outcome.notice }))
     }
 
     fn list_restore(&mut self, args: &Value) -> Result<Value, String> {
         let list = required_string(args, "list")?.to_owned();
-        let outcome = self.execute(maham_engine::Command::RestoreList {
-            name: list.clone(),
-        })?;
+        let outcome = self.execute(maham_engine::Command::RestoreList { name: list.clone() })?;
         Ok(json!({ "restored": list, "notice": outcome.notice }))
     }
 
@@ -700,9 +699,7 @@ impl Server {
             let engine = self.engine()?;
             list_identity(engine, &raw)?
         };
-        let outcome = self.execute(maham_engine::Command::DeleteList {
-            name: list.clone(),
-        })?;
+        let outcome = self.execute(maham_engine::Command::DeleteList { name: list.clone() })?;
         Ok(json!({ "deleted": list, "notice": outcome.notice }))
     }
 
@@ -712,9 +709,7 @@ impl Server {
             let engine = self.engine()?;
             list_identity(engine, &raw)?
         };
-        let outcome = self.execute(maham_engine::Command::DuplicateList {
-            name: list.clone(),
-        })?;
+        let outcome = self.execute(maham_engine::Command::DuplicateList { name: list.clone() })?;
         let engine = self.engine()?;
         let lists: Vec<Value> = engine
             .lists()
@@ -730,9 +725,8 @@ impl Server {
             let engine = self.engine()?;
             list_identity(engine, &raw)?
         };
-        let outcome = self.execute(maham_engine::Command::ToggleFavoriteList {
-            list: list.clone(),
-        })?;
+        let outcome =
+            self.execute(maham_engine::Command::ToggleFavoriteList { list: list.clone() })?;
         let engine = self.engine()?;
         Ok(json!({ "list": list_entry(engine, &list), "notice": outcome.notice }))
     }
@@ -1018,19 +1012,19 @@ impl Server {
         };
         let command = match &scope {
             StatusScope::Workspace => {
-                return Err("Pass a space, folder, or list to reset its status catalogue.".to_owned())
+                return Err(
+                    "Pass a space, folder, or list to reset its status catalogue.".to_owned(),
+                )
             }
             StatusScope::Space(space) => maham_engine::Command::ResetStatuses {
                 space: space.clone(),
             },
-            StatusScope::Folder(folder) => {
-                maham_engine::Command::ResetFolderStatuses {
-                    folder: folder.clone(),
-                }
-            }
-            StatusScope::List(list) => maham_engine::Command::ResetListStatuses {
-                list: list.clone(),
+            StatusScope::Folder(folder) => maham_engine::Command::ResetFolderStatuses {
+                folder: folder.clone(),
             },
+            StatusScope::List(list) => {
+                maham_engine::Command::ResetListStatuses { list: list.clone() }
+            }
         };
         let outcome = self.execute(command)?;
         let engine = self.engine()?;
@@ -1400,8 +1394,7 @@ impl Server {
         options.checklists = bool_arg(args, "checklists", options.checklists)?;
         options.time = bool_arg(args, "time", options.time)?;
         options.body = bool_arg(args, "body", options.body)?;
-        options.source_fields_win =
-            bool_arg(args, "source_fields_win", options.source_fields_win)?;
+        options.source_fields_win = bool_arg(args, "source_fields_win", options.source_fields_win)?;
         let outcome = self.execute(maham_engine::Command::MergeTasks {
             source: source.clone(),
             target: target.clone(),
@@ -1414,7 +1407,9 @@ impl Server {
     fn task_copy_to_list(&mut self, args: &Value) -> Result<Value, String> {
         let key = self.resolve_key(required_string(args, "key")?)?;
         let list = match args.get("list") {
-            None => return Err("Missing 'list'. Pass a list identity or name, or 'inbox'.".to_owned()),
+            None => {
+                return Err("Missing 'list'. Pass a list identity or name, or 'inbox'.".to_owned())
+            }
             Some(Value::Null) => None,
             Some(Value::String(text))
                 if text.trim().is_empty() || text.eq_ignore_ascii_case("inbox") =>
@@ -1457,9 +1452,8 @@ impl Server {
             let engine = self.engine()?;
             list_identity(engine, &raw)?
         };
-        let outcome = self.execute(maham_engine::Command::ConvertListToTask {
-            list: list.clone(),
-        })?;
+        let outcome =
+            self.execute(maham_engine::Command::ConvertListToTask { list: list.clone() })?;
         let new_key = outcome.task.clone().or_else(|| outcome.created.clone());
         let task = match &new_key {
             Some(new_key) => self.reload_task(new_key)?,
@@ -1584,7 +1578,10 @@ impl Server {
                 .map(|raw| resolve_task(engine, raw).map(|task| task.key()))
                 .collect::<Result<Vec<_>, _>>()?
         };
-        let list = self.engine()?.task(&keys[0]).and_then(|task| task.list.clone());
+        let list = self
+            .engine()?
+            .task(&keys[0])
+            .and_then(|task| task.list.clone());
         let (patch, _) = self.task_patch_from_args(args, list.as_deref())?;
         let has_fields = args.get("fields").is_some();
         if patch.is_empty() && !has_fields {
@@ -1822,9 +1819,7 @@ impl Server {
         let checklist_raw = required_string(args, "checklist")?.to_owned();
         let item_raw = required_string(args, "item")?.to_owned();
         let assignee = match args.get("assignee") {
-            None => {
-                return Err("Missing 'assignee'. Pass a name or null to clear.".to_owned())
-            }
+            None => return Err("Missing 'assignee'. Pass a name or null to clear.".to_owned()),
             Some(Value::Null) => None,
             Some(Value::String(text)) => {
                 let trimmed = text.trim();
@@ -1857,9 +1852,7 @@ impl Server {
         let checklist_raw = required_string(args, "checklist")?.to_owned();
         let item_raw = required_string(args, "item")?.to_owned();
         let due = match args.get("due") {
-            None => {
-                return Err("Missing 'due'. Pass YYYY-MM-DD or null to clear.".to_owned())
-            }
+            None => return Err("Missing 'due'. Pass YYYY-MM-DD or null to clear.".to_owned()),
             Some(Value::Null) => None,
             Some(value) => parse_optional_date(value, "due")?.map(|date| date.to_string()),
         };
@@ -1909,9 +1902,9 @@ impl Server {
             Some(raw) => self.resolve_key(raw)?,
             None => {
                 let task = self.reload_task_task(&key)?;
-                task.parent
-                    .clone()
-                    .ok_or_else(|| "That task is not a subtask. Pass 'parent' explicitly.".to_owned())?
+                task.parent.clone().ok_or_else(|| {
+                    "That task is not a subtask. Pass 'parent' explicitly.".to_owned()
+                })?
             }
         };
         let checklist_id = match optional_string(args, "checklist") {
@@ -1984,9 +1977,7 @@ impl Server {
         let key = self.resolve_key(required_string(args, "key")?)?;
         let comment = required_string(args, "comment")?.to_owned();
         let assignee = match args.get("assignee") {
-            None => {
-                return Err("Missing 'assignee'. Pass a name or null to clear.".to_owned())
-            }
+            None => return Err("Missing 'assignee'. Pass a name or null to clear.".to_owned()),
             Some(Value::Null) => None,
             Some(Value::String(text)) => {
                 let trimmed = text.trim();
@@ -2150,7 +2141,11 @@ impl Server {
     fn task_set_cover(&mut self, args: &Value) -> Result<Value, String> {
         let key = self.resolve_key(required_string(args, "key")?)?;
         let cover = match args.get("cover") {
-            None => return Err("Missing 'cover'. Pass an attachment path, or null to clear.".to_owned()),
+            None => {
+                return Err(
+                    "Missing 'cover'. Pass an attachment path, or null to clear.".to_owned(),
+                )
+            }
             Some(Value::Null) => None,
             Some(Value::String(text)) => {
                 let trimmed = text.trim();
@@ -2421,10 +2416,7 @@ impl Server {
             resolve_doc(engine, &raw)?.id.clone()
         };
         let parent = optional_string(args, "parent").map(str::to_owned);
-        let outcome = self.execute(maham_engine::Command::DuplicateDoc {
-            doc_id,
-            parent,
-        })?;
+        let outcome = self.execute(maham_engine::Command::DuplicateDoc { doc_id, parent })?;
         let new_id = outcome
             .doc
             .clone()
@@ -2461,11 +2453,7 @@ impl Server {
                 doc_id: doc_id.clone(),
                 body,
             })?,
-            _ => {
-                return Err(
-                    "Pass both 'anchor_start' and 'anchor_end', or neither.".to_owned(),
-                )
-            }
+            _ => return Err("Pass both 'anchor_start' and 'anchor_end', or neither.".to_owned()),
         };
         let engine = self.engine()?;
         let doc = engine
@@ -2480,7 +2468,8 @@ impl Server {
             let engine = self.engine()?;
             resolve_doc(engine, &raw)?.id.clone()
         };
-        let comment_id = resolve_doc_comment_id(self.engine()?, &doc_id, required_string(args, "comment")?)?;
+        let comment_id =
+            resolve_doc_comment_id(self.engine()?, &doc_id, required_string(args, "comment")?)?;
         let body = required_string(args, "body")?.trim().to_owned();
         let outcome = self.execute(maham_engine::Command::UpdateDocComment {
             doc_id: doc_id.clone(),
@@ -2500,7 +2489,8 @@ impl Server {
             let engine = self.engine()?;
             resolve_doc(engine, &raw)?.id.clone()
         };
-        let comment_id = resolve_doc_comment_id(self.engine()?, &doc_id, required_string(args, "comment")?)?;
+        let comment_id =
+            resolve_doc_comment_id(self.engine()?, &doc_id, required_string(args, "comment")?)?;
         let outcome = self.execute(maham_engine::Command::DeleteDocComment {
             doc_id: doc_id.clone(),
             comment_id,
@@ -2748,9 +2738,11 @@ impl Server {
             .goal(&goal_id)
             .cloned()
             .ok_or_else(|| "The Goal could not be reloaded.".to_owned())?;
-        let Some(index) = goal.targets.iter().rposition(|target| {
-            target.name.eq_ignore_ascii_case(name.trim())
-        }) else {
+        let Some(index) = goal
+            .targets
+            .iter()
+            .rposition(|target| target.name.eq_ignore_ascii_case(name.trim()))
+        else {
             return Err("The new goal target could not be found.".to_owned());
         };
         let mut targets = goal.targets.clone();
@@ -2951,9 +2943,7 @@ impl Server {
 
     fn task_restore(&mut self, args: &Value) -> Result<Value, String> {
         let trash_id = required_string(args, "trash_id")?.to_owned();
-        let outcome = self.execute(maham_engine::Command::RestoreTask {
-            trash_id,
-        })?;
+        let outcome = self.execute(maham_engine::Command::RestoreTask { trash_id })?;
         let task = match &outcome.task {
             Some(key) => self.reload_task(key).ok(),
             None => None,
@@ -2986,7 +2976,9 @@ impl Server {
             .and_then(Value::as_bool)
             .unwrap_or(false)
         {
-            return Err("Pass confirm: true to permanently delete everything in the trash.".to_owned());
+            return Err(
+                "Pass confirm: true to permanently delete everything in the trash.".to_owned(),
+            );
         }
         let outcome = self.execute(maham_engine::Command::EmptyTrash)?;
         Ok(json!({ "notice": outcome.notice }))
@@ -2999,12 +2991,10 @@ impl Server {
 
     fn trash_set_retention(&mut self, args: &Value) -> Result<Value, String> {
         let days = match args.get("days") {
-            None => {
-                return Err(
-                    "Missing 'days'. Pass a whole number of days, or null to keep trash indefinitely."
-                        .to_owned(),
-                )
-            }
+            None => return Err(
+                "Missing 'days'. Pass a whole number of days, or null to keep trash indefinitely."
+                    .to_owned(),
+            ),
             Some(Value::Null) => None,
             Some(value) => Some(
                 value
@@ -3037,7 +3027,9 @@ impl Server {
             (None, Some(path)) => std::fs::read_to_string(path)
                 .map_err(|error| format!("Could not read {path}: {error}"))?,
             (None, None) => {
-                return Err("Missing 'content' or 'path' with the export data to import.".to_owned())
+                return Err(
+                    "Missing 'content' or 'path' with the export data to import.".to_owned(),
+                )
             }
         };
         if let Some(kind) = optional_string(args, "kind") {
@@ -3047,10 +3039,8 @@ impl Server {
                     "Unknown import kind '{kind}' (use todoist, trello, or asana; for ClickUp JSON use format json)."
                 ));
             }
-            let outcome = self.execute(maham_engine::Command::ImportTasksNamed {
-                content,
-                kind,
-            })?;
+            let outcome =
+                self.execute(maham_engine::Command::ImportTasksNamed { content, kind })?;
             return Ok(json!({ "notice": outcome.notice }));
         }
         let format = match optional_string(args, "format") {
@@ -3063,15 +3053,16 @@ impl Server {
                     ))
                 }
             },
-            None => match path_extension.as_deref().map(str::to_ascii_lowercase).as_deref() {
+            None => match path_extension
+                .as_deref()
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
                 Some("csv") => ImportFormat::Csv,
                 _ => ImportFormat::Json,
             },
         };
-        let outcome = self.execute(maham_engine::Command::ImportTasks {
-            content,
-            format,
-        })?;
+        let outcome = self.execute(maham_engine::Command::ImportTasks { content, format })?;
         Ok(json!({ "notice": outcome.notice }))
     }
 
@@ -3142,9 +3133,7 @@ impl Server {
 
     fn export_workspace_zip(&mut self, args: &Value) -> Result<Value, String> {
         let destination = PathBuf::from(required_string(args, "destination")?);
-        let outcome = self.execute(maham_engine::Command::ExportWorkspaceZip {
-            destination,
-        })?;
+        let outcome = self.execute(maham_engine::Command::ExportWorkspaceZip { destination })?;
         Ok(json!({ "notice": outcome.notice }))
     }
 
@@ -3154,7 +3143,10 @@ impl Server {
             .and_then(Value::as_bool)
             .unwrap_or(false)
         {
-            return Err("Pass confirm: true to import a workspace ZIP over the current workspace.".to_owned());
+            return Err(
+                "Pass confirm: true to import a workspace ZIP over the current workspace."
+                    .to_owned(),
+            );
         }
         let path = PathBuf::from(required_string(args, "path")?);
         let outcome = self.execute(maham_engine::Command::ImportWorkspaceZip { path })?;
@@ -3163,17 +3155,13 @@ impl Server {
 
     fn export_calendar_ics(&mut self, args: &Value) -> Result<Value, String> {
         let destination = PathBuf::from(required_string(args, "destination")?);
-        let outcome = self.execute(maham_engine::Command::ExportCalendarIcs {
-            destination,
-        })?;
+        let outcome = self.execute(maham_engine::Command::ExportCalendarIcs { destination })?;
         Ok(json!({ "notice": outcome.notice }))
     }
 
     fn import_calendar_ics(&mut self, args: &Value) -> Result<Value, String> {
         let content = required_string(args, "content")?.to_owned();
-        let outcome = self.execute(maham_engine::Command::ImportCalendarIcs {
-            content,
-        })?;
+        let outcome = self.execute(maham_engine::Command::ImportCalendarIcs { content })?;
         Ok(json!({ "notice": outcome.notice }))
     }
 
@@ -3188,7 +3176,8 @@ impl Server {
             .workspace()
             .and_then(|info| info.root.clone())
             .ok_or_else(|| "Backups need a local workspace folder.".to_owned())?;
-        let backups = maham_engine::backup::list_backups(&root).map_err(|error| error.to_string())?;
+        let backups =
+            maham_engine::backup::list_backups(&root).map_err(|error| error.to_string())?;
         let list: Vec<Value> = backups
             .iter()
             .map(|backup| {
@@ -3213,9 +3202,7 @@ impl Server {
             return Err("Pass confirm: true to restore a backup over the workspace.".to_owned());
         }
         let name = required_string(args, "name")?.to_owned();
-        let outcome = self.execute(maham_engine::Command::RestoreBackup {
-            name: name.clone(),
-        })?;
+        let outcome = self.execute(maham_engine::Command::RestoreBackup { name: name.clone() })?;
         Ok(json!({ "restored": name, "notice": outcome.notice }))
     }
 
@@ -3261,8 +3248,7 @@ impl Server {
                 .sprints()
                 .iter()
                 .find(|sprint| {
-                    sprint.id.eq_ignore_ascii_case(&raw)
-                        || sprint.name.eq_ignore_ascii_case(&raw)
+                    sprint.id.eq_ignore_ascii_case(&raw) || sprint.name.eq_ignore_ascii_case(&raw)
                 })
                 .cloned()
                 .ok_or_else(|| format!("Sprint '{raw}' was not found."))?
@@ -3298,8 +3284,7 @@ impl Server {
                 .sprints()
                 .iter()
                 .find(|sprint| {
-                    sprint.id.eq_ignore_ascii_case(&raw)
-                        || sprint.name.eq_ignore_ascii_case(&raw)
+                    sprint.id.eq_ignore_ascii_case(&raw) || sprint.name.eq_ignore_ascii_case(&raw)
                 })
                 .map(|sprint| sprint.id.clone())
                 .ok_or_else(|| format!("Sprint '{raw}' was not found."))?
@@ -3347,7 +3332,11 @@ fn opt_string_arg(
         Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => {
             let trimmed = text.trim().to_owned();
-            Ok(if trimmed.is_empty() { None } else { Some(trimmed) })
+            Ok(if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            })
         }
         Some(_) => Err(format!("'{key}' must be a string or null.")),
     }
@@ -3362,11 +3351,7 @@ fn bool_arg(args: &Value, key: &str, current: bool) -> Result<bool, String> {
     }
 }
 
-fn string_list_arg(
-    args: &Value,
-    key: &str,
-    current: Vec<String>,
-) -> Result<Vec<String>, String> {
+fn string_list_arg(args: &Value, key: &str, current: Vec<String>) -> Result<Vec<String>, String> {
     match args.get(key) {
         None => Ok(current),
         Some(Value::Null) => Ok(Vec::new()),
@@ -3428,7 +3413,12 @@ fn parse_datetime(raw: &str, key: &str) -> Result<DateTime<Utc>, String> {
 }
 
 fn parse_status_kind(raw: &str) -> Result<Status, String> {
-    match raw.trim().to_ascii_lowercase().replace(['-', ' '], "_").as_str() {
+    match raw
+        .trim()
+        .to_ascii_lowercase()
+        .replace(['-', ' '], "_")
+        .as_str()
+    {
         "todo" | "to_do" | "open" | "not_started" | "pending" => Ok(Status::Todo),
         "in_progress" | "inprogress" | "doing" | "active" => Ok(Status::InProgress),
         "done" | "complete" | "completed" | "closed" => Ok(Status::Done),
@@ -3439,7 +3429,11 @@ fn parse_status_kind(raw: &str) -> Result<Status, String> {
 }
 
 fn parse_goal_target_kind(raw: &str) -> Result<GoalTargetKind, String> {
-    match raw.to_ascii_lowercase().replace(['-', ' ', '_'], "").as_str() {
+    match raw
+        .to_ascii_lowercase()
+        .replace(['-', ' ', '_'], "")
+        .as_str()
+    {
         "number" | "numeric" => Ok(GoalTargetKind::Number),
         "currency" | "money" => Ok(GoalTargetKind::Currency),
         "boolean" | "bool" | "truefalse" => Ok(GoalTargetKind::Boolean),

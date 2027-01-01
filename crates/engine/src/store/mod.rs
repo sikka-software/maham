@@ -52,7 +52,10 @@ pub enum StoreError {
         path: String,
         source: std::io::Error,
     },
-    Parse { path: String, message: String },
+    Parse {
+        path: String,
+        message: String,
+    },
     Unsupported(String),
 }
 

@@ -59,10 +59,10 @@ impl DateRangeValue {
         } else {
             (raw, raw)
         };
-        let start = NaiveDate::parse_from_str(start, "%Y-%m-%d")
-            .map_err(|_| DateRangeError::Invalid)?;
-        let end = NaiveDate::parse_from_str(end, "%Y-%m-%d")
-            .map_err(|_| DateRangeError::Invalid)?;
+        let start =
+            NaiveDate::parse_from_str(start, "%Y-%m-%d").map_err(|_| DateRangeError::Invalid)?;
+        let end =
+            NaiveDate::parse_from_str(end, "%Y-%m-%d").map_err(|_| DateRangeError::Invalid)?;
         if end < start {
             return Err(DateRangeError::Reversed);
         }
@@ -176,6 +176,9 @@ mod tests {
             Err(DateRangeError::Invalid)
         );
         assert_eq!(DateRangeValue::parse(""), Err(DateRangeError::Empty));
-        assert_eq!(DateRangeValue::parse("2026-13-01"), Err(DateRangeError::Invalid));
+        assert_eq!(
+            DateRangeValue::parse("2026-13-01"),
+            Err(DateRangeError::Invalid)
+        );
     }
 }

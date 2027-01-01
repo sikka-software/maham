@@ -569,7 +569,16 @@ pub fn search_workspace(
     limit: usize,
 ) -> SearchResults {
     search_workspace_inner(
-        query, tasks, docs, lists, spaces, goals, whiteboards, filters, limit, None,
+        query,
+        tasks,
+        docs,
+        lists,
+        spaces,
+        goals,
+        whiteboards,
+        filters,
+        limit,
+        None,
     )
 }
 
@@ -1374,7 +1383,8 @@ mod tests {
     fn metadata_matches_keep_task_snippets_in_body_bounds() {
         let mut task = Task::new("2026-12-19-general-notes", "General notes", Utc::now());
         task.body = "a".repeat(162);
-        task.comments.push(crate::model::Comment::new("x".repeat(100)));
+        task.comments
+            .push(crate::model::Comment::new("x".repeat(100)));
         task.comments.push(crate::model::Comment::new("task"));
         let results = search_workspace(
             "task",

@@ -45,8 +45,8 @@ pub use location::{field_display as location_display, LocationError, LocationVal
 pub use markdown::{parse_doc, parse_task, serialize_doc, serialize_task, MarkdownError};
 pub use model::{
     canonical_status_key, comment_mentions_person, day_delta, default_status_id, doc_copy_title,
-    doc_id_for, format_duration, format_rank, is_valid_list_key, is_valid_list_name, is_valid_task_id,
-    list_folder, list_key, list_key_in, list_name, list_space, list_subfolder,
+    doc_id_for, format_duration, format_rank, is_valid_list_key, is_valid_list_name,
+    is_valid_task_id, list_folder, list_key, list_key_in, list_name, list_space, list_subfolder,
     normalize_assignee_estimates, normalize_assignee_points, normalize_assignees, normalize_tags,
     parse_duration, resolved_field_value, shift_date, slugify, split_list_key, split_task_key,
     task_id_for, task_key, title_from_id, ActivityEntry, AssigneeEstimate, AssigneePoints,

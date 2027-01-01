@@ -282,7 +282,9 @@ fn run() -> Result<(), String> {
     let platform = LabPlatform {
         workspace: args.workspace.clone(),
         preferences,
-        fake_update: std::env::var("MAHAM_UI_FAKE_UPDATE").ok().filter(|tag| !tag.is_empty()),
+        fake_update: std::env::var("MAHAM_UI_FAKE_UPDATE")
+            .ok()
+            .filter(|tag| !tag.is_empty()),
         pending_update: None,
     };
 
@@ -522,10 +524,8 @@ fn run_script(
                     return Err("right_click_at expects X Y".to_owned());
                 };
                 let pos = egui::pos2(
-                    x.parse()
-                        .map_err(|_| "right_click_at: bad x".to_owned())?,
-                    y.parse()
-                        .map_err(|_| "right_click_at: bad y".to_owned())?,
+                    x.parse().map_err(|_| "right_click_at: bad x".to_owned())?,
+                    y.parse().map_err(|_| "right_click_at: bad y".to_owned())?,
                 );
                 harness.event(egui::Event::PointerMoved(pos));
                 for pressed in [true, false] {

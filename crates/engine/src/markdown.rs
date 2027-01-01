@@ -1043,17 +1043,12 @@ pub fn serialize_task(task: &Task) -> String {
         );
         let _ = writeln!(out, "  interval: {}", recurrence.interval.max(1));
         if !recurrence.weekdays.is_empty() {
-            let days: Vec<String> =
-                recurrence.weekdays.iter().map(u32::to_string).collect();
+            let days: Vec<String> = recurrence.weekdays.iter().map(u32::to_string).collect();
             let _ = writeln!(out, "  weekdays: [{}]", days.join(", "));
         }
         if recurrence.monthly_week > 0 {
             let _ = writeln!(out, "  monthly_week: {}", recurrence.monthly_week);
-            let _ = writeln!(
-                out,
-                "  monthly_weekday: {}",
-                recurrence.monthly_weekday
-            );
+            let _ = writeln!(out, "  monthly_weekday: {}", recurrence.monthly_weekday);
         }
         if let Some(ends_on) = recurrence.ends_on {
             let _ = writeln!(
@@ -1569,7 +1564,9 @@ mod tests {
         ];
         let mut state: u64 = 0x1234_5678_9abc_def0;
         let mut next = move || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             (state >> 33) as usize
         };
         for iteration in 0..30 {
@@ -1592,11 +1589,13 @@ mod tests {
             ];
             task.tags.sort();
             task.tags.dedup();
-            task.assignees =
-                vec![fragments[next() % fragments.len()].trim().to_owned()];
-            task.due_date = NaiveDate::from_ymd_opt(2026, 1 + (next() % 12) as u32, 1 + (next() % 28) as u32);
-            task.due_time = (next() % 3 == 0)
-                .then(|| chrono::NaiveTime::from_hms_opt((next() % 24) as u32, (next() % 60) as u32, 0).unwrap());
+            task.assignees = vec![fragments[next() % fragments.len()].trim().to_owned()];
+            task.due_date =
+                NaiveDate::from_ymd_opt(2026, 1 + (next() % 12) as u32, 1 + (next() % 28) as u32);
+            task.due_time = (next() % 3 == 0).then(|| {
+                chrono::NaiveTime::from_hms_opt((next() % 24) as u32, (next() % 60) as u32, 0)
+                    .unwrap()
+            });
             task.fields.insert(
                 "note".to_owned(),
                 crate::model::FieldValue::Text(fragments[next() % fragments.len()].to_owned()),
@@ -1611,11 +1610,14 @@ mod tests {
             );
             task.fields.insert(
                 "labels".to_owned(),
-                crate::model::FieldValue::List(vec![fragments[next() % fragments.len()].to_owned()]),
+                crate::model::FieldValue::List(
+                    vec![fragments[next() % fragments.len()].to_owned()],
+                ),
             );
             let text = serialize_task(&task);
-            let parsed = parse_task(&text, &task.id)
-                .unwrap_or_else(|err| panic!("iteration {iteration} failed to parse: {err}\n{text}"));
+            let parsed = parse_task(&text, &task.id).unwrap_or_else(|err| {
+                panic!("iteration {iteration} failed to parse: {err}\n{text}")
+            });
             assert_eq!(parsed, task, "iteration {iteration}\n{text}");
         }
     }

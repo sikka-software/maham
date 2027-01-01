@@ -314,9 +314,7 @@ fn char_count(text: &str, byte_index: usize) -> usize {
 fn block_strings(text: &str) -> Vec<String> {
     text_blocks(text)
         .into_iter()
-        .map(|(start, end)| {
-            text[char_to_byte(text, start)..char_to_byte(text, end)].to_owned()
-        })
+        .map(|(start, end)| text[char_to_byte(text, start)..char_to_byte(text, end)].to_owned())
         .collect()
 }
 
@@ -451,7 +449,8 @@ mod tests {
 
     #[test]
     fn text_blocks_split_on_blank_lines() {
-        let text = "Intro paragraph\nstill intro\n\n- [ ] Task one\n- [ ] Task two\n\n\n> Quote line\n";
+        let text =
+            "Intro paragraph\nstill intro\n\n- [ ] Task one\n- [ ] Task two\n\n\n> Quote line\n";
         let blocks = text_blocks(text);
         assert_eq!(blocks.len(), 3);
         let first = &text[char_to_byte(text, blocks[0].0)..char_to_byte(text, blocks[0].1)];
@@ -492,7 +491,10 @@ mod tests {
         let text = "First para\n\nSecond para\n\nThird para";
         // Collapsed caret selects its block, in either direction.
         assert_eq!(extend_block_selection(text, (3, 3), true), Some((0, 10)));
-        assert_eq!(extend_block_selection(text, (15, 15), false), Some((12, 23)));
+        assert_eq!(
+            extend_block_selection(text, (15, 15), false),
+            Some((12, 23))
+        );
         // Repeating grows by whole blocks; ends are exclusive of blanks.
         assert_eq!(extend_block_selection(text, (0, 10), true), Some((0, 23)));
         assert_eq!(extend_block_selection(text, (0, 23), true), Some((0, 35)));

@@ -1066,9 +1066,7 @@ pub(crate) fn cell_copy_text(
             .unwrap_or_default(),
         other => maham_engine::field_id_from_column(other)
             .and_then(|id| layout.field(id))
-            .map(|field| {
-                crate::columns::field_value_text(task, field, &layout.fields, all_tasks)
-            })
+            .map(|field| crate::columns::field_value_text(task, field, &layout.fields, all_tasks))
             .unwrap_or_default(),
     }
 }
@@ -1421,8 +1419,14 @@ pub fn row(
                         result.context_action = Some(RowContextAction::AdvanceStatus);
                         ui.close();
                     }
-                    if widgets::menu_item(ui, tokens, Icon::Trophy, "Track as goal", tokens.text_muted)
-                        .clicked()
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Trophy,
+                        "Track as goal",
+                        tokens.text_muted,
+                    )
+                    .clicked()
                     {
                         result.context_action = Some(RowContextAction::TrackGoal);
                         ui.close();
@@ -1514,8 +1518,7 @@ pub fn row(
                 );
             }
             if let Some((row_lo, row_hi, col_lo, col_hi)) = cell_range {
-                if (row_lo..=row_hi).contains(&row_index)
-                    && (col_lo..=col_hi).contains(&slot_index)
+                if (row_lo..=row_hi).contains(&row_index) && (col_lo..=col_hi).contains(&slot_index)
                 {
                     clip.rect_filled(
                         cell.shrink2(vec2(1.0, 1.0)),
@@ -1837,10 +1840,7 @@ pub fn row(
                     }
                 }
                 COL_RANK => {
-                    let label = task
-                        .rank
-                        .map(format_rank)
-                        .unwrap_or_else(|| "—".to_owned());
+                    let label = task.rank.map(format_rank).unwrap_or_else(|| "—".to_owned());
                     clip.text(
                         pos2(inner.left(), cell.center().y),
                         Align2::LEFT_CENTER,
@@ -2542,10 +2542,7 @@ fn draw_field(
                 result.toggle_field = Some((field.id.clone(), !checked));
             }
         }
-        FieldKind::Number
-        | FieldKind::Currency
-        | FieldKind::Formula
-        | FieldKind::Rollup => {
+        FieldKind::Number | FieldKind::Currency | FieldKind::Formula | FieldKind::Rollup => {
             let text = value
                 .and_then(FieldValue::as_number)
                 .map(|number| {
@@ -3084,11 +3081,20 @@ mod tests {
         task.fields
             .insert("estimate".to_owned(), FieldValue::Number(3.0));
 
-        assert_eq!(cell_copy_text(&task, COL_TITLE, &layout, &[]), "Sample task");
-        assert_eq!(cell_copy_text(&task, COL_STATUS, &layout, &[]), "In progress");
+        assert_eq!(
+            cell_copy_text(&task, COL_TITLE, &layout, &[]),
+            "Sample task"
+        );
+        assert_eq!(
+            cell_copy_text(&task, COL_STATUS, &layout, &[]),
+            "In progress"
+        );
         assert_eq!(cell_copy_text(&task, COL_PRIORITY, &layout, &[]), "High");
         assert_eq!(cell_copy_text(&task, COL_TAGS, &layout, &[]), "alpha, beta");
-        assert_eq!(cell_copy_text(&task, COL_DUE_DATE, &layout, &[]), "2026-12-09");
+        assert_eq!(
+            cell_copy_text(&task, COL_DUE_DATE, &layout, &[]),
+            "2026-12-09"
+        );
         assert_eq!(cell_copy_text(&task, "field:estimate", &layout, &[]), "3");
     }
 

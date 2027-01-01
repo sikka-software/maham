@@ -183,9 +183,7 @@ impl SpaceOverview {
                 for folder in &folders {
                     let folder_lists = lists
                         .iter()
-                        .filter(|list| {
-                            list_folder(list).as_deref() == Some(list_name(folder))
-                        })
+                        .filter(|list| list_folder(list).as_deref() == Some(list_name(folder)))
                         .count();
                     ui.horizontal(|ui| {
                         widgets::paint_icon(

@@ -921,9 +921,8 @@ impl WhiteboardsPage {
                 Id::unique(("whiteboard-layers-btn", board.id.clone())),
                 Sense::click(),
             );
-            layers_btn.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Layers")
-            });
+            layers_btn
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Layers"));
             painter.rect_filled(
                 layers_rect,
                 CornerRadius::same(RADIUS_LG),
@@ -996,10 +995,7 @@ impl WhiteboardsPage {
                                     };
                                     let is_selected =
                                         self.selected.as_deref() == Some(node.id.as_str());
-                                    if ui
-                                        .selectable_label(is_selected, label)
-                                        .clicked()
-                                    {
+                                    if ui.selectable_label(is_selected, label).clicked() {
                                         select = Some(node.id.clone());
                                     }
                                     if ui
@@ -1023,8 +1019,7 @@ impl WhiteboardsPage {
                                         .on_hover_text("Toggle locked")
                                         .clicked()
                                     {
-                                        lock_toggle =
-                                            Some((node.id.clone(), !node.locked));
+                                        lock_toggle = Some((node.id.clone(), !node.locked));
                                     }
                                 });
                             }
@@ -1073,8 +1068,16 @@ impl WhiteboardsPage {
             }
             if let Some(mode) = align_mode {
                 if let Some(selected_id) = self.selected.clone() {
-                    let min_x = board.nodes.iter().map(|n| n.x).fold(f32::INFINITY, f32::min);
-                    let min_y = board.nodes.iter().map(|n| n.y).fold(f32::INFINITY, f32::min);
+                    let min_x = board
+                        .nodes
+                        .iter()
+                        .map(|n| n.x)
+                        .fold(f32::INFINITY, f32::min);
+                    let min_y = board
+                        .nodes
+                        .iter()
+                        .map(|n| n.y)
+                        .fold(f32::INFINITY, f32::min);
                     let max_x = board
                         .nodes
                         .iter()
@@ -1085,9 +1088,7 @@ impl WhiteboardsPage {
                         .iter()
                         .map(|n| n.y + n.h)
                         .fold(f32::NEG_INFINITY, f32::max);
-                    if let Some(node) =
-                        board.nodes.iter_mut().find(|node| node.id == selected_id)
-                    {
+                    if let Some(node) = board.nodes.iter_mut().find(|node| node.id == selected_id) {
                         match mode {
                             "left" => node.x = min_x,
                             "center" => node.x = (min_x + max_x - node.w) / 2.0,
@@ -1378,7 +1379,9 @@ impl WhiteboardsPage {
                 }
             }
             if canvas_response.drag_stopped() {
-                if matches!(self.tool, Tool::Pen | Tool::Highlighter) && self.stroke_draft.len() >= 2 {
+                if matches!(self.tool, Tool::Pen | Tool::Highlighter)
+                    && self.stroke_draft.len() >= 2
+                {
                     let points = std::mem::take(&mut self.stroke_draft);
                     let min_x = points.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
                     let min_y = points.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
@@ -1484,19 +1487,21 @@ impl WhiteboardsPage {
                     .textures
                     .entry(path.clone())
                     .or_insert_with(|| {
-                        engine.read_asset(&path).ok().and_then(|bytes| {
-                            image::load_from_memory(&bytes).ok()
-                        }).map(|img| {
-                            let rgba = img.to_rgba8();
-                            ui.ctx().load_texture(
-                                path.clone(),
-                                egui::ColorImage::from_rgba_unmultiplied(
-                                    [rgba.width() as usize, rgba.height() as usize],
-                                    rgba.as_raw(),
-                                ),
-                                egui::TextureOptions::LINEAR,
-                            )
-                        })
+                        engine
+                            .read_asset(&path)
+                            .ok()
+                            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+                            .map(|img| {
+                                let rgba = img.to_rgba8();
+                                ui.ctx().load_texture(
+                                    path.clone(),
+                                    egui::ColorImage::from_rgba_unmultiplied(
+                                        [rgba.width() as usize, rgba.height() as usize],
+                                        rgba.as_raw(),
+                                    ),
+                                    egui::TextureOptions::LINEAR,
+                                )
+                            })
                     })
                     .clone();
                 if let Some(texture) = texture {
@@ -1719,7 +1724,10 @@ impl WhiteboardsPage {
         }
         let box_size = egui::vec2(180.0, 120.0);
         let rect = Rect::from_min_size(
-            egui::pos2(canvas.right() - box_size.x - 10.0, canvas.bottom() - box_size.y - 10.0),
+            egui::pos2(
+                canvas.right() - box_size.x - 10.0,
+                canvas.bottom() - box_size.y - 10.0,
+            ),
             box_size,
         );
         let painter = ui.painter();
@@ -1732,7 +1740,10 @@ impl WhiteboardsPage {
         );
         let scale = (box_size.x / (max.x - min.x)).min(box_size.y / (max.y - min.y));
         let to_map = |x: f32, y: f32| {
-            egui::pos2(rect.left() + (x - min.x) * scale, rect.top() + (y - min.y) * scale)
+            egui::pos2(
+                rect.left() + (x - min.x) * scale,
+                rect.top() + (y - min.y) * scale,
+            )
         };
         for node in &board.nodes {
             let top_left = to_map(node.x, node.y);
@@ -1746,7 +1757,10 @@ impl WhiteboardsPage {
                 color,
             );
         }
-        let view_rect = Rect::from_min_max(to_map(view_min.x, view_min.y), to_map(view_max.x, view_max.y));
+        let view_rect = Rect::from_min_max(
+            to_map(view_min.x, view_min.y),
+            to_map(view_max.x, view_max.y),
+        );
         painter.rect_stroke(
             view_rect.intersect(rect),
             CornerRadius::same(3),

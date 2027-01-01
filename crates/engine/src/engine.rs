@@ -85,7 +85,10 @@ impl RollupCache {
                 continue;
             }
             if let Some(parent) = &task.parent {
-                children.entry(parent.clone()).or_default().push((key, task.is_done()));
+                children
+                    .entry(parent.clone())
+                    .or_default()
+                    .push((key, task.is_done()));
             }
         }
         Self {
@@ -1751,14 +1754,7 @@ impl Engine {
     pub fn counts(&self) -> Counts {
         let today = self.today();
         let mut slot = self.stats_cache.borrow_mut();
-        Self::ensure_stats_cache(
-            &mut slot,
-            &self.tasks,
-            &self.lists,
-            self.revision,
-            today,
-        )
-        .counts
+        Self::ensure_stats_cache(&mut slot, &self.tasks, &self.lists, self.revision, today).counts
     }
 
     /// Counts restricted to the active list scope, for headers.
@@ -16799,7 +16795,12 @@ fn compare_single_column(
         );
     }
     if sort.column == COL_RANK {
-        return compare_optional(a.rank.as_ref(), b.rank.as_ref(), |a, b| a.total_cmp(b), descending);
+        return compare_optional(
+            a.rank.as_ref(),
+            b.rank.as_ref(),
+            |a, b| a.total_cmp(b),
+            descending,
+        );
     }
     if let Some(field) =
         crate::view::field_id_from_column(&sort.column).and_then(|id| config.field(id))
@@ -21907,7 +21908,10 @@ mod tests {
             })
             .unwrap();
         let goal = engine.goal(&id).unwrap();
-        assert_eq!(goal.targets[0].linked_list.as_deref(), Some(list_key.as_str()));
+        assert_eq!(
+            goal.targets[0].linked_list.as_deref(),
+            Some(list_key.as_str())
+        );
         assert!(!goal.targets[0].include_subtasks);
         assert_eq!(engine.goal_target_values(&goal.targets[0]), (1.0, 2.0));
         assert!((engine.goal_progress(goal) - 0.5).abs() < 0.01);
@@ -21915,7 +21919,10 @@ mod tests {
         let mut reopened = Engine::new();
         reopened.open_workspace(dir.path().to_path_buf()).unwrap();
         let goal = reopened.goal(&id).unwrap();
-        assert_eq!(goal.targets[0].linked_list.as_deref(), Some(list_key.as_str()));
+        assert_eq!(
+            goal.targets[0].linked_list.as_deref(),
+            Some(list_key.as_str())
+        );
         assert!(!goal.targets[0].include_subtasks);
         assert!((reopened.goal_progress(goal) - 0.5).abs() < 0.01);
     }

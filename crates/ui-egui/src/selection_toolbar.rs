@@ -57,7 +57,10 @@ pub fn show_selection_toolbar(
     let width = if include_subtask { 300.0 } else { 248.0 };
     let height = 44.0;
     let mut pos = Pos2::new(anchor.x - width / 2.0, anchor.y - height - 10.0);
-    pos.x = pos.x.clamp(screen.left() + 8.0, (screen.right() - width - 8.0).max(screen.left() + 8.0));
+    pos.x = pos.x.clamp(
+        screen.left() + 8.0,
+        (screen.right() - width - 8.0).max(screen.left() + 8.0),
+    );
     if pos.y < screen.top() + 8.0 {
         pos.y = anchor.y + 24.0;
     }
@@ -107,11 +110,7 @@ pub fn show_selection_toolbar(
                                 false,
                             );
                             response.widget_info(|| {
-                                egui::WidgetInfo::labeled(
-                                    egui::Role::Button,
-                                    true,
-                                    format.name(),
-                                )
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, format.name())
                             });
                             if response.clicked() {
                                 chosen = Some(*format);
