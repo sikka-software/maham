@@ -38,6 +38,8 @@ mod table;
 mod tags;
 mod task_types;
 mod team;
+#[cfg(test)]
+mod text_bidi_tests;
 mod theme;
 mod whiteboards;
 mod widgets;

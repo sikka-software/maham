@@ -6,12 +6,11 @@ use egui::{
     RichText, TextEdit, Ui,
 };
 use maham_engine::{
-    field_id_from_column, format_duration, parse_duration, ColumnConfig, Engine, FieldDef,
-    FieldKind, FieldSpec, FieldValue, LocationValue, Priority, TaskPatch, WorkspaceConfig,
-    COL_ASSIGNEE, COL_CLOSED_AT, COL_CREATED_AT, COL_CREATED_BY, COL_CUSTOM_ID, COL_DUE_DATE,
-    COL_LIST,
-    COL_PRIORITY, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS, COL_TASK_TYPE, COL_TIME_ESTIMATE,
-    COL_TITLE, COL_UPDATED_AT, COL_WATCHERS,
+    field_id_from_column, format_duration, format_rank, parse_duration, ColumnConfig, Engine,
+    FieldDef, FieldKind, FieldSpec, FieldValue, LocationValue, Priority, TaskPatch,
+    WorkspaceConfig, COL_ASSIGNEE, COL_CLOSED_AT, COL_CREATED_AT, COL_CREATED_BY, COL_CUSTOM_ID,
+    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_RANK, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS,
+    COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_UPDATED_AT, COL_WATCHERS,
 };
 
 use crate::fonts;
@@ -859,10 +858,13 @@ fn field_row(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, visible: boo
         egui::Color32::TRANSPARENT,
     );
     let mut clip = ui.painter().clone();
-    clip.set_clip_rect(egui::Rect::from_min_max(
-        pos2(rect.left() + 24.0, rect.top()),
-        pos2(rect.right() - 44.0, rect.bottom()),
-    ));
+    clip.set_clip_rect(
+        egui::Rect::from_min_max(
+            pos2(rect.left() + 24.0, rect.top()),
+            pos2(rect.right() - 44.0, rect.bottom()),
+        )
+        .intersect(ui.clip_rect()),
+    );
     clip.text(
         pos2(rect.left() + 24.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -922,6 +924,7 @@ fn field_icon(id: &str, field: Option<&FieldDef>) -> Icon {
         COL_WATCHERS => Icon::Eye,
         COL_DUE_DATE => Icon::Calendar,
         COL_PRIORITY => Icon::Flag,
+        COL_RANK => Icon::Sliders,
         COL_STATUS => Icon::Circle,
         COL_TASK_TYPE => Icon::Layers,
         "comments" => Icon::Comment,
@@ -1235,6 +1238,7 @@ impl CellEditorState {
                 .effective_sprint_points()
                 .map(|points| points.to_string())
                 .unwrap_or_default(),
+            COL_RANK => task.rank.map(format_rank).unwrap_or_default(),
             COL_STATUS | COL_PRIORITY | COL_CREATED_AT | COL_CREATED_BY | COL_CUSTOM_ID
             | COL_UPDATED_AT | COL_CLOSED_AT => String::new(),
             _ => match field {
@@ -1383,6 +1387,57 @@ impl CellEditorState {
                                             None
                                         }
                                     },
+                                    EditorButtons::Cancel => Some(CellEditorAction::Close),
+                                    EditorButtons::None => None,
+                                };
+                            }
+                            COL_RANK => {
+                                let field = self
+                                    .text_input(ui, "10")
+                                    .accessible_name("Rank");
+                                if focus_editor {
+                                    field.request_focus();
+                                }
+                                ui.label(
+                                    RichText::new(
+                                        "Numeric importance / order; higher is more important. Leave empty to clear.",
+                                    )
+                                    .font(fonts::regular(9.5))
+                                    .color(tokens.text_faint),
+                                );
+                                if let Some(error) = &self.error {
+                                    ui.label(
+                                        RichText::new(error)
+                                            .font(fonts::regular(10.0))
+                                            .color(tokens.danger),
+                                    );
+                                }
+                                action = match self.buttons(ui, tokens) {
+                                    EditorButtons::Save => {
+                                        let text = self.draft.trim();
+                                        let parsed = if text.is_empty() {
+                                            Some(None)
+                                        } else {
+                                            text.parse::<f64>()
+                                                .ok()
+                                                .filter(|value| value.is_finite())
+                                                .map(Some)
+                                        };
+                                        match parsed {
+                                            Some(value) => Some(CellEditorAction::UpdateTask {
+                                                key: self.key.clone(),
+                                                patch: TaskPatch {
+                                                    rank: Some(value),
+                                                    ..Default::default()
+                                                },
+                                            }),
+                                            None => {
+                                                self.error =
+                                                    Some("Enter a number like 10.".to_owned());
+                                                None
+                                            }
+                                        }
+                                    }
                                     EditorButtons::Cancel => Some(CellEditorAction::Close),
                                     EditorButtons::None => None,
                                 };
@@ -1540,7 +1595,7 @@ impl CellEditorState {
                             }
                             COL_CUSTOM_ID => {
                                 ui.label(
-                                    RichText::new("Custom ID is read-only.")
+                                    RichText::new("Task ID is read-only.")
                                         .font(fonts::regular(11.0))
                                         .color(tokens.text_muted),
                                 );

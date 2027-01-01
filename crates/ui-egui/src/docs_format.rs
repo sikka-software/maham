@@ -775,6 +775,745 @@ fn render_callout(
     ui.add_space(SPACE_2);
 }
 
+/// One character's visual style in the live Markdown editor.
+#[derive(Clone, PartialEq)]
+struct LiveStyle {
+    size: f32,
+    bold: bool,
+    italic: bool,
+    strike: bool,
+    underline: bool,
+    mono: bool,
+    hidden: bool,
+    color: Color32,
+    background: Option<Color32>,
+}
+
+impl LiveStyle {
+    fn body(tokens: &Tokens) -> Self {
+        Self {
+            size: 13.5,
+            bold: false,
+            italic: false,
+            strike: false,
+            underline: false,
+            mono: false,
+            hidden: false,
+            color: tokens.text_muted,
+            background: None,
+        }
+    }
+
+    fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct LiveRun {
+    text: String,
+    style: LiveStyle,
+}
+
+fn push_live_char(runs: &mut Vec<LiveRun>, ch: char, style: &LiveStyle) {
+    if let Some(last) = runs.last_mut() {
+        if &last.style == style {
+            last.text.push(ch);
+            return;
+        }
+    }
+    runs.push(LiveRun {
+        text: ch.to_string(),
+        style: style.clone(),
+    });
+}
+
+fn live_text_format(style: &LiveStyle, tokens: &Tokens, base_line_height: f32) -> TextFormat {
+    if style.hidden {
+        return TextFormat {
+            font_id: FontId::proportional(0.1),
+            color: Color32::TRANSPARENT,
+            line_height: Some(base_line_height),
+            ..Default::default()
+        };
+    }
+    let font_id = if style.mono {
+        FontId::monospace(style.size * 0.94)
+    } else if style.bold {
+        fonts::semibold(style.size)
+    } else {
+        fonts::regular(style.size)
+    };
+    TextFormat {
+        font_id,
+        color: style.color,
+        background: style.background.unwrap_or(Color32::TRANSPARENT),
+        italics: style.italic,
+        underline: if style.underline {
+            Stroke::new(1.0, tokens.info)
+        } else {
+            Stroke::NONE
+        },
+        strikethrough: if style.strike {
+            Stroke::new(1.0, style.color)
+        } else {
+            Stroke::NONE
+        },
+        ..Default::default()
+    }
+}
+
+/// Builds the layout used by the live Doc editor.
+///
+/// The editable buffer stays plain Markdown, so Docs remain portable. The
+/// layout replaces marker characters with zero-width hidden characters and
+/// styles the surrounding text, so what the writer sees while typing is the
+/// formatted heading, emphasis, code, list, task, quote, or link. Every source
+/// character maps to exactly one character in the resulting galley, which
+/// keeps egui's cursor and selection indices aligned with the Markdown buffer.
+pub fn live_layout_job(
+    body: &str,
+    tokens: &Tokens,
+    mentions: &[Mention],
+    wrap_width: f32,
+    base_line_height: f32,
+) -> LayoutJob {
+    let mut runs: Vec<LiveRun> = Vec::new();
+    let mut in_fence = false;
+    for segment in body.split_inclusive('\n') {
+        let (line, newline) = match segment.strip_suffix('\n') {
+            Some(line) => (line, true),
+            None => (segment, false),
+        };
+        let chars: Vec<char> = line.chars().collect();
+        let count = chars.len();
+        let indent = chars
+            .iter()
+            .position(|ch| !ch.is_whitespace())
+            .unwrap_or(count);
+        let trimmed: String = chars[indent..].iter().collect();
+
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            let hidden = LiveStyle::body(tokens).hidden();
+            for ch in &chars {
+                push_live_char(&mut runs, *ch, &hidden);
+            }
+            if newline {
+                push_live_char(&mut runs, '\n', &LiveStyle::body(tokens));
+            }
+            continue;
+        }
+        if in_fence {
+            let mut style = LiveStyle::body(tokens);
+            style.size = 12.5;
+            style.mono = true;
+            style.background = Some(tokens.panel_alt);
+            for ch in &chars {
+                push_live_char(&mut runs, *ch, &style);
+            }
+            if newline {
+                push_live_char(&mut runs, '\n', &LiveStyle::body(tokens));
+            }
+            continue;
+        }
+
+        let base = LiveStyle::body(tokens);
+        let mut display = chars;
+        let mut styles = vec![base.clone(); count];
+
+        if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+            let rule = LiveStyle {
+                color: tokens.text_muted,
+                ..base.clone()
+            };
+            for index in indent..count {
+                if display[index] != ' ' {
+                    display[index] = '─';
+                    styles[index] = rule.clone();
+                }
+            }
+        } else if let Some((level, prefix_len)) = live_heading_prefix(&display, indent) {
+            let size = match level {
+                1 => 24.0,
+                2 => 20.0,
+                3 => 17.0,
+                _ => 15.0,
+            };
+            let heading = LiveStyle {
+                size,
+                bold: true,
+                color: tokens.text,
+                ..base.clone()
+            };
+            let hidden = base.clone().hidden();
+            for index in indent..(indent + prefix_len).min(count) {
+                styles[index] = hidden.clone();
+            }
+            let content_start = (indent + prefix_len).min(count);
+            for style in &mut styles[content_start..count] {
+                *style = heading.clone();
+            }
+            parse_live_inline(
+                &mut display,
+                &mut styles,
+                content_start,
+                count,
+                &heading,
+                tokens,
+                mentions,
+            );
+        } else if let Some((checked, prefix_len)) = live_task_prefix(&display, indent) {
+            display[indent] = if checked { '☑' } else { '☐' };
+            styles[indent] = LiveStyle {
+                size: 14.0,
+                bold: true,
+                color: if checked {
+                    tokens.accent
+                } else {
+                    tokens.text_faint
+                },
+                ..base.clone()
+            };
+            let hidden = base.clone().hidden();
+            for index in (indent + 1)..(indent + prefix_len.saturating_sub(1)).min(count) {
+                styles[index] = hidden.clone();
+            }
+            let content_start = (indent + prefix_len).min(count);
+            let content_style = LiveStyle {
+                color: if checked {
+                    tokens.text_faint
+                } else {
+                    tokens.text_muted
+                },
+                ..base.clone()
+            };
+            for style in &mut styles[content_start..count] {
+                *style = content_style.clone();
+            }
+            parse_live_inline(
+                &mut display,
+                &mut styles,
+                content_start,
+                count,
+                &content_style,
+                tokens,
+                mentions,
+            );
+        } else if live_bullet_prefix(&display, indent) {
+            display[indent] = '•';
+            styles[indent] = LiveStyle {
+                bold: true,
+                color: tokens.accent,
+                ..base.clone()
+            };
+            let content_start = (indent + 2).min(count);
+            for style in &mut styles[content_start..count] {
+                *style = base.clone();
+            }
+            parse_live_inline(
+                &mut display,
+                &mut styles,
+                content_start,
+                count,
+                &base,
+                tokens,
+                mentions,
+            );
+        } else if let Some((number_end, content_start)) = live_numbered_prefix(&display, indent) {
+            let accent = LiveStyle {
+                color: tokens.accent,
+                ..base.clone()
+            };
+            for style in &mut styles[indent..=number_end.min(count.saturating_sub(1))] {
+                *style = accent.clone();
+            }
+            for style in &mut styles[content_start.min(count)..count] {
+                *style = base.clone();
+            }
+            parse_live_inline(
+                &mut display,
+                &mut styles,
+                content_start.min(count),
+                count,
+                &base,
+                tokens,
+                mentions,
+            );
+        } else if live_quote_prefix(&display, indent) {
+            display[indent] = '▍';
+            styles[indent] = LiveStyle {
+                color: tokens.accent,
+                ..base.clone()
+            };
+            let content_start = if display.get(indent + 1) == Some(&' ') {
+                indent + 2
+            } else {
+                indent + 1
+            }
+            .min(count);
+            for style in &mut styles[content_start..count] {
+                *style = base.clone();
+            }
+            parse_live_inline(
+                &mut display,
+                &mut styles,
+                content_start,
+                count,
+                &base,
+                tokens,
+                mentions,
+            );
+        } else if trimmed.starts_with('|')
+            && trimmed.ends_with('|')
+            && trimmed.matches('|').count() > 1
+        {
+            let separator = trimmed.chars().all(|ch| matches!(ch, '|' | '-' | ':' | ' '))
+                && trimmed.contains('-');
+            if separator {
+                let rule = LiveStyle {
+                    color: tokens.border,
+                    ..base.clone()
+                };
+                for index in indent..count {
+                    display[index] = match display[index] {
+                        '|' => '│',
+                        '-' => '─',
+                        other => other,
+                    };
+                    styles[index] = rule.clone();
+                }
+            } else {
+                let pipe = LiveStyle {
+                    color: tokens.text_faint,
+                    ..base.clone()
+                };
+                for index in indent..count {
+                    if display[index] == '|' {
+                        styles[index] = pipe.clone();
+                    }
+                }
+                parse_live_inline(
+                    &mut display,
+                    &mut styles,
+                    indent,
+                    count,
+                    &base,
+                    tokens,
+                    mentions,
+                );
+            }
+        } else {
+            parse_live_inline(
+                &mut display,
+                &mut styles,
+                indent,
+                count,
+                &base,
+                tokens,
+                mentions,
+            );
+        }
+
+        for index in 0..count {
+            push_live_char(&mut runs, display[index], &styles[index]);
+        }
+        if newline {
+            push_live_char(&mut runs, '\n', &LiveStyle::body(tokens));
+        }
+    }
+
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    job.keep_trailing_whitespace = true;
+    for run in runs {
+        let format = live_text_format(&run.style, tokens, base_line_height);
+        job.append(&run.text, 0.0, format);
+    }
+    job
+}
+
+fn live_heading_prefix(chars: &[char], indent: usize) -> Option<(u8, usize)> {
+    let mut hashes = 0usize;
+    while indent + hashes < chars.len() && chars[indent + hashes] == '#' && hashes < 7 {
+        hashes += 1;
+    }
+    if hashes == 0 || hashes > 6 {
+        return None;
+    }
+    if chars.get(indent + hashes) == Some(&' ') {
+        Some((hashes as u8, hashes + 1))
+    } else {
+        None
+    }
+}
+
+fn live_task_prefix(chars: &[char], indent: usize) -> Option<(bool, usize)> {
+    if chars.get(indent) != Some(&'-')
+        || chars.get(indent + 1) != Some(&' ')
+        || chars.get(indent + 2) != Some(&'[')
+        || chars.get(indent + 4) != Some(&']')
+        || chars.get(indent + 5) != Some(&' ')
+    {
+        return None;
+    }
+    match chars.get(indent + 3) {
+        Some(' ') => Some((false, 6)),
+        Some('x') | Some('X') => Some((true, 6)),
+        _ => None,
+    }
+}
+
+fn live_bullet_prefix(chars: &[char], indent: usize) -> bool {
+    matches!(chars.get(indent), Some('-' | '*')) && chars.get(indent + 1) == Some(&' ')
+}
+
+fn live_numbered_prefix(chars: &[char], indent: usize) -> Option<(usize, usize)> {
+    let mut cursor = indent;
+    while chars.get(cursor).is_some_and(|ch| ch.is_ascii_digit()) {
+        cursor += 1;
+    }
+    if cursor == indent {
+        return None;
+    }
+    if matches!(chars.get(cursor), Some('.' | ')')) && chars.get(cursor + 1) == Some(&' ') {
+        Some((cursor, cursor + 2))
+    } else {
+        None
+    }
+}
+
+fn live_quote_prefix(chars: &[char], indent: usize) -> bool {
+    chars.get(indent) == Some(&'>')
+        && (chars.len() == indent + 1 || chars.get(indent + 1) == Some(&' '))
+}
+
+fn live_hide(styles: &mut [LiveStyle], from: usize, to: usize, base: &LiveStyle) {
+    let len = styles.len();
+    let hidden = base.clone().hidden();
+    if from >= to {
+        return;
+    }
+    for style in &mut styles[from.min(len)..to.min(len)] {
+        *style = hidden.clone();
+    }
+}
+
+fn live_fill(styles: &mut [LiveStyle], from: usize, to: usize, style: &LiveStyle) {
+    let len = styles.len();
+    if from >= to {
+        return;
+    }
+    for target in &mut styles[from.min(len)..to.min(len)] {
+        *target = style.clone();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn parse_live_inline(
+    display: &mut [char],
+    styles: &mut [LiveStyle],
+    start: usize,
+    end: usize,
+    base: &LiveStyle,
+    tokens: &Tokens,
+    mentions: &[Mention],
+) {
+    let mut index = start;
+    while index < end {
+        let ch = display[index];
+        if ch == '@' {
+            let previous = if index > start {
+                Some(display[index - 1])
+            } else {
+                None
+            };
+            if docs_slash::mention_boundary(previous) {
+                let rest: String = display[index..end].iter().collect();
+                if let Some(hit) = docs_slash::mention_at(&rest, mentions) {
+                    let len = rest[..hit.byte_len].chars().count();
+                    let color =
+                        crate::theme::parse_color(&hit.color).unwrap_or(tokens.accent);
+                    let mention = LiveStyle {
+                        bold: true,
+                        color,
+                        ..base.clone()
+                    };
+                    live_fill(styles, index, (index + len).min(end), &mention);
+                    index += len.max(1);
+                    continue;
+                }
+            }
+            index += 1;
+            continue;
+        }
+
+        if ch == '<' && matches_slice(display, index, end, &['<', 'u', '>']) {
+            if let Some(close) = find_pattern(display, index + 3, end, &['<', '/', 'u', '>']) {
+                let inner_start = index + 3;
+                live_hide(styles, index, inner_start, base);
+                live_hide(styles, close, close + 4, base);
+                let underlined = LiveStyle {
+                    underline: true,
+                    ..base.clone()
+                };
+                live_fill(styles, inner_start, close, &underlined);
+                parse_live_inline(
+                    display,
+                    styles,
+                    inner_start,
+                    close,
+                    &underlined,
+                    tokens,
+                    mentions,
+                );
+                index = close + 4;
+                continue;
+            }
+        }
+
+        if (ch == '[' || ch == '!')
+            && (ch == '[' || display.get(index + 1) == Some(&'['))
+        {
+            if ch == '!' && display.get(index + 1) == Some(&'[') && display.get(index + 2) == Some(&'[') {
+                if let Some(close) = find_pattern(display, index + 3, end, &[']', ']']) {
+                    let inner_start = index + 3;
+                    let pipe = (inner_start..close).find(|&pos| display[pos] == '|');
+                    let (label_start, label_end) = if let Some(pipe) = pipe {
+                        live_hide(styles, index, pipe + 1, base);
+                        (pipe + 1, close)
+                    } else {
+                        live_hide(styles, index, inner_start, base);
+                        (inner_start, close)
+                    };
+                    live_hide(styles, close, close + 2, base);
+                    let link = LiveStyle {
+                        color: tokens.info,
+                        underline: true,
+                        ..base.clone()
+                    };
+                    live_fill(styles, label_start, label_end, &link);
+                    parse_live_inline(
+                        display,
+                        styles,
+                        label_start,
+                        label_end,
+                        &link,
+                        tokens,
+                        mentions,
+                    );
+                    index = close + 2;
+                    continue;
+                }
+            }
+            let bracket_start = index + usize::from(ch == '!');
+            if display.get(bracket_start) == Some(&'[') && display.get(bracket_start + 1) == Some(&'[') {
+                if let Some(close) = find_pattern(display, bracket_start + 2, end, &[']', ']']) {
+                    let inner_start = bracket_start + 2;
+                    let pipe = (inner_start..close).find(|&pos| display[pos] == '|');
+                    let (label_start, label_end) = if let Some(pipe) = pipe {
+                        live_hide(styles, index, pipe + 1, base);
+                        (pipe + 1, close)
+                    } else {
+                        live_hide(styles, index, inner_start, base);
+                        (inner_start, close)
+                    };
+                    live_hide(styles, close, close + 2, base);
+                    let link = LiveStyle {
+                        color: tokens.info,
+                        underline: true,
+                        ..base.clone()
+                    };
+                    live_fill(styles, label_start, label_end, &link);
+                    parse_live_inline(
+                        display,
+                        styles,
+                        label_start,
+                        label_end,
+                        &link,
+                        tokens,
+                        mentions,
+                    );
+                    index = close + 2;
+                    continue;
+                }
+            }
+            let label_start = bracket_start + 1;
+            if let Some(close_bracket) = find_char(display, label_start, end, ']') {
+                if display.get(close_bracket + 1) == Some(&'(') {
+                    if let Some(close_paren) = find_char(display, close_bracket + 2, end, ')') {
+                        live_hide(styles, index, label_start, base);
+                        live_hide(styles, close_bracket, close_paren + 1, base);
+                        let link = LiveStyle {
+                            color: tokens.info,
+                            underline: true,
+                            ..base.clone()
+                        };
+                        live_fill(styles, label_start, close_bracket, &link);
+                        parse_live_inline(
+                            display,
+                            styles,
+                            label_start,
+                            close_bracket,
+                            &link,
+                            tokens,
+                            mentions,
+                        );
+                        index = close_paren + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        if ch == '`' {
+            if let Some(close) = find_char(display, index + 1, end, '`') {
+                if close > index + 1 {
+                    live_hide(styles, index, index + 1, base);
+                    live_hide(styles, close, close + 1, base);
+                    let code = LiveStyle {
+                        mono: true,
+                        color: tokens.info,
+                        background: Some(tokens.panel_alt),
+                        ..base.clone()
+                    };
+                    live_fill(styles, index + 1, close, &code);
+                    index = close + 1;
+                    continue;
+                }
+            }
+        }
+
+        if ch == '~' && display.get(index + 1) == Some(&'~') {
+            if let Some(close) = find_pattern(display, index + 2, end, &['~', '~']) {
+                if close > index + 2 {
+                    live_hide(styles, index, index + 2, base);
+                    live_hide(styles, close, close + 2, base);
+                    let struck = LiveStyle {
+                        strike: true,
+                        ..base.clone()
+                    };
+                    live_fill(styles, index + 2, close, &struck);
+                    parse_live_inline(
+                        display,
+                        styles,
+                        index + 2,
+                        close,
+                        &struck,
+                        tokens,
+                        mentions,
+                    );
+                    index = close + 2;
+                    continue;
+                }
+            }
+        }
+
+        if ch == '*' && display.get(index + 1) == Some(&'*') {
+            if let Some(close) = find_pattern(display, index + 2, end, &['*', '*']) {
+                if close > index + 2 {
+                    live_hide(styles, index, index + 2, base);
+                    live_hide(styles, close, close + 2, base);
+                    let bold = LiveStyle {
+                        bold: true,
+                        ..base.clone()
+                    };
+                    live_fill(styles, index + 2, close, &bold);
+                    parse_live_inline(
+                        display,
+                        styles,
+                        index + 2,
+                        close,
+                        &bold,
+                        tokens,
+                        mentions,
+                    );
+                    index = close + 2;
+                    continue;
+                }
+            }
+        }
+        if ch == '_' && display.get(index + 1) == Some(&'_') {
+            if let Some(close) = find_pattern(display, index + 2, end, &['_', '_']) {
+                if close > index + 2 {
+                    live_hide(styles, index, index + 2, base);
+                    live_hide(styles, close, close + 2, base);
+                    let bold = LiveStyle {
+                        bold: true,
+                        ..base.clone()
+                    };
+                    live_fill(styles, index + 2, close, &bold);
+                    parse_live_inline(
+                        display,
+                        styles,
+                        index + 2,
+                        close,
+                        &bold,
+                        tokens,
+                        mentions,
+                    );
+                    index = close + 2;
+                    continue;
+                }
+            }
+        }
+
+        if ch == '*' || ch == '_' {
+            let word_boundary = ch != '_'
+                || index == start
+                || !display
+                    .get(index.wrapping_sub(1))
+                    .is_some_and(|prev| prev.is_alphanumeric());
+            if word_boundary {
+                if let Some(close) = find_char(display, index + 1, end, ch) {
+                    if close > index + 1
+                        && display[index + 1] != ' '
+                        && display[close - 1] != ' '
+                    {
+                        live_hide(styles, index, index + 1, base);
+                        live_hide(styles, close, close + 1, base);
+                        let italic = LiveStyle {
+                            italic: true,
+                            ..base.clone()
+                        };
+                        live_fill(styles, index + 1, close, &italic);
+                        parse_live_inline(
+                            display,
+                            styles,
+                            index + 1,
+                            close,
+                            &italic,
+                            tokens,
+                            mentions,
+                        );
+                        index = close + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        index += 1;
+    }
+}
+
+fn find_char(chars: &[char], from: usize, end: usize, target: char) -> Option<usize> {
+    (from..end).find(|&index| chars[index] == target)
+}
+
+fn matches_slice(chars: &[char], at: usize, end: usize, pattern: &[char]) -> bool {
+    at + pattern.len() <= end && chars[at..at + pattern.len()] == *pattern
+}
+
+fn find_pattern(chars: &[char], from: usize, end: usize, pattern: &[char]) -> Option<usize> {
+    if pattern.is_empty() || from >= end {
+        return None;
+    }
+    (from..end.saturating_sub(pattern.len() - 1))
+        .find(|&index| matches_slice(chars, index, end, pattern))
+}
+
 fn inline_plain(text: &str) -> String {
     text.replace("**", "")
         .replace("__", "")
@@ -945,5 +1684,38 @@ mod tests {
         );
         assert_eq!(body, "before \n\n![Cover](.maham/assets/a.png)\n\n after");
         assert!(cursor.0 > 0);
+    }
+
+    #[test]
+    fn live_layout_preserves_markdown_character_indices() {
+        let tokens = Tokens::for_theme(
+            maham_engine::Theme::Dark,
+            crate::theme::AccentScheme::default(),
+            false,
+        );
+        let body = "# Heading\n\nSome **bold**, *italic*, ~~strike~~, `code`, [link](https://example.com).\n\n- One\n\n- [x] Done\n\n> Quote\n\n---\n\n```\ncode block\n```";
+        let job = live_layout_job(body, &tokens, &[], 600.0, 18.0);
+        assert_eq!(job.text.chars().count(), body.chars().count());
+        assert!(job.sections.len() > 1);
+        assert!(job
+            .sections
+            .iter()
+            .any(|section| section.format.color == Color32::TRANSPARENT));
+        assert!(job
+            .sections
+            .iter()
+            .any(|section| section.format.font_id.size >= 24.0));
+    }
+
+    #[test]
+    fn live_layout_handles_incomplete_markdown_without_losing_text() {
+        let tokens = Tokens::for_theme(
+            maham_engine::Theme::Dark,
+            crate::theme::AccentScheme::default(),
+            false,
+        );
+        let body = "**unclosed [link]( missing\n- [";
+        let job = live_layout_job(body, &tokens, &[], 300.0, 18.0);
+        assert_eq!(job.text.chars().count(), body.chars().count());
     }
 }

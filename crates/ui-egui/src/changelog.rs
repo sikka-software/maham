@@ -21,6 +21,34 @@ pub struct Release {
 /// Releases shown by the What's new window.
 pub const RELEASES: &[Release] = &[
     Release {
+        version: "0.9.1",
+        date: "December 21, 2026",
+        items: &[
+            "Fixed overall lag in large workspaces: sidebar badges and Inbox counts are cached per revision instead of rebuilding the full notification feed every frame",
+            "Home caches assigned work, the task inspector only reloads when data changes, and the Inbox feed renders only visible rows",
+            "Removed repeated per-frame scans of tasks, comments, and activity across navigation, sidebar, and list views",
+        ],
+    },
+    Release {
+        version: "0.9.0",
+        date: "December 20, 2026",
+        items: &[
+            "New numeric Rank field for every task: higher numbers mean higher importance or earlier action order",
+            "Set Rank in the task panel or table, and read or update it from the CLI and MCP tools",
+            "Rank is stored as rank: in task frontmatter, included in CLI/MCP JSON, and supports sorting by rank",
+        ],
+    },
+    Release {
+        version: "0.8.0",
+        date: "December 20, 2026",
+        items: &[
+            "Grouping by Status now works in List and Table views, and saved views linked to another List no longer stick when you switch Lists",
+            "Task IDs are visible by default in a new ID column right after Name",
+            "Large workspaces stay smooth: cached rollups and lookups, viewport-only list/table rendering, and scrollable Home cards that only paint visible rows",
+            "The current Maham version is shown in the title bar and About",
+        ],
+    },
+    Release {
         version: "0.7.0",
         date: "December 17, 2026",
         items: &[

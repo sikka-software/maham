@@ -12,6 +12,13 @@ use egui::{FontData, FontDefinitions, FontFamily, FontId};
 pub const SANS_REGULAR: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf");
 pub const SANS_MEDIUM: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-Medium.ttf");
 pub const SANS_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf");
+/// Arabic-script fallbacks with the same Plex design and OFL licence. Windows
+/// resolves Arabic through Segoe UI; these keep WebAssembly and other
+/// platforms from rendering Arabic as tofu.
+pub const SANS_ARABIC_REGULAR: &[u8] =
+    include_bytes!("../assets/fonts/IBMPlexSansArabic-Regular.ttf");
+pub const SANS_ARABIC_SEMIBOLD: &[u8] =
+    include_bytes!("../assets/fonts/IBMPlexSansArabic-SemiBold.ttf");
 pub const MONO_REGULAR: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf");
 pub const MONO_MEDIUM: &[u8] = include_bytes!("../assets/fonts/IBMPlexMono-Medium.ttf");
 
@@ -103,6 +110,17 @@ pub fn install(ctx: &egui::Context) {
         fonts.font_data.insert(name.to_owned(), Arc::new(data));
     };
 
+    insert(
+        &mut fonts,
+        "plex-sans-arabic",
+        FontData::from_static(SANS_ARABIC_REGULAR),
+    );
+    insert(
+        &mut fonts,
+        "plex-sans-arabic-semibold",
+        FontData::from_static(SANS_ARABIC_SEMIBOLD),
+    );
+
     let (regular_family, medium_family, semibold_family) =
         if let Some((regular, semibold)) = system_ui_fonts() {
             insert(&mut fonts, "ui-regular", regular);
@@ -118,12 +136,15 @@ pub fn install(ctx: &egui::Context) {
             let mut regular_family = vec!["ui-regular".to_owned()];
             regular_family.extend(fallback_proportional.clone());
             regular_family.extend(symbols.clone());
+            regular_family.push("plex-sans-arabic".to_owned());
             let mut medium_family = vec!["ui-semibold".to_owned(), "ui-regular".to_owned()];
             medium_family.extend(fallback_proportional.clone());
             medium_family.extend(symbols.clone());
+            medium_family.push("plex-sans-arabic".to_owned());
             let mut semibold_family = vec!["ui-semibold".to_owned()];
             semibold_family.extend(fallback_proportional.clone());
             semibold_family.extend(symbols);
+            semibold_family.push("plex-sans-arabic".to_owned());
             (regular_family, medium_family, semibold_family)
         } else {
             insert(&mut fonts, "plex-sans", FontData::from_static(SANS_REGULAR));
@@ -138,11 +159,20 @@ pub fn install(ctx: &egui::Context) {
                 FontData::from_static(SANS_SEMIBOLD),
             );
 
-            let mut regular_family = vec!["plex-sans".to_owned()];
+            let mut regular_family = vec!["plex-sans".to_owned(), "plex-sans-arabic".to_owned()];
             regular_family.extend(fallback_proportional.clone());
-            let mut medium_family = vec!["plex-sans-medium".to_owned(), "plex-sans".to_owned()];
+            let mut medium_family = vec![
+                "plex-sans-medium".to_owned(),
+                "plex-sans".to_owned(),
+                "plex-sans-arabic".to_owned(),
+            ];
             medium_family.extend(fallback_proportional.clone());
-            let mut semibold_family = vec!["plex-sans-semibold".to_owned(), "plex-sans".to_owned()];
+            let mut semibold_family = vec![
+                "plex-sans-semibold".to_owned(),
+                "plex-sans".to_owned(),
+                "plex-sans-arabic-semibold".to_owned(),
+                "plex-sans-arabic".to_owned(),
+            ];
             semibold_family.extend(fallback_proportional.clone());
             (regular_family, medium_family, semibold_family)
         };
@@ -164,6 +194,7 @@ pub fn install(ctx: &egui::Context) {
 
     let mut monospace = vec!["plex-mono".to_owned()];
     monospace.extend(fallback_monospace);
+    monospace.push("plex-sans-arabic".to_owned());
     fonts.families.insert(FontFamily::Monospace, monospace);
 
     fonts.font_data.insert(

@@ -295,6 +295,10 @@ pub enum Icon {
     Send,
     Panel,
     Ellipsis,
+    Filter,
+    ArrowUpDown,
+    CornerDownLeft,
+    Link,
     ExternalLink,
     Pencil,
     Trash,
@@ -319,6 +323,9 @@ pub enum Icon {
     Lock,
     Bug,
     Lightbulb,
+    ClipboardCheck,
+    Video,
+    AlarmClock,
 }
 
 pub fn icon_button(
@@ -467,6 +474,7 @@ pub struct SearchInput<'a> {
 
 pub struct SearchInputResponse {
     pub text: Response,
+    #[allow(dead_code)]
     pub hint_clicked: bool,
 }
 
@@ -969,6 +977,12 @@ pub struct ListDrag {
 /// Payload carried while a sidebar folder is dragged onto another space.
 #[derive(Debug, Clone)]
 pub struct FolderDrag {
+    pub key: String,
+}
+
+/// Payload carried while a Doc tree row is dragged into a custom section.
+#[derive(Debug, Clone)]
+pub struct DocDrag {
     pub key: String,
 }
 
@@ -1801,6 +1815,10 @@ impl Icon {
             Icon::Send => L::Send,
             Icon::Panel => L::PanelRight,
             Icon::Ellipsis => L::Ellipsis,
+            Icon::Filter => L::Filter,
+            Icon::ArrowUpDown => L::ArrowUpDown,
+            Icon::CornerDownLeft => L::CornerDownLeft,
+            Icon::Link => L::Link,
             Icon::ExternalLink => L::SquareArrowOutUpRight,
             Icon::Pencil => L::Pencil,
             Icon::Trash => L::Trash2,
@@ -1825,6 +1843,9 @@ impl Icon {
             Icon::Lock => L::Lock,
             Icon::Bug => L::Bug,
             Icon::Lightbulb => L::Lightbulb,
+            Icon::ClipboardCheck => L::ClipboardCheck,
+            Icon::Video => L::Video,
+            Icon::AlarmClock => L::AlarmClock,
         }
     }
 }

@@ -552,6 +552,7 @@ impl PaletteState {
         self.open
     }
 
+    #[allow(dead_code)]
     pub fn open(&mut self) {
         self.open = true;
         self.query.clear();
@@ -3237,6 +3238,95 @@ impl ListEditorState {
         }
         action
     }
+}
+
+/// One command row offered inside the Command Bar search dialog.
+#[derive(Clone)]
+pub(crate) struct SearchCommand {
+    pub label: String,
+    pub hint: String,
+    pub icon: Icon,
+    pub action: PaletteAction,
+}
+
+/// Commands matching a Command Bar query. A leading `/` or `>` shows every
+/// command (the ClickUp Command Bar convention); otherwise the label and
+/// keywords are searched.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn search_commands(
+    engine: &Engine,
+    query: &str,
+    slash: bool,
+    can_pick_folder: bool,
+    app_lock_active: bool,
+    shortcuts: &BTreeMap<String, String>,
+    os: OperatingSystem,
+    custom_commands: &[CustomCommand],
+) -> Vec<SearchCommand> {
+    let needle = query.trim().to_lowercase();
+    let mut items = Vec::new();
+    for command in PaletteCommand::ALL {
+        if command == PaletteCommand::Search {
+            continue;
+        }
+        if !command.enabled(engine, can_pick_folder, app_lock_active) {
+            continue;
+        }
+        if !slash && !needle.is_empty() && !command.matches(&needle) {
+            continue;
+        }
+        items.push(SearchCommand {
+            label: command.label().to_owned(),
+            hint: command.hint(shortcuts, os),
+            icon: command.icon(),
+            action: command.action(),
+        });
+    }
+    for command in custom_commands {
+        if !slash
+            && !needle.is_empty()
+            && !command.name.to_lowercase().contains(&needle)
+            && !command.value.to_lowercase().contains(&needle)
+        {
+            continue;
+        }
+        items.push(SearchCommand {
+            label: command.name.clone(),
+            hint: command.action.label().to_owned(),
+            icon: match command.action {
+                CustomCommandKind::OpenLink => Icon::ExternalLink,
+                CustomCommandKind::CopyText => Icon::Doc,
+            },
+            action: PaletteAction::CustomCommand(command.clone()),
+        });
+    }
+    if engine.selected_task().is_some() {
+        let mut push_item = |item: Item| {
+            if !item.enabled {
+                return;
+            }
+            let icon = match item.leading {
+                Some(PaletteLeading::Icon(icon)) => icon,
+                Some(PaletteLeading::Dot(_)) => Icon::Circle,
+                None => Icon::List,
+            };
+            items.push(SearchCommand {
+                label: item.label,
+                hint: item.hint,
+                icon,
+                action: item.action,
+            });
+        };
+        for item in task_action_items(engine, &needle) {
+            push_item(item);
+        }
+        if !needle.is_empty() {
+            for item in task_choice_items(engine, &needle) {
+                push_item(item);
+            }
+        }
+    }
+    items
 }
 
 #[cfg(test)]

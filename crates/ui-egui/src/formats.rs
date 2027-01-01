@@ -380,6 +380,17 @@ impl Formats {
         self.time_format.clock(self.time_zone.datetime(utc))
     }
 
+    /// A stored UTC instant as a compact date and clock label in the chosen
+    /// zone, e.g. `Dec 8 3:05 PM` or `2026-12-08 15:05`.
+    pub fn compact_date_time(self, utc: DateTime<Utc>) -> String {
+        let local = self.time_zone.datetime(utc);
+        format!(
+            "{} {}",
+            self.date_format.format_compact(local.date_naive()),
+            self.time_format.clock(local)
+        )
+    }
+
     /// The clock range shown in the Time tab. The zone label stays explicit so
     /// a converted time is never mistaken for the system's local time.
     pub fn time_range(self, start: DateTime<Utc>, end: Option<DateTime<Utc>>) -> String {
@@ -577,6 +588,24 @@ mod tests {
             "18:00 – 19:30 · Asia/Tokyo"
         );
         assert_eq!(formats.time_range(start, None), "18:00 – now · Asia/Tokyo");
+    }
+
+    #[test]
+    fn compact_date_time_joins_the_date_and_chosen_clock() {
+        let instant = utc(2026, 12, 8, 15, 5);
+        let formats = Formats {
+            time_zone: TimeZone::Utc,
+            ..Default::default()
+        };
+        assert_eq!(formats.compact_date_time(instant), "Dec 8 3:05 PM");
+
+        let formats = Formats {
+            date_format: DateFormat::Iso,
+            time_format: TimeFormat::H24,
+            time_zone: TimeZone::Tokyo,
+            ..Default::default()
+        };
+        assert_eq!(formats.compact_date_time(instant), "2026-12-09 00:05");
     }
 
     #[test]

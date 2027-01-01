@@ -126,9 +126,24 @@ pub(crate) fn mention_candidates(engine: &Engine) -> Vec<crate::docs_slash::Ment
     candidates
 }
 
+/// Active people used to colour `@Name` mentions in the description editor.
+pub(crate) fn description_mentions(engine: &Engine) -> Vec<crate::docs_slash::Mention> {
+    engine
+        .people()
+        .iter()
+        .filter(|person| person.is_active())
+        .map(|person| crate::docs_slash::Mention {
+            name: person.name.clone(),
+            color: person.color.clone(),
+            insert: None,
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub struct EditorState {
     task_key: Option<String>,
+    last_synced_revision: Option<u64>,
     title: String,
     body: String,
     body_selection: Option<(usize, usize)>,
@@ -234,6 +249,8 @@ pub struct EditorState {
     assignee_estimate_invalid: BTreeMap<String, bool>,
     sprint_points_text: String,
     sprint_points_invalid: bool,
+    rank_text: String,
+    rank_invalid: bool,
     assignee_points_texts: BTreeMap<String, String>,
     assignee_points_invalid: BTreeMap<String, bool>,
     time_dialog: Option<TimeEntryDialog>,
@@ -521,6 +538,11 @@ impl EditorState {
             .map(|points| points.to_string())
             .unwrap_or_default();
         self.sprint_points_invalid = false;
+        self.rank_text = task
+            .rank
+            .map(maham_engine::format_rank)
+            .unwrap_or_default();
+        self.rank_invalid = false;
         self.assignee_points_texts = task
             .assignee_points
             .iter()
@@ -546,7 +568,12 @@ impl EditorState {
 
     /// Keeps the inspector in step with engine selection and external edits.
     pub fn sync(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        let revision = engine.revision();
         let selected_key = engine.selected_key().map(str::to_owned);
+        if self.task_key == selected_key && self.last_synced_revision == Some(revision) {
+            return;
+        }
+        self.last_synced_revision = Some(revision);
         if self.task_key != selected_key {
             // Save whatever was being edited before swapping documents.
             self.flush(engine, toast);
@@ -557,10 +584,10 @@ impl EditorState {
             return;
         }
 
-        match engine.selected_task().cloned() {
+        match engine.selected_task() {
             Some(task) => {
-                if !self.dirty && self.base.as_ref() != Some(&task) {
-                    self.load(&task);
+                if !self.dirty && self.base.as_ref() != Some(task) {
+                    self.load(&task.clone());
                 }
             }
             None if self.task_key.is_some() => self.clear(),
@@ -1029,6 +1056,7 @@ impl EditorState {
                 self.show_assignees(ui, tokens, engine, toast);
                 self.show_due_date(ui, tokens, engine, toast);
                 self.show_priority(ui, tokens, engine, toast);
+                self.show_rank(ui, tokens, engine, toast);
                 self.show_time_estimate(ui, tokens, engine, toast);
                 self.show_sprint_points(ui, tokens, engine, toast);
                 self.show_tags(ui, tokens, engine, toast);
@@ -3583,6 +3611,131 @@ impl EditorState {
                     ..Default::default()
                 },
             );
+        }
+    }
+
+    fn show_rank(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        engine: &mut Engine,
+        toast: &mut ToastState,
+    ) {
+        let rank = self.base.as_ref().and_then(|task| task.rank);
+        let invalid = self.rank_invalid;
+        property_row(ui, tokens, Icon::Sliders, "Rank", |ui| {
+            let label = rank
+                .map(maham_engine::format_rank)
+                .unwrap_or_else(|| "Empty".to_owned());
+            let response = inline_value(
+                ui,
+                tokens,
+                Icon::Sliders,
+                &label,
+                rank.is_none(),
+                if invalid {
+                    tokens.danger
+                } else {
+                    tokens.text_faint
+                },
+            )
+            .accessible_name("Rank value");
+            let mut apply = false;
+            let mut clear = false;
+            egui::Popup::menu(&response)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_min_width(220.0);
+                    ui.label(
+                        RichText::new("Rank")
+                            .font(fonts::medium(12.0))
+                            .color(tokens.text_muted),
+                    );
+                    ui.add_space(4.0);
+                    let field = ui
+                        .add(
+                            TextEdit::singleline(&mut self.rank_text)
+                                .font(fonts::regular(12.5))
+                                .hint_text("10")
+                                .desired_width(190.0)
+                                .id_salt("editor-rank"),
+                        )
+                        .accessible_name("Rank");
+                    let focused = ui.ctx().memory(|memory| memory.focused());
+                    if focused.is_none() || focused == Some(field.id) {
+                        field.request_focus();
+                    }
+                    ui.label(
+                        RichText::new("Number; higher is more important")
+                            .font(fonts::regular(10.0))
+                            .color(tokens.text_faint),
+                    );
+                    if self.rank_invalid {
+                        ui.label(
+                            RichText::new("Enter a number like 10.")
+                                .font(fonts::regular(10.0))
+                                .color(tokens.danger),
+                        );
+                    }
+                    let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    if enter && field.has_focus() {
+                        apply = true;
+                        ui.close();
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Apply").clicked() {
+                            apply = true;
+                            ui.close();
+                        }
+                        if rank.is_some() && ui.button("Clear").clicked() {
+                            clear = true;
+                            ui.close();
+                        }
+                    });
+                });
+            if clear {
+                self.rank_text.clear();
+                self.rank_invalid = false;
+                if self.dispatch_meta_patch(
+                    engine,
+                    toast,
+                    TaskPatch {
+                        rank: Some(None),
+                        ..Default::default()
+                    },
+                ) {
+                    self.rank_invalid = false;
+                }
+            } else if apply {
+                self.apply_rank(engine, toast);
+            }
+        });
+    }
+
+    fn apply_rank(&mut self, engine: &mut Engine, toast: &mut ToastState) {
+        let text = self.rank_text.trim();
+        let parsed = if text.is_empty() {
+            Some(None)
+        } else {
+            text.parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .map(Some)
+        };
+        let Some(rank) = parsed else {
+            self.rank_invalid = true;
+            return;
+        };
+        if self.dispatch_meta_patch(
+            engine,
+            toast,
+            TaskPatch {
+                rank: Some(rank),
+                ..Default::default()
+            },
+        ) {
+            self.rank_text = rank.map(maham_engine::format_rank).unwrap_or_default();
+            self.rank_invalid = false;
         }
     }
 
@@ -9703,6 +9856,7 @@ impl EditorState {
 
     fn show_notes(&mut self, ui: &mut Ui, tokens: &Tokens, engine: &mut Engine) {
         let ctx = ui.ctx().clone();
+        let mentions = description_mentions(engine);
         if !self.body_preview {
             if self.body_slash_open {
                 self.handle_body_slash_keys(&ctx);
@@ -9729,7 +9883,7 @@ impl EditorState {
                             .color(tokens.text_faint),
                     );
                 } else {
-                    self.body_text_edit(ui, tokens, 5, "editor-body");
+                    self.body_text_edit(ui, tokens, &mentions, 5, "editor-body");
                 }
             });
         if self.body_fullscreen {
@@ -9870,17 +10024,8 @@ impl EditorState {
                 ui.add_space(SPACE_2);
                 widgets::divider(ui, tokens);
                 ui.add_space(SPACE_2);
+                let mentions = description_mentions(engine);
                 if self.body_preview {
-                    let mentions: Vec<crate::docs_slash::Mention> = engine
-                        .people()
-                        .iter()
-                        .filter(|person| person.is_active())
-                        .map(|person| crate::docs_slash::Mention {
-                            name: person.name.clone(),
-                            color: person.color.clone(),
-                            insert: None,
-                        })
-                        .collect();
                     let mut actions = Vec::new();
                     egui::ScrollArea::vertical()
                         .id_salt("body-fullscreen-preview-scroll")
@@ -9921,7 +10066,13 @@ impl EditorState {
                         .id_salt("body-fullscreen-scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            self.body_text_edit(ui, tokens, 36, "editor-body-fullscreen");
+                            self.body_text_edit(
+                                ui,
+                                tokens,
+                                &mentions,
+                                36,
+                                "editor-body-fullscreen",
+                            );
                         });
                 }
             });
@@ -9931,19 +10082,40 @@ impl EditorState {
         }
     }
 
-    fn body_text_edit(&mut self, ui: &mut Ui, tokens: &Tokens, rows: usize, salt: &str) {
+    fn body_text_edit(
+        &mut self,
+        ui: &mut Ui,
+        tokens: &Tokens,
+        mentions: &[crate::docs_slash::Mention],
+        rows: usize,
+        salt: &str,
+    ) {
         let ctx = ui.ctx().clone();
+        let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
+            let line_height = ui.fonts_mut(|fonts| {
+                fonts.row_height(&fonts::regular(13.5)) + ui.spacing().extra_text_line_spacing
+            });
+            let job = crate::docs_format::live_layout_job(
+                buf.as_str(),
+                tokens,
+                mentions,
+                wrap_width,
+                line_height,
+            );
+            ui.fonts_mut(|fonts| fonts.layout_job(job))
+        };
         let inner = Frame::NONE.show(ui, |ui| {
             ui.set_width(ui.available_width());
             TextEdit::multiline(&mut self.body)
                 .font(fonts::regular(13.5))
-                .text_color(tokens.text)
+                .text_color(tokens.text_muted)
                 .hint_text("Add description…")
                 .frame(Frame::NONE)
                 .margin(Margin::ZERO)
                 .desired_width(f32::INFINITY)
                 .desired_rows(rows)
                 .id_salt(salt)
+                .layouter(&mut layouter)
                 .show(ui)
         });
         let output = inner.inner;

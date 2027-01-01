@@ -11,12 +11,11 @@ use egui::{
     Stroke, StrokeKind, Ui, WidgetInfo,
 };
 use maham_engine::{
-    format_duration, location_display, FieldDef, FieldKind, FieldValue, Priority, Status,
-    SubtaskRollup, Task, TaskTypeDef, WorkspaceConfig, COL_ASSIGNEE, COL_CLOSED_AT, COL_COMMENTS,
-    COL_CREATED_AT, COL_CREATED_BY, COL_CUSTOM_ID, COL_DUE_DATE, COL_LIST, COL_PRIORITY,
-    COL_STATUS, COL_TAGS,
-    COL_SPRINT_POINTS, COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME,
-    COL_UPDATED_AT, COL_WATCHERS,
+    format_duration, format_rank, location_display, FieldDef, FieldKind, FieldValue, Priority,
+    Status, SubtaskRollup, Task, TaskTypeDef, WorkspaceConfig, COL_ASSIGNEE, COL_CLOSED_AT,
+    COL_COMMENTS, COL_CREATED_AT, COL_CREATED_BY, COL_CUSTOM_ID, COL_DUE_DATE, COL_LIST,
+    COL_PRIORITY, COL_RANK, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS, COL_TASK_TYPE,
+    COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME, COL_UPDATED_AT, COL_WATCHERS,
 };
 
 use crate::fonts;
@@ -950,6 +949,7 @@ pub enum CellAction {
 pub enum RowContextAction {
     Open,
     ToggleFavorite,
+    ToggleTray,
     CopyId,
     CopyLink,
     CopyTask,
@@ -1032,6 +1032,7 @@ pub(crate) fn cell_copy_text(
             .map(|task_type| task_type.name.clone())
             .unwrap_or_default(),
         COL_PRIORITY => task.priority.label().to_owned(),
+        COL_RANK => task.rank.map(format_rank).unwrap_or_default(),
         COL_DUE_DATE => task
             .due_date
             .map(|date| date.format("%Y-%m-%d").to_string())
@@ -1050,7 +1051,7 @@ pub(crate) fn cell_copy_text(
         COL_CREATED_AT => task
             .created_at
             .with_timezone(&Local)
-            .format("%Y-%m-%d")
+            .format("%Y-%m-%d %H:%M")
             .to_string(),
         COL_CREATED_BY => task.created_by.clone(),
         COL_CUSTOM_ID => task.custom_id.clone(),
@@ -1089,18 +1090,25 @@ pub fn row(
     row_height: f32,
     fields: &[FieldDef],
     all_tasks: &[Task],
+    in_tray: bool,
     cell_range: Option<(usize, usize, usize, usize)>,
 ) -> RowResponse {
     let width = layout.total_width.max(ui.available_width());
     let (rect, row_response) = ui.allocate_exact_size(vec2(width, row_height), Sense::click());
-    let painter = ui.painter().clone();
-    let regions = TableRegions::new(ui.clip_rect(), rect.left(), layout.frozen_width());
-    let hovered = ui.rect_contains_pointer(rect);
-    let gutter = layout.gutter_width();
     let mut result = RowResponse {
         response: Some(row_response.clone()),
         ..Default::default()
     };
+    // Rows outside the scroll viewport keep their layout height but skip all
+    // painting and hit-testing work. Large workspaces stay smooth because only
+    // the visible slice is drawn each frame.
+    if !ui.is_rect_visible(rect) {
+        return result;
+    }
+    let painter = ui.painter().clone();
+    let regions = TableRegions::new(ui.clip_rect(), rect.left(), layout.frozen_width());
+    let hovered = ui.rect_contains_pointer(rect);
+    let gutter = layout.gutter_width();
 
     if selected || hovered {
         painter.rect_filled(
@@ -1299,6 +1307,26 @@ pub fn row(
                         result.context_action = Some(RowContextAction::ToggleFavorite);
                         ui.close();
                     }
+                    if widgets::menu_item(
+                        ui,
+                        tokens,
+                        Icon::Layers,
+                        if in_tray {
+                            "Remove from Tray"
+                        } else {
+                            "Add to Tray"
+                        },
+                        if in_tray {
+                            tokens.accent
+                        } else {
+                            tokens.text_muted
+                        },
+                    )
+                    .clicked()
+                    {
+                        result.context_action = Some(RowContextAction::ToggleTray);
+                        ui.close();
+                    }
                     if widgets::menu_item(ui, tokens, Icon::Doc, "Copy task ID", tokens.text_muted)
                         .clicked()
                     {
@@ -1470,7 +1498,11 @@ pub fn row(
                     }
                 });
             }
-            let inner = cell;
+            let inner = if slot.id == COL_TITLE {
+                cell
+            } else {
+                cell.shrink2(vec2(HEADER_PAD, 0.0))
+            };
             let mut clip = region_painter.clone();
             clip.set_clip_rect(inner.intersect(ui.clip_rect()));
 
@@ -1804,6 +1836,30 @@ pub fn row(
                         });
                     }
                 }
+                COL_RANK => {
+                    let label = task
+                        .rank
+                        .map(format_rank)
+                        .unwrap_or_else(|| "—".to_owned());
+                    clip.text(
+                        pos2(inner.left(), cell.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        fonts::medium(11.5),
+                        if task.rank.is_some() {
+                            tokens.text
+                        } else {
+                            tokens.text_faint
+                        },
+                    );
+                    if cell_response.clicked() {
+                        result.edit = Some(CellEditRequest {
+                            key: task.key(),
+                            column: slot.id.clone(),
+                            rect: cell,
+                        });
+                    }
+                }
                 COL_DUE_DATE => {
                     draw_due(&clip, tokens, inner, task, today, formats);
                     if cell_response.clicked() {
@@ -1852,8 +1908,7 @@ pub fn row(
                     }
                 }
                 COL_CREATED_AT => {
-                    let date = task.created_at.with_timezone(&Local).date_naive();
-                    let label = formats.date_format.format_compact(date);
+                    let label = formats.compact_date_time(task.created_at);
                     clip.text(
                         pos2(inner.left(), cell.center().y),
                         Align2::LEFT_CENTER,
@@ -2933,12 +2988,13 @@ pub fn column_title(id: &str, field: Option<&FieldDef>) -> String {
         COL_STATUS => "Status".to_owned(),
         COL_TASK_TYPE => "Task type".to_owned(),
         COL_PRIORITY => "Priority".to_owned(),
+        COL_RANK => "Rank".to_owned(),
         COL_DUE_DATE => "Due date".to_owned(),
         COL_TAGS => "Tags".to_owned(),
         COL_LIST => "List".to_owned(),
         COL_CREATED_AT => "Created".to_owned(),
         COL_CREATED_BY => "Creator".to_owned(),
-        COL_CUSTOM_ID => "Custom ID".to_owned(),
+        COL_CUSTOM_ID => "ID".to_owned(),
         COL_UPDATED_AT => "Updated".to_owned(),
         COL_CLOSED_AT => "Closed".to_owned(),
         COL_TIME_ESTIMATE => "Time estimate".to_owned(),
