@@ -6,6 +6,7 @@
 #       --workspace target/ui-lab/automation-conditions-workspace \
 #       --script docs/ui-lab/automation-conditions.txt --out target/ui-lab/automation-conditions
 resize 1440x900
+click "More"
 click "Automations"
 click "New automation"
 type "Escalate hot bugs"

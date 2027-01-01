@@ -5,6 +5,7 @@
 #       --workspace target/ui-lab/palette-move-workspace `
 #       --script docs/ui-lab/palette-move.txt --out target/ui-lab/palette-move
 resize 1440x1000
+click "Home"
 click "All Tasks"
 click "Audit the design tokens"
 hotkey ctrl+k

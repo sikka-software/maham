@@ -1,0 +1,25 @@
+# Command Bar search: open from the top search pill, preview a result, inspect
+# the Filter and Sort popovers, browse kind chips, and run a slash command.
+click "Search"
+shot search-command-bar-empty
+type "roadmap"
+shot search-command-bar-results
+click "Preview Draft the Q4 roadmap"
+shot search-command-bar-preview
+click "Close search preview"
+click "Filter search results"
+shot search-command-bar-filter
+key Escape
+click "Choose filter types"
+shot search-command-bar-chips
+key Escape
+click "Sort search results"
+shot search-command-bar-sort
+key Escape
+key Escape
+click "Search"
+type "/"
+shot search-command-bar-commands
+key Escape
+click "Spaces"
+shot sidebar-spaces-tree

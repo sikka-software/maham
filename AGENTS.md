@@ -5,6 +5,16 @@ and to WebAssembly. Read these rules before changing code.
 
 ## Non-negotiable boundaries
 
+- The user tests changes by launching the installed desktop app at
+  `%LOCALAPPDATA%\Programs\Maham\maham.exe` (Start menu / desktop shortcuts).
+  After any change that affects the desktop app, always refresh that installed
+  release build before reporting the work as done:
+  `powershell -ExecutionPolicy Bypass -File scripts/sync-desktop.ps1`
+  The script builds `maham-desktop` in release mode, replaces the installed
+  `maham.exe`, and verifies the copy. If the user has Maham open, close it or
+  pass `-StopRunning`. Never report a desktop change as finished while the
+  installed executable is stale.
+
 - `crates/engine` is **headless**. It must never import `egui`, `eframe`, `winit`,
   `rfd`, `web-sys`, or any UI/framework crate. It may depend on `serde`,
   `serde_yaml_ng`, `chrono`, `thiserror`, `notify` (native only), and the standard

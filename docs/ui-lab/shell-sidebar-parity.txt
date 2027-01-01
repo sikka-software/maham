@@ -1,0 +1,32 @@
+# ClickUp shell follow-up: workspace switcher, configurable quick actions,
+# location-header actions, status footer, sidebar contextual menu, custom
+# sections with live-preview customizer, and the Tray pin flow.
+resize 1920x1040
+click "Home"
+click "Switch workspace"
+shot workspace-switcher
+key Escape
+click "Profile and settings"
+click "Customize quick actions"
+shot quick-actions-dialog
+click "Show Talk to Text in top bar"
+click "Done"
+shot quick-actions-changed
+right_click "New Space"
+shot sidebar-context
+click "Customize sidebar"
+shot customizer-sidebar
+click "Sections"
+click "New section"
+shot section-rename
+hotkey ctrl+a
+type "Pinned work"
+click "Save"
+shot custom-section-created
+click "Spaces"
+click "Errands"
+shot list-header-actions
+right_click "Buy groceries"
+shot task-row-menu
+click "Add to Tray"
+shot tray-pinned

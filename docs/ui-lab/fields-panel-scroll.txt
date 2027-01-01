@@ -1,0 +1,12 @@
+# The Fields panel clips its scrolling rows inside the panel instead of
+# painting scrolled-out labels over the header and window chrome.
+# Uses the demo workspace (no --workspace). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/fields-panel-scroll.txt --out target/ui-lab/fields-panel-scroll
+resize 1200x900
+click_contains "All Tasks"
+click "Columns"
+shot fields-panel-before-scroll
+scroll "Watchers" -600
+shot fields-panel-after-scroll
