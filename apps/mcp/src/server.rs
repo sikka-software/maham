@@ -2521,6 +2521,70 @@ mod tests {
     }
 
     #[test]
+    fn task_update_resolves_short_custom_id_full_id_and_rejects_unknown() {
+        let dir = tempdir();
+        let mut server = Server::new(Some(dir.path().to_path_buf()));
+        let created = server
+            .call_tool(
+                "task_create",
+                &json!({ "title": "Resolve me", "priority": "high" }),
+            )
+            .unwrap();
+        let key = created["task"]["key"].as_str().unwrap().to_owned();
+        let custom_id = created["task"]["custom_id"].as_str().unwrap().to_owned();
+        assert!(!custom_id.is_empty(), "task has a short custom_id");
+        assert_ne!(custom_id, key, "custom_id is the short PREFIX-NNN id");
+
+        // 1. Short custom_id resolves in the write path.
+        let by_short = server
+            .call_tool(
+                "task_update",
+                &json!({ "key": custom_id, "assignees": ["Kutul"] }),
+            )
+            .unwrap();
+        assert_eq!(by_short["task"]["key"], key, "short custom_id update");
+        assert_eq!(by_short["task"]["assignees"][0], "Kutul");
+
+        // The change is persisted in the task file on disk.
+        fn find_file(dir: &std::path::Path, needle: &str) -> Option<String> {
+            for entry in std::fs::read_dir(dir).ok()? {
+                let path = entry.ok()?.path();
+                if path.is_dir() {
+                    if let Some(found) = find_file(&path, needle) {
+                        return Some(found);
+                    }
+                } else if path.extension().map(|e| e == "md").unwrap_or(false) {
+                    let text = std::fs::read_to_string(&path).ok()?;
+                    if text.contains(needle) {
+                        return Some(text);
+                    }
+                }
+            }
+            None
+        }
+        let on_disk = find_file(dir.path(), &custom_id).expect("task file on disk");
+        assert!(
+            on_disk.contains("Kutul"),
+            "assignee written to the task file:\n{on_disk}"
+        );
+
+        // 2. Full (long) id still resolves.
+        let by_full = server
+            .call_tool("task_update", &json!({ "key": key, "rank": 3 }))
+            .unwrap();
+        assert_eq!(by_full["task"]["key"], key);
+        assert_eq!(by_full["task"]["rank"], 3.0);
+
+        // 3. Unknown keys still error clearly — no silent no-op.
+        for bogus in ["MAHAMAPP-999999", "no-such-task-key"] {
+            let err = server
+                .call_tool("task_update", &json!({ "key": bogus, "rank": 1 }))
+                .unwrap_err();
+            assert!(err.contains("was not found"), "{bogus}: {err}");
+        }
+    }
+
+    #[test]
     fn tools_cover_fields_checklists_dependencies_and_time() {
         let dir = tempdir();
         let mut server = Server::new(Some(dir.path().to_path_buf()));
