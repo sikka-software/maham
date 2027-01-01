@@ -1,5 +1,8 @@
 [workspace]
 resolver = "2"
+# Patched third-party crates live in `vendor/` and are wired in through
+# `[patch.crates-io]` below.
+exclude = ["vendor"]
 members = [
     "crates/engine",
     "crates/ui-egui",
@@ -10,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.9.1"
 edition = "2021"
 rust-version = "1.95"
 license = "MIT"
@@ -32,6 +35,13 @@ clap = { version = "4", features = ["derive"] }
 eframe = { version = "0.37", features = ["wgpu"] }
 egui = "0.37"
 egui_extras = "0.37"
+
+# Local epaint fork: adds a Unicode bidi pass (direction-aware run shaping and
+# visual run ordering) on top of 0.37.0 so Arabic and other RTL text renders
+# correctly in every egui widget. See vendor/epaint/README.maham.md.
+[patch.crates-io]
+epaint = { path = "vendor/epaint" }
+unicode-bidi = { path = "vendor/unicode-bidi" }
 
 [profile.release]
 opt-level = 2
