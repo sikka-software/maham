@@ -7,6 +7,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::SystemTime;
 
 use notify::{RecursiveMode, Watcher};
 
@@ -108,12 +111,40 @@ pub struct FsTaskStore {
     // Kept alive for as long as the store exists; dropping it stops watching.
     _watcher: Option<notify::RecommendedWatcher>,
     watch_rx: Option<Receiver<()>>,
+    /// Only an exclusive store checks, writes, and releases the advisory lock.
+    owns_lock: bool,
+    /// File stamp -> parsed task. A watcher-triggered reload usually follows a
+    /// single external write, but the store still walks the whole workspace:
+    /// without this cache every reload re-read and re-parsed every note
+    /// (~9k files), which is what made large workspaces feel laggy.
+    task_cache: RefCell<HashMap<PathBuf, CachedTask>>,
+    /// Paths touched by the current `list_tasks` walk (for cache eviction).
+    cache_seen: RefCell<std::collections::HashSet<PathBuf>>,
+}
+
+/// A parsed task plus the file stamp it was parsed from.
+struct CachedTask {
+    modified: Option<SystemTime>,
+    len: u64,
+    task: Task,
 }
 
 impl FsTaskStore {
     /// Opens (and creates, when needed) a workspace folder and its `tasks/`
     /// subdirectory.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
+        Self::open_with_lock(root, true)
+    }
+
+    /// Opens a workspace without taking the exclusive advisory lock. Intended
+    /// for long-lived adapters that refresh from disk before each operation
+    /// and may run alongside the desktop app; a shared store neither checks
+    /// nor writes the workspace lock file.
+    pub fn open_shared(root: impl Into<PathBuf>) -> Result<Self, StoreError> {
+        Self::open_with_lock(root, false)
+    }
+
+    fn open_with_lock(root: impl Into<PathBuf>, owns_lock: bool) -> Result<Self, StoreError> {
         let root = root.into();
         if !root.exists() {
             fs::create_dir_all(&root)
@@ -124,17 +155,36 @@ impl FsTaskStore {
         fs::create_dir_all(&tasks_dir)
             .map_err(|err| StoreError::io(tasks_dir.display().to_string(), err))?;
         migrate_legacy_lists(&tasks_dir);
-        acquire_lock(&tasks_dir)?;
+        if owns_lock {
+            acquire_lock(&tasks_dir)?;
+        }
 
         let (tx, watch_rx) = mpsc::channel();
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
                 if let Ok(event) = result {
                     use notify::EventKind;
-                    if matches!(
+                    if !matches!(
                         event.kind,
                         EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
                     ) {
+                        return;
+                    }
+                    // Only task notes matter. Every task write also rewrites the
+                    // advisory lock file and atomic writes leave temp files next
+                    // to the note; waking the app for those made it re-scan the
+                    // whole workspace for nothing.
+                    let relevant = event.paths.is_empty()
+                        || event.paths.iter().any(|path| {
+                            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                            !name.starts_with('.')
+                                && (path.is_dir()
+                                    || path
+                                        .extension()
+                                        .and_then(|ext| ext.to_str())
+                                        .is_some_and(|ext| ext.eq_ignore_ascii_case("md")))
+                        });
+                    if relevant {
                         let _ = tx.send(());
                     }
                 }
@@ -161,6 +211,9 @@ impl FsTaskStore {
             label,
             watch_rx: watcher.is_some().then_some(watch_rx),
             _watcher: watcher,
+            owns_lock,
+            task_cache: RefCell::new(HashMap::new()),
+            cache_seen: RefCell::new(std::collections::HashSet::new()),
         })
     }
 
@@ -307,6 +360,60 @@ impl FsTaskStore {
         }
     }
 
+    /// Forgets a cached parse after this store changed the file itself, so a
+    /// same-tick write can never be served from the previous parse.
+    fn invalidate_task_cache(&self, path: &Path) {
+        self.task_cache.borrow_mut().remove(path);
+    }
+
+    /// Parses a task file, reusing the previous parse when the file's stamp
+    /// (mtime + length) is unchanged. A path that moved lists is a new key, and
+    /// `list` is always re-applied because it comes from the location.
+    fn load_task_cached(
+        &self,
+        path: &Path,
+        id: &str,
+        list: Option<&str>,
+    ) -> Result<Task, StoreError> {
+        let meta = fs::metadata(path).map_err(|err| {
+            StoreError::io(path.display().to_string(), err)
+        })?;
+        let modified = meta.modified().ok();
+        let len = meta.len();
+        self.cache_seen.borrow_mut().insert(path.to_path_buf());
+        let stamp_matches = self.task_cache.borrow().get(path).is_some_and(|cached| {
+            cached.len == len && cached.modified == modified && cached.task.id == id
+        });
+        if stamp_matches {
+            let mut task = self
+                .task_cache
+                .borrow()
+                .get(path)
+                .map(|cached| cached.task.clone())
+                .expect("checked above");
+            task.list = list.map(str::to_owned);
+            return Ok(task);
+        }
+        match read_task_file(path, id, list) {
+            Ok(task) => {
+                self.task_cache.borrow_mut().insert(
+                    path.to_path_buf(),
+                    CachedTask {
+                        modified,
+                        len,
+                        task: task.clone(),
+                    },
+                );
+                Ok(task)
+            }
+            Err(err) => {
+                // Drop the stale entry so a later edit can be picked up.
+                self.task_cache.borrow_mut().remove(path);
+                Err(err)
+            }
+        }
+    }
+
     fn read_tasks_in_dir(
         &self,
         dir: &Path,
@@ -343,7 +450,7 @@ impl FsTaskStore {
             let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
                 continue;
             };
-            match read_task_file(&path, id, list) {
+            match self.load_task_cached(&path, id, list) {
                 Ok(task) => tasks.push(task),
                 Err(err) => {
                     // One malformed note must not take the whole workspace down.
@@ -357,7 +464,9 @@ impl FsTaskStore {
 
 impl Drop for FsTaskStore {
     fn drop(&mut self) {
-        self.release_lock();
+        if self.owns_lock {
+            self.release_lock();
+        }
     }
 }
 
@@ -376,11 +485,15 @@ impl TaskStore for FsTaskStore {
 
     fn list_tasks(&self) -> Result<Vec<Task>, StoreError> {
         let mut tasks = Vec::new();
+        self.cache_seen.borrow_mut().clear();
         self.read_tasks_in_dir(&self.tasks_dir, None, &mut tasks, false)?;
         for list in self.list_lists()? {
             let dir = self.list_dir(&list)?;
             self.read_tasks_in_dir(&dir, Some(&list), &mut tasks, true)?;
         }
+        // Forget notes that disappeared so the cache cannot grow without bound.
+        let seen = self.cache_seen.borrow();
+        self.task_cache.borrow_mut().retain(|path, _| seen.contains(path));
         tasks.sort_by_key(|task| task.key());
         Ok(tasks)
     }
@@ -408,7 +521,10 @@ impl TaskStore for FsTaskStore {
         }
         let contents = crate::markdown::serialize_task(task);
         write_atomic(&path, contents.as_bytes())?;
-        let _ = fs::write(self.tasks_dir.join(LOCK_FILE), lock_contents());
+        self.invalidate_task_cache(&path);
+        if self.owns_lock {
+            let _ = fs::write(self.tasks_dir.join(LOCK_FILE), lock_contents());
+        }
         Ok(())
     }
 
@@ -417,7 +533,12 @@ impl TaskStore for FsTaskStore {
         if !path.exists() {
             return Err(StoreError::NotFound(key.to_owned()));
         }
-        fs::remove_file(&path).map_err(|err| StoreError::io(path.display().to_string(), err))
+        let removed = fs::remove_file(&path)
+            .map_err(|err| StoreError::io(path.display().to_string(), err));
+        if removed.is_ok() {
+            self.invalidate_task_cache(&path);
+        }
+        removed
     }
 
     fn move_task(&mut self, from_key: &str, task: &Task) -> Result<(), StoreError> {
@@ -433,7 +554,13 @@ impl TaskStore for FsTaskStore {
             fs::create_dir_all(parent)
                 .map_err(|err| StoreError::io(parent.display().to_string(), err))?;
         }
-        fs::rename(&from, &to).map_err(|err| StoreError::io(from.display().to_string(), err))
+        let renamed =
+            fs::rename(&from, &to).map_err(|err| StoreError::io(from.display().to_string(), err));
+        if renamed.is_ok() {
+            self.invalidate_task_cache(&from);
+            self.invalidate_task_cache(&to);
+        }
+        renamed
     }
 
     fn list_trash(&self) -> Result<Vec<TrashEntry>, StoreError> {
@@ -1237,7 +1364,9 @@ impl TaskStore for FsTaskStore {
             message: err.to_string(),
         })?;
         write_atomic(&path, raw.as_bytes())?;
-        let _ = fs::write(self.tasks_dir.join(LOCK_FILE), lock_contents());
+        if self.owns_lock {
+            let _ = fs::write(self.tasks_dir.join(LOCK_FILE), lock_contents());
+        }
         Ok(())
     }
 
@@ -1503,7 +1632,7 @@ mod tests {
         let config_path = dir.path().join("tasks/.maham.yaml");
         fs::write(&config_path, "::: not yaml [").unwrap();
         let recovered = store.load_config().unwrap();
-        assert_eq!(recovered.version, 2);
+        assert_eq!(recovered.version, crate::view::SCHEMA_VERSION);
     }
 
     #[test]
@@ -1716,5 +1845,30 @@ mod tests {
         store.delete_list("Crew/Work").unwrap();
         store.delete_space("Crew").unwrap();
         assert!(store.list_spaces().unwrap().is_empty());
+    }
+
+    #[test]
+    fn shared_open_ignores_the_advisory_lock_and_leaves_it_untouched() {
+        let dir = crate::test_support::tempdir();
+        let tasks_dir = dir.path().join("tasks");
+        fs::create_dir_all(&tasks_dir).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let lock_path = tasks_dir.join(LOCK_FILE);
+        let lock_contents = format!("999999 {now}\n");
+        fs::write(&lock_path, &lock_contents).unwrap();
+
+        // An exclusive open is refused while the fresh lock belongs to another
+        // process, but a shared open succeeds and never rewrites the lock.
+        assert!(FsTaskStore::open(dir.path()).is_err());
+        let mut store = FsTaskStore::open_shared(dir.path()).unwrap();
+        assert!(store.list_tasks().unwrap().is_empty());
+        let task = Task::new("task-1", "Shared task", chrono::Utc::now());
+        store.write_task(&task).unwrap();
+        drop(store);
+        assert_eq!(fs::read_to_string(&lock_path).unwrap(), lock_contents);
+        assert_eq!(FsTaskStore::open_shared(dir.path()).unwrap().list_tasks().unwrap().len(), 1);
     }
 }

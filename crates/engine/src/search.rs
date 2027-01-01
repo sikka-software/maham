@@ -573,9 +573,9 @@ pub fn search_workspace(
     )
 }
 
-/// Like [`search_workspace`], but task title/haystack texts come from a
-/// precomputed `(lowercase title, lowercase haystack)` corpus parallel to
-/// `tasks`, avoiding per-query re-lowercasing at scale.
+/// Like [`search_workspace`], but task title, body, and haystack texts come
+/// from a precomputed `(lowercase title, lowercase body, lowercase haystack)`
+/// corpus parallel to `tasks`, avoiding per-query re-lowercasing at scale.
 #[allow(clippy::too_many_arguments)]
 pub fn search_workspace_cached(
     query: &str,
@@ -587,7 +587,7 @@ pub fn search_workspace_cached(
     whiteboards: &[Whiteboard],
     filters: &SearchFilters,
     limit: usize,
-    haystacks: &[(String, String)],
+    haystacks: &[(String, String, String)],
 ) -> SearchResults {
     search_workspace_inner(
         query,
@@ -614,7 +614,7 @@ fn search_workspace_inner(
     whiteboards: &[Whiteboard],
     filters: &SearchFilters,
     limit: usize,
-    haystacks: Option<&[(String, String)]>,
+    haystacks: Option<&[(String, String, String)]>,
 ) -> SearchResults {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -660,20 +660,25 @@ fn search_workspace_inner(
         if !filters.matches_task(task) {
             continue;
         }
-        let (title, body_haystack): (std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>) =
-            match haystacks {
-                Some(entries) if index < entries.len() => (
-                    std::borrow::Cow::Borrowed(&entries[index].0),
-                    std::borrow::Cow::Borrowed(&entries[index].1),
-                ),
-                _ => (
-                    std::borrow::Cow::Owned(task.title.to_lowercase()),
-                    std::borrow::Cow::Owned(task_haystack(task)),
-                ),
-            };
+        let (title, body_haystack, full_haystack): (
+            std::borrow::Cow<'_, str>,
+            std::borrow::Cow<'_, str>,
+            std::borrow::Cow<'_, str>,
+        ) = match haystacks {
+            Some(entries) if index < entries.len() => (
+                std::borrow::Cow::Borrowed(&entries[index].0),
+                std::borrow::Cow::Borrowed(&entries[index].1),
+                std::borrow::Cow::Borrowed(&entries[index].2),
+            ),
+            _ => (
+                std::borrow::Cow::Owned(task.title.to_lowercase()),
+                std::borrow::Cow::Owned(task.body.to_lowercase()),
+                std::borrow::Cow::Owned(task_haystack(task)),
+            ),
+        };
         if !terms
             .iter()
-            .all(|term| title.contains(term) || body_haystack.contains(term))
+            .all(|term| title.contains(term) || full_haystack.contains(term))
         {
             continue;
         }
@@ -1030,10 +1035,26 @@ fn snippet(haystack: &str, query: &str, original: &str) -> String {
     let Some(byte_index) = haystack.find(query) else {
         return truncate(original, 140);
     };
-    let char_index = haystack[..byte_index].chars().count();
+    let match_index = haystack[..byte_index].chars().count();
     let chars: Vec<char> = original.chars().collect();
-    let start = char_index.saturating_sub(45);
-    let end = (char_index + query.chars().count() + 80).min(chars.len());
+    // `haystack` is the lowercased form of `original`. Lowercasing can turn one
+    // original character into several (`İ` becomes `i` plus a combining dot), so
+    // walk the original characters to map the match back to its original index
+    // before slicing.
+    let mut original_index = 0usize;
+    let mut lowered = 0usize;
+    for (index, ch) in chars.iter().enumerate() {
+        if lowered >= match_index {
+            break;
+        }
+        lowered += ch.to_lowercase().count();
+        original_index = index + 1;
+    }
+    let match_chars = query.chars().count();
+    let start = original_index.saturating_sub(45).min(chars.len());
+    let end = (original_index + match_chars + 80)
+        .min(chars.len())
+        .max(start);
     let mut text: String = chars[start..end].iter().collect();
     text = text.replace('\n', " ");
     if start > 0 {
@@ -1347,5 +1368,45 @@ mod tests {
         assert_eq!(mentions.len(), 1);
         assert_eq!(mentions[0].title, "Planning notes");
         assert!(mentions[0].snippet.contains("launch plan"));
+    }
+
+    #[test]
+    fn metadata_matches_keep_task_snippets_in_body_bounds() {
+        let mut task = Task::new("2026-12-19-general-notes", "General notes", Utc::now());
+        task.body = "a".repeat(162);
+        task.comments.push(crate::model::Comment::new("x".repeat(100)));
+        task.comments.push(crate::model::Comment::new("task"));
+        let results = search_workspace(
+            "task",
+            std::slice::from_ref(&task),
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &SearchFilters::default(),
+            10,
+        );
+        assert_eq!(results.count(SearchKind::Task), 1);
+        assert!(results.hits[0].snippet.chars().count() <= 141);
+    }
+
+    #[test]
+    fn snippets_survive_lowercase_character_expansion() {
+        let mut doc = Doc::new("unicode-notes", "Notes");
+        doc.body = format!("{}task", "İ".repeat(162));
+        let results = search_workspace(
+            "task",
+            &[],
+            &[doc],
+            &[],
+            &[],
+            &[],
+            &[],
+            &SearchFilters::default(),
+            10,
+        );
+        assert_eq!(results.count(SearchKind::Doc), 1);
+        assert!(results.hits[0].snippet.contains("task"));
     }
 }

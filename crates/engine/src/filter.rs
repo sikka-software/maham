@@ -614,6 +614,12 @@ pub fn compare_tasks(a: &Task, b: &Task) -> std::cmp::Ordering {
     a.is_done()
         .cmp(&b.is_done())
         .then_with(|| a.due_rank().cmp(&b.due_rank()))
+        .then_with(|| match (a.rank, b.rank) {
+            (Some(left), Some(right)) => right.total_cmp(&left),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        })
         .then_with(|| b.priority.rank().cmp(&a.priority.rank()))
         .then_with(|| b.created_at.cmp(&a.created_at))
         .then_with(|| a.title.cmp(&b.title))

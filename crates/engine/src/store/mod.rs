@@ -31,48 +31,80 @@ impl StoreKind {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum StoreError {
-    #[error("task '{0}' was not found")]
     NotFound(String),
-    #[error("trash entry '{0}' was not found")]
     TrashNotFound(String),
-    #[error("a task file already exists at {0}")]
     TaskExists(String),
-    #[error("'{0}' is not a valid task id")]
     InvalidId(String),
-    #[error("'{0}' is not a valid list name")]
     InvalidList(String),
-    #[error("'{0}' is not a valid space name")]
     InvalidSpace(String),
-    #[error("space '{0}' was not found")]
     SpaceNotFound(String),
-    #[error("a space named '{0}' already exists")]
     SpaceExists(String),
-    #[error("space '{0}' still contains lists")]
     SpaceNotEmpty(String),
-    #[error("list '{0}' was not found")]
     ListNotFound(String),
-    #[error("a list named '{0}' already exists")]
     ListExists(String),
-    #[error("list '{0}' still contains files that Maham does not manage")]
     ListNotEmpty(String),
-    #[error("folder '{0}' was not found")]
     FolderNotFound(String),
-    #[error("a folder named '{0}' already exists")]
     FolderExists(String),
-    #[error("folder '{0}' still contains lists")]
     FolderNotEmpty(String),
-    #[error("could not access {path}: {source}")]
     Io {
         path: String,
-        #[source]
         source: std::io::Error,
     },
-    #[error("could not parse {path}: {message}")]
     Parse { path: String, message: String },
-    #[error("{0}")]
     Unsupported(String),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreError::NotFound(id) => write!(f, "task '{id}' was not found"),
+            StoreError::TrashNotFound(id) => write!(f, "trash entry '{id}' was not found"),
+            StoreError::TaskExists(path) => write!(f, "a task file already exists at {path}"),
+            StoreError::InvalidId(id) => write!(f, "'{id}' is not a valid task id"),
+            StoreError::InvalidList(name) => write!(f, "'{name}' is not a valid list name"),
+            StoreError::InvalidSpace(name) => write!(f, "'{name}' is not a valid space name"),
+            StoreError::SpaceNotFound(name) => write!(f, "space '{name}' was not found"),
+            StoreError::SpaceExists(name) => write!(f, "a space named '{name}' already exists"),
+            StoreError::SpaceNotEmpty(name) => write!(f, "space '{name}' still contains lists"),
+            StoreError::ListNotFound(name) => write!(f, "list '{name}' was not found"),
+            StoreError::ListExists(name) => write!(f, "a list named '{name}' already exists"),
+            StoreError::ListNotEmpty(name) => {
+                write!(
+                    f,
+                    "list '{name}' still contains files that Maham does not manage"
+                )
+            }
+            StoreError::FolderNotFound(name) => write!(f, "folder '{name}' was not found"),
+            StoreError::FolderExists(name) => write!(f, "a folder named '{name}' already exists"),
+            StoreError::FolderNotEmpty(name) => write!(f, "folder '{name}' still contains lists"),
+            StoreError::Io { path, source } => {
+                write!(f, "could not access {path}: {source}")?;
+                #[cfg(windows)]
+                if source.kind() == std::io::ErrorKind::PermissionDenied {
+                    write!(
+                        f,
+                        ". Windows denied write access. If Maham runs in a Low-integrity process, grant Low integrity Modify on the workspace tasks folder (icacls \"<tasks-folder>\" /setintegritylevel \"(OI)(CI)Low\") or run the write through a medium-integrity helper."
+                    )?;
+                }
+                Ok(())
+            }
+            StoreError::Parse { path, message } => {
+                write!(f, "could not parse {path}: {message}")
+            }
+            StoreError::Unsupported(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            StoreError::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
 }
 
 impl StoreError {
