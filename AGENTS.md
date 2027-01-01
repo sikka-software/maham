@@ -84,6 +84,38 @@ apps/web        landing page + GitHub-backed wasm entry point, Trunk assets
   and send it only to `api.github.com`; never log it or ship it in the bundle.
 - After changing serialization, run `cargo test -p maham-engine`.
 
+## Working lanes (git worktree railways)
+
+Every change to this repo goes through a lane. Never edit the main checkout.
+
+- **One task per thread, one lane per task.** Acquire a lane before the first
+  edit: `worktree_acquire {task:"<TASK-ID>", slug:"<short-slug>"}` (the kernel
+  resolves the Maham repo automatically for the Maham bot; from a CLI or another
+  bot use
+  `node <kutul>/tools/worktree-railways/cli.mjs acquire --repo C:\Sikka\development\Projects\maham --owner <bot> --task <TASK-ID> --slug <slug> --json`).
+  The lane lands in `C:\Sikka\development\Projects\maham\.worktrees\lane-N`
+  (pool size 4). Work **only** inside that lane path.
+- **The main checkout is read-only.** `C:\Sikka\development\Projects\maham` is
+  never edited, committed to, or checked out. It is a GitButler workspace
+  checkout, so do not switch its branch either; lanes are always cut from
+  `main`. Finishing a lane never changes the branch the main checkout sits on.
+- **Lane pool:** 4 lanes. If acquire reports queued, end the turn and wait for
+  the wake — do not work in main while you wait.
+- **Commit each logical step in the lane with `Refs: <TASK-ID>`** in the
+  message. Rebase on main with
+  `worktree_sync {lane}` (CLI: `cli.mjs sync --repo <maham> --lane <lane> --json`)
+  before finishing if main moved.
+- **Finish is PR-only.** `worktree_finish {lane}` opens/links a pull request
+  against `main` on `sikka-software/maham` and never merges it; the owner
+  reviews and merges. Report the PR link and what was verified. Never push to
+  `main` and never `--no-verify`.
+- **Verify before finishing:** `cargo test -p maham-engine` for engine or
+  serialization changes; the headless UI lab for visual work; the `Release`
+  workflow tag path is not touched by normal PRs.
+- **Don't touch uncommitted work:** if the main checkout has uncommitted edits
+  (it normally does — this is a GitButler workspace), leave them alone. Never
+  stash, reset, or `git clean` there.
+
 ## Releases
 
 - The version lives in `[workspace.package]` in the root `Cargo.toml`. Tag
