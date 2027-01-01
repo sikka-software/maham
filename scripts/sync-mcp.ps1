@@ -6,7 +6,22 @@ param(
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
-$source = Join-Path $root "target\release\maham-mcp.exe"
+# Ask cargo where the artifacts really are: CARGO_TARGET_DIR may point at a
+# shared target dir (e.g. C:\Sikka\.build\kutul\target), otherwise we would
+# look in <root>\target\release and fail or install a stale exe.
+$targetDir = $env:CARGO_TARGET_DIR
+if (-not $targetDir) {
+  try {
+    Push-Location $root
+    $meta = & cargo metadata --format-version 1 --no-deps 2>$null | ConvertFrom-Json
+    if ($LASTEXITCODE -eq 0 -and $meta.target_directory) { $targetDir = $meta.target_directory }
+  } catch {
+  } finally {
+    Pop-Location
+  }
+}
+if (-not $targetDir) { $targetDir = Join-Path $root "target" }
+$source = Join-Path $targetDir "release\maham-mcp.exe"
 $installDir = Join-Path $env:LOCALAPPDATA "Programs\Maham"
 $target = Join-Path $installDir "maham-mcp.exe"
 
