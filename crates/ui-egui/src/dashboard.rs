@@ -443,7 +443,7 @@ pub(crate) fn time_totals(tasks: &[Task], now: DateTime<Utc>, hourly_rate: f64) 
         billable_seconds,
         billable_amount: billable_seconds as f64 / 3600.0 * hourly_rate.max(0.0),
         progress: (estimated_seconds > 0)
-            .then(|| tracked_seconds as f32 / estimated_seconds as f32),
+            .then_some(tracked_seconds as f32 / estimated_seconds as f32),
         estimated_tasks,
         billable_entries,
     }
