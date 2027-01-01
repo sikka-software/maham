@@ -1,0 +1,16 @@
+# Dashboard card instances: duplicate, per-card filters, wide, resize grip.
+# Uses the demo workspace (no --workspace). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/dashboard-cards.txt --out target/ui-lab/dashboard-cards
+resize 1600x1000
+click "Dashboard"
+click "Manage cards"
+shot dashboard-manage-cards
+click_nth "Duplicate" 0
+shot dashboard-duplicated
+click "Add Priority breakdown"
+shot dashboard-added
+key Escape
+drag_nth "Resize status_donut card" 0 0 70
+shot dashboard-resized

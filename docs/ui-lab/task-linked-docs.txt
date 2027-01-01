@@ -1,0 +1,21 @@
+# Task ↔ Doc links: add a linked Doc from the Relationships tab, open it,
+# and verify the Doc header lists the linking task.
+# Uses a scratch copy of the related-workspace seed under
+# target/ui-lab/task-linked-docs-workspace, re-seeded with a "Linked guide"
+# Doc. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/task-linked-docs-workspace \
+#       --script docs/ui-lab/task-linked-docs.txt --out target/ui-lab/task-linked-docs
+resize 1600x1200
+click "All Tasks"
+click "Book the dentist"
+click "Relationships tab"
+shot task-linked-docs-before
+click "Add linked Doc"
+click "Linked guide"
+shot task-linked-doc-added
+click "Linked guide"
+shot task-linked-doc-open
+click "Show tasks linking to this Doc"
+shot doc-linked-tasks-menu

@@ -1,0 +1,13 @@
+# Per-subtask assignee/due editing in the panel rows.
+# Uses a scratch copy of the field-kinds seed under target/ui-lab/estimate-ws
+# (Kind showcase with direct subtasks). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/estimate-ws \
+#       --script docs/ui-lab/subtask-meta.txt --out target/ui-lab/subtask-meta
+resize 1600x1500
+click "All Tasks - estimate-ws"
+click "Kind showcase"
+shot subtask-meta-rows
+click "Assignee for subtask Child A"
+shot subtask-assignee-menu

@@ -1,10 +1,8 @@
 //! Docs slash commands and Markdown typing shortcuts.
 //!
-//! The Doc editor edits plain Markdown source, so slash commands and shortcuts
-//! only ever transform text. The pure helpers in this module are shared with
-//! the task editor where practical; the floating slash menu itself is currently
-//! Docs-only because the task inspector's compact notes field has no caret
-//! anchor of its own.
+//! The Doc and task-description editors edit plain Markdown source, so slash
+//! commands and shortcuts only ever transform text. The floating slash menu,
+//! mention picker, and line shortcuts are shared by both editors.
 //!
 //! Typing `/` opens the menu only at the start of a line or after whitespace.
 //! Fenced code, inline code, URLs, and mid-word slashes never trigger it.
@@ -38,10 +36,11 @@ pub enum SlashCommand {
     Link,
     Mention,
     Today,
+    SyncBlock,
 }
 
 impl SlashCommand {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Heading1,
         Self::Heading2,
         Self::Heading3,
@@ -58,6 +57,7 @@ impl SlashCommand {
         Self::Link,
         Self::Mention,
         Self::Today,
+        Self::SyncBlock,
     ];
 
     /// Sentence-case label used in the menu and in tests.
@@ -79,6 +79,7 @@ impl SlashCommand {
             Self::Link => "Link",
             Self::Mention => "Mention person",
             Self::Today => "Today's date",
+            Self::SyncBlock => "Synced block",
         }
     }
 
@@ -101,6 +102,7 @@ impl SlashCommand {
             Self::Link => "url hyperlink",
             Self::Mention => "person people assign",
             Self::Today => "date now current",
+            Self::SyncBlock => "sync reuse repeat same text everywhere",
         }
     }
 
@@ -123,6 +125,7 @@ impl SlashCommand {
             Self::Link => "↗",
             Self::Mention => "@",
             Self::Today => "◷",
+            Self::SyncBlock => "S",
         }
     }
 
@@ -183,6 +186,10 @@ impl SlashCommand {
                     select: (caret, caret),
                 })
             }
+            Self::SyncBlock => plain(
+                "<!-- sync:summary -->\nWrite the synced text once.\n\n{{sync:summary}}".to_owned(),
+                23,
+            ),
             Self::Image | Self::File | Self::Mention => None,
         }
     }
@@ -519,11 +526,23 @@ pub fn parse_callout(line: &str) -> Option<(CalloutKind, &str)> {
     Some((kind, inner[close + 1..].trim()))
 }
 
-/// A person that can be mentioned and the colour shown in the preview.
+/// A person, task, Doc, or list that can be mentioned and the colour shown
+/// in the preview. `insert` overrides the default `@Name` snippet (used for
+/// `maham://` Markdown links to tasks, Docs, and lists).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mention {
     pub name: String,
     pub color: String,
+    pub insert: Option<String>,
+}
+
+impl Mention {
+    /// The text inserted into the document when this mention is chosen.
+    pub fn snippet(&self) -> String {
+        self.insert
+            .clone()
+            .unwrap_or_else(|| format!("@{}", self.name))
+    }
 }
 
 /// One matched `@Full Name` in a line of Markdown.
@@ -798,7 +817,7 @@ pub fn show_mention_menu(
                 .show(ui, |ui| {
                     ui.set_width(width - 16.0);
                     ui.label(
-                        RichText::new("Mention person")
+                        RichText::new("Mention")
                             .font(fonts::semibold(11.0))
                             .color(tokens.text_muted),
                     );
@@ -811,7 +830,7 @@ pub fn show_mention_menu(
                             if people.is_empty() {
                                 ui.label(
                                     RichText::new(
-                                        "No people yet. Add people in the People directory.",
+                                        "No people, tasks, Docs, or lists to mention yet.",
                                     )
                                     .font(fonts::regular(10.5))
                                     .color(tokens.text_faint),
@@ -820,9 +839,9 @@ pub fn show_mention_menu(
                             for (index, person) in people.iter().enumerate() {
                                 let (rect, clicked) =
                                     mention_row(ui, tokens, person, index == selected);
-                                rows.push((rect, person.name.clone()));
+                                rows.push((rect, person.snippet()));
                                 if clicked {
-                                    chosen = Some(person.name.clone());
+                                    chosen = Some(person.snippet());
                                 }
                             }
                         });
@@ -909,10 +928,12 @@ mod tests {
             Mention {
                 name: "Layla Haddad".to_owned(),
                 color: "#7B68EE".to_owned(),
+                insert: None,
             },
             Mention {
                 name: "Omar".to_owned(),
                 color: "#4A9EFF".to_owned(),
+                insert: None,
             },
         ]
     }

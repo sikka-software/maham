@@ -202,6 +202,14 @@ web header capsule is 44x28 with a search icon, while the desktop capsule is
 46x33 with a border; the web has no title/menu bars. Use the desktop capture
 for shell chrome and the web computed styles for shared components.
 
+Recertified 2026-12-10 at 1920×1040 (`docs/ui-lab/parity-certification.txt`):
+fixed-chrome MAD vs the references is menu 4.55, workspace bar 4.12, rail
+9.69, sidebar top 12.80, tabs 9.77, and table header 2.71; the equal-size
+panel crop is 6.40 MAD with 89.93% of pixels within 10 levels. Stacked and
+heat-map artifacts are under `target/ui-lab/parity-certification/`; the
+remaining differences are workspace data, ClickUp promotional/update chrome,
+font rasterization, and icon artwork, not fixed-region geometry.
+
 The remaining structural gaps are missing components, not pixel nudges:
 Replies, Assigned Comments, Posts, Assigned to me, Planner/Teams/Forms, and
 the task-panel Subtasks/dependencies/checklist/attach sections. Those are
@@ -303,14 +311,17 @@ still TODO.
   workspace` row in a bordered hierarchy tile, coloured Space initial tiles,
   folder and list rows with indent guides, and a `New Space` footer. `Home`
   switches back to the Home sidebar; the active mode persists.
-- The recent strip is 28 px tall and the top chrome ends in a 1 px `#2A2A2A`
-  rule across the full window width, with the sidebar and content starting below
-  it, exactly as in ClickUp. There is no rule above the strip. Chips come from
-  real List history (newest first, deduplicated, capped at eight); right-click
-  offers **Pin**/**Unpin** and **Remove**, and pinned Lists render before the
-  rest. The sidebar has square corners and 1 px left/right rules. Reference:
-  `target/ui-lab/recents/recents-strip.png`, `recents-pinned.png`, and
-  `recents-removed.png`.
+- The always-visible **Favorites** strip is 28 px tall and the top chrome ends
+  in a 1 px `#2A2A2A` rule across the full window width, with the sidebar and
+  content starting below it, exactly as in ClickUp. There is no rule above the
+  strip. It lists only explicitly starred items — favorite Lists (in
+  `favorite_lists` order), favorite Docs (title order), and favorite tasks
+  (title order, stored as `favorite: true` in the task frontmatter) — so
+  navigating around never reorders, adds, or removes chips. Clicking a chip
+  opens the List, Doc, or task; right-clicking removes only that favorite
+  explicitly. The sidebar has square corners and 1 px left/right rules.
+  Reference: `target/ui-lab/favorites-bar/favorites-strip.png`,
+  `favorites-menu.png`, and `favorites-removed.png`.
 - Workspace storage: `tasks/<Space>/<List>/<task>.md`,
   `tasks/<Space>/<Folder>/<List>/<task>.md`, or
   `tasks/<Space>/<Folder>/<Subfolder>/<List>/<task>.md`. Spaces are top-level
@@ -437,7 +448,10 @@ still TODO.
   View menu. It renders a responsive card grid with Small, Medium, and Large
   sizes persisted per view in `gallery_size`. Cards have a cover, title,
   status pill, due date, up to three tags with a `+N` overflow pill, assignee
-  initials, and a direct-subtask progress bar with a done/total label. A cover
+  initials, and a direct-subtask progress bar with a done/total label. The
+  panel Subtasks section supports grip-drag reorder among siblings
+  (persisted via the manual `order`), a Promote to task menu action, and
+  searching by custom id matches the task directly. A cover
   uses the task's local asset cover, a
   Markdown image in the description, or a bare http(s) image URL; other tasks
   get a status-tinted theme-aware cover with the task-type glyph and list
@@ -508,7 +522,16 @@ still TODO.
   rows; List and Board stay gutter-free. The row-number gutter, selection cell,
   and Name column stay frozen while other columns scroll horizontally, with a
   divider/shadow only while scrolled and synchronized vertical scrolling.
-  Range copy/paste and fill-down remain. Reference:
+  Multi-cell ranges work in the shared grid (List and Table): drag across
+  cells or Shift+click / Shift+arrow to select, Ctrl+C copies tab-separated
+  values to the OS clipboard and an internal range clipboard, Ctrl+V pastes
+  from the range anchor reusing per-column parsing (computed
+  Formula/Rollup and read-only columns are counted as skipped), and Ctrl+D
+  (or the cell menu's Fill down) fills the top row down. The cell context
+  menu also offers Copy range / Paste range / Fill down. Plain clicks still
+  open the inline cell editor and re-anchor the range. Reference:
+  `target/ui-lab/table-range/table-range-selected.png`,
+  `table-range-filled.png`, and `table-range-pasted.png`.
   `target/ui-lab/row-numbers/row-numbers-list.png`,
   `target/ui-lab/row-numbers/row-numbers-table.png`,
   `target/ui-lab/table-view/table-view.png`,
@@ -551,6 +574,25 @@ still TODO.
   `target/ui-lab/task-type-column/03-list-task-type.png`,
   `target/ui-lab/task-type-column/04-task-type-picker.png`, and
   `target/ui-lab/task-type-column/05-list-task-types.png`.
+- Creator and audit date columns (all hidden by default): **Creator**
+  (`created_by:` frontmatter, stamped from the current person at creation;
+  legacy files stay empty and render "—"), **Created**, **Updated**
+  (newest of creation, activity, comments), and **Closed** (`closed_at:`
+  stamped on the transition into a done status across update/toggle/
+  advance paths and cleared on reopen; automations run before stamping so
+  their effects are reflected). All four sort, copy as `YYYY-MM-DD`,
+  paste as read-only, and Creator groups List columns and subgroups. The
+  comments header shows "Created by <name> · <date>" when recorded.
+  Reference: `target/ui-lab/creator-columns/creator-columns-menu.png` and
+  `creator-column-on.png`.
+- Custom task IDs are stamped at creation as `PREFIX-N` in `custom_id:`
+  frontmatter: the prefix resolves List → Space → `MAHAM`, and the number
+  comes from a per-Space sequence persisted in `id_sequences:` (never
+  reused after deletes, unchanged by moves, survives reloads). Legacy
+  files without the field stay empty. The panel badge shows the real id
+  (click to copy; legacy tasks fall back to the old hash code), and a
+  hidden-by-default **Custom ID** column lists it with (prefix, number)
+  sorting. Reference: `target/ui-lab/custom-id/custom-id-panel.png`.
 - The Task type manager keeps the workspace catalogue: icon, name, colour, and
   task count per type, with up/down reorder, an inline add/edit form (name,
   twelve swatches or a hex field, and sixteen built-in Lucide icons), and a
@@ -575,26 +617,51 @@ still TODO.
   bottom of their group instead of jumping to the top. The group header `+`
   and group menu `Add task` open the same draft. Ungrouped lists keep one Add
   Task footer row.
-- The toolbar **New task** dialog is a 560 px modal: title stays pinned above a
-  scrollable property area, then Priority, Status, Task type, Assignees, List,
-  Due date, Tags, and Notes, with a Cancel/Create footer, Create & add another,
-  and keyboard hints. Creating a Bug/Feature/Idea writes the matching
-  `task_type` in the same update as the other chosen properties. Opening it
-  prefills the fields from the active filters: a concrete Status, Priority,
-  Assignee, Tag, Task type, and Today's due date. Board columns and grouped
-  List drafts keep their own status or group value. Reference:
-  `target/ui-lab/filter-prefill/new-task-prefilled.png`,
-  `target/ui-lab/filter-prefill/new-task-prefilled-tags.png`,
-  `target/ui-lab/new-task/new-task-modal.png`, and
-  `target/ui-lab/create-another/create-another.png`.
+- The **New task** dialog follows ClickUp's create modal: a header with Task,
+  Doc, Reminder, Whiteboard, and Dashboard tabs (Task active with an underline),
+  an expand button, and a circular close button; list and task-type selector
+  chips; a large title input with a warm focus ring and the placeholder
+  `Task Name or type '/' for commands`; a description area; and a pill toolbar
+  for Status, Assignee, Due date, Priority, Tags, and + More. The Fields section
+  toggles Show/Hide custom fields, renders per-kind inputs for the selected
+  List's custom fields, and offers + Create new field (which opens the Fields
+  panel on its Create new tab). The footer holds Templates, attachment and
+  watch controls, and a Create task split button whose menu offers Create & add
+  another. Creating a task applies the typed custom-field values and
+  attachments after creation, and "Create & add another" preserves the chosen
+  properties while clearing the text. Doc, Reminder, Whiteboard, and Dashboard
+  tabs open their create flows directly. Creating a Bug/Feature/Idea writes the
+  matching `task_type` in the same update as the other chosen properties.
+  Opening the dialog prefills the fields from the active filters: a concrete
+  Status, Priority, Assignee, Tag, Task type, and Today's due date. Board
+  columns and grouped List drafts keep their own status or group value.
+  Keyboard submit (Enter in the title, Ctrl/Cmd+Enter anywhere) and Esc still
+  work. Reference: `target/ui-lab/new-task-redesign/01-default.png`,
+  `target/ui-lab/new-task-redesign/03-fields-open.png`, and
+  `target/ui-lab/new-task-redesign/27-required-error.png`.
 - The **Fields** panel is ClickUp's right-side 320 px surface: search, Create
   new / Add existing tabs, a `Shown` section with accent switches, a
   `Properties` section for hidden fields, and custom-field edit/delete context
   menus. Field definitions support text, long text, number, currency, date,
-  dropdown, labels, checkbox, email, phone, website, rating, and progress, with
-  descriptions, required flags, palette-backed option colours, and default
-  values. Reference: `target/ui-lab/fields6/create-field-form.png` and
-  `target/ui-lab/fields2/fields-panel.png`.
+  dropdown, labels, checkbox, email, phone, website, rating, progress, percent,
+  date range, location, and people, with descriptions, required flags,
+  palette-backed option colours, and default values. Percent is bounded 0-100
+  and renders as a bar with a `%` value; date ranges store canonical
+  `YYYY-MM-DD..YYYY-MM-DD` text and display collapsed (`Dec 1–5, 2026`); people
+  fields store de-duplicated names and pick from the people registry in the
+  task panel. Formula fields evaluate arithmetic over other fields by id in
+  braces (`{estimate} * {rate} + 1`) and Rollup fields aggregate a source
+  field over direct subtasks (sum/average/min/max/count); both resolve in
+  the engine for tables, sorting, grouping, filtering, and export, render
+  read-only in the panel, and reject direct writes. Relationship fields
+  store linked task keys (picked from a task checklist in the cell editor
+  and task panel, displayed as titles), and a Rollup can traverse a
+  Relationship field to aggregate over linked tasks instead of subtasks;
+  dangling keys are ignored. Reference:
+  `target/ui-lab/formula-rollup/formula-rollup-list.png` and
+  `target/ui-lab/fields6/create-field-form.png`,
+  `target/ui-lab/fields2/fields-panel.png`, and
+  `target/ui-lab/field-kinds/field-kinds-list.png`.
   The **Customize view** panel adds Show empty statuses, Show task
   locations, Show closed tasks, Compact/Medium/Tall row height, and link rows
   for Fields, Filter, Group, and Subtasks. Reference:
@@ -618,15 +685,35 @@ still TODO.
   Reference: `target/ui-lab/editor-activity-filled.png`, `editor-files.png`, and
   `editor-time.png`.
 - Recurring tasks: the task panel Repeat row sets daily, weekly, monthly, or
-  yearly rules and an interval. Completing a recurring task with a due date
+  yearly rules and an interval. Weekly rules can select weekdays (Sun-Sat
+  chips); monthly rules can repeat on the first/second/third/fourth/last
+  weekday of the month; rules end never, on a date, or after a number of
+  further occurrences (the count decrements along the series and the start
+  date shifts with the due date). Completing a recurring task with a due date
   writes the next occurrence as a new Markdown task with an advanced due date,
-  reset status and checklists, and cleared comments and time entries.
-  Reference: `target/ui-lab/recurrence2/recurrence-set.png` and
-  `recurrence-created.png`.
+  reset status and checklists, and cleared comments and time entries, unless
+  the series has ended. Calendar continues to project future occurrences,
+  honouring end conditions. Rules carry a series id (stamped on first set,
+  inherited by spawned occurrences, persisted in frontmatter along with
+  weekdays/monthly mode/end conditions); the Repeat page's This occurrence /
+  Future occurrences / All occurrences scopes edit the whole series through
+  `UpdateRecurrenceSeries`, preserving each occurrence's remaining count;
+  Future/All scopes also offer a two-step confirmed delete of those
+  occurrences to trash (`DeleteRecurrenceSeries`); **Detach this
+  occurrence** clears only that task's series link (`DetachRecurrence`),
+  leaving its rule intact so series edits skip it.
+  Reference: `target/ui-lab/recurrence2/recurrence-set.png`,
+  `recurrence-created.png`,
+  `target/ui-lab/recurrence-depth/recurrence-repeat-page.png`, and
+  `target/ui-lab/recurrence-series/recurrence-scope-all.png`.
 - List header star toggles a list in the sidebar **Favorites** section. Favorites
   are stored under `favorite_lists:` in `tasks/.maham.yaml`, render with the
-  list icon and task count, and open the list on click.
-  Reference: `target/ui-lab/favorites/favorite-after.png`.
+  list icon and task count, and open the list on click. The top Favorites bar
+  shows favorite Lists, Docs, and tasks together without changing order as the
+  user navigates; task favorites are stored as `favorite: true` in task
+  frontmatter and toggle from the task row menu or task-panel header star.
+  Reference: `target/ui-lab/favorites/favorite-after.png` and
+  `target/ui-lab/favorites-bar/favorites-strip.png`.
 - Task templates save a task's title, priority, tags, assignees, watchers, body,
   checklists, fields, and estimate into `task_templates:` in
   `tasks/.maham.yaml`. The New task dialog offers a Templates menu that creates
@@ -811,12 +898,43 @@ still TODO.
   and leaves unknown `@text` plain. Typing shortcuts normalise `[] ` to
   `- [ ] `, `* ` to `- `, and a typed triple backtick to a closed fenced block.
   Selecting text and typing an inline delimiter (or Ctrl/Cmd+B/I) toggles
-  emphasis without leaving Markdown. Task descriptions share the Markdown
-  wrap/prefix helpers and their existing toolbar, but the floating slash menu is
-  Docs-only for now.
-  Reference: `target/ui-lab/docs-slash/docs-slash-filtered.png`,
+  emphasis without leaving Markdown. A floating selection toolbar (Bold,
+  Italic, Strikethrough, Inline code, Link) appears above the selection in
+  both Docs and task descriptions, applying through the same toggle/wrap
+  helpers and restoring focus and selection afterwards. Task descriptions share the same
+  floating slash menu (all sixteen commands, arrow-key navigation, caret
+  anchor), mention picker, and line shortcuts as Docs; Image/File commands
+  there open the existing attachment picker instead of inserting a link.
+  Task descriptions also gain a full-screen editor (expand button in the
+  format row) with Edit/Preview modes — Preview renders through the Docs
+  media renderer over the shared workspace assets, and preview link/asset
+  actions route back through the app's external-open handlers.
+  Reference: `target/ui-lab/description-fullscreen/description-fullscreen-edit.png`,
+  `description-fullscreen-preview.png`, and
+  `target/ui-lab/docs-slash/docs-slash-filtered.png`,
+  `target/ui-lab/task-slash/task-slash-menu.png`, and
+  `target/ui-lab/task-slash/task-slash-heading.png`.
   `docs-slash-block-menu.png`, `docs-slash-mention.png`, and
   `docs-slash-preview.png`.
+- Docs blocks (blank-line-separated paragraphs and lists) have gutter drag
+  handles at their first line: drag to reorder with an accent insertion
+  line, or click for Turn into (heading 1-3, bulleted/numbered/checklist,
+  quote, paragraph), Duplicate block, and Delete block. Block moves and
+  transforms are pure Markdown edits shared via `markdown_format`.
+  Ctrl/Cmd+Shift+Up/Down selects whole blocks, growing one block at a time
+  (collapsed caret selects its block first), which also drives the floating
+  selection toolbar.
+  Reference: `target/ui-lab/doc-block-handles/doc-block-menu.png`,
+  `doc-block-moved.png`, and
+  `target/ui-lab/doc-block-selection/doc-block-selected-grown.png`.
+- Docs pages carry a **Follow** button in the header (accent **Following**
+  while active) backed by `watchers:` frontmatter via `ToggleDocWatcher`;
+  following also works through `DocPatch.watchers`. A **Followers (N)**
+  popover manages the full list: remove existing followers, add active
+  registry people, or add an arbitrary typed name.
+  Reference: `target/ui-lab/doc-follow/doc-following.png`,
+  `doc-followers-menu.png`, `doc-follower-added.png`, and
+  `doc-follower-removed.png`.
 - Docs pages carry local comments in the same `comments:` frontmatter block as
   tasks. The header **Comments** button shows a count pill and opens a right-side
   drawer with an oldest-first thread, person-coloured initials, relative times,
@@ -851,7 +969,17 @@ still TODO.
   billable amount using the currency preference and an editable rate. They share
   a frame with Remove, responsive two/one-column layout, hover tooltips,
   legend drill-down, and honest sparse-data/empty states.
-  Reference: `target/ui-lab/dashboard-goals2/dashboard-goals-visible.png`,
+  Cards are per-instance configs (`DashboardCardConfig` in preferences;
+  legacy kind-string lists migrate on load): Manage cards sets each
+  instance's own status/priority/assignee/list filter, Wide span, and
+  Duplicate, applied on top of the dashboard filters including drill-downs.
+  A bottom-right grip drags card height (clamped 120-900, persisted), a
+  top-left grip (on hover) drags cards to new positions with an accent
+  drop outline (before/after by drop half), and chart-card menus offer
+  Duplicate/Wide/Remove.
+  Reference: `target/ui-lab/dashboard-cards/dashboard-manage-cards.png` and
+  `target/ui-lab/dashboard-cards/dashboard-resized.png`, plus
+  `target/ui-lab/dashboard-goals2/dashboard-goals-visible.png`,
   `target/ui-lab/dashboard-goals/dashboard-default.png`,
   `target/ui-lab/dashboard-filter/dashboard-filtered.png`,
   `target/ui-lab/dashboard-drill/dashboard-drill-open.png`,
@@ -859,18 +987,36 @@ still TODO.
   `target/ui-lab/dashboard-new-cards/dashboard-new-cards.png`, and
   `target/ui-lab/dashboard-utility-cards/dashboard-utility-cards.png`.
 - The nav rail **Automations** opens a local manager backed by `automations:`
-  in `tasks/.maham.yaml`. Each rule has one trigger and one action, an enable
-  switch, edit/delete, and activity attribution. Triggers: task created, status
-  changed (optionally to a status), priority changed (optionally to a priority),
-  assignee added, due date set, and comment added. Actions: set status, set
-  priority, assign someone, add a tag, set a due date N days from today, and
-  post a comment. Rules run in the engine and never overwrite fields the user
-  explicitly set in the new-task dialog. Each rule keeps up to 20 recent runs
-  (trigger, task, action, and success or error) in `tasks/.maham.yaml`, with a
-  Recent runs disclosure and Clear history action. Reference:
+  in `tasks/.maham.yaml`. Each rule has one trigger, optional conditions, and
+  one or more actions applied in order (up to 10), an enable switch,
+  edit/duplicate/delete, and activity attribution. Legacy single-action
+  `action:` configs still load. Triggers: task created, status changed
+  (optionally to a status), priority changed (optionally to a priority),
+  assignee added, due date set, comment added, task updated, attachment
+  added, checklist completed, task archived, task restored, and on a
+  schedule (every N minutes; the persisted clock fires the rule against
+  every task passing its conditions at the start of the next command once
+  due), and dependency resolved (fires on a task when its last waiting-on
+  dependency completes — via update, toggle, or advance-status paths;
+  cascades when an automation completes the dependent in turn). Conditions
+  gate on status, status group, priority, assignee, creator, tag, task type,
+  due-within-days, and custom fields (equals, not equals, contains, empty,
+  not empty), combined with match-all or match-any. Actions: set status, set
+  priority, assign or unassign someone, add or remove a tag, add a watcher,
+  set a due or start date N days from today, set a custom field, post a
+  comment, and **Wait (delay)** — a delay stops the run and persists the
+  remaining actions as a pending run (`pending_automations`) that the
+  engine processes at the start of the next command once due; the manager
+  shows a "Scheduled delay pending" line with the countdown. Rules run in
+  the engine and never overwrite fields the user explicitly set in the
+  new-task dialog. Each rule keeps up to 20 recent runs (trigger, task,
+  actions, and success or error) in `tasks/.maham.yaml`, with a Recent runs
+  disclosure and Clear history action. Reference:
   `target/ui-lab/automations/automations-list.png`,
-  `target/ui-lab/automations3/automation-created2.png`, and
-  `target/ui-lab/automation-runs/automation-run-history.png`.
+  `target/ui-lab/automations3/automation-created2.png`,
+  `target/ui-lab/automation-runs/automation-run-history.png`,
+  `target/ui-lab/automation-conditions/automation-conditions.png`, and
+  `target/ui-lab/automation-delay/automation-delay-pending.png`.
 - The nav rail **People** opens a local member directory backed by `people:`
   in `tasks/.maham.yaml`: add, edit, and remove people with a title, email,
   avatar colour, and per-person task count. Assignee avatars, chips, filter and
@@ -903,9 +1049,16 @@ still TODO.
   `target/ui-lab/board-reorder/board-reorder-sorted-hint.png`.
 - The sidebar/top-bar Inbox now opens a notification feed instead of unfiled
   tasks. It has All/Assigned/Comments/Updates tabs, unread dots and counts,
-  relative timestamps, task/list context, Mark all read, and a persisted
-  last-seen timestamp. Reference: `target/ui-lab/inbox-feed.png` and
-  `inbox-empty.png`.
+  relative timestamps, task/list context, Mark all read, per-item Mark
+  read / Mark unread (when read) / Snooze (1 day) / Priority / Clear hover
+  actions, Restore cleared and Unsnooze all bulk buttons, checkbox bulk
+  selection with bulk read/unread/snooze/clear/high-priority/normal-priority
+  actions, high-priority flags sorted first, and a persisted last-seen
+  timestamp (read/cleared/snoozed/high-priority entry ids live in
+  preferences).
+  Reference: `target/ui-lab/inbox-feed.png`, `inbox-empty.png`, and
+  `inbox-actions/inbox-item-actions.png`, `inbox-bulk-selected.png`,
+  `inbox-bulk-priority.png`.
 - Settings → **Notifications** controls in-app delivery per event (assignments,
   comments, status changes, due dates and reminders) plus a mentions-only
   filter. Quiet hours wrap across midnight and pause unread emphasis without
@@ -980,10 +1133,12 @@ still TODO.
   `people-profile-edit.png`, and `people-profile-empty.png`.
 - Watchers are real: `watchers` in frontmatter, a built-in Watchers table column,
   a task-panel property with avatar chips and a one-click **Watch**, and
-  automatic watching when a task is assigned or a comment is posted. Removing a
-  watcher chip stops following. Reference:
-  `target/ui-lab/watchers/watchers-watching.png` and
-  `target/ui-lab/watchers-column/columns-watchers.png`.
+  automatic watching when a task is assigned or a comment is posted. Doc
+  comments auto-follow their author and every mentioned active registry person.
+  Removing a watcher chip stops following. Reference:
+  `target/ui-lab/watchers/watchers-watching.png`,
+  `target/ui-lab/watchers-column/columns-watchers.png`, and
+  `target/ui-lab/doc-comment-watchers/doc-comment-after.png`.
 - Multi-select: each row has ClickUp's selection checkbox, each group header
   has a select-all checkbox, Ctrl/Cmd-click toggles rows, selected rows are
   highlighted, and the bottom bulk bar has status, priority, assignee, date,
@@ -1089,22 +1244,30 @@ still TODO.
 - The list toolbar has a **Filter** pill that opens a 640 px ClickUp-style panel
   with a `Filters` header, Saved filters, a `Select filter` dropdown, and
   condition rows. The dropdown opens a floating 220 px searchable field menu
-  with Status, Priority, Due date, Assignee, Tag, and Task type. Each condition
-  is one compact row: field icon and name, a value button showing the current
-  option, and a remove control. Clicking the value button opens a floating
-  option menu with a check on the current value; picking an option applies it
-  and closes the menu, and the menu is part of the panel's outside-click area
-  so the panel stays open. Status conditions de-duplicate custom statuses
-  against the built-in To do / In progress / Done labels, so the row stays one
-  compact line. Status, Priority, Due date, Assignee, Tag, Task type, and
-  Closed conditions are supported, with chips in the toolbar and a Clear all
-  action. The task-type filter is captured in the saved view's settings with
-  the other conditions, so switching tabs restores it and a view without one
-  clears it. **Saved filters** opens an inline 260 px panel that saves the
-  current combination, lists saved snapshots, applies one on click, renames
-  inline with the pencil control, and deletes with its trash control; snapshots
-  persist in `tasks/.maham.yaml`. Remaining: AND/OR groups and personal vs
-  workspace saved-filter scope. Reference captures:
+  with Status, Priority, Due date, Assignee, Tag, Task type, Watcher, and
+  every custom field. Each condition is one compact row: field icon and name,
+  a value button showing the current option, and a remove control. Clicking
+  the value button opens a floating option menu with a check on the current
+  value; picking an option applies it and closes the menu, and the menu is
+  part of the panel's outside-click area so the panel stays open. Status
+  conditions de-duplicate custom statuses against the built-in To do / In
+  progress / Done labels, so the row stays one compact line. Conditions stack
+  in one engine-owned list (`FilterCondition`, persisted per view and in
+  saved filters) combined match-all (default) or match-any via the panel's
+  "Match any condition" toggle, with a hint line naming the active mode.
+  Custom-field rows carry an operator menu (is / is not / contains / is empty
+  / is not empty) and a value input, and computed Formula/Rollup values
+  participate. Status, Priority, Due date, Assignee, Tag, Task type, Watcher,
+  and custom-field conditions are supported, with chips in the toolbar and a
+  Clear all action. The task-type filter is captured in the saved view's
+  settings with the other conditions, so switching tabs restores it and a
+  view without one clears it. Legacy single-value view settings convert to
+  the condition list during normalization. **Saved filters** opens an inline
+  260 px panel that saves the current combination, lists saved snapshots,
+  applies one on click, renames inline with the pencil control, and deletes
+  with its trash control; snapshots persist in `tasks/.maham.yaml`.
+  Remaining: nested OR groups and personal vs workspace saved-filter scope.
+  Reference captures: `target/ui-lab/filter-conditions/filter-match-any.png`,
   `target/ui-lab/filter-audit/filter-add-current.png`,
   `target/ui-lab/filter-value-menu/filter-value-closed.png`,
   `target/ui-lab/filter-value-menu/filter-value-open.png`,
@@ -1217,16 +1380,31 @@ still TODO.
 - Attachments are copied into `tasks/.maham/assets/`, stored as
   `attachments:` frontmatter, and listed in the panel with size, remove, and
   cover-assignment actions. Native file picking and drag/drop are supported.
-- Time tracking stores `time_estimate:` seconds and `time_entries:` with
-  `start`, `end`, `duration`, `description`, `billable`, and `tags`. The panel
-  has an inline estimate editor, a start/stop timer, progress against the
-  estimate, an "incl. subtasks" rollup, and editable/deletable entries. Entries
+- Time tracking stores `time_estimate:` seconds, optional per-assignee
+  shares in `assignee_estimates:` (person + seconds; an explicit share
+  wins, otherwise the total splits equally across assignees — see
+  `Task::effective_time_estimate`/`assignee_estimate`), and `time_entries:`
+  with `start`, `end`, `duration`, `description`, `billable`, and `tags`.
+  The panel has an inline estimate editor with per-assignee rows (blank
+  inherits the equal split; invalid rows block the apply), a start/stop
+  timer, progress against the estimate, an "incl. subtasks" tracked-time
+  rollup plus an "Estimate incl. subtasks" line, per-assignee share lines,
+  sprint points (`sprint_points:` with per-assignee `assignee_points:`
+  shares — explicit share or equal split, zero kept as a real estimate)
+  editable from a **Sprint points** property row and a hidden-by-default
+  table column with a "Points incl. subtasks" rollup line, and
+  editable/deletable entries. The Time estimate column, sorting,
+  footer totals, dashboard totals, and the Workload per-assignee sums all
+  use the effective estimate. Entries
   are grouped into a timesheet by local calendar day, newest first, with
   Today/Yesterday headers, per-day totals, clock ranges, and a summary of total,
-  billable, non-billable, and this week's time. Manual entries use a centered
+  billable, non-billable, and this week's time, plus a Week/Month calendar
+  grid of daily totals above the list (clicking a tracked day filters the
+  list to that day; month navigation arrows). Manual entries use a centered
   dialog. The list has **Time estimate** (inline editable) and **Tracked**
   columns; both are off by default in the column manager. Reference:
-  `target/ui-lab/timesheet/timesheet.png`.
+  `target/ui-lab/timesheet/timesheet.png` and
+  `target/ui-lab/timesheet-grid/timesheet-month.png`.
   Images get thumbnails and a full-width cover banner; image and text
   attachments open in a preview window. The task panel adds an **Add cover**
   action, a picker over attached images with upload, replace/remove controls,
@@ -1254,14 +1432,22 @@ still TODO.
   unchecked checklist items, and unfinished dependencies (one consolidated bulk
   dialog, Complete anyway to override), and panel/Gantt/Calendar/bulk due-date
   changes queue offers to shift transitive dependents by the same day delta.
+- Within-view search is multi-term and includes task comments (body and
+  author), watchers, and custom/file ids in addition to title, description,
+  status, assignees, and tags. Reference:
+  `target/ui-lab/view-comment-search/view-comment-search.png`.
 - Non-blocking relationships store `related:` task keys in frontmatter. The task
   panel lists clickable direct and reverse references with add/remove actions;
   deleting a task clears links to it, and duplicates start without inherited
-  relationships. Docs links and side-panel previews remain. Dependencies and
-  related links also live in a dedicated **Relationships** rail tab; both
-  headers collapse to summary counts for the session.
-  Reference: `target/ui-lab/related-tasks/related-tasks.png` and
-  `target/ui-lab/relationships-tab/relationships-tab.png`.
+  relationships. Dependencies and related links also live in a dedicated
+  **Relationships** rail tab; both headers collapse to summary counts for the
+  session. Tasks also store linked Doc ids in `linked_docs:` frontmatter:
+  the Relationships tab lists them with add/remove/open actions, and the Doc
+  header shows reverse **Linked tasks (N)** for tasks that link to the page.
+  Reference: `target/ui-lab/related-tasks/related-tasks.png`,
+  `target/ui-lab/relationships-tab/relationships-tab.png`, and
+  `target/ui-lab/task-linked-docs/task-linked-doc-added.png`,
+  `task-linked-doc-open.png`, `doc-linked-tasks-menu.png`.
 - Window footer: 6 px status strip plus the rail's Invite item and the
   sidebar's priority pill.
 - Task comments: stored in each task's YAML frontmatter (`comments:`), in a
@@ -1276,16 +1462,21 @@ still TODO.
   commands; no account or database.
 - Comment interactions: one-level threads with a reply composer, emoji reaction
   chips, edit with an `edited` marker, resolve/reopen, local assignee chips with
-  clear, and cascading delete. The hover toolbar exposes reply, reaction, and an
-  overflow menu (edit, assign, resolve, delete). The header search filters the
-  feed as you type, and the filter menu switches All / Open / Resolved.
-  New fields round-trip through `comments:` frontmatter
-  (`parent`, `edited_at`, `reactions`, `assigned_to`, `resolved`).
+  clear, and cascading delete. Root threads can be followed/unfollowed from
+  the overflow menu; followed threads show an unread count, and clicking it
+  jumps to the first unread entry and marks the thread seen. Followed roots
+  and last-seen timestamps persist in preferences. The hover toolbar exposes
+  reply, reaction, and an overflow menu (follow, edit, assign, resolve,
+  delete). The header search filters the feed as you type, and the filter menu
+  switches All / Open / Resolved. New fields round-trip through `comments:`
+  frontmatter (`parent`, `edited_at`, `reactions`, `assigned_to`, `resolved`).
   Reference: `target/clickup/comments-tab3.png` (real ClickUp) and
   `target/ui-lab/clickup/comments-tab/00-comments-tab.png` (Maham). New
   interaction captures: `target/ui-lab/comments-final.png`,
   `comments-hover-tools.png`, `comments-reaction.png`, `comment-search.png`,
-  `comment-filter-menu.png`, and `comment-edit-open.png`.
+  `comment-filter-menu.png`, `comment-edit-open.png`, and
+  `comment-thread-follow/comment-thread-following.png`,
+  `comment-thread-jumped.png`.
 - Removed at the user's request: Teams and Forms rail sections, the Form and
   Google Sheets views, the Channel view, the Assignee table column, the gift
   action beside the workspace switcher, the Replies / Assigned Comments /
@@ -1335,8 +1526,10 @@ still TODO.
   `tasks/.maham-archive/` without deleting files; archived Spaces list under
   **Archived** with a name search and **Restore**. The GitHub-backed web build
   leaves archive hidden. A **Private Space** checkbox records a local label and explains that
-  Maham has no accounts or access control. The sidebar Space menu →
-  **Space settings** opens this section with that Space selected. A private
+  Maham has no accounts or access control. The sidebar Space menu, Space
+  overview, and Spaces browser → **Space settings** open an in-place Space
+  settings dialog with that Space selected, without leaving the current page.
+  A private
   Space shows a small lock badge on its sidebar tile. Space settings also
   accepts a **Task ID prefix** that Lists without their own prefix inherit.
   Reference:
@@ -1367,8 +1560,9 @@ still TODO.
 - Settings → **Lists** edits local List Info: description, `#RRGGBB` colour,
   built-in icon, start date, due date, and owner, persisted in `list_meta` in
   the workspace config. The colour and icon paint that List’s sidebar row, and
-  metadata follows list, folder, and Space renames. The sidebar List menu →
-  **List settings** opens this section with that List selected. In the desktop
+  metadata follows list, folder, and Space renames. The sidebar List menu and
+  List overview → **List settings** open an in-place List settings dialog with
+  that List selected. In the desktop
   app, **Archive List** moves the List directory to
   `tasks/.maham-list-archive/` without deleting files, and **Archived lists**
   restores it; metadata survives the round trip. **Duplicate list** copies its
@@ -1437,8 +1631,9 @@ still TODO.
   done/overdue counts, effective status breakdown, recent tasks, and a shortcut
   to List settings. Reference:
   `target/ui-lab/list-overview/list-overview.png`.
-- Settings → **Folders** edits a local Folder description, colour, icon, and
-  **Private Folder** label. The colour and icon paint the sidebar folder glyph;
+- The sidebar Folder menu, Folder overview, and Settings → **Folders** open an
+  in-place **Folder settings** dialog for a local Folder description, colour,
+  icon, and **Private Folder** label. The colour and icon paint the sidebar folder glyph;
   private folders get a lock. Metadata follows Folder renames and Space renames,
   and is removed when the Folder is deleted. Reference:
   `target/ui-lab/folder-settings/folder-settings.png` and `folder-sidebar.png`.
@@ -1584,6 +1779,175 @@ short list below is the immediate sequence from that document.
    and chart/status colors.
 10. **Motion and states.** Hover/press transitions, focus rings, toasts, empty
     states, loading, and error surfaces.
+
+## Recent batches: comments, trash, overviews, search, import/export
+
+- **Comment attachments + Markdown shortcuts.** Task comments carry
+  per-comment `attachments:` (engine `AttachCommentBytes` /
+  `RemoveCommentAttachment`, asset-store backed, image previews in the
+  panel). Task comment composers, replies, and edits plus the Doc-comments
+  drawer accept Markdown typing shortcuts (`[] `, `* `, ``` fences) and
+  Ctrl/Cmd+B/I/U, and task comment bodies render inline Markdown. Lab:
+  `docs/ui-lab/comment-attachments.txt`.
+- **Universal archive/trash/retention (tasks + Docs).** Docs now trash like
+  tasks (`tasks/.maham-trash/docs/` + sidecar) instead of hard-deleting;
+  `TrashEntry` gains `kind` and `deleted_by`. Settings → Trash shows kind,
+  location, deletion time, and author, offers Restore all, and a persisted
+  retention window (Never/7/30/90 days, applied on listing). Whiteboards and
+  Dashboards still hard-delete.
+- **Spaces Overview + sidebar operations.** `Space overview` joins the
+  Folder/List overviews (stats, folders, lists, recent tasks). The Spaces
+  sidebar gained a search field filtering Spaces/Folders/Lists by name with
+  branches expanded while searching. Labs: `space-overview.txt`,
+  `sidebar-search.txt` (both screenshot-verified).
+- **Search result actions and states.** Overlay rows expose Open, Preview,
+  Copy link (`maham://…`), and Window (tasks/files) on the selected/hovered
+  row plus Cmd/Ctrl+Enter; a preview pane renders under the results and the
+  no-result state explains itself with a clear-filters action. Lab:
+  `search-actions.txt` (preview and no-result screenshots verified).
+- **Import/export/backup.** `ImportTasks` imports CSV/JSON (Maham's own
+  export shapes and generic Title-first CSVs), creating missing
+  Spaces/Folders/Lists and mapping typed custom fields; duplicate
+  title+list rows are skipped with counts in the notice, so re-imports are
+  no-ops. Settings → Backups & exports gained Import CSV/JSON alongside the
+  existing backup and per-scope exports. Excel import, preview/dry-run UI,
+  and in-app backup restore remain open.
+
+## Recent batches: hierarchy, task lifecycle, views, whole products
+
+- **Hierarchy & sidebar completion.** Spaces-sidebar multi-select
+  (Cmd/Ctrl+click, Shift+click ranges) with a bulk bar
+  (Archive/Duplicate/Delete), double-click rename on Space/Folder/List rows,
+  keyboard navigation (Up/Down/Left/Right with hover gating), Space
+  drag-reorder (`space_order`), and Space colours in the list-editor picker.
+  Labs: `sidebar-search.txt`, `sidebar-keyboard.txt`.
+- **Task lifecycle completion.** New-task draft persistence in preferences
+  (crash recovery), required-field validation that reopens the dialog with
+  an error, multi-line panel titles, subtask-from-selection in the
+  description toolbar, move/copy status+field remapping, task↔List
+  conversion commands, and printable HTML task export (print to PDF).
+- **Views & filters completion.** Creator and Comment-assignee conditions,
+  "Me" operators, nested OR groups (`condition_groups`, saved filters and
+  views), per-value counts in filter menus, filter-aware empty states,
+  per-view manual order recorded on drag-reorder, linked views (tab-strip
+  visibility per List), Everything-view and Me Mode toggles honoured by the
+  engine in every view type, timed/all-day calendar rows sorted by effective
+  time, and embedded views in Docs (`{{view:<id>}}`) and as a Dashboard card.
+- **Whole products (local-first MVPs).** Forms (hub, submissions table,
+  static HTML page export, submit-creates-task), Chat (channels, threads,
+  reactions, unread counts, task-from-message), Sprints (entity, backlog
+  moves, burndown report, spillover-to-backlog, Dashboard card), anchored
+  Doc comments, whiteboard minimap, extra Dashboard cards (in-progress,
+  closed, who's behind, worked-on, points, table, discussion), ICS
+  import/export, ClickUp JSON and Markdown/Obsidian importers, workspace
+  ZIP export, backup restore with a safety backup, an import-preview modal,
+  and CLI `import`/`export`/`backup` commands. Labs: `forms.txt`,
+  `chat.txt`, `sprints.txt` (all screenshot-verified).
+
+## Foundations hardening, views completion, accessibility & certification
+
+- **Data safety.** Task/config writes are atomic (temp file + rename in the
+  filesystem store), Doc writes already were; opening a workspace takes an
+  advisory `.maham-lock` (refreshed on writes, 30s TTL, stale locks taken
+  over); the workspace schema migrated v1 → v2 (`SCHEMA_VERSION`, additive
+  fields); integrity checks on load (duplicate keys, empty titles,
+  dangling/cyclic parents, unknown lists, missing Doc parents) surface in
+  Settings → Workspace; `BulkUpdateTasks` validates everything before
+  writing anything and rolls back on mid-batch failure; store conformance
+  tests now run the same operations against the filesystem and memory
+  stores.
+- **Views completion.** Creator/Comment-assignee conditions, "Me"
+  operators, nested OR groups, per-value filter counts, filter-aware empty
+  states, linked views, per-view manual order, Everything + Me Mode in the
+  engine, timed calendar rows, printable/public HTML view export, a People
+  filter popover, Board columns for embedded views, and calendar
+  click-to-create.
+- **Accessibility & performance.** Interface scale now reaches 200%
+  (clamp + segmented options); reduced motion already maps to egui's
+  animation time. An ignored 10k-task benchmark
+  (`perf_10k_tasks_visible_and_search`) measures ~11ms visible-task
+  collection and ~55ms search in a debug build.
+- **§22 captures.** `docs/ui-lab/certification-batch.txt` captures Home,
+  Spaces sidebar, Docs, Dashboard, Whiteboards, Forms, Chat, Sprints, and
+  Settings at 1920×1040 in one AccessKit-driven run; layouts verified
+  visually with no overflow. The batch was re-run in the light theme
+  (`--theme light`), also clean, and Home was captured at 200% scale
+  (960×520pt @2x): layout holds, with only minor rail-label crowding at
+  that small logical size. Home was also captured high-contrast
+  (`--contrast`) and at 125%/150% scales, all clean apart from the same
+  rail crowding at small logical sizes. Measured diffs against ClickUp
+  captures for these screens remain open. The lab gained an
+  `assert_widget` step; `accessibility-smoke.txt` passes 11
+  accessible-name assertions across the main screens.
+
+## Platform essentials, mentions, calendar glance, embeds & certification
+
+- **Platform (desktop).** `maham://` deep links (task/doc/view/list/space/
+  dashboard) and `.md` file associations are registered in packager
+  metadata; opening a task `.md` file resolves its workspace and opens the
+  task. Task, Doc, and Dashboard windows spawn separate processes
+  (`--task`/`--doc`/`--dashboard`, `--view` at startup); reminder firings
+  also raise a native OS notification (Windows toast / macOS / Linux,
+  best-effort). CI now runs a Windows/macOS/Ubuntu matrix.
+- **Mentions.** Description and Doc mention autocomplete covers people,
+  tasks, Docs, and lists; non-people insert `maham://` Markdown links that
+  open in-app from previews. The cover picker is a workspace-wide gallery,
+  and missing attachment files are flagged in the Files list.
+- **Views.** Calendar Glance (Today/Tomorrow popup, click-to-open), Doc
+  embeds gained inline advance-status (›) on Board columns and rows, and
+  Mind Map subtask nodes can convert to standalone tasks.
+- **§22.** `certification-batch.txt` now also captures Calendar and the
+  Glance popup at 1920×1040; `docs/ui-lab/calendar-glance.txt` asserts the
+  toolbar controls by accessible name. `accessibility-smoke.txt` passes 13
+  assertions. Golden diffs (`certify_1920.py`) are unchanged from the prior
+  baseline (menu MAD 4.55, workspace bar 4.12, rail 11.02, tabs 10.21,
+  table header 2.71, panel 6.40).
+
+## Desktop platform completion & quality pass
+
+- **Tray, autostart, hotkey, updates (desktop).** A system-tray icon
+  (Open / Quick add / Quit) with a close-to-tray preference (Windows/Linux;
+  macOS tray pending run-loop integration), launch-at-login (Windows Run
+  key, macOS login item, Linux autostart file) with a Settings toggle, a
+  Windows global quick-add hotkey (Ctrl+Shift+M, `RegisterHotKey` thread;
+  `--quick-add` / `maham://quick-add` everywhere), and a Settings
+  "Check for updates" against the GitHub latest-release channel.
+- **Quality/§22.** The certification batch was captured in light theme and
+  high contrast (all screens) and Calendar at 150% scale — layouts hold;
+  the light-theme sidebar search field was switched to the themed
+  `search_input` during the pass. Calendar chrome golden diffs were added
+  to `certify_1920.py` (workspace bar MAD 11.0 / 77% within-10, rail 13.7,
+  tabs 9.85, calendar toolbar 6.71, grid top 4.17; the top menu strip
+  differs because the ClickUp calendar capture sits at a different offset).
+  List/panel diffs re-measured identical to baseline after regeneration.
+  `docs/ui-lab/keyboard-smoke.txt` verifies Ctrl+K palette and Ctrl+J
+  search flows by keyboard only. The 10k-task perf benchmark
+  (visible ~10ms, search ~42ms debug) now runs as a CI gate on Ubuntu.
+
+## Communication: Inbox tabs, focus mode, personal reminders
+
+(Chat was explicitly skipped this round.)
+
+- **Inbox tabs.** Mentions (entries whose comment mentions the current
+  person) and Reminders tabs join All/Assigned/Comments/Updates. The
+  Reminders tab lists personal reminders (create with date/time/recurrence,
+  snooze 1h, complete, delete; overdue/fired states), upcoming task
+  reminders (snooze 1h / dismiss), and the recent-notification log.
+- **Personal reminders (engine).** `PersonalReminder` records (title,
+  absolute instant, daily/weekly recurrence, optional assignee label)
+  live in workspace config with Create/Reschedule/Complete/Fire/Delete
+  commands; completing a recurring reminder advances it to the next future
+  slot. Personal reminders fire through the same per-frame check as task
+  reminders.
+- **Focus mode & delivery.** Settings gained focus presets (1h/4h) with an
+  Inbox banner; while active, reminder toasts/native alerts are muted, the
+  badge counts mentions only, and every delivery (in-app/desktop/muted) is
+  recorded in a capped 200-entry notification log in preferences. The
+  previously force-disabled "Desktop alerts" preference is now a real,
+  gated toggle for the native notification path.
+- **§22.** `docs/ui-lab/inbox-reminders.txt` drives the Mentions/Reminders
+  tabs, creates and snoozes a personal reminder, and toggles focus mode —
+  all screenshot-verified. `accessibility-smoke.txt` passes 16 assertions.
 
 ## What "pixel identical" can mean
 

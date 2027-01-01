@@ -229,6 +229,34 @@ pub fn render_with_media(
     actions: &mut Vec<PreviewAction>,
     mentions: &[Mention],
 ) {
+    // Synced blocks: `<!-- sync:<id> -->` defines the following paragraph;
+    // `{{sync:<id>}}` renders it wherever it appears.
+    let mut synced: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    {
+        let mut scan = body.lines().peekable();
+        while let Some(line) = scan.next() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("<!-- sync:") && trimmed.ends_with("-->") {
+                let id = trimmed
+                    .trim_start_matches("<!-- sync:")
+                    .trim_end_matches("-->")
+                    .trim()
+                    .to_owned();
+                let mut content = String::new();
+                while let Some(next) = scan.peek() {
+                    if next.trim().is_empty() {
+                        break;
+                    }
+                    content.push_str(next);
+                    content.push('\n');
+                    scan.next();
+                }
+                if !id.is_empty() {
+                    synced.insert(id, content.trim().to_owned());
+                }
+            }
+        }
+    }
     let mut lines = body.lines().peekable();
     while let Some(line) = lines.next() {
         if line.starts_with("```") {
@@ -284,6 +312,199 @@ pub fn render_with_media(
                 body_lines.push(next.trim().trim_start_matches('>').trim_start().to_owned());
             }
             render_callout(ui, tokens, kind, title, &body_lines.join("\n"), mentions);
+            continue;
+        }
+        if trimmed.starts_with("<!-- sync:") && trimmed.ends_with("-->") {
+            // The definition paragraph itself renders as normal text below.
+            continue;
+        }
+        if trimmed.starts_with("{{sync:") && trimmed.ends_with("}}") {
+            let id = trimmed
+                .trim_start_matches("{{sync:")
+                .trim_end_matches("}}")
+                .trim();
+            match synced.get(id) {
+                Some(text) => {
+                    for sync_line in text.lines() {
+                        inline_label(
+                            ui,
+                            tokens,
+                            sync_line,
+                            12.5,
+                            tokens.text_muted,
+                            false,
+                            mentions,
+                        );
+                    }
+                }
+                None => {
+                    ui.label(
+                        RichText::new(format!("Synced block \"{id}\" was not found"))
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_faint),
+                    );
+                }
+            }
+            ui.add_space(SPACE_2);
+            continue;
+        }
+        if trimmed.starts_with("|| ") && !trimmed.ends_with('|') {
+            // Two-column block: `|| left || right`.
+            let segments: Vec<&str> = trimmed[3..].split(" || ").collect();
+            if segments.len() >= 2 {
+                ui.horizontal_top(|ui| {
+                    for segment in &segments {
+                        ui.vertical(|ui| {
+                            inline_label(
+                                ui,
+                                tokens,
+                                segment.trim(),
+                                12.5,
+                                tokens.text_muted,
+                                false,
+                                mentions,
+                            );
+                        });
+                        ui.add_space(16.0);
+                    }
+                });
+                ui.add_space(SPACE_2);
+                continue;
+            }
+        }
+        if let Some(view_id) = trimmed
+            .strip_prefix("{{view:")
+            .and_then(|rest| rest.strip_suffix("}}"))
+        {
+            let view_id = view_id.trim();
+            match host.view_embed(view_id) {
+                Some(embed) => {
+                    Frame::NONE
+                        .fill(tokens.panel_alt)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(CornerRadius::same(RADIUS_SM))
+                        .inner_margin(Margin::same(12))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&embed.title)
+                                        .font(fonts::semibold(12.5))
+                                        .color(tokens.text),
+                                );
+                                ui.label(
+                                    RichText::new(&embed.kind_label)
+                                        .font(fonts::regular(10.5))
+                                        .color(tokens.text_faint),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .small_button("Open view")
+                                            .accessible_name(format!(
+                                                "Open embedded view {}",
+                                                embed.title
+                                            ))
+                                            .clicked()
+                                        {
+                                            actions
+                                                .push(PreviewAction::OpenView(view_id.to_owned()));
+                                        }
+                                    },
+                                );
+                            });
+                            if !embed.board_columns.is_empty() {
+                                ui.horizontal_top(|ui| {
+                                    for (status, titles) in &embed.board_columns {
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                RichText::new(status)
+                                                    .font(fonts::semibold(11.0))
+                                                    .color(tokens.text_muted),
+                                            );
+                                            for (entry_key, entry) in titles {
+                                                ui.horizontal(|ui| {
+                                                    if ui
+                                                        .selectable_label(
+                                                            false,
+                                                            RichText::new(entry)
+                                                                .font(fonts::regular(11.5))
+                                                                .color(tokens.text),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        actions.push(PreviewAction::OpenTask(
+                                                            entry_key.clone(),
+                                                        ));
+                                                    }
+                                                    if ui
+                                                        .small_button("›")
+                                                        .accessible_name(format!(
+                                                            "Advance status of {entry}"
+                                                        ))
+                                                        .on_hover_text("Advance to next status")
+                                                        .clicked()
+                                                    {
+                                                        actions.push(
+                                                            PreviewAction::AdvanceTaskStatus(
+                                                                entry_key.clone(),
+                                                            ),
+                                                        );
+                                                    }
+                                                });
+                                            }
+                                            ui.add_space(10.0);
+                                        });
+                                        ui.add_space(14.0);
+                                    }
+                                });
+                            }
+                            for (key, title, status, due) in &embed.rows {
+                                ui.add_space(2.0);
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .selectable_label(
+                                            false,
+                                            RichText::new(format!("{title} · {status} · {due}"))
+                                                .font(fonts::regular(11.5))
+                                                .color(tokens.text_muted),
+                                        )
+                                        .clicked()
+                                    {
+                                        actions.push(PreviewAction::OpenTask(key.clone()));
+                                    }
+                                    if ui
+                                        .small_button("›")
+                                        .accessible_name(format!("Advance status of {title}"))
+                                        .on_hover_text("Advance to next status")
+                                        .clicked()
+                                    {
+                                        actions.push(PreviewAction::AdvanceTaskStatus(key.clone()));
+                                    }
+                                });
+                            }
+                            if embed.total > embed.rows.len() {
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "…and {} more",
+                                        embed.total - embed.rows.len()
+                                    ))
+                                    .font(fonts::regular(10.5))
+                                    .color(tokens.text_faint),
+                                );
+                            }
+                        });
+                }
+                None => {
+                    ui.label(
+                        RichText::new(format!("Embedded view \"{view_id}\" was not found"))
+                            .font(fonts::regular(11.5))
+                            .color(tokens.text_faint),
+                    );
+                }
+            }
+            ui.add_space(SPACE_2);
             continue;
         }
         if let Some(image) = docs_media::standalone_image(trimmed) {

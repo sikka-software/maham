@@ -2,19 +2,20 @@
 //! render stable JSON or compact human output.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use maham_engine::{
-    list_folder, list_name, list_space, split_list_key, AuditFilter, Command, Engine, Filter,
-    GitStatus, ListFilter, StoreKind, Task, TaskPatch,
+    list_folder, list_name, list_space, split_list_key, AuditFilter, Command, Engine,
+    ExportFormat, Filter, GitStatus, ImportFormat, ListFilter, StoreKind, Task, TaskPatch,
 };
 use serde_json::{json, Value};
 
 use crate::args::{
-    AuditCommand, Cli, Command as CliCommand, CreateTaskArgs, FolderCommand, ListCommand,
-    MoveTaskArgs, SpaceCommand, TaskCommand, TaskListArgs, UpdateTaskArgs,
+    AuditCommand, ChatCommand, Cli, Command as CliCommand, CreateTaskArgs, DocCommand,
+    FolderCommand, FormCommand, ListCommand, MoveTaskArgs, SpaceCommand, SprintCommand,
+    TaskCommand, TaskListArgs, UpdateTaskArgs,
 };
 use crate::error::{CliError, Result};
 use crate::output;
@@ -45,7 +46,249 @@ pub fn run(cli: Cli) -> Result<()> {
         CliCommand::Summary => run_summary(&engine, json),
         CliCommand::Audit { command } => run_audit(&mut engine, command, json),
         CliCommand::SyncGit => run_sync_git(&mut engine, json),
+        CliCommand::Import { file, format } => run_import(&mut engine, file, format, json),
+        CliCommand::Export {
+            destination,
+            format,
+        } => run_export(&mut engine, destination, &format, json),
+        CliCommand::Backup => {
+            let outcome = engine.execute(Command::CreateBackup)?;
+            print_notice(outcome.notice.as_deref(), "Backup created", json)
+        }
+        CliCommand::Docs { command } => run_docs(&mut engine, command, json),
+        CliCommand::Forms { command } => run_forms(&mut engine, command, json),
+        CliCommand::Chat { command } => run_chat(&mut engine, command, json),
+        CliCommand::Sprints { command } => run_sprints(&mut engine, command, json),
         CliCommand::Tools => unreachable!("handled before opening the workspace"),
+    }
+}
+
+fn print_notice(notice: Option<&str>, fallback: &str, json_output: bool) -> Result<()> {
+    let message = notice.unwrap_or(fallback);
+    if json_output {
+        return output::print_json(&json!({ "ok": true, "notice": message }));
+    }
+    println!("{message}");
+    Ok(())
+}
+
+fn run_import(
+    engine: &mut Engine,
+    file: PathBuf,
+    format: Option<String>,
+    json_output: bool,
+) -> Result<()> {
+    let content = std::fs::read_to_string(&file)?;
+    let extension = file
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let kind = format
+        .as_deref()
+        .map(|value| value.to_lowercase())
+        .unwrap_or(extension);
+    let outcome = match kind.as_str() {
+        "md" | "markdown" => {
+            let name = file
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "task.md".to_owned());
+            engine.execute(Command::ImportMarkdownFiles {
+                files: vec![(name, content)],
+            })?
+        }
+        "ics" => engine.execute(Command::ImportCalendarIcs { content })?,
+        "csv" => engine.execute(Command::ImportTasks {
+            content,
+            format: ImportFormat::Csv,
+        })?,
+        "json" => engine.execute(Command::ImportTasks {
+            content,
+            format: ImportFormat::Json,
+        })?,
+        other => {
+            return Err(crate::error::CliError::new(format!(
+                "Unknown import format '{other}' (use csv, json, markdown, or ics)"
+            )))
+        }
+    };
+    print_notice(outcome.notice.as_deref(), "Imported", json_output)
+}
+
+fn run_export(
+    engine: &mut Engine,
+    destination: PathBuf,
+    format: &str,
+    json_output: bool,
+) -> Result<()> {
+    let format = match format.to_lowercase().as_str() {
+        "csv" => ExportFormat::Csv,
+        "json" => ExportFormat::Json,
+        other => {
+            return Err(crate::error::CliError::new(format!(
+                "Unknown export format '{other}' (use csv or json)"
+            )))
+        }
+    };
+    let outcome = engine.execute(Command::ExportTasks {
+        destination,
+        format,
+    })?;
+    print_notice(outcome.notice.as_deref(), "Exported", json_output)
+}
+
+fn run_docs(engine: &mut Engine, command: DocCommand, json_output: bool) -> Result<()> {
+    match command {
+        DocCommand::List => {
+            let docs: Vec<Value> = engine
+                .docs()
+                .iter()
+                .map(|doc| json!({ "id": doc.id, "title": doc.title, "kind": doc.kind.as_str() }))
+                .collect();
+            if json_output {
+                return output::print_json(&json!({ "ok": true, "docs": docs }));
+            }
+            for doc in engine.docs() {
+                println!("{}\t{}\t{}", doc.id, doc.title, doc.kind.label());
+            }
+            Ok(())
+        }
+        DocCommand::Create { title } => {
+            let outcome = engine.execute(Command::CreateDoc {
+                title,
+                parent: None,
+                location: None,
+            })?;
+            print_notice(outcome.notice.as_deref(), "Doc created", json_output)
+        }
+        DocCommand::Get { id } => {
+            let doc = engine
+                .doc(&id)
+                .ok_or_else(|| crate::error::CliError::new(format!("No Doc with id '{id}'")))?;
+            if json_output {
+                return output::print_json(&json!({
+                    "ok": true,
+                    "doc": { "id": doc.id, "title": doc.title, "body": doc.body },
+                }));
+            }
+            println!("{}", doc.body);
+            Ok(())
+        }
+    }
+}
+
+fn run_forms(engine: &mut Engine, command: FormCommand, json_output: bool) -> Result<()> {
+    match command {
+        FormCommand::List => {
+            let forms: Vec<Value> = engine
+                .forms()
+                .iter()
+                .map(|form| {
+                    json!({ "id": form.id, "name": form.name, "open": form.open })
+                })
+                .collect();
+            if json_output {
+                return output::print_json(&json!({ "ok": true, "forms": forms }));
+            }
+            for form in engine.forms() {
+                println!("{}\t{}\t{}", form.id, form.name, if form.open { "open" } else { "closed" });
+            }
+            Ok(())
+        }
+        FormCommand::Create { name } => {
+            let outcome = engine.execute(Command::CreateForm {
+                form: maham_engine::Form::new(name),
+            })?;
+            print_notice(outcome.notice.as_deref(), "Form created", json_output)
+        }
+        FormCommand::Submit {
+            form,
+            title,
+            description,
+        } => {
+            let mut values = std::collections::BTreeMap::new();
+            values.insert("title".to_owned(), title);
+            if let Some(description) = description {
+                values.insert("description".to_owned(), description);
+            }
+            let outcome = engine.execute(Command::SubmitForm {
+                form_id: form,
+                values,
+            })?;
+            print_notice(outcome.notice.as_deref(), "Form submitted", json_output)
+        }
+    }
+}
+
+fn run_chat(engine: &mut Engine, command: ChatCommand, json_output: bool) -> Result<()> {
+    match command {
+        ChatCommand::Channels => {
+            let channels: Vec<Value> = engine
+                .chat_channels()
+                .iter()
+                .map(|channel| {
+                    json!({
+                        "id": channel.id,
+                        "name": channel.name,
+                        "unread": engine.chat_unread_count(&channel.id),
+                    })
+                })
+                .collect();
+            if json_output {
+                return output::print_json(&json!({ "ok": true, "channels": channels }));
+            }
+            for channel in engine.chat_channels() {
+                println!(
+                    "{}\t#{}\t{} unread",
+                    channel.id,
+                    channel.name,
+                    engine.chat_unread_count(&channel.id)
+                );
+            }
+            Ok(())
+        }
+        ChatCommand::CreateChannel { name } => {
+            let outcome = engine.execute(Command::CreateChatChannel {
+                name,
+                private: false,
+            })?;
+            print_notice(outcome.notice.as_deref(), "Channel created", json_output)
+        }
+        ChatCommand::Send { channel, body } => {
+            let outcome = engine.execute(Command::SendChatMessage {
+                channel,
+                body,
+                parent: None,
+            })?;
+            print_notice(outcome.notice.as_deref(), "Message sent", json_output)
+        }
+    }
+}
+
+fn run_sprints(engine: &mut Engine, command: SprintCommand, json_output: bool) -> Result<()> {
+    match command {
+        SprintCommand::List => {
+            let sprints: Vec<Value> = engine
+                .sprints()
+                .iter()
+                .map(|sprint| {
+                    json!({ "id": sprint.id, "name": sprint.name, "status": sprint.status })
+                })
+                .collect();
+            if json_output {
+                return output::print_json(&json!({ "ok": true, "sprints": sprints }));
+            }
+            for sprint in engine.sprints() {
+                println!("{}\t{}\t{}", sprint.id, sprint.name, sprint.status);
+            }
+            Ok(())
+        }
+        SprintCommand::Create { name } => {
+            let outcome = engine.execute(Command::CreateSprint {
+                sprint: maham_engine::Sprint::new(name),
+            })?;
+            print_notice(outcome.notice.as_deref(), "Sprint created", json_output)
+        }
     }
 }
 

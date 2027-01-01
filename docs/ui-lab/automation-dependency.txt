@@ -1,0 +1,14 @@
+# Dependency-resolved automation trigger in the automation editor.
+# Uses the demo workspace (no --workspace). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/automation-dependency.txt --out target/ui-lab/automation-dependency
+resize 1440x900
+click "Automations"
+click "New automation"
+type "Unblock tagger"
+click "Automation trigger"
+click "Dependency resolved"
+shot automation-dependency-editor
+click "Save"
+shot automation-dependency-list

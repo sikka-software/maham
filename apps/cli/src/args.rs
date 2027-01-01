@@ -65,8 +65,112 @@ pub enum Command {
     },
     /// Commit task changes and sync with Git.
     SyncGit,
+    /// Import tasks from a CSV, JSON, Markdown, or ICS file.
+    Import {
+        /// File to import.
+        file: PathBuf,
+        /// Force the format: csv, json, markdown, or ics.
+        #[arg(long)]
+        format: Option<String>,
+    },
+    /// Export tasks to a folder as CSV or JSON.
+    Export {
+        /// Destination folder.
+        destination: PathBuf,
+        /// Format: csv or json.
+        #[arg(long, default_value = "csv")]
+        format: String,
+    },
+    /// Create a timestamped workspace backup.
+    Backup,
+    /// List, create, and read Docs pages.
+    Docs {
+        #[command(subcommand)]
+        command: DocCommand,
+    },
+    /// List, create, and submit local-first Forms.
+    Forms {
+        #[command(subcommand)]
+        command: FormCommand,
+    },
+    /// List channels and send Chat messages.
+    Chat {
+        #[command(subcommand)]
+        command: ChatCommand,
+    },
+    /// List and create Sprints.
+    Sprints {
+        #[command(subcommand)]
+        command: SprintCommand,
+    },
     /// Print machine-readable command definitions as JSON.
     Tools,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DocCommand {
+    /// List Docs pages.
+    List,
+    /// Create a Doc page.
+    Create {
+        /// Page title.
+        title: String,
+    },
+    /// Read one Doc page by id.
+    Get {
+        /// Doc id.
+        id: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum FormCommand {
+    /// List forms with ids and open state.
+    List,
+    /// Create a form with the default title/description fields.
+    Create {
+        /// Form name.
+        name: String,
+    },
+    /// Submit a response; creates the destination task.
+    Submit {
+        /// Form id.
+        form: String,
+        /// Response title.
+        title: String,
+        /// Response description.
+        #[arg(long)]
+        description: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ChatCommand {
+    /// List channels with unread counts.
+    Channels,
+    /// Create a channel.
+    CreateChannel {
+        /// Channel name.
+        name: String,
+    },
+    /// Send a message to a channel id.
+    Send {
+        /// Channel id.
+        channel: String,
+        /// Message body.
+        body: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SprintCommand {
+    /// List sprints with status.
+    List,
+    /// Create a sprint.
+    Create {
+        /// Sprint name.
+        name: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

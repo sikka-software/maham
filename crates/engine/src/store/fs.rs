@@ -36,6 +36,70 @@ const ARCHIVE_DIR: &str = ".maham-archive";
 const ARCHIVED_LISTS_DIR: &str = ".maham-list-archive";
 /// Hidden folder holding archived folder trees (their lists and tasks).
 const ARCHIVED_FOLDERS_DIR: &str = ".maham-folder-archive";
+/// Advisory lock file: `"<pid> <epoch-seconds>"`, refreshed on writes. A lock
+/// from another process younger than the TTL blocks opening the workspace.
+const LOCK_FILE: &str = ".maham-lock";
+const LOCK_TTL_SECS: i64 = 30;
+
+/// Writes `bytes` to `path` atomically via a sibling temp file + rename, so
+/// a crash mid-write never leaves a torn task/config file.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    let temp_name = format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    );
+    let temp = path.with_file_name(temp_name);
+    fs::write(&temp, bytes).map_err(|err| StoreError::io(temp.display().to_string(), err))?;
+    // Backup-on-write: keep the previous version as `<name>.bak` so a bad
+    // write (or a hand edit gone wrong) can be recovered from.
+    if path.exists() {
+        let backup = path.with_file_name(format!(
+            "{}.bak",
+            path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        ));
+        let _ = fs::copy(path, backup);
+    }
+    if let Err(err) = fs::rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(StoreError::io(path.display().to_string(), err));
+    }
+    Ok(())
+}
+
+fn lock_contents() -> String {
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0);
+    format!("{} {epoch}\n", std::process::id())
+}
+
+/// Acquires the workspace lock, refusing when another live process holds a
+/// fresh lock. Stale locks (crashed processes) are taken over.
+fn acquire_lock(tasks_dir: &Path) -> Result<(), StoreError> {
+    let lock_path = tasks_dir.join(LOCK_FILE);
+    if let Ok(contents) = fs::read_to_string(&lock_path) {
+        let mut parts = contents.split_whitespace();
+        if let (Some(pid), Some(epoch)) = (parts.next(), parts.next()) {
+            if let (Ok(pid), Ok(epoch)) = (pid.parse::<u32>(), epoch.parse::<i64>()) {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_secs() as i64)
+                    .unwrap_or(0);
+                if pid != std::process::id() && now - epoch < LOCK_TTL_SECS && now >= epoch {
+                    return Err(StoreError::Unsupported(format!(
+                        "This workspace is open in another Maham window (process {pid}). Close it first, or wait a moment if it crashed."
+                    )));
+                }
+            }
+        }
+    }
+    fs::write(&lock_path, lock_contents())
+        .map_err(|err| StoreError::io(lock_path.display().to_string(), err))
+}
 
 pub struct FsTaskStore {
     root: PathBuf,
@@ -60,6 +124,7 @@ impl FsTaskStore {
         fs::create_dir_all(&tasks_dir)
             .map_err(|err| StoreError::io(tasks_dir.display().to_string(), err))?;
         migrate_legacy_lists(&tasks_dir);
+        acquire_lock(&tasks_dir)?;
 
         let (tx, watch_rx) = mpsc::channel();
         let mut watcher =
@@ -101,6 +166,21 @@ impl FsTaskStore {
 
     pub fn root_path(&self) -> &Path {
         &self.root
+    }
+
+    /// Releases the advisory lock on clean shutdown so reopening the workspace
+    /// right away never reports that another Maham window still owns it.
+    fn release_lock(&self) {
+        let lock_path = self.tasks_dir.join(LOCK_FILE);
+        if let Ok(contents) = fs::read_to_string(&lock_path) {
+            let owner = contents
+                .split_whitespace()
+                .next()
+                .and_then(|pid| pid.parse::<u32>().ok());
+            if owner == Some(std::process::id()) {
+                let _ = fs::remove_file(lock_path);
+            }
+        }
     }
 
     pub fn tasks_dir(&self) -> &Path {
@@ -275,6 +355,12 @@ impl FsTaskStore {
     }
 }
 
+impl Drop for FsTaskStore {
+    fn drop(&mut self) {
+        self.release_lock();
+    }
+}
+
 impl TaskStore for FsTaskStore {
     fn kind(&self) -> StoreKind {
         StoreKind::Filesystem
@@ -321,7 +407,9 @@ impl TaskStore for FsTaskStore {
                 .map_err(|err| StoreError::io(parent.display().to_string(), err))?;
         }
         let contents = crate::markdown::serialize_task(task);
-        fs::write(&path, contents).map_err(|err| StoreError::io(path.display().to_string(), err))
+        write_atomic(&path, contents.as_bytes())?;
+        let _ = fs::write(self.tasks_dir.join(LOCK_FILE), lock_contents());
+        Ok(())
     }
 
     fn delete_task(&mut self, key: &str) -> Result<(), StoreError> {
@@ -1126,10 +1214,20 @@ impl TaskStore for FsTaskStore {
         let raw = fs::read_to_string(&path)
             .map_err(|err| StoreError::io(path.display().to_string(), err))?;
         let raw = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
-        serde_yaml_ng::from_str(raw).map_err(|err| StoreError::Parse {
-            path: path.display().to_string(),
-            message: err.to_string(),
-        })
+        match serde_yaml_ng::from_str(raw) {
+            Ok(config) => Ok(config),
+            Err(err) => {
+                // Recovery from the backup-on-write copy.
+                let backup = backup_path_for(&path);
+                fs::read_to_string(&backup)
+                    .ok()
+                    .and_then(|text| serde_yaml_ng::from_str(&text).ok())
+                    .ok_or(StoreError::Parse {
+                        path: path.display().to_string(),
+                        message: err.to_string(),
+                    })
+            }
+        }
     }
 
     fn save_config(&mut self, config: &WorkspaceConfig) -> Result<(), StoreError> {
@@ -1138,7 +1236,9 @@ impl TaskStore for FsTaskStore {
             path: path.display().to_string(),
             message: err.to_string(),
         })?;
-        fs::write(&path, raw).map_err(|err| StoreError::io(path.display().to_string(), err))
+        write_atomic(&path, raw.as_bytes())?;
+        let _ = fs::write(self.tasks_dir.join(LOCK_FILE), lock_contents());
+        Ok(())
     }
 
     fn take_watch_events(&mut self) -> Option<Receiver<()>> {
@@ -1334,13 +1434,35 @@ fn migrate_legacy_lists(tasks_dir: &Path) {
     }
 }
 
+fn backup_path_for(path: &Path) -> PathBuf {
+    path.with_file_name(format!(
+        "{}.bak",
+        path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    ))
+}
+
 fn read_task_file(path: &Path, id: &str, list: Option<&str>) -> Result<Task, StoreError> {
     let source =
         fs::read_to_string(path).map_err(|err| StoreError::io(path.display().to_string(), err))?;
-    let mut task = parse_task(&source, id).map_err(|err| StoreError::Parse {
-        path: path.display().to_string(),
-        message: err.to_string(),
-    })?;
+    let mut task = match parse_task(&source, id) {
+        Ok(task) => task,
+        Err(err) => {
+            // Recovery: fall back to the backup-on-write copy.
+            let backup = backup_path_for(path);
+            let recovered = fs::read_to_string(&backup)
+                .ok()
+                .and_then(|text| parse_task(&text, id).ok());
+            match recovered {
+                Some(task) => task,
+                None => {
+                    return Err(StoreError::Parse {
+                        path: path.display().to_string(),
+                        message: err.to_string(),
+                    })
+                }
+            }
+        }
+    };
     // The file's location is the storage identity. If somebody edits the id
     // inside the frontmatter, keep working with the file we actually found.
     task.id = id.to_owned();
@@ -1356,6 +1478,53 @@ mod tests {
 
     fn sample(id: &str, title: &str) -> Task {
         Task::new(id, title, chrono::Utc::now())
+    }
+
+    #[test]
+    fn backup_on_write_recovers_corrupt_task_and_config() {
+        let dir = crate::test_support::tempdir();
+        let mut store = FsTaskStore::open(dir.path()).unwrap();
+        let mut task = sample("t1", "Original");
+        store.write_task(&task).unwrap();
+        task.title = "Updated".to_owned();
+        store.write_task(&task).unwrap();
+        let path = dir.path().join("tasks/t1.md");
+        assert!(dir.path().join("tasks/t1.md.bak").exists());
+        // Corrupt the live file; the backup (previous version) reads back.
+        fs::write(&path, "---\ntitle: [unclosed\n---\nbody").unwrap();
+        let recovered = store.read_task("t1").unwrap();
+        assert_eq!(recovered.title, "Original");
+
+        let mut config = store.load_config().unwrap();
+        config.version = 2;
+        store.save_config(&config).unwrap();
+        config.version = 2;
+        store.save_config(&config).unwrap();
+        let config_path = dir.path().join("tasks/.maham.yaml");
+        fs::write(&config_path, "::: not yaml [").unwrap();
+        let recovered = store.load_config().unwrap();
+        assert_eq!(recovered.version, 2);
+    }
+
+    #[test]
+    fn serialization_is_deterministic_and_round_trips() {
+        let dir = crate::test_support::tempdir();
+        let mut store = FsTaskStore::open(dir.path()).unwrap();
+        let mut task = sample("t-rich", "Rich \"quoted\" task");
+        task.priority = Priority::Urgent;
+        task.tags = vec!["alpha".to_owned(), "beta".to_owned()];
+        task.assignees = vec!["Layla".to_owned(), "Omar".to_owned()];
+        task.body = "# Notes\n\n- [ ] one\n- [x] two\n".to_owned();
+        task.fields.insert(
+            "score".to_owned(),
+            crate::model::FieldValue::Number(42.5),
+        );
+        store.write_task(&task).unwrap();
+        let first = fs::read_to_string(dir.path().join("tasks/t-rich.md")).unwrap();
+        let parsed = store.read_task("t-rich").unwrap();
+        store.write_task(&parsed).unwrap();
+        let second = fs::read_to_string(dir.path().join("tasks/t-rich.md")).unwrap();
+        assert_eq!(first, second);
     }
 
     #[test]

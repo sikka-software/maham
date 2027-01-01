@@ -186,12 +186,13 @@ building more screens.
       supports "Tasks in Multiple Lists" while Maham's list is currently the
       file's folder. Do not implement both models by accident; see open
       decisions.
-- [ ] **Partial:** subtasks are first-class tasks with a `parent` reference,
+- [x] **Partial:** subtasks are first-class tasks with a `parent` reference,
       same-list files, create/open/toggle/delete, recursive parent deletion,
-      recursive list and panel trees, expand/collapse, direct-child counts, and
-      a persistent inline quick-add input. Still missing: stable manual order,
-      convert task/subtask, move to another parent, and per-subtask
-      assignee/date editing.
+      recursive list and panel trees, expand/collapse, direct-child counts, a
+      persistent inline quick-add input, stable manual order (new subtasks
+      append; grip-drag reorder in the panel), convert task↔subtask / move
+      to another parent (SetTaskParent/ConvertToTask, cycle-checked), and
+      per-subtask assignee/due editing via inline row chips.
 - [ ] Add checklists: multiple checklists per task, ordered items, item
       assignee/due date, resolved state, templates, and progress.
 - [ ] Add dependency records (`waiting_on`, `blocking`, type/lag) and keep both
@@ -199,19 +200,26 @@ building more screens.
 - [ ] Add relationships: linked tasks, linked Docs, and relationship custom
       fields.
 - [x] **Partial:** recurring task rules store frequency (daily, weekly,
-      monthly, yearly) and an interval in frontmatter; completing a task with a
-      due date creates the next occurrence with reset status and checklists.
-      Weekdays, monthly modes, end conditions, close-date based rules,
-      skip/reschedule, and this/future/all edit scope remain.
+      monthly, yearly) and an interval in frontmatter; weekly rules select
+      weekdays, monthly rules repeat on the nth/last weekday of the month,
+      and rules end on a date or after a counted number of further
+      occurrences (decremented along the series). Completing a task with a
+      due date creates the next occurrence with reset status and checklists
+      and a shifted start date. Close-date based rules, skip/reschedule, and
+      this/future/all edit scope remain.
 - [x] **Partial:** multiple reminders per task, relative to the due date or
       absolute via custom local date-times, with add/remove. Due reminders toast
       while the app is open and persist a fired flag. Recurring, snoozed,
       delegated, native OS notifications, and background delivery remain.
 - [ ] **Partial:** running timer, manual entries with description/tags/billable,
-      task estimates, tracked table columns, and subtask rollups work. Missing:
-      approvals, estimates per assignee, and the week/month timesheet grid.
-- [ ] Add custom task IDs: per-Space prefix, sequence, formatting, uniqueness,
-      migration when a task moves.
+      task estimates (incl. per assignee), tracked table columns, subtask
+      rollups, and the week/month timesheet grid work. Missing: approvals.
+- [x] Custom task IDs: `custom_id:` frontmatter stamped at creation as
+      `PREFIX-N` (List prefix → Space prefix → `MAHAM`), sequenced per
+      Space in `id_sequences:` (never reused, survives deletes/moves/
+      reloads); legacy files stay empty. Shown in the panel badge
+      (click to copy), a hidden-by-default Custom ID column, and sorting
+      by (prefix, number). Search by custom id remains.
 - [ ] Add task types: id, singular/plural name, icon, description, status set,
       custom fields, default flag.
 - [ ] Add tags as workspace entities with colour, description, usage count, and
@@ -227,7 +235,8 @@ building more screens.
       done; the rest remain.
 - [x] **Partial:** list favourites with a header star and sidebar rows.
       Remaining favourites, pins/tray, and custom sections are still open.
-- [ ] Add trash/archive metadata and retention for every entity.
+- [x] **Partial:** trash metadata (`kind`, `deleted_at`, `deleted_by`) and a
+      retention window for tasks and Docs. Other entities remain.
 - [x] **Partial:** week start (Sunday/Monday) in Settings → Appearance, shared
       by the Calendar, Dashboard, Workload, Timeline, and Time tab. Timezone,
       date/time formats, working days/hours, holidays, capacity defaults,
@@ -258,26 +267,35 @@ building more screens.
       embeds, checklists with metadata, and inline custom-field references.
 - [ ] Define attachment references that work when the workspace is moved,
       zipped, or opened on another OS.
-- [ ] Version the workspace schema and write forward migrations from every
+- [x] **Partial:** schema versioning with a v1 → v2 migration framework
+      (`SCHEMA_VERSION`); per-release forward migrations remain.
       released version.
-- [ ] Add atomic writes, temp-file replacement, backup-on-write, and recovery
-      from a partially written file.
+- [x] **Partial:** atomic temp-file+rename writes for tasks, config, and
+      Docs, with `.bak` backup-on-write and corrupt-file recovery.
+      Broader crash recovery remains.
 - [ ] Add deterministic serialization so Git diffs stay small and reviewable.
-- [ ] Add file locking/conflict detection for a workspace open in two windows
+- [x] **Partial:** advisory workspace lock (pid + timestamp, refreshed on
+      writes, stale takeover) blocks a second live window. Merge/conflict
+      resolution remains.
       or two machines.
 - [ ] Add an import path for legacy flat lists (`tasks/<List>/`) and all older
       config shapes.
-- [ ] Add store conformance tests that run every operation against `FsTaskStore`
+- [x] **Partial:** conformance operations run against both `FsTaskStore` and
+      `MemoryTaskStore`. The GitHub store remains.
       and `MemoryTaskStore`.
 
 ### 1.3 Engine and command layer
 
 - [ ] Expand `Command` to cover every new entity and every mutation listed in
       this document.
-- [ ] Add transactional multi-entity commands (bulk update, move list with
+- [x] **Partial:** `BulkUpdateTasks` validates all keys/references before
+      writing and rolls back on mid-batch failure. Larger multi-entity
+      transactions remain.
       tasks, apply template, import, automation action) with all-or-nothing
       semantics.
-- [ ] Add a query layer: filter AST, grouping, multi-sort, pagination, field
+- [x] **Partial:** declarative `TaskQuery` + `query_tasks()` +
+      `Engine::query_task_keys` (conditions/groups, list scope, search,
+      visibility, offset/limit). Grouping/multi-sort/projection remain.
       projection, and counts. The UI must not reimplement these rules.
 - [ ] Add a command/event log with actor, timestamp, before/after diff, source
       (user, automation, template, form, import), and undo tokens.
@@ -300,8 +318,10 @@ building more screens.
 
 ### 1.4 UI foundation and design system
 
-- [ ] Audit every ClickUp screen at the reference resolution and record the
-      tokens, metrics, and component variants that are still missing.
+- [x] **Partial:** recertified List, task panel, and Comments chrome at
+      1920×1040 on 2026-12-10 (`docs/ui-lab/parity-certification.txt`);
+      fixed-region diffs remain in `target/ui-lab/parity-certification/`.
+      Remaining screens, scales, themes, and platforms stay open.
 - [ ] Build the full primitive set: buttons (primary, secondary, ghost, danger,
       split, icon, loading), inputs, text areas, search, selects, comboboxes,
       multi-selects, date/time pickers, duration pickers, colour picker, icon
@@ -372,15 +392,19 @@ building more screens.
       date plus an assigned comments/checklist summary.
 - [x] **Partial:** list favorites toggle from the list-header star, persist in
       `favorite_lists:`, and appear in the sidebar Favorites section. Doc rows
-      also toggle a persisted favorite star. Favorites for tasks, folders,
-      spaces, views, Dashboards, Whiteboards, Goals, forms, and chat;
-      reordering; and multiple sections remain.
+      also toggle a persisted favorite star. Tasks toggle `favorite: true` from
+      the task row menu and task-panel header star. The always-visible top
+      Favorites bar shows only starred Lists, Docs, and tasks in a stable order
+      (never auto-reordering from navigation) and opens them on click.
+      Favorites for folders, spaces, views, Dashboards, Whiteboards, Goals,
+      forms, and chat; reordering; and multiple sections remain.
 - [ ] Add custom sidebar sections: create, rename, reorder, collapse, hide, and
       drag items into them.
 - [ ] Add the "Tray": pin tasks/Docs to the bottom of the sidebar and reopen
       them.
-- [ ] Add sidebar search, resizing, collapse, keyboard navigation, multi-select,
-      and per-workspace state.
+- [x] **Partial:** sidebar search in the Spaces sidebar filters
+     Spaces/Folders/Lists by name with branches expanded while searching.
+     Resizing, keyboard navigation, and multi-select remain.
 - [x] Add the "Spaces Home" page: browse, show/hide, and manage every Space.
       Hidden Spaces are stored in local preferences and stay on disk.
 - [ ] Add the "Customize Sidebar" panel with live preview, reorder, visibility,
@@ -464,18 +488,21 @@ building more screens.
       single-user build.
 - [x] Support folderless Lists directly inside a Space.
 - [ ] Add "List in Multiple Locations" after the storage decision is made.
-- [ ] Add hierarchy drag/drop for Spaces, Folders, Subfolders, Lists, and tasks,
-      with valid/invalid target highlighting, multi-select drag, auto-expand, and
-      undo.
-- [ ] Add multi-select in the sidebar and a bulk action bar.
-- [ ] Add inline rename on every tree row, with validation and duplicate-name
-      handling.
-- [ ] Add tree keyboard navigation: up/down/left/right, expand/collapse, Enter,
-      context menu key, type-ahead.
+- [x] **Partial:** hierarchy drag/drop covers Spaces (reorder), Folders,
+      Subfolders, Lists, and tasks with drop highlighting. Multi-select drag,
+      auto-expand, and undo remain.
+- [x] **Partial:** Spaces-sidebar multi-select (Cmd/Ctrl+click toggle,
+      Shift+click range) with a bulk bar (Archive/Duplicate/Delete). Home
+      sidebar and Space/Folder bulk actions remain.
+- [x] **Partial:** double-clicking a Space, Folder, or List row in the Spaces
+      sidebar opens its rename dialog. True inline text editing remains.
+- [x] **Partial:** Spaces-sidebar keyboard navigation (Up/Down moves between
+      Lists, Left/Right collapses/expands Space and Folder) while hovering
+      the sidebar. Enter/context-menu key and type-ahead remain.
 - [x] **Partial:** tree rows show task counts, and private Spaces and Lists
       carry a lock badge. Unread, assigned, overdue, favourite, and archived
       badges remain.
-- [ ] Add the "Spaces" page and per-Space Overview page.
+- [x] The "Spaces" page (Spaces Home) and per-Space Overview page both exist.
 
 ### 3.2 Space settings
 
@@ -492,8 +519,9 @@ building more screens.
 - [ ] Space ClickApps: enable/disable sprints, points, time tracking, tags,
       priorities, dependencies, milestones, reminders, custom IDs, multiple
       assignees, workload, and other optional capabilities.
-- [x] **Partial:** Space settings sets a default task ID prefix inherited by
-      Lists without their own prefix. A custom task ID format remains.
+- [x] Space settings sets a default task ID prefix inherited by Lists
+      without their own prefix; new tasks are stamped `PREFIX-N` with a
+      per-Space sequence (see §2 custom task IDs).
 - [x] Space default and required views: Space settings chooses a default view,
       reorders view tabs, and marks views required so the engine refuses to
       delete them. Deleting a view clears it from Space ordering and defaults.
@@ -594,20 +622,32 @@ building more screens.
       Dashboard, Goal, Form, or view.
 - [x] Archive search and restore: Settings → Spaces, Folders, and Lists filter
       their archived entries by name and restore any match in place.
-- [ ] Trash every deleted entity; restore individual items or restore all.
-- [ ] Permanent delete, empty trash, confirmation dialogs, and retention
-      settings.
-- [ ] Show who deleted an item and when.
-- [ ] Keep trashed items out of counts, search, sync, and automation triggers.
+- [x] **Partial:** tasks and Docs are trashed (Docs move to
+      `tasks/.maham-trash/docs/` with a sidecar) and can be restored
+      individually or all at once. Whiteboards and Dashboards still
+      hard-delete.
+- [x] **Partial:** permanent delete and empty trash with confirmations, plus
+      a persisted retention window (Never/7/30/90 days) applied when the
+      trash is listed. Activity/chat/attachment retention remains.
+- [x] **Partial:** the trash listing shows each item's kind, location, when
+      it was deleted, and who deleted it (`deleted_by:`).
+- [x] **Partial:** trashed tasks and Docs leave the live model, so they are
+      excluded from counts and search. Sync/automation exclusion follows
+      those surfaces.
 
 ## 4. Tasks
 
 ### 4.1 Task creation
 
-- [x] **Partial:** quick-create modal with title, location, status, priority,
-      task type, assignees, due date, tags, notes, templates, keyboard submit,
-      and "Create & add another" preserving the chosen properties. Custom
-      fields remain.
+- [x] **Partial:** quick-create modal follows ClickUp's layout with Task, Doc,
+      Reminder, Whiteboard, and Dashboard tabs; list and task-type chips; a
+      large title input; description; Status, Assignee, Due date, Priority,
+      Tags, and + More pills; a Fields section with custom-field inputs and
+      "+ Create new field"; Templates, attachment and watch controls; and a
+      Create task split button with "Create & add another" preserving chosen
+      properties. Doc, Reminder, Whiteboard, and Dashboard tabs open their own
+      create flows, and the dialog stays compatible with filter prefill and
+      keyboard submit. Additional creation entry points remain.
 - [x] **Partial:** inline create at the bottom of a List group and a Board
       column, with the group/column value pre-filled and the draft kept open.
       Calendar/Gantt/Timeline/Table/Workload views remain.
@@ -616,22 +656,38 @@ building more screens.
       conditions and list filters remain.
 - [ ] Create from a template, duplicate, comment, Chat message, Doc, Whiteboard
       shape, form submission, email, calendar event, or API call.
-- [ ] Create subtasks from the parent, from selected text, or from a checklist
+- [x] **Partial:** subtasks from the parent and from checklists existed;
+      the description selection toolbar now also creates a subtask from the
+      selected text.
       item.
-- [ ] Save a draft and restore it after a crash or navigation.
-- [ ] Required-field validation before creation.
-- [ ] "Create task" keyboard shortcut from every screen.
+- [x] **Partial:** the new-task title/notes draft persists in preferences and
+      is restored when the dialog reopens (crash/navigation recovery).
+      Task-panel edits already autosave through the engine.
+- [x] **Partial:** creation is blocked with a reopened dialog and an error
+      when required fields without defaults are empty for the target List;
+      the dialog reopens with custom fields visible and preserves the rest of
+      the draft. Required custom fields can also be filled directly in the
+      dialog before creating.
+- [x] "Create task" keyboard shortcut (Ctrl/Cmd+N) works from every screen.
 
 ### 4.2 Core task properties
 
 - [x] Editable title with in-row inline rename on the pencil action.
-- [ ] Multi-line titles and undo.
+- [x] **Partial:** the task-panel title field is multi-line (titles keep
+      internal newlines); quick-create stays single-line, and title undo
+      rides the existing edit snapshot undo.
 - [x] **Partial:** Markdown description toolbar for bold, italic, underline,
       strikethrough, inline code, H1/H2, bulleted/numbered lists, and quotes,
       applied to the selected text. Code blocks, checklists, links, mentions,
       tables, images, embeds, colours, and Markdown shortcuts remain.
-- [ ] Full-screen description editor, slash menu, floating text toolbar, block
-      drag handles, and version history/restore.
+- [x] **Partial:** slash menu (all sixteen commands, keyboard navigation,
+      caret anchor), mention picker, Markdown line shortcuts, a floating
+      selection toolbar (Bold/Italic/Strikethrough/Inline code/Link above
+      the selection), and a full-screen editor with Edit/Preview toggle
+      (rendered Markdown with workspace media) now work in task
+      descriptions as well as Docs. Block drag handles ship in Docs
+      (descriptions keep slash/toolbar only); version history/restore
+      remains.
 - [x] **Partial:** task cover picker over attached images, upload via the file
       picker, replace/remove, and drag-to-reposition persisted as
       `cover_position`. Linked remote covers and a stock gallery remain.
@@ -646,9 +702,15 @@ building more screens.
       online/away presence.
 - [ ] **Partial:** watchers are stored in `watchers:` frontmatter with a table
       column, panel chips, one-click watch, and auto-watch on
-      assignment/comment. Still missing: follower management from comments and
-      notification delivery.
-- [ ] Creator, created date, updated date, and closed date columns.
+      assignment/comment. Doc comments also auto-follow the author and
+      mentioned active registry people; notification delivery remains.
+- [x] Creator, created date, updated date, and closed date columns:
+      `created_by:` is stamped from the current person at creation (empty
+      for legacy files), `closed_at:` is stamped on the transition into a
+      done status and cleared on reopen, and Updated derives from the
+      newest activity/comment. All four are hidden-by-default columns with
+      sorting; Creator also groups subgroups/columns. The panel header
+      shows "Created by <name> · <date>" when a creator is recorded.
 - [ ] Tags: add/remove, create on the fly, colour, search, bulk edit, and tag
       manager.
 - [ ] Start date and due date, with optional times, all-day, timezone, date
@@ -662,10 +724,18 @@ building more screens.
 - [x] **Partial:** relative due-date reminders with in-app toasts and persisted
       fired state. Absolute, recurring, snoozed, delegated, and notification
       delivery remain.
-- [ ] **Partial:** per-task time estimate works and formats in the table and
-      panel. Per-assignee estimates and subtask estimate rollups are pending.
-- [ ] Sprint points: per task and per assignee; rollup subtask points.
-- [ ] Custom task ID: visible, copyable, searchable, and stable.
+- [x] Per-task time estimate works and formats in the table and panel, with
+      per-assignee shares (`assignee_estimates:`; explicit share wins,
+      otherwise an equal split of the total) editable in the estimate
+      popup, and subtask estimate rollups ("Estimate incl. subtasks" in the
+      time section; the Time estimate column shows the effective estimate).
+- [x] Sprint points: per task (`sprint_points:`) and per assignee
+      (`assignee_points:`, explicit share or equal split, zero kept),
+      editable in the panel popup, the Sprint points table column
+      (off by default), and subtask rollups ("Points incl. subtasks").
+- [x] Custom task ID is visible (panel badge + column), copyable (badge
+      click), stable across moves, and searchable (matches_query and the
+      workspace search include custom/file ids, exact matches score top).
 - [x] **Partial:** task type selector in the status picker, a type icon/name
       pill in the task panel header, and a coloured type glyph on Board cards,
       backed by default workspace types (Task, Bug, Feature, Idea) and
@@ -716,8 +786,10 @@ building more screens.
 - [x] Merge tasks: choose the surviving task, merge comments, attachments,
       checklists, tracked time, fields, and descriptions, reparent subtasks, and
       move the source to trash.
-- [ ] Convert task to List; convert List to task.
-- [ ] Move/copy task between Lists with status and field remapping.
+- [x] Convert task to List (subtasks become its tasks, original trashed) and
+      convert List to task (its tasks become a checklist).
+- [x] **Partial:** move and copy between Lists remap status (name → kind →
+      default) and drop field values not belonging to the target List.
 - [ ] Archive, trash, restore, delete permanently.
 
 ### 4.4 Task actions and menus
@@ -733,9 +805,10 @@ building more screens.
 - [ ] **Partial:** row hover actions include checkbox, quick status, add
       subtask, edit tags, inline rename, and more. Quick assignee and comment
       actions are still missing.
-- [ ] **Partial:** Filter panel supports Status, Priority, and Due date
-      conditions with toolbar chips; Assignee/Tag/Archived builder fields,
-      saved filters, and multi-condition OR groups remain.
+- [ ] **Partial:** Filter panel supports Status, Priority, Due date,
+      Assignee, Tag, Task type, Watcher, and custom-field conditions with
+      toolbar chips, saved filters, a match-any mode, and nested OR groups.
+      The archived builder field remains.
 - [ ] **Partial:** bulk status, priority, assignee, due date, custom fields,
       tags, move/add, copy, duplicate, archive, convert to subtask, delete, and
       clear work. Still missing: merge and templates.
@@ -757,7 +830,8 @@ building more screens.
       undone/redone through the trash. Depth labels and shortcuts stand in for a
       dedicated history panel.
 - [ ] Public read-only task view with comments disabled and an optional expiry.
-- [ ] Print task or save as PDF.
+- [x] **Partial:** "Print / save as PDF…" exports a printable HTML task page
+      (open in a browser and print to PDF).
 
 ### 4.5 Task panel and full task view
 
@@ -799,19 +873,27 @@ building more screens.
       quick add, and the same-list `parent:` frontmatter tree.
 - [ ] **Partial:** six emoji reactions with grouped chips and an "add reaction"
       picker; custom emoji are not supported.
-- [ ] @mentions of people, teams, tasks, Docs, and lists with autocomplete and
-      notifications.
-- [ ] Attach files and images to comments; paste and drag uploads.
-- [ ] Rich text in comments with Markdown shortcuts.
+- [x] **Partial:** @mentions with autocomplete cover people, tasks, Docs,
+      and lists in task descriptions and Docs (tasks/Docs/lists insert
+      `maham://` links that open in-app). Teams and mention notifications
+      remain.
+- [x] **Partial:** attach files/images to existing task comments through the
+     file picker (`AttachCommentBytes`/`RemoveCommentAttachment`, frontmatter
+     `attachments:` per comment, image previews); paste/drag uploads and
+     attaching to a not-yet-sent draft remain.
+- [x] **Partial:** Markdown shortcuts in task- and Doc-comment composers,
+     replies, and edits (`[] `, `* `, ``` fences, Ctrl/Cmd+B/I/U), with inline
+     Markdown rendering for task comment bodies. Full rich text remains.
 - [x] Edit and delete your own comments; show edited state.
 - [x] Assign a comment to a local person, resolve/unresolve, and filter assigned
       comments.
 - [x] **Partial:** global Replies and Assigned Comments pages list local threads
       with task context and open the task's Comments tab. Notifications and
       unread state remain.
-- [ ] Save comment for later.
-- [ ] Schedule a comment to send later.
-- [ ] Follow/unfollow a thread; unread counts; jump to first unread.
+- [x] Save comment for later (drafts persist in preferences).
+- [x] Schedule a comment to send later (processed on the next command).
+- [x] Follow/unfollow a thread from its comment actions, with persisted
+      per-thread unread counts and jump-to-first-unread scrolling.
 - [x] Comment search and comment filters (All, Open, Resolved).
 - [ ] Email into a task or List; reply by email; email signatures and templates.
 - [ ] Send email from a task with attachments, scheduled send, and contact
@@ -838,13 +920,15 @@ building more screens.
       Non-image versions are not applicable until a non-image edit flow exists.
 - [x] **Partial:** “Export all” copies every attachment into
       `<workspace>/exports/<task>/` on native; a true ZIP download remains.
-- [ ] Cover image selection from attachments and gallery.
+- [x] Cover image selection from attachments and the workspace-wide gallery
+      (the cover picker lists images from every task).
 - [ ] Attachment share links and permission checks.
 - [ ] Clips: record screen/webcam/mic, trim, embed, timestamped comments,
       transcript placeholder (transcription is AI and excluded).
 - [ ] Voice clips and voice notes in comments.
 - [ ] Clips hub: browse, search, replay, and manage recordings.
-- [ ] Attachment storage limits, cleanup, and missing-file recovery.
+- [x] **Partial:** missing attachment files are surfaced in the Files list
+      ("Missing file" with restore/remove guidance). Storage limits remain.
 
 ## 5. Fields, statuses, tags, and task types
 
@@ -855,9 +939,9 @@ Implement every non-AI ClickUp field type:
 - [x] Text (short and long).
 - [x] Number with basic formatting.
 - [x] Money with a currency value.
-- [ ] Percent.
+- [x] Percent (0-100, bar + `%` display, numeric calculations).
 - [x] Date.
-- [ ] Date range.
+- [x] Date range (canonical `YYYY-MM-DD..YYYY-MM-DD` text, collapsed display).
 - [x] Dropdown with coloured options and option ordering.
 - [x] Labels with multiple coloured options.
 - [x] Checkbox.
@@ -870,14 +954,21 @@ Implement every non-AI ClickUp field type:
 - [x] Rating (five-star display; configurable emoji and scale remain).
 - [x] Progress (manual, 0-100; start/end values and colour remain).
 - [ ] Progress (automatic) from subtasks, checklist items, or assigned comments.
-- [ ] Formula with math, date, text, and logic functions, referencing other
-      fields and rollups.
-- [ ] Relationship (tasks and Docs).
-- [ ] Tasks field (a relationship variant).
-- [ ] Rollup from related tasks (sum, average, min, max, count, percent, etc.).
+- [x] **Partial:** Formula field with arithmetic (`+ - * / %`, parentheses,
+      unary minus) referencing other fields by id in braces, evaluated in
+      the engine for display, sorting, grouping, filtering, and export.
+      Date/text/logic functions remain.
+- [x] **Partial:** Relationship field linking tasks by stable key, picked
+      from a task checklist in the cell editor and task panel and displayed
+      as titles. Linking Docs remains.
+- [ ] **Partial:** the Relationship field covers the Tasks-field use case
+      (link any tasks); a List-restricted Tasks variant remains.
+- [x] **Partial:** Rollup field over direct subtasks or over tasks linked
+      through a Relationship field (sum, average, min, max, count of a
+      source field). Percent-of-total operations remain.
 - [ ] Files.
 - [ ] Signature (typed/drawn).
-- [ ] People and Teams.
+- [x] **Partial:** People field (multiple names from the people registry, stored as a list). Team fields remain.
 - [ ] Voting with emoji and voter list.
 - [ ] Button field that runs an automation action.
 - [ ] Standard built-in fields usable as columns: assignee, creator, dates,
@@ -986,34 +1077,43 @@ Implement every non-AI ClickUp field type:
 - [x] **Partial:** single-user views auto-save their settings; protected views
       block rename and delete. Shared-save modes, revert to saved, and an
       unsaved indicator remain.
-- [ ] Linked views that appear in multiple locations without duplicating data.
+- [x] **Partial:** views can be linked to the current List from the tab menu;
+      linked views only appear in their linked Lists' tab strips.
 - [ ] View permissions separate from location permissions.
 - [ ] View caching for fast reopening; invalidate on data changes.
 - [x] View-level filter/group/sort/columns state persisted per view, including
       the task-type filter.
-- [ ] Assignee/people sidebar to filter a view by one or more people.
+- [x] **Partial:** People filter popover on every view toolbar plus an
+      optional people sidebar listing assignees with counts.
 - [x] **Partial:** Me Mode toggle sets the normal assignee filter to the current
       user and persists with the saved view. Me operators for creator, watcher,
       and comment assignee remain.
 - [ ] Default-private views option for a workspace, alongside protected and
       required views.
 - [ ] Public views with static/GitHub-backed rendering.
-- [ ] Print views: List, Table, Board, Calendar, Activity.
-- [ ] Embed views inside Docs and Dashboards.
+- [x] **Partial:** Print pill on List/Board/Calendar toolbars exports a
+      grouped printable/public HTML page for the active view.
+- [x] **Partial:** Docs embed live views with `{{view:<id>}}` blocks and
+      Dashboards gained an Embedded view card. Board/Table picker variants
+      remain.
 
 ### 6.2 Filters
 
 - [x] Quick filter chips above the view.
 - [ ] **Partial:** advanced filter builder with compact value menus for Status,
-      Priority, Due date, Assignee, Tag, and Task type, plus a floating 220 px
-      searchable field menu. AND is supported; OR groups, nested conditions,
-      field-specific operators, multi-value conditions, and relative dates
-      remain.
-- [ ] **Partial:** filter by status, assignee, priority, dates, and tags works.
-      Custom fields, task type, creator, watcher, comments, attachments, time,
-      location, and relationships remain.
-- [ ] "Me" operators for assignee, creator, watcher, and comment assignee.
-- [ ] Filter counts and result previews.
+      Priority, Due date, Assignee, Tag, Task type, and Watcher, plus a
+      floating 220 px searchable field menu. Conditions stack in one list
+      combined match-all or match-any (the "Match any condition" toggle),
+      plus nested OR groups and Creator/Comment-assignee conditions;
+      multi-value conditions and relative dates remain.
+- [ ] **Partial:** filter by status, assignee, watcher, priority, dates,
+      tags, task type, and every custom field works, including computed
+      Formula/Rollup values. Creator, comments, attachments, time, location,
+      and relationships filters remain.
+- [x] "Me" operators for assignee, creator, watcher, and comment assignee
+      (Creator and Comment-assignee conditions added), plus a global Me Mode.
+- [x] **Partial:** filter menus show per-value counts computed against the
+      active conditions; the empty state previews what is hiding tasks.
 - [x] **Partial:** save filter combinations as workspace snapshots, apply one
       from the Saved filters panel, rename inline, and delete it. Personal vs
       workspace scope and applying saved filters from other locations remain.
@@ -1021,10 +1121,11 @@ Implement every non-AI ClickUp field type:
 - [x] **Partial:** pre-fill new tasks with an active concrete status, priority,
       assignee, tag, task type, and Today due date. Other due conditions remain.
 - [x] Search within a filtered view: a **Search view** field narrows the current
-      List/Board/Table result set by title, description, status, assignee, or
-      tag without changing the workspace filter; the clear button restores the
-      full view.
-- [ ] Empty-state copy that explains which filters are hiding tasks.
+      List/Board/Table result set by title, description, status, assignee,
+      watcher, tag, custom/file id, and comment body/author with multi-term
+      matching, without changing the workspace filter; clear restores the view.
+- [x] Empty-state copy lists the active filters (conditions, OR groups, Me
+      Mode, search) hiding tasks, with a Clear filters action.
 
 ### 6.3 Grouping, sorting, and display
 
@@ -1051,8 +1152,9 @@ Implement every non-AI ClickUp field type:
 - [x] Multi-column sorting with direction and priority: the view menu sets a
       primary column, **Then by** appends tie-breakers with their own direction,
       and saved views preserve the full sort chain.
-- [ ] **Partial:** manual drag order per view works within the visible group;
-      reset and the other cross-group moves remain.
+- [x] **Partial:** manual drag order is recorded per view (`manual_order` in
+      view settings) and honoured ahead of the workspace sort; reset and
+      cross-group moves remain.
 - [ ] **Partial:** display settings cover columns/fields, order, widths, row
       height, subtask visibility, task locations, closed tasks, and empty
       groups. Pin/freeze, wrap text, task progress, and task colours remain.
@@ -1118,19 +1220,21 @@ Implement every non-AI ClickUp field type:
       for recurring tasks. Timed tasks, external sync, and task creation from a
       day remain.
 - [x] Day, week, month, year, and agenda views.
-- [ ] Show tasks by start date and/or due date; all-day and timed rows.
+- [x] **Partial:** tasks carry optional start/due times; week, month, and day
+      calendars sort timed tasks first with time prefixes, the rest all-day.
 - [x] **Partial:** multi-day task bars and recurring future occurrences in
       Calendar. Future occurrences in Timeline, Gantt, and Workload remain.
 - [x] **Partial:** drag-to-reschedule task chips in month and week views.
       Resize to change duration, create by dragging a range, and day-view time
       slots remain.
 - [ ] Multiple calendars/colours, show/hide, calendar sidebar, mini calendar.
-- [ ] External Google/Outlook/ICS sync (import and export).
+- [x] **Partial:** local `.ics` export and import (no hosted two-way sync).
 - [x] **Partial:** start-of-week setting (Sunday/Monday) applied to the week
       view, date picker, workload, timeline, and weekly totals. Weekends,
       working hours, holidays, and timezone settings remain.
 - [ ] Event creation/editing, reminders, attendees, locations, video links.
-- [ ] Calendar Glance in the toolbar.
+- [x] Calendar Glance in the toolbar (Today/Tomorrow agenda popup; entries
+      open the task expanded).
 - [ ] Standalone personal calendar of connected events, separate from task
       views.
 - [ ] Public Calendar view and print.
@@ -1156,8 +1260,13 @@ Implement every non-AI ClickUp field type:
 - [x] **Partial:** full-width table grid without group headers, saved as its own
       Table view with active tab/title and a 36 px row-number gutter that
       includes visible subtask rows, with the gutter, selection, and Name
-      frozen during horizontal scroll. Copy/paste ranges and fill-down remain.
-- [ ] Copy/paste ranges, fill down, multi-cell edit, and keyboard navigation.
+      frozen during horizontal scroll. Multi-cell ranges (drag, Shift+click,
+      Shift+arrows) with TSV copy/paste and fill-down shipped in the shared
+      grid.
+- [x] **Partial:** copy/paste ranges and fill down (Ctrl+C/V/D and cell-menu
+      actions, reusing per-column paste parsing). Multi-cell edit (typing
+      into a range) remains; keyboard navigation beyond range extension
+      remains.
 - [ ] Inline field editors for every field type.
 - [ ] Sort, filter, group, hide columns, and export.
 - [ ] Public Table view and embedded Table view.
@@ -1209,21 +1318,28 @@ Implement every non-AI ClickUp field type:
 - [x] Render tasks as connected nodes.
 - [x] Create, rename, collapse, expand, and delete nodes. Indent, outdent, and
       drag-to-reparent remain.
-- [ ] Convert nodes into tasks and tasks into nodes.
+- [x] **Partial:** nodes are tasks (add-subtask creates a task, Open edits
+      it); subtask nodes gain "Convert to standalone task" (detaches the
+      parent). Tasks-into-nodes conversion from other views remains.
 - [x] Tree layout, zoom, pan, and fit. Export remains.
 - [ ] Public Mind Map.
 
 #### Everything, Me Mode, Overview, and embedded views
 
-- [ ] Everything view across all locations.
-- [ ] Me Mode filtering across all view types.
-- [ ] Overview page for each Space/Folder/List/Sprint Folder with summary
+- [x] **Partial:** per-view Everything toggle ignores the List scope in every
+      view type (plus the workspace Everything page).
+- [x] Me Mode filtering across all view types (engine-wide, toolbar toggle).
+- [x] **Partial:** read-only Overview panels for each Space, Folder, and List
+     (stats, child breakdown, recent tasks) from their sidebar menus. Sprint
+     Folder overviews arrive with the sprint entity.
       cards, recent work, docs, and progress.
 - [x] Doc view inside a Space/Folder/List: the + View picker's **Doc** tile
       adds a Docs view tab that lists non-archived pages scoped to the current
       Space, Folder, or List, creates pages with that location, and opens a
       page in the Docs hub. Form, Whiteboard, Embed, and Dashboard views remain.
-- [ ] Embedded live List/Board/Table views inside Docs.
+- [x] **Partial:** embedded List/Board/Table views inside Docs render live
+      rows with click-to-open tasks, "Open view", and inline advance-status
+      (›) actions. Full drag interactions remain.
 
 ## 7. Search and command navigation
 
@@ -1239,12 +1355,18 @@ Implement every non-AI ClickUp field type:
 - [x] Recent searches, recorded when a result is opened and shown in the empty
       overlay with Clear. Saved searches persist with names and a delete
       control, capped at twenty entries.
-- [ ] Search within the current view and within comments.
+- [x] Search within the current view and within comments: engine
+      `matches_query` and List view search include comment bodies/authors
+      and multi-term queries.
 - [ ] Connected search for configured integrations (Drive, GitHub, Slack, etc.).
-- [ ] Search result actions: open, open in new window, preview, copy link.
+- [x] Search result actions: open, open in a new window (tasks/files),
+     in-overlay preview, and copy local `maham://` link, from the selected or
+     hovered row and Cmd/Ctrl+Enter.
 - [ ] Search indexing updates incrementally after every command and external
       file change.
-- [ ] Empty, loading, and no-result states.
+- [x] **Partial:** empty-query, no-result (with clear-filters), and preview
+     states in the search overlay. Search is synchronous and local, so there
+     is no loading state yet.
 - [ ] Search card for Dashboards.
 
 ## 8. Communication
@@ -1253,34 +1375,50 @@ Implement every non-AI ClickUp field type:
 
 - [x] Replace the task "Inbox" alias with ClickUp's notification Inbox while
       keeping unfiled tasks visible in All Tasks.
-- [ ] **Partial:** local activity entries provide actor, event, task, timestamp,
-      and read/unread via a persisted last-seen timestamp. Snooze, clear, and
-      priority remain.
-- [ ] **Partial:** All/Assigned/Comments/Updates tabs are implemented. Mentions,
-      reminders, and requests remain.
-- [ ] **Partial:** Mark all read is implemented. Clear/unclear, per-item read,
-      snooze, and bulk actions remain.
-- [ ] Follow/unfollow tasks and Docs; manage followers.
+- [x] **Partial:** local activity entries provide actor, event, task, timestamp,
+      and read/unread via a persisted last-seen timestamp, with per-item
+      Mark read, Snooze (1 day, persisted), Clear, and Priority hover
+      actions. High-priority entries sort first and show a flag.
+- [x] **Partial:** All/Assigned/Comments/Mentions/Reminders/Updates tabs are
+      implemented. The Requests tab remains (permission requests are out
+      per §24).
+- [x] **Partial:** Mark all read, per-item read/unread, snooze (1 day),
+      clear, Restore cleared, Unsnooze all, checkbox bulk selection, and
+      bulk read/unread/snooze/clear/priority actions are implemented
+      (persisted in preferences, where applicable).
+- [x] Follow/unfollow Docs via the header button and manage the full
+      follower list from the header popover (`watchers:` frontmatter,
+      ToggleDocWatcher for registry people and typed names).
 - [x] In-app notification settings per event with mentions and quiet hours.
-- [ ] Desktop, browser, and email notification channels.
-- [ ] Focus mode / mute status with expiry; urgent-DM exceptions.
-- [ ] Desktop and browser push notifications.
+- [x] **Partial:** in-app and desktop notification channels (desktop alerts
+      are a real Settings toggle, gated and logged). Browser/email channels
+      remain.
+- [x] **Partial:** focus mode with expiry (1h/4h presets in Settings,
+      Inbox banner, badge keeps mentions only). Urgent-DM exceptions are
+      out of scope with Chat.
+- [x] **Partial:** desktop native notifications while the app is open
+      (Windows/macOS/Linux shells). Browser push remains.
 - [ ] Email notifications and reply-by-email.
 - [ ] Request access notifications and approvals.
 - [x] Unread badges on the rail, Inbox, and sidebar Inbox row.
 
 ### 8.2 Chat
 
-- [ ] Channels (public/private), direct messages, and group DMs.
-- [ ] Threads and replies, quote reply, forwarding.
-- [ ] Reactions, custom emoji, mentions, and attachments.
+- [x] **Partial:** local-first Chat with channels (public/private flag),
+      messages, and per-channel unread counts. Direct/group DMs remain.
+- [x] **Partial:** threaded replies and emoji reactions. Quote reply and
+      forwarding remain.
+- [x] **Partial:** reactions exist; custom emoji, mentions, and attachments
+      remain (the model carries attachments).
 - [ ] Rich text, links, code blocks, and embeds.
 - [ ] Posts/announcements in a channel with title, rich text, and discussion.
 - [ ] Pinned messages, saved messages, drafts, scheduled messages, and sent
       history.
 - [ ] Follow-ups assigned to a teammate and a "waiting on me" list.
-- [ ] Unread counts, notification settings, and search.
-- [ ] Create tasks from messages and link messages to tasks.
+- [x] **Partial:** per-channel unread counts. Notification settings and chat
+      search remain.
+- [x] **Partial:** create a task from a message. Linking messages to tasks
+      remains.
 - [ ] Email-to-channel.
 - [ ] Chat cards (charts, task lists, notes, bookmarks) at the top of channels.
 - [ ] Chat channel sidebar, favourites, and categories.
@@ -1294,10 +1432,18 @@ Implement every non-AI ClickUp field type:
 
 ### 8.3 Reminders
 
-- [ ] Personal reminders with date, time, notes, attachments, and recurrence.
-- [ ] Delegate a reminder to a teammate.
-- [ ] Reminder list/home card; complete, snooze, edit, delete.
-- [ ] Notification delivery and missed-reminder handling.
+- [x] **Partial:** personal reminders with date/time and daily/weekly
+      recurrence live in the Inbox Reminders tab (engine
+      `PersonalReminder` in workspace config; notes/attachments remain).
+- [x] **Partial:** a reminder can carry an assignee label (delegation is
+      local-only; no delivery to the person).
+- [x] **Partial:** reminder list in the Inbox Reminders tab with complete,
+      snooze (1h), reschedule, and delete for personal reminders, plus
+      snooze/dismiss for task reminders. The Home reminders card still
+      covers task reminders only.
+- [x] **Partial:** every reminder delivery is recorded in a capped
+      notification log (In-app/Desktop/Muted channel) shown in the
+      Reminders tab; muted entries are the missed-reminder record.
 
 ### 8.4 Presence and collaboration
 
@@ -1335,19 +1481,25 @@ Implement every non-AI ClickUp field type:
       numbered/checklist lists, links, and Image/File pickers; Preview renders
       those plus simple tables, local images, media/file cards, missing-asset
       placeholders, and bookmark/provider cards. Colours/highlights, mentions,
-      task/Doc links, columns, LaTeX, synced blocks, inline playback, and block
-      handles remain.
+      task/Doc links, columns, LaTeX, synced blocks, and inline playback
+      remain.
 - [x] **Partial:** Docs slash menu (16 block/insert commands, caret-anchored,
       keyboard and mouse), Markdown line shortcuts, inline delimiter typing,
-      callouts, and person mentions. Floating selection toolbar, block drag
-      handles, block selection, and slash commands in task descriptions remain.
+      callouts, and person mentions — the slash menu, mention picker, and
+      line shortcuts also run in task descriptions. Floating selection
+      toolbar shipped; block drag handles shipped (gutter grip per
+      paragraph: drag to reorder with insertion line, click for
+      Turn into/Duplicate/Delete). Block selection shipped
+      (Ctrl/Cmd+Shift+Up/Down selects whole blocks, growing one block at a
+      time); also feeds the floating selection toolbar.
 - [x] **Partial:** whole-paragraph links render as bookmark/provider cards
       with a safe local fallback, and pasted workspace asset paths become
       relative references. Rich metadata previews (titles/thumbnails) remain
       intentionally unfetched.
 - [x] **Partial:** page comments with author avatars, relative time, Markdown
       bodies, mention highlights/picker, compose, inline edit, and delete.
-      Inline text comments anchored to selections remain.
+      Comments opened with a text selection are anchored to it
+      (`anchor_start`/`anchor_end`) and render the quoted text.
 - [x] Page history, versions, compare, and restore. Each successful title/body
       save snapshots the previous page under
       `tasks/.maham-docs/.history/<doc-id>/`, newest first, capped at 20. The
@@ -1377,9 +1529,14 @@ Implement every non-AI ClickUp field type:
       **Mentions** for plain-text references to the page title. Mention
       detection is case-insensitive and skips pages already linked and archived
       pages.
-- [ ] Link Docs to tasks and show linked Docs in the task panel.
-- [ ] Notepad: private notes and to-dos; convert a note to a task or Doc.
-- [ ] Sheets: spreadsheet pages with formulas and linked workspace data.
+- [x] Link Docs to tasks via `linked_docs:` frontmatter (`SetLinkedDocs`);
+      linked Docs appear in the task Relationships tab with add/remove/open,
+      and the Doc header shows reverse Linked tasks.
+- [x] **Partial:** Notepad doc kind with checklist starter and
+      convert-to-task. Privacy is a label only (see §24 permissions).
+- [x] **Partial:** Sheets doc kind with a grid editor over a Markdown
+      table; basic formulas (arithmetic, cell refs, SUM/AVG ranges)
+      evaluate in-grid. Linked workspace data remains.
 - [x] Doc view inside a Space/Folder/List: the + View picker adds a Docs view
       tab, pages store their `location:` scope in frontmatter, and the view
       lists and creates pages for the active location. Embedded live views
@@ -1398,15 +1555,17 @@ Implement every non-AI ClickUp field type:
       backgrounds, and deletions.
 - [x] Persist boards and connectors under `whiteboards:` in
       `tasks/.maham.yaml` with autosave.
-- [ ] Still missing: minimap; pen/highlighter/eraser, frame, image, embed, and
-      live task/Doc cards; rotate, align, distribute, group, lock, and layers;
-      edge selection and arrow styles; templates; presentation mode and export;
-      comments; private links; cross-session undo history; Whiteboard views and
-      Doc embeds.
+- [ ] Still missing: embed and live task/Doc cards; rotate, distribute,
+      group, edge selection and arrow styles; templates; presentation mode
+      and export; comments; private links; cross-session undo history;
+      Whiteboard views and Doc embeds. (Pen, highlighter, eraser, frame,
+      image, align, lock, layers, and minimap shipped.)
 
 ### 9.3 Attachments and media
 
-- [ ] Shared attachment viewer with image/video/audio/PDF/code/text/Office
+- [x] **Partial:** one attachment viewer for images (zoom/flip/crop),
+      text/code, and external open with kind/size metadata. Inline
+      PDF/Office/video rendering remains.
       previews.
 - [ ] Resources card for Space/Folder attachments.
 - [x] Attachment search across the workspace: the global search overlay lists
@@ -1424,18 +1583,22 @@ Implement every non-AI ClickUp field type:
 
 ### 10.1 Dashboard platform
 
-- [x] **Partial:** a live, scrollable Dashboard with a configurable card set
-      (Summary, Status, Priority, Goals, Workload, Activity), add/remove/reorder
-      persisted in preferences, live figures, and dashboard-level filters for
-      status, priority, assignee, and list. Resizing, per-card filters and
-      configuration, exports, public dashboards, and scheduled reports remain.
+- [x] **Partial:** a live, scrollable Dashboard with configurable card
+      instances (Summary, Status, Priority, Goals, Workload, Activity),
+      add/remove/reorder/duplicate persisted in preferences, live figures,
+      dashboard-level filters, and per-card filters. Exports to file,
+      public dashboards, and scheduled reports remain.
 - [ ] Dashboard view inside a Space/Folder/List.
 - [x] Card layout grid: add, remove, reorder, and configure the available
-      cards.
-- [ ] Card resizing, duplication, and drag positioning.
+      cards, including per-card filters, wide span, and height.
+- [x] **Partial:** card resizing by bottom-right grip drag, duplication
+      (Manage cards and chart-card menu), and drag-to-reorder via the
+      top-left grip (accent outline drop target, before/after by drop
+      half) shipped.
 - [x] **Partial:** dashboard-level status, priority, assignee, and list filters
-      with removable tokens and Clear. Per-card filters, date ranges, tags, and
-      saved filter sets remain.
+      with removable tokens and Clear, plus per-card status/priority/
+      assignee/list filters applied on top (including drill-downs). Date
+      ranges, tags, and saved filter sets remain.
 - [ ] Dashboard permissions and public links.
 - [x] **Partial:** Export copies the filtered dashboard task set as CSV or a
       self-contained HTML snapshot to the clipboard. Saving to a file, hosted
@@ -1526,19 +1689,24 @@ Implement every non-AI ClickUp card:
 
 ## 12. Forms
 
-- [ ] Forms Hub with create, duplicate, archive, delete, and search.
-- [ ] Form builder: fields, required, help text, placeholder, default, order,
-      sections, and one-question-per-page.
-- [ ] Every field type supported by tasks/custom fields.
+- [x] **Partial:** Forms Hub (rail page) with create, open/close, and delete.
+      Duplicate, archive, and search remain.
+- [x] **Partial:** basic builder model (fields with required/defaults) and an
+      in-app response runner. Help text, sections, and one-question-per-page
+      remain.
+- [x] **Partial:** workspace custom fields map onto created tasks with typed
+      conversion; every field type in the builder UI remains.
 - [ ] Conditional logic with nested rules and branching.
 - [ ] Hidden/prefilled fields via link parameters.
-- [ ] Form destination: List, status, assignees, priority, dates, tags,
-      fields, task type, template.
-- [ ] Form settings: open/close dates, response limit, submit message, redirect,
-      captcha/spam protection, authentication.
+- [x] **Partial:** destination List/status/priority and field mapping on
+      submit. Assignees/dates/tags/task-type/template destinations remain.
+- [x] **Partial:** open/closed toggle. Dates, limits, messages, redirect,
+      spam protection, and authentication remain.
 - [ ] Branding: logo, cover, colours, fonts, layout, remove Maham branding.
-- [ ] Share by link, embed on a website, and QR code.
-- [ ] Submissions table with export, delete, resend, and convert to task.
+- [x] **Partial:** static HTML form page export (submits a JSON response
+      file, server-free). Embed and QR code remain.
+- [x] **Partial:** submissions table linked to the created task (open task).
+      Export/delete/resend remain; convert-to-task happens on submit.
 - [ ] Form view inside a List/Space.
 - [ ] Notifications on submission and automation triggers.
 - [ ] Form templates.
@@ -1547,17 +1715,19 @@ Implement every non-AI ClickUp card:
 
 - [ ] Sprint Folders and Sprint Subfolders with shared duration, start day, and
       effort measure.
-- [ ] Sprint entity: name, start/end dates, goal, points, status, capacity,
-      backlog.
-- [ ] Backlog list and drag tasks into/out of sprints.
-- [ ] Sprint points per task and per assignee; rollup subtasks.
+- [x] **Partial:** sprint entity (name, dates, goal, capacity points, status)
+      over a List backlog on the Sprints page. Sprint Folders remain above.
+- [x] **Partial:** backlog membership moves tasks in/out of sprints (buttons;
+      drag remains). Sprint points per task/assignee already shipped.
 - [ ] Epics and stories via task types/relationships.
-- [ ] Sprint header: status, dates, total effort, no-estimate warning.
-- [ ] Sprint spillover banner and move unfinished tasks to the next sprint.
+- [x] **Partial:** sprint header shows status, dates, and total effort;
+      no-estimate warning remains.
+- [x] **Partial:** "Move unfinished to backlog" spillover action. Banner and
+      move-to-next-sprint remain.
 - [ ] Sprint automations: mark done on end date, create next sprint, spill over.
-- [ ] Sprint reports: burndown, burnup, velocity, cumulative flow, cycle time,
-      lead time, sprint task report.
-- [ ] Sprint Dashboard cards.
+- [x] **Partial:** burndown remaining-per-day report and points totals on the
+      sprint page plus a Dashboard card. Burnup/velocity/flow remain.
+- [x] **Partial:** Sprint progress Dashboard card (points done per sprint).
 - [x] **Partial:** Workload weekly grid with person/day task counts, estimates,
       totals, and over-capacity tint. Remaining capacity and scheduling details
       are still open.
@@ -1574,26 +1744,40 @@ Implement every non-AI ClickUp card:
 
 ### 14.1 Automation engine
 
-- [x] **Partial:** local manager in `automations:` with one trigger and one
-      action per rule, enable/disable, edit/delete, activity attribution, and
-      engine execution on create, status/priority changes, assignee added,
-      due date set, and comment added. Actions cover status, priority,
-      assignee, tag, due date offset, and comment.
-- [ ] Add location scope, conditions, multiple actions, run-as identity, limits,
-      and audit metadata.
-- [ ] Trigger catalogue: task updated/attachment added/checklist completed/
-      dependency resolved; scheduled; recurring; webhook; form submitted;
-      Doc/Whiteboard/Dashboard created; Chat message posted.
-- [ ] Condition catalogue: field equals/not equals/contains/is empty/date
-      relative/status group/assignee/creator/tag/type; AND/OR groups.
-- [ ] Action catalogue: set fields/dates; add/remove watchers; create task/
-      subtask/checklist item; create Doc; move/copy task; archive/delete; send
-      notification/email/chat actions.
-- [ ] Delay/wait steps, scheduled actions, loop protection, and timeouts.
+- [x] **Partial:** local manager in `automations:` with one trigger,
+      optional conditions, and multiple ordered actions per rule,
+      enable/disable, edit/duplicate/delete, activity attribution, and engine
+      execution on create, status/priority changes, assignee added, due date
+      set, and comment added. Legacy single-action configs still load.
+- [ ] **Partial:** conditions and multiple actions (up to 10, applied in
+      order) shipped, with match-all/match-any combination. Location scope,
+      run-as identity, limits, and audit metadata remain.
+- [ ] **Partial:** trigger catalogue now covers task created/updated,
+      status/priority changed, assignee added, due date set, comment added,
+      attachment added, checklist completed, task archived/restored, and
+      interval schedules, and dependency resolved (fires when a task's last
+      waiting-on dependency completes, cascading through automation
+      completions). Recurring, webhook (out of scope per the local-API
+      decision: no network port), form submitted, Doc/Whiteboard/Dashboard
+      created, and Chat message posted remain.
+- [x] **Partial:** condition catalogue covers field equals/not equals/
+      contains/is empty/is not empty, due-within-days, status, status group,
+      priority, assignee, creator, tag, and task type, combined
+      match-all/match-any.
+- [ ] **Partial:** action catalogue covers set status/priority/field/due/
+      start dates, assign/unassign, add/remove tag, add watcher, and comment.
+      Create task/subtask/checklist item/Doc, move/copy task, archive/delete,
+      and notification/email/chat actions remain.
+- [x] **Partial:** delay/wait step shipped: remaining actions persist as
+      pending runs in the workspace config and fire at the start of the
+      next command after their due time (pending count and countdown shown
+      in the manager). Scheduled wall-clock triggers, loop protection, and
+      timeouts remain.
 - [x] **Partial:** up to 20 recent runs per rule with the trigger label, task,
       action summary, success/error, persistence, and a Clear history action.
       Conditions, actor, and full audit metadata remain.
-- [ ] Duplicate; export/import rules.
+- [ ] **Partial:** Duplicate automation shipped (fresh id, runs cleared).
+      Export/import rules remain.
 - [ ] Suggested automations based on location data.
 - [ ] Task-level automations.
 - [x] ClickBot-style attribution in the activity feed and comments authored by
@@ -1603,13 +1787,19 @@ Implement every non-AI ClickUp card:
 
 ### 14.2 Recurring tasks and reminders
 
-- [x] **Partial:** recurring task UI and engine; completing an occurrence
-      creates the next task. Scheduler integration, previews, and series editing
-      remain.
+- [x] **Partial:** recurring task UI and engine with weekday selection,
+      monthly nth-weekday modes, and on-date/count end conditions; completing
+      an occurrence creates the next task and shifts the start date. Scheduler
+      integration and series editing remain.
 - [x] **Partial:** future occurrence previews in Calendar. Timeline, Gantt, and
       Workload previews remain.
 - [ ] Recurring task overview page.
-- [ ] Edit/delete this/future/all occurrences.
+- [x] **Partial:** edit this/future/all occurrences via series scopes in
+      the Repeat popover (series id stamped on first set, inherited by
+      spawned occurrences; per-occurrence counts preserved), plus two-step
+      confirmed delete of future/all occurrences to trash, plus Detach this
+      occurrence (clears only that task's series link). Renaming an
+      occurrence out of the series remains.
 - [ ] Recurring reminder delegation and completion.
 
 ## 15. Time and scheduling
@@ -1626,10 +1816,12 @@ Implement every non-AI ClickUp card:
 - [ ] Estimates (task and per assignee) and remaining time.
 - [x] Time tracking rollups for subtasks.
 - [x] **Partial:** the task Time tab groups entries by local calendar day with
-      Today/Yesterday headers, per-day totals, clock ranges, and total,
-      billable, non-billable, and this-week summaries. A week/month grid,
-      per-person views, approvals, and locking remain.
-- [ ] Timesheets: week/month grid, per person, edit, submit, approve/reject.
+      Today/Yesterday headers, per-day totals, clock ranges, total, billable,
+      non-billable, and this-week summaries, plus a Week/Month calendar grid
+      of daily totals (click a tracked day to filter the list; month
+      navigation arrows). Per-person views, approvals, and locking remain.
+- [ ] **Partial:** Timesheets: week/month grid shipped (this task); per
+      person, submit, and approve/reject remain.
 - [ ] Timesheet approvals and locking.
 - [ ] Billable reports and invoicing export.
 - [ ] Time tracking Dashboard cards.
@@ -1655,7 +1847,8 @@ Implement every non-AI ClickUp card:
 - [ ] Personal time off shown in Workload, Timeline, Gantt, Timesheets, and
       Planner.
 - [ ] Date remapping when applying templates.
-- [ ] Calendar Planner: drag tasks onto time slots and time-block them
+- [x] **Partial:** week-view drops set the due time from drop height
+      (30-minute steps) on top of the reschedule flow.
       (manual; AI time-blocking excluded).
 
 ## 16. Templates
@@ -1791,26 +1984,38 @@ Implement every non-AI ClickUp card:
 
 ### 18.1 Import
 
-- [ ] CSV/Excel importer with column mapping, preview, and dry run.
-- [ ] Markdown/Obsidian importer.
-- [ ] ClickUp export importer (tasks, Lists, folders, fields, comments,
-      attachments, time).
-- [ ] Todoist, Trello, Asana, Jira, Monday, Notion, Basecamp, Wrike, Confluence,
-      Slack importers.
-- [ ] Word/HTML/Markdown Doc importer.
+- [x] **Partial:** CSV/JSON task importer (`ImportTasks`) that round-trips
+      Maham exports, creates missing Spaces/Folders/Lists, maps status,
+      priority, dates, assignees, tags, body, and typed custom fields, with
+      a preview-before-import modal, plus an Excel (.xlsx) importer.
+      Import history remains.
+- [x] **Partial:** Markdown/Obsidian importer (files with optional
+      frontmatter become tasks).
+- [x] **Partial:** ClickUp JSON export importer (Spaces/Folders/Lists/tasks
+      with status/priority/assignees/tags/dates). Comments, attachments, and
+      time remain.
+- [x] **Partial:** Todoist CSV, Trello JSON, and Asana CSV importers
+      shipped. Jira, Monday, Notion, Basecamp, Wrike, Confluence, and Slack
+      importers remain.
+- [x] **Partial:** HTML and Word (.docx) document importers create Docs
+      pages. Legacy binary .doc remains.
 - [ ] Map statuses, fields, users, tags, and dates; report skipped items.
 - [ ] Import attachments and preserve links.
-- [ ] Import idempotency and duplicate detection.
+- [x] **Partial:** import skips rows whose title already exists in the target
+      list and reports imported/duplicate/invalid counts, so re-importing the
+      same file is a no-op.
 - [ ] Import history and rollback.
 
 ### 18.2 Export and backup
 
-- [ ] Workspace export as CSV/JSON/Markdown/ZIP with attachments.
+- [x] **Partial:** workspace ZIP export (whole `tasks/` tree) alongside the
+      CSV/JSON task exports. Markdown bundle export remains.
 - [ ] Export selected Spaces/Folders/Lists/tasks.
 - [ ] Per-view export as CSV/Excel.
 - [x] **Partial:** Docs export as Markdown per page; PDF/HTML and print remain.
 - [ ] Gantt PDF; Dashboard PDF/PNG/JPEG/SVG/CSV; Calendar print.
-- [ ] Full backup and restore, including `.maham` metadata and assets.
+- [x] **Partial:** backup restore from Settings (safety backup taken first,
+      staging-swap). Clean-machine restore verification remains.
 - [ ] Git-friendly export and import.
 - [ ] Verify restores on a clean machine and on wasm.
 
@@ -1827,7 +2032,8 @@ Implement every non-AI ClickUp card:
 - [ ] GitHub/GitLab/Bitbucket: commits, branches, PRs/MRs linked to tasks.
 - [ ] Google Drive, Dropbox, OneDrive, SharePoint, Box attachments.
 - [ ] Google Calendar and Outlook Calendar two-way sync.
-- [ ] ICS subscription/export.
+- [x] **Partial:** local `.ics` file export and import. Subscriptions and
+      two-way sync remain.
 - [ ] Slack, Microsoft Teams, Discord, Google Chat notifications and task
       creation.
 - [ ] Zoom meetings, Loom recordings, Figma/Miro embeds.
@@ -1861,7 +2067,8 @@ Implement every non-AI ClickUp card:
       permissions.
 - [ ] Webhook subscriptions with signing, retries, and delivery logs.
 - [ ] OpenAPI/JSON schema and generated examples.
-- [ ] Keep the existing CLI; add commands for every new entity.
+- [x] **Partial:** CLI gained import/export/backup plus Docs, Forms, Chat,
+      and Sprints commands. Remaining entities keep expanding coverage.
 - [ ] CLI `--json` stability and error contract.
 - [x] **Partial:** MCP server exposing the same engine capabilities used by the
       core task, list, search, Doc, checklist, dependency, custom field, time,
@@ -1874,14 +2081,30 @@ Implement every non-AI ClickUp card:
 
 ### 19.1 Desktop
 
-- [ ] System tray and close-to-tray behaviour.
-- [ ] Launch at login.
-- [ ] Native system notifications.
-- [ ] Global quick-add shortcut.
-- [ ] Auto-update with channels (stable/beta) and rollback.
-- [ ] Multi-window: open task, Doc, view, or Dashboard in a new window.
-- [ ] Deep links (`maham://task/...`, `maham://doc/...`).
-- [ ] File drag/drop and file associations for `.md` workspaces.
+- [x] **Partial:** system tray with Open/Quick-add/Quit menu and
+      close-to-tray preference (Windows/Linux via tray-icon; macOS tray
+      needs run-loop integration and is not yet wired).
+- [x] **Partial:** launch at login (Windows Run registry key, macOS login
+      item, Linux autostart .desktop file; Settings toggle in the desktop
+      app).
+- [x] **Partial:** native system notifications for task reminders (Windows
+      toast, macOS osascript, Linux notify-send; best-effort shell calls).
+- [x] **Partial:** global quick-add shortcut Ctrl+Shift+M on Windows
+      (dedicated RegisterHotKey message thread; opens a new-task draft);
+      macOS/Linux hotkey registration remains. `--quick-add` and
+      `maham://quick-add` also work.
+- [x] **Partial:** manual update check in Settings against the GitHub
+      latest-release channel (opens the release page when newer).
+      Stable/beta channels, background checks, and rollback remain.
+- [x] **Partial:** multi-window for task, Doc, and Dashboard (separate
+      processes via `--task`/`--doc`/`--dashboard`, with in-app open buttons);
+      a saved-view window opens via `--view` but has no in-app entry point yet.
+- [x] **Partial:** deep links (`maham://task/...`, `maham://doc/...`,
+      `view/`, `list/`, `space/`, `dashboard`) parsed at startup, with the
+      `maham` scheme registered in packager metadata.
+- [x] **Partial:** file associations for `.md` registered in packager
+      metadata; opening a `.md` task file (or `file://` URL) resolves its
+      workspace and opens the task. Drag/drop already shipped.
 - [ ] Native menus and keyboard accelerators.
 - [ ] Clipboard history.
 - [ ] Desktop command bar that opens from any app, searches the workspace, and
@@ -1921,8 +2144,12 @@ touch-specific navigation are not planned at this time.
 - [ ] Conflict detection and merge UI.
 - [ ] Git sync status, errors, retry, and conflict resolution.
 - [ ] Optional end-to-end encrypted workspace.
-- [ ] Backup/restore and disaster recovery.
-- [ ] Data integrity checks on open.
+- [x] **Partial:** timestamped workspace backups (create/list/reveal, ten
+      kept) and CSV/JSON import/export exist. In-app restore from a backup
+      and disaster-recovery drills remain.
+- [x] **Partial:** integrity checks on open (duplicate keys, empty titles,
+      dangling/cyclic parents, unknown lists, missing Doc parents) surfaced
+      in Settings → Workspace.
 - [ ] Storage usage and cleanup.
 - [ ] Retention settings for trash, activity, chat, and attachments;
       configurable deletion windows.
@@ -1937,7 +2164,9 @@ touch-specific navigation are not planned at this time.
       Activity, and Map views.
 - [ ] Incremental search index and lazy loading.
 - [ ] Lazy-load attachments, images, Docs, and Whiteboards.
-- [ ] Benchmarks for 1k, 10k, 100k tasks and 1k Docs/pages.
+- [x] **Partial:** ignored 10k-task benchmark (visible collection + search)
+      runnable via `cargo test -p maham-engine perf_10k -- --ignored`.
+      100k-task and Docs benchmarks remain.
 - [ ] Startup time budget and idle CPU budget.
 - [ ] Memory budget for wasm.
 - [ ] Background parsing and batched writes.
@@ -1966,7 +2195,10 @@ touch-specific navigation are not planned at this time.
 
 ### 21.1 Accessibility
 
-- [ ] Full keyboard operation for every screen and control.
+- [x] **Partial:** keyboard operation covers the shortcut registry (rebindable,
+      in Help), command palette and workspace search by keyboard
+      (`docs/ui-lab/keyboard-smoke.txt`: Ctrl+K/Ctrl+J flows verified), and
+      sidebar arrow navigation. Every-control coverage remains.
 - [x] **Partial:** screen-reader names cover view tabs, group/subgroup headers,
       Workload cells, board lanes, Home card resize grips, and the goal progress
       chart. The remaining custom-painted controls still need labels.
@@ -1976,10 +2208,13 @@ touch-specific navigation are not planned at this time.
       contrast APIs remain.
 - [x] Reduced-motion mode: Settings "Reduce motion" disables non-essential
       animation.
-- [ ] Zoom up to 200% without clipping.
+- [x] **Partial:** interface scale options and clamp reach 200%; Home was
+      captured at 200% (holds, minor rail crowding). Other screens remain.
 - [ ] Colour is never the only signal (status, priority, errors, capacity).
 - [ ] Accessible tables, trees, charts, calendars, and kanban boards.
-- [ ] Automated accessibility checks in the UI lab.
+- [x] **Partial:** `assert_widget` lab step + accessibility smoke script
+      (16 assertions across Home/Spaces/Docs/Dashboard/Forms/Chat/Sprints/
+      Calendar Glance).
 
 ### 21.2 Localisation (out of scope for now)
 
@@ -2000,17 +2235,24 @@ a future localisation effort; they are not part of the local single-user build.
 - [ ] Unit tests for every engine module and command.
 - [ ] Round-trip tests for every Markdown/frontmatter shape.
 - [ ] Migration tests from every released schema.
-- [ ] Property/fuzz tests for paths, YAML, dates, recurrence, formulas, and
-      imports.
+- [x] **Partial:** deterministic fuzz round-trip for task
+      serialization (30 generated tasks). Broader property tests remain.
 - [ ] Store conformance tests for native, memory, and GitHub stores.
 - [ ] Command invariant tests: no duplicate ids, valid hierarchy, consistent
       dependencies, no orphan attachments.
 - [ ] UI-lab scenarios for every screen and state.
-- [ ] Golden screenshot diffs for every screen, dark and light.
+- [x] **Partial:** golden diffs measured for List/panel/Comments (unchanged
+      baseline) and Calendar chrome (workspace bar, rail, tabs, toolbar,
+      grid top) at 1920×1040. Every screen and light captures at ClickUp
+      geometry remain.
 - [ ] Interaction tests: create/edit/delete, drag, bulk, keyboard, undo, sync,
       offline, permissions.
-- [ ] Cross-platform CI: Windows, macOS, Linux, wasm.
-- [ ] Performance regression benchmarks.
+- [x] **Partial:** cross-platform CI matrix (Ubuntu, Windows, macOS) runs
+      fmt/clippy/engine+CLI tests and the native check; wasm check and web
+      build run on Ubuntu. Full test suite on every OS remains.
+- [x] **Partial:** the ignored 10k-task benchmark (visible collection +
+      search, 10s ceilings) runs as a CI gate on Ubuntu. 100k and Docs
+      benchmarks remain.
 - [ ] Import/export fixture corpus.
 - [ ] Accessibility regression tests.
 - [ ] Manual parity checklist per release.
@@ -2031,20 +2273,33 @@ a future localisation effort; they are not part of the local single-user build.
 
 ## 22. Visual and behavioural parity certification
 
-- [ ] Capture every ClickUp screen and state at 100%, 125%, and 150% scale:
-      Home, Spaces, Everything, My Tasks, Inbox, List, Board, Calendar, Gantt,
-      Timeline, Table, Workload, Box/Team, Activity, Map, Mind Map, Docs,
-      Whiteboards, Dashboards, Goals, Forms, Chat, Templates, Trash, Settings,
-      People, Automations, search, command bar, modals, menus, popovers,
-      notifications, toasts, empty/loading/error states.
+- [ ] **Partial:** captured List, task panel, and Comments at 1920×1040 /
+      100% on 2026-12-10 (`docs/ui-lab/parity-certification.txt`). Remaining:
+      every other screen/state plus 125% and 150% scales, including Home,
+      Spaces, Everything, My Tasks, Inbox, Board, Calendar, Gantt, Timeline,
+      Table, Workload, Box/Team, Activity, Map, Mind Map, Docs, Whiteboards,
+      Dashboards, Goals, Forms, Chat, Templates, Trash, Settings, People,
+      Automations, search, command bar, modals, menus, popovers,
+      notifications, toasts, and empty/loading/error states. A 1920×1040
+      capture batch for Home, Spaces sidebar, Docs, Dashboard, Whiteboards,
+      Forms, Chat, Sprints, and Settings now exists
+      (`docs/ui-lab/certification-batch.txt`, also an AccessKit smoke pass);
+      measured ClickUp diffs for those screens remain.
 - [ ] Record exact region sizes, paddings, colours, typography, icon sizes, and
       hover/focus states for each.
 - [ ] Build the same fixtures/data volumes so screenshots compare content, not
       only chrome.
 - [ ] Compare chrome and content crops separately where content differs.
-- [ ] Certify dark theme, light theme, and high-contrast theme.
+- [x] **Partial:** dark, light (`--theme light`), and high-contrast
+      (`--contrast`) themes captured at 1920×1040 for the whole
+      certification batch (Home through Settings, incl. Calendar); Home at
+      125%/150%/200% and Calendar at 150% scale. The light sidebar search
+      field was fixed to the themed input during this pass. Measured
+      ClickUp diffs for most screens remain.
 - [ ] Certify native Windows, macOS, Linux, and web rendering.
-- [ ] Certify keyboard-only, mouse-only, touch, and screen-reader flows.
+- [x] **Partial:** keyboard-only flows certified in the lab
+      (`keyboard-smoke.txt` palette/search, `sidebar-keyboard.txt`);
+      mouse/touch/screen-reader certification remains.
 - [ ] Maintain a live parity matrix: feature, status, screenshots, lab script,
       owner, release.
 - [ ] Re-run the matrix before every release and block on regressions.
@@ -2134,13 +2389,10 @@ That slice removes the biggest "it does not feel like ClickUp yet" gaps.
 These need a decision before the related work starts; each one changes the data
 model and cannot be cheaply reversed.
 
-- [ ] **Tasks in Multiple Lists.** Does the file's folder remain the primary
-      List, with `lists:` frontmatter for extra memberships? Or do we use
-      symlinks/copies? ClickUp supports this natively; Maham's file-is-list rule
-      does not.
-- [ ] **Real-time collaboration.** Git + conflict UI, CRDT (Automerge/Yjs-like),
-      or a hybrid? Local-first cannot promise ClickUp's instant multi-user
-      editing without a sync service.
+- [x] **Tasks in Multiple Lists.** Decided (2026-12-10): not needed. One task
+      lives in one List; the file-is-list rule stands.
+- [x] **Real-time collaboration.** Decided (2026-12-10): not needed. No
+      presence, live cursors, or CRDT sync; files + Git remain the model.
 - [x] **Rich text engine.** Use a hybrid: Markdown stays canonical and the
       egui block editor covers normal Docs/descriptions. Add a desktop-only
       webview editor only if ClickUp-level rich text becomes mandatory. wasm
@@ -2148,33 +2400,36 @@ model and cannot be cheaply reversed.
 - [x] **Whiteboard/canvas engine.** Stay egui-native for native + wasm parity,
       no web canvas dependency. Build missing tools incrementally behind the
       existing board file format.
-- [ ] **Multiple status scopes.** Are statuses primarily per Space, per List, or
-      both with overrides? ClickUp allows all three; migrations get harder later.
-- [ ] **Public sharing.** Static HTML/JSON export, GitHub Pages, or a local
-      HTTP server? No hosted Maham service exists by rule.
-- [ ] **Permissions reality.** Files can be edited outside Maham. How strongly
-      do we enforce ACLs, and how do we explain the boundary?
+- [x] **Multiple status scopes.** Decided (2026-12-10): workspace catalogue
+      with per-Space/Folder/List overrides (the shipped model).
+- [x] **Public sharing.** Decided (2026-12-10): not needed. Static HTML
+      export (print/share-as-file) is the ceiling; no hosted sharing.
+- [x] **Permissions reality.** Decided (2026-12-10): no permission
+      enforcement. Maham is single-user/local; private flags stay labels.
+      §17 permission-engine work is out of scope unless priorities change.
 - [x] **Mobile scope.** Desktop + web/wasm only. No native mobile app and no
       PWA/mobile work for now.
-- [ ] **Chat/SyncUps/Clips scope.** These are whole products (WebRTC, media
-      storage, screen capture). Include them only if "identical in every
-      aspect" truly includes communication infrastructure.
+- [x] **Chat/SyncUps/Clips scope.** Decided (2026-12-10): local Chat (shipped
+      MVP) in scope; SyncUps and Clips out of scope.
 - [x] **Local API.** MCP stdio server plus the existing CLI `--json` mode. No
       localhost HTTP server, ports, OAuth, or token management.
-- [ ] **Asset storage.** Git LFS vs content-addressed files under
-      `tasks/.maham/assets`; how to keep repositories small and portable.
-- [ ] **Search index.** In-memory rebuild on open vs persisted index; wasm size
-      and startup time trade-offs.
+- [x] **Asset storage.** Decided (2026-12-10): plain files under
+      `tasks/.maham/assets` (current). No Git LFS, no content-addressed store.
+- [x] **Search index.** Decided (2026-12-10): speed at scale is the priority.
+      In-memory corpus built lazily on first search and invalidated by a
+      content fingerprint (fast open, fast repeat search); a persisted index
+      is revisited only if the 100k-task benchmark demands it.
 - [x] **Localisation.** English only for now. Date, time, number, currency, and
       timezone formatting settings stay as formatting preferences; no
       translation workflow or RTL work.
-- [ ] **ClickUp baseline.** Pin parity to ClickUp 3.5.402 or track the current
-      release? Tracking a moving target makes "identical" a permanent effort.
+- [x] **ClickUp baseline.** Decided (2026-12-10): track the current ClickUp
+      release; re-capture per release. Version churn is expected to be slow
+      relative to the remaining parity work.
 - [x] **Billing/SSO/SCIM.** Permanently out of scope for the local, accountless
       app.
-- [ ] **AI boundary.** Confirm that AI-adjacent features (transcription, smart
-      summaries, suggested automations, AI search) stay excluded even when they
-      are bundled with a non-AI feature.
+- [x] **AI boundary.** Decided (2026-12-10): ClickUp's AI features stay
+      excluded. A Maham-native AI integration may be designed separately in
+      the future; it is not part of ClickUp parity.
 
 ## 25. Parity invariants
 

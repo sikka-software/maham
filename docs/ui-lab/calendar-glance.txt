@@ -1,0 +1,16 @@
+# Calendar toolbar smoke: open a list's Calendar view, assert the Glance and
+# Mini calendar controls are reachable by accessible name, and capture the
+# Glance popup. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/space-overview-workspace `
+#       --script docs/ui-lab/calendar-glance.txt --out target/ui-lab/calendar-glance
+resize 1600x1000
+click "Spaces"
+click "Errands"
+click_nth "Calendar" 1
+shot calendar-view
+assert_widget "Calendar Glance"
+assert_widget "Mini calendar"
+click "Calendar Glance"
+shot calendar-glance

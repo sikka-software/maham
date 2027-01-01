@@ -1,0 +1,21 @@
+# Doc Follow/Unfollow and follower management in the Docs header.
+# Uses a scratch copy of the docs-slash seed under target/ui-lab/docs-slash-follow.
+# Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-slash-follow \
+#       --script docs/ui-lab/doc-follow.txt --out target/ui-lab/doc-follow
+resize 1600x1200
+click "Docs"
+click "Slash commands"
+shot doc-before-follow
+click "Follow Doc"
+shot doc-following
+click "Manage Doc followers"
+shot doc-followers-menu
+focus "New follower name"
+type "Ada"
+click "Add follower by name"
+shot doc-follower-added
+click "Remove follower Ada"
+shot doc-follower-removed

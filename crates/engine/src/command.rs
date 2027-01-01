@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use crate::backup::ExportFormat;
+use crate::backup::{ExportFormat, ImportFormat};
 use crate::engine::Theme;
 use crate::filter::{Filter, ListFilter};
 use crate::model::{
@@ -103,6 +103,12 @@ pub enum Command {
     DeleteDoc {
         id: String,
     },
+    /// Toggles the current person in a Doc page's watchers (follow /
+    /// unfollow). An empty `person` uses the current person.
+    ToggleDocWatcher {
+        doc_id: String,
+        person: String,
+    },
     /// Archives or restores a Doc page without deleting its Markdown file.
     SetDocArchived {
         doc_id: String,
@@ -150,6 +156,13 @@ pub enum Command {
     AddDocComment {
         doc_id: String,
         body: String,
+    },
+    /// Adds a Doc comment anchored to a char range of the page body.
+    AddAnchoredDocComment {
+        doc_id: String,
+        body: String,
+        anchor_start: usize,
+        anchor_end: usize,
     },
     /// Edits the body of an existing Doc comment.
     UpdateDocComment {
@@ -212,6 +225,11 @@ pub enum Command {
     SetRelated {
         key: TaskKey,
         related: Vec<TaskKey>,
+    },
+    /// Replaces this task's linked Doc page ids.
+    SetLinkedDocs {
+        key: TaskKey,
+        linked_docs: Vec<String>,
     },
     /// Restores the previous snapshot of the last edited task.
     UndoTaskEdit,
@@ -308,6 +326,13 @@ pub enum Command {
         key: TaskKey,
         patch: TaskPatch,
     },
+    /// Applies one patch to many tasks transactionally: every key and the
+    /// patch's status/task-type references are validated before any task is
+    /// written, and a mid-batch failure rolls back applied tasks.
+    BulkUpdateTasks {
+        keys: Vec<TaskKey>,
+        patch: TaskPatch,
+    },
     /// Renames one checklist. Names are trimmed and must not be empty.
     RenameChecklist {
         key: TaskKey,
@@ -394,6 +419,24 @@ pub enum Command {
         child: TaskKey,
         checklist_id: Option<String>,
     },
+    /// Promotes a subtask to a top-level task in the same list.
+    ConvertToTask {
+        key: TaskKey,
+    },
+    /// Copies a task to another List (status and fields are remapped).
+    CopyTaskToList {
+        key: TaskKey,
+        list: Option<String>,
+    },
+    /// Converts a task into a List named after it; its subtasks become the
+    /// new List's tasks and the original task is trashed.
+    ConvertTaskToList {
+        key: TaskKey,
+    },
+    /// Converts a List into a task; its tasks become checklist items.
+    ConvertListToTask {
+        list: String,
+    },
     ToggleStatus {
         key: TaskKey,
     },
@@ -415,6 +458,13 @@ pub enum Command {
     },
     /// Permanently removes everything in the trash.
     EmptyTrash,
+    /// Restores every item currently in the trash.
+    RestoreAllTrash,
+    /// Sets how long trashed items are kept (`None` keeps them indefinitely).
+    /// Changing the setting applies it to the current trash immediately.
+    SetTrashRetention {
+        days: Option<u32>,
+    },
     /// Deletes stored attachments that no task or Doc references.
     CleanupUnusedAssets,
     /// Files a task under `list` (a folder inside `tasks/`), or moves it back
@@ -610,9 +660,73 @@ pub enum Command {
     SetTaskTypeFilter {
         task_type: Option<String>,
     },
+    /// Replaces the active view's whole condition list, including watcher
+    /// and custom-field conditions the single-value setters cannot express.
+    SetFilterConditions {
+        conditions: Vec<crate::filter::FilterCondition>,
+        match_any: bool,
+    },
+    /// Replaces the active view's nested OR groups (each group is OR-ed,
+    /// groups are ANDed with the flat condition list).
+    SetConditionGroups {
+        groups: Vec<Vec<crate::filter::FilterCondition>>,
+    },
+    /// Sets the active view's manual task order (task keys).
+    SetManualOrder {
+        keys: Vec<String>,
+    },
+    /// Me Mode: restrict every view to the current user's tasks.
+    SetMeMode {
+        on: bool,
+    },
+    /// Everything view: ignore the current List scope.
+    SetEverythingView {
+        on: bool,
+    },
+    /// Sets the manual Space order (sidebar drag-reorder).
+    SetSpaceOrder {
+        spaces: Vec<String>,
+    },
+    /// Sets a view's tab icon (None clears it back to the kind icon).
+    SetViewIcon {
+        view_id: String,
+        icon: Option<String>,
+    },
+    /// Sets a view's tab colour (None clears the tint).
+    SetViewColor {
+        view_id: String,
+        color: Option<String>,
+    },
+    /// Restricts a view to the given Lists (empty = shown everywhere).
+    SetViewLinkedLists {
+        view_id: String,
+        lists: Vec<String>,
+    },
     /// Shows or hides completed tasks in the active view.
     SetShowClosed {
         show: bool,
+    },
+    /// Applies a recurrence rule to every occurrence of a series. With
+    /// `from_due` set, only occurrences due on or after that date change
+    /// (future occurrences); without it, the whole series changes. A
+    /// `None` rule clears the recurrence. Each occurrence keeps its own
+    /// remaining-occurrence count.
+    UpdateRecurrenceSeries {
+        series: String,
+        from_due: Option<chrono::NaiveDate>,
+        rule: Option<crate::model::Recurrence>,
+    },
+    /// Moves every occurrence of a recurrence series to the trash. With
+    /// `from_due` set, only occurrences due on or after that date go
+    /// (future occurrences); without it, the whole series goes.
+    DeleteRecurrenceSeries {
+        series: String,
+        from_due: Option<chrono::NaiveDate>,
+    },
+    /// Removes this occurrence from its recurrence series (the rule stays,
+    /// only the series link is cleared).
+    DetachRecurrence {
+        key: TaskKey,
     },
     /// Saves the current filter state under a generated id and the given name.
     SaveFilter {
@@ -907,11 +1021,19 @@ pub enum Command {
     DeleteWhiteboard {
         id: String,
     },
-    /// Creates an automation with one trigger and one action.
+    /// Creates an automation with one trigger, optional conditions, and one
+    /// or more actions applied in order.
     AddAutomation {
         name: String,
         trigger: crate::model::AutomationTrigger,
-        action: crate::model::AutomationAction,
+        actions: Vec<crate::model::AutomationAction>,
+        conditions: Vec<crate::model::AutomationCondition>,
+        match_all_conditions: bool,
+    },
+    /// Copies an automation with a fresh id, a "copy" name suffix, and no
+    /// run history.
+    DuplicateAutomation {
+        id: String,
     },
     /// Replaces an automation definition.
     UpdateAutomation {
@@ -959,6 +1081,13 @@ pub enum Command {
         key: TaskKey,
         body: String,
     },
+    /// Adds a comment that stays hidden until `at`, then becomes visible when
+    /// the engine processes due scheduled comments on the next command.
+    ScheduleComment {
+        key: TaskKey,
+        body: String,
+        at: chrono::DateTime<chrono::Utc>,
+    },
     /// Appends a threaded reply to a top-level comment.
     AddReply {
         key: TaskKey,
@@ -994,6 +1123,19 @@ pub enum Command {
         key: TaskKey,
         comment: String,
     },
+    /// Attaches bytes to an existing task comment.
+    AttachCommentBytes {
+        key: TaskKey,
+        comment: String,
+        name: String,
+        bytes: Vec<u8>,
+    },
+    /// Removes an attachment from a task comment.
+    RemoveCommentAttachment {
+        key: TaskKey,
+        comment: String,
+        attachment: String,
+    },
     /// Sorts the list by a column, or restores the default ordering.
     SetSort {
         column: Option<String>,
@@ -1015,6 +1157,17 @@ pub enum Command {
     },
     /// Copies `tasks/` into a timestamped folder under `.maham-backups/`.
     CreateBackup,
+    /// Writes a view as a printable/public HTML page grouped by status.
+    ExportViewHtml {
+        destination: PathBuf,
+        title: String,
+        kind: crate::view::ViewKind,
+    },
+    /// Writes one task as a printable HTML page (print to PDF from a browser).
+    ExportTaskHtml {
+        key: TaskKey,
+        destination: PathBuf,
+    },
     /// Writes every live task to `destination` as CSV or JSON.
     ExportTasks {
         destination: PathBuf,
@@ -1037,6 +1190,133 @@ pub enum Command {
         space: String,
         destination: PathBuf,
         format: ExportFormat,
+    },
+    /// Imports tasks from CSV or JSON content. Rows whose title already
+    /// exists in the target list are skipped and reported in the notice.
+    ImportTasks {
+        content: String,
+        format: ImportFormat,
+    },
+    /// Imports tasks from an Excel `.xlsx` workbook's first worksheet.
+    ImportXlsx {
+        bytes: Vec<u8>,
+    },
+    /// Imports tasks from a named third-party export (`todoist`, `trello`,
+    /// or `asana`).
+    ImportTasksNamed {
+        content: String,
+        kind: String,
+    },
+    /// Imports HTML documents as Docs pages.
+    ImportHtmlDocs {
+        files: Vec<(String, String)>,
+    },
+    /// Imports Word `.docx` documents as Docs pages.
+    ImportDocxFiles {
+        files: Vec<(String, Vec<u8>)>,
+    },
+    /// Imports a workspace ZIP archive over the current workspace (native).
+    ImportWorkspaceZip {
+        path: PathBuf,
+    },
+    /// Imports Markdown files (Obsidian-style vaults) as tasks. Each entry is
+    /// `(file name, file content)`; frontmatter supplies title/tags/due.
+    ImportMarkdownFiles {
+        files: Vec<(String, String)>,
+    },
+    /// Exports the calendar as an `.ics` file (tasks with a start/due date).
+    ExportCalendarIcs {
+        destination: PathBuf,
+    },
+    /// Imports calendar events from `.ics` content as tasks.
+    ImportCalendarIcs {
+        content: String,
+    },
+    /// Exports the whole workspace `tasks/` tree as a ZIP archive.
+    ExportWorkspaceZip {
+        destination: PathBuf,
+    },
+    /// Restores a named backup over the workspace (a safety backup of the
+    /// current state is taken first). Desktop/local workspaces only.
+    RestoreBackup {
+        name: String,
+    },
+    /// Creates, updates, or deletes a local-first Form.
+    CreateForm {
+        form: crate::model::Form,
+    },
+    UpdateForm {
+        form: crate::model::Form,
+    },
+    DeleteForm {
+        id: String,
+    },
+    /// Submits a Form: validates required fields and creates the destination
+    /// task. Returns the created task key in the outcome.
+    SubmitForm {
+        form_id: String,
+        values: std::collections::BTreeMap<String, String>,
+    },
+    /// Writes a standalone static HTML page for a Form.
+    ExportFormHtml {
+        form_id: String,
+        destination: PathBuf,
+    },
+    /// Creates, updates, or deletes a Sprint over a List backlog.
+    CreateSprint {
+        sprint: crate::model::Sprint,
+    },
+    UpdateSprint {
+        sprint: crate::model::Sprint,
+    },
+    DeleteSprint {
+        id: String,
+    },
+    /// Creates a personal (non-task) reminder.
+    CreatePersonalReminder {
+        reminder: crate::model::PersonalReminder,
+    },
+    /// Moves a personal reminder to a new instant (snooze/edit).
+    ReschedulePersonalReminder {
+        id: String,
+        at: chrono::DateTime<chrono::Utc>,
+    },
+    /// Completes a personal reminder; recurring ones advance instead.
+    CompletePersonalReminder {
+        id: String,
+    },
+    /// Marks a personal reminder as fired (delivery acknowledgement).
+    FirePersonalReminder {
+        id: String,
+    },
+    /// Deletes a personal reminder.
+    DeletePersonalReminder {
+        id: String,
+    },
+    /// Moves a task into or out of a Sprint.
+    SetTaskSprint {
+        key: TaskKey,
+        sprint: Option<String>,
+    },
+    /// Local Chat: create a channel and exchange messages.
+    CreateChatChannel {
+        name: String,
+        private: bool,
+    },
+    SendChatMessage {
+        channel: String,
+        body: String,
+        parent: Option<String>,
+    },
+    ToggleChatMessageReaction {
+        message: String,
+        emoji: String,
+    },
+    DeleteChatMessage {
+        message: String,
+    },
+    MarkChatRead {
+        channel: String,
     },
     /// Empties the local audit log. Clearing deliberately records no final
     /// entry, so the log is truly empty afterwards.

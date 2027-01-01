@@ -1,0 +1,11 @@
+# Forms: create a form from the Forms page. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/forms-workspace `
+#       --script docs/ui-lab/forms.txt --out target/ui-lab/forms
+resize 1440x1000
+click "Forms"
+click "New form name"
+type "Sprint intake"
+click "Create form"
+shot forms

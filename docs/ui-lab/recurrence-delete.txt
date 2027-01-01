@@ -1,0 +1,19 @@
+# Delete all occurrences of a recurrence series (two-step confirm).
+# Uses a copy of the seeded workspace under target/ui-lab/recurrence-delete-ws
+# (create it by copying target/ui-lab/field-kinds-ws). Run from the repository
+# root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/recurrence-delete-ws \
+#       --script docs/ui-lab/recurrence-delete.txt --out target/ui-lab/recurrence-delete
+resize 1600x1500
+click "All Tasks - recurrence-delete-ws"
+click "Kind showcase"
+click "Tue · Every month"
+click "Every month"
+click "All occurrences"
+shot recurrence-delete-scope
+click "Delete all occurrences"
+shot recurrence-delete-confirm
+click "Confirm delete 1 occurrence(s)"
+shot recurrence-delete-done

@@ -1,0 +1,14 @@
+# Floating selection toolbar in task descriptions and Docs.
+# Uses the demo workspace (no --workspace). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/selection-toolbar.txt --out target/ui-lab/selection-toolbar
+resize 1600x1500
+click "All Tasks - Demo workspace"
+click "Buy groceries"
+click "Description"
+type "Bold me please"
+hotkey ctrl+a
+shot description-selection-toolbar
+click_nth "Bold" 1
+shot description-bolded

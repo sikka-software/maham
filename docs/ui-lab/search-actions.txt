@@ -1,0 +1,17 @@
+# Search result actions: open the workspace search, preview the selected hit
+# without leaving the overlay, and check the no-results state with a clear
+# filters affordance. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/search-actions-workspace `
+#       --script docs/ui-lab/search-actions.txt --out target/ui-lab/search-actions
+resize 1440x1000
+hotkey ctrl+f
+type "Release"
+shot search-results
+click "Preview Release checklist final"
+shot search-preview
+key Escape
+hotkey ctrl+f
+type "zzzz-no-match"
+shot search-no-results

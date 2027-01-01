@@ -235,9 +235,275 @@ fn char_to_byte(text: &str, char_index: usize) -> usize {
         .unwrap_or(text.len())
 }
 
+/// Char ranges of the non-blank blocks in `text`, separated by blank lines.
+/// Each range covers only the block's own lines (no surrounding newlines).
+pub(crate) fn text_blocks(text: &str) -> Vec<(usize, usize)> {
+    let mut blocks = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut prev_end = 0usize;
+    let mut byte_pos = 0usize;
+    let mut lines: Vec<(usize, usize, bool)> = Vec::new(); // byte start, byte end (excl newline), blank
+    for line in text.split('\n') {
+        lines.push((byte_pos, byte_pos + line.len(), line.trim().is_empty()));
+        byte_pos += line.len() + 1;
+    }
+    for (line_start, line_end, blank) in lines {
+        if blank {
+            if let Some(block_start) = start.take() {
+                blocks.push((char_count(text, block_start), char_count(text, prev_end)));
+            }
+            continue;
+        }
+        if start.is_none() {
+            start = Some(line_start);
+        }
+        prev_end = line_end;
+    }
+    if let Some(block_start) = start.take() {
+        blocks.push((char_count(text, block_start), char_count(text, prev_end)));
+    }
+    blocks
+}
+
+/// The block containing char `cursor`, or the next block after it (or the
+/// last block) when the caret sits on a blank line.
+pub(crate) fn block_range_at(text: &str, cursor: usize) -> Option<(usize, usize)> {
+    let blocks = text_blocks(text);
+    blocks
+        .iter()
+        .find(|(start, end)| cursor >= *start && cursor <= *end)
+        .copied()
+        .or_else(|| blocks.iter().find(|(start, _)| cursor < *start).copied())
+        .or_else(|| blocks.last().copied())
+}
+
+/// Extends a char selection by whole blocks. From a collapsed caret it
+/// selects the block at the caret; repeating it grows the selection one
+/// block at a time in the given direction (snapping a partial end to its
+/// block boundary first). Returns `None` when there is no block to add.
+pub(crate) fn extend_block_selection(
+    text: &str,
+    selection: (usize, usize),
+    downwards: bool,
+) -> Option<(usize, usize)> {
+    let blocks = text_blocks(text);
+    if blocks.is_empty() {
+        return None;
+    }
+    let (lo, hi) = if selection.0 <= selection.1 {
+        selection
+    } else {
+        (selection.1, selection.0)
+    };
+    if lo == hi {
+        return block_range_at(text, lo);
+    }
+    if downwards {
+        let next = blocks.iter().find(|(_, end)| *end > hi)?;
+        Some((lo, next.1))
+    } else {
+        let previous = blocks.iter().rev().find(|(start, _)| *start < lo)?;
+        Some((previous.0, hi))
+    }
+}
+
+fn char_count(text: &str, byte_index: usize) -> usize {
+    text[..byte_index.min(text.len())].chars().count()
+}
+
+fn block_strings(text: &str) -> Vec<String> {
+    text_blocks(text)
+        .into_iter()
+        .map(|(start, end)| {
+            text[char_to_byte(text, start)..char_to_byte(text, end)].to_owned()
+        })
+        .collect()
+}
+
+fn rebuild_blocks(text: &str, blocks: &[String]) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let ranges = text_blocks(text);
+    if let Some((first, _)) = ranges.first() {
+        let leading = &text[..char_to_byte(text, *first)];
+        let leading = leading.trim_end_matches('\n');
+        if !leading.is_empty() {
+            parts.push(leading);
+        }
+    }
+    let joined = blocks.join("\n\n");
+    let mut result = String::new();
+    if !parts.is_empty() {
+        result.push_str(parts[0]);
+        result.push_str("\n\n");
+    }
+    result.push_str(&joined);
+    if let Some((_, last)) = ranges.last() {
+        let trailing = &text[char_to_byte(text, *last)..];
+        let trailing = trailing.trim_start_matches('\n');
+        if !trailing.is_empty() {
+            result.push_str("\n\n");
+            result.push_str(trailing);
+        } else if text.ends_with('\n') {
+            result.push('\n');
+        }
+    }
+    result
+}
+
+/// Moves the block at `from` to index `to` (in the final block order).
+pub(crate) fn move_text_block(text: &str, from: usize, to: usize) -> String {
+    let mut blocks = block_strings(text);
+    if from >= blocks.len() || to >= blocks.len() || from == to {
+        return text.to_owned();
+    }
+    let moved = blocks.remove(from);
+    blocks.insert(to.min(blocks.len()), moved);
+    rebuild_blocks(text, &blocks)
+}
+
+/// The kind a block can be turned into from its handle menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockTurn {
+    Paragraph,
+    Heading(u8),
+    Bullet,
+    Numbered,
+    Checklist,
+    Quote,
+}
+
+/// Rewrites the first line of the block at `range` with the new kind's
+/// prefix, stripping any existing heading/list/quote prefix first.
+pub(crate) fn turn_text_block(text: &str, range: (usize, usize), turn: BlockTurn) -> String {
+    let start_byte = char_to_byte(text, range.0);
+    let end_byte = char_to_byte(text, range.1);
+    let block = &text[start_byte..end_byte];
+    let mut lines: Vec<&str> = block.split('\n').collect();
+    if lines.is_empty() {
+        return text.to_owned();
+    }
+    let first = lines[0];
+    let content = strip_block_prefix(first);
+    let prefix = match turn {
+        BlockTurn::Paragraph => "",
+        BlockTurn::Heading(level) => match level {
+            1 => "# ",
+            2 => "## ",
+            _ => "### ",
+        },
+        BlockTurn::Bullet => "- ",
+        BlockTurn::Numbered => "1. ",
+        BlockTurn::Checklist => "- [ ] ",
+        BlockTurn::Quote => "> ",
+    };
+    let new_first = format!("{prefix}{content}");
+    lines[0] = &new_first;
+    let new_block = lines.join("\n");
+    let mut result = String::with_capacity(text.len() + new_block.len());
+    result.push_str(&text[..start_byte]);
+    result.push_str(&new_block);
+    result.push_str(&text[end_byte..]);
+    result
+}
+
+fn strip_block_prefix(line: &str) -> &str {
+    let stripped = strip_heading(line);
+    if let Some(rest) = stripped.strip_prefix("> ") {
+        return rest;
+    }
+    if let Some(rest) = stripped.strip_prefix("- [ ] ") {
+        return rest;
+    }
+    if let Some(rest) = stripped.strip_prefix("- ") {
+        return rest;
+    }
+    if let Some((_, rest)) = numbered_prefix(stripped) {
+        return rest;
+    }
+    stripped
+}
+
+/// Inserts a copy of the block at `range` right after it.
+pub(crate) fn duplicate_text_block(text: &str, range: (usize, usize)) -> String {
+    let start_byte = char_to_byte(text, range.0);
+    let end_byte = char_to_byte(text, range.1);
+    let mut result = String::with_capacity(text.len() + (end_byte - start_byte) + 2);
+    result.push_str(&text[..end_byte]);
+    result.push_str("\n\n");
+    result.push_str(&text[start_byte..end_byte]);
+    result.push_str(&text[end_byte..]);
+    result
+}
+
+/// Removes the block at `range`, joining the remaining blocks.
+pub(crate) fn delete_text_block(text: &str, range: (usize, usize)) -> String {
+    let ranges = text_blocks(text);
+    let mut blocks = block_strings(text);
+    if let Some(position) = ranges.iter().position(|candidate| *candidate == range) {
+        blocks.remove(position);
+    }
+    rebuild_blocks(text, &blocks)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_blocks_split_on_blank_lines() {
+        let text = "Intro paragraph\nstill intro\n\n- [ ] Task one\n- [ ] Task two\n\n\n> Quote line\n";
+        let blocks = text_blocks(text);
+        assert_eq!(blocks.len(), 3);
+        let first = &text[char_to_byte(text, blocks[0].0)..char_to_byte(text, blocks[0].1)];
+        assert_eq!(first, "Intro paragraph\nstill intro");
+        let last = &text[char_to_byte(text, blocks[2].0)..char_to_byte(text, blocks[2].1)];
+        assert_eq!(last, "> Quote line");
+    }
+
+    #[test]
+    fn moving_a_block_reorders_paragraphs() {
+        let text = "First\n\nSecond\n\nThird";
+        assert_eq!(move_text_block(text, 0, 2), "Second\n\nThird\n\nFirst");
+        assert_eq!(move_text_block(text, 2, 0), "Third\n\nFirst\n\nSecond");
+        assert_eq!(move_text_block(text, 1, 1), text);
+    }
+
+    #[test]
+    fn turning_duplicating_and_deleting_blocks() {
+        let text = "Plain paragraph\n\n- [ ] A task";
+        let blocks = text_blocks(text);
+        let headed = turn_text_block(text, blocks[0], BlockTurn::Heading(1));
+        assert!(headed.starts_with("# Plain paragraph"), "{headed}");
+        let quoted = turn_text_block(text, blocks[1], BlockTurn::Quote);
+        assert!(quoted.contains("> A task"), "{quoted}");
+        let plain = turn_text_block(text, blocks[1], BlockTurn::Paragraph);
+        assert!(plain.contains("\n\nA task"), "{plain}");
+        let duplicated = duplicate_text_block(text, blocks[0]);
+        assert_eq!(
+            duplicated,
+            "Plain paragraph\n\nPlain paragraph\n\n- [ ] A task"
+        );
+        let deleted = delete_text_block(text, blocks[0]);
+        assert_eq!(deleted, "- [ ] A task");
+    }
+
+    #[test]
+    fn block_selection_grows_one_block_at_a_time() {
+        let text = "First para\n\nSecond para\n\nThird para";
+        // Collapsed caret selects its block, in either direction.
+        assert_eq!(extend_block_selection(text, (3, 3), true), Some((0, 10)));
+        assert_eq!(extend_block_selection(text, (15, 15), false), Some((12, 23)));
+        // Repeating grows by whole blocks; ends are exclusive of blanks.
+        assert_eq!(extend_block_selection(text, (0, 10), true), Some((0, 23)));
+        assert_eq!(extend_block_selection(text, (0, 23), true), Some((0, 35)));
+        assert_eq!(extend_block_selection(text, (0, 35), true), None);
+        // Upwards mirrors it, and a partial end snaps to its block first.
+        assert_eq!(extend_block_selection(text, (12, 35), false), Some((0, 35)));
+        assert_eq!(extend_block_selection(text, (0, 35), false), None);
+        assert_eq!(extend_block_selection(text, (0, 15), true), Some((0, 23)));
+        // Reversed ranges are normalized before growing.
+        assert_eq!(extend_block_selection(text, (23, 12), false), Some((0, 23)));
+    }
 
     #[test]
     fn wrap_selected_text_and_report_the_inner_range() {

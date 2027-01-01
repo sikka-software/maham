@@ -1,0 +1,20 @@
+# Docs block drag handles: gutter grip menu and drag-to-reorder.
+# Uses the seeded workspace under target/ui-lab/docs-slash-workspace.
+# Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-slash-workspace \
+#       --script docs/ui-lab/doc-block-handles.txt --out target/ui-lab/doc-block-handles
+resize 1600x1200
+click "Docs"
+click "Slash commands"
+click "Doc body"
+shot doc-block-handles
+click "Block 1 options"
+shot doc-block-menu
+key Escape
+press "Block 1 options"
+move_to 627 560
+shot doc-block-dragging
+release_at 627 560
+shot doc-block-moved

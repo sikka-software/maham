@@ -1,0 +1,16 @@
+# Docs block selection: Ctrl/Cmd+Shift+Down selects whole blocks.
+# Uses the seeded workspace under target/ui-lab/docs-slash-workspace.
+# Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/docs-slash-workspace \
+#       --script docs/ui-lab/doc-block-selection.txt --out target/ui-lab/doc-block-selection
+resize 1600x1200
+click "Docs"
+click "Slash commands"
+click "Doc body"
+hotkey ctrl+home
+hotkey ctrl+shift+down
+shot doc-block-selected
+hotkey ctrl+shift+down
+shot doc-block-selected-grown

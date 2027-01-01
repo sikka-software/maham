@@ -1,0 +1,14 @@
+# Subtask grip drag reorder in the task panel, and Promote to task.
+# Uses a scratch copy of the field-kinds seed under target/ui-lab/estimate-ws
+# re-seeded so Kind showcase has three direct subtasks (Child A, Child B,
+# Child C). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/estimate-ws \
+#       --script docs/ui-lab/subtask-reorder.txt --out target/ui-lab/subtask-reorder
+resize 1600x1500
+click "All Tasks - estimate-ws"
+click "Kind showcase"
+shot subtask-before
+drag_nth "Drag to reorder subtask Child A" 0 0 65
+shot subtask-after

@@ -1,0 +1,19 @@
+# Follow a comment thread, jump to its first unread entry, and verify the
+# unread marker clears.
+# Uses a scratch copy of the autosave seed under
+# target/ui-lab/comment-thread-workspace. The "Release checklist final" task
+# has root comment c1796328404649-1 with two replies.
+# Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --workspace target/ui-lab/comment-thread-workspace \
+#       --script docs/ui-lab/comment-thread-follow.txt --out target/ui-lab/comment-thread-follow
+resize 1600x1200
+click "Release checklist final"
+click "Comments tab"
+shot comment-thread-before
+click "Comment actions"
+click "Follow thread"
+shot comment-thread-following
+click "Jump to first unread in thread (3 unread)"
+shot comment-thread-jumped

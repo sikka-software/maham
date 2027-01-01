@@ -5,7 +5,7 @@
 //! workspace, ranks title matches above metadata and body matches, and returns
 //! plain hit records that any front end can render.
 
-use crate::model::{Doc, Goal, Person, Task, Whiteboard};
+use crate::model::{Doc, Goal, GoalTarget, GoalTargetKind, Person, Task, Whiteboard};
 use crate::view::ViewConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -459,6 +459,103 @@ pub fn search_dashboard(query: &str, limit: usize) -> Vec<SearchHit> {
     }]
 }
 
+fn goal_live_progress(goals: &[Goal], tasks: &[Task], goal: &Goal, depth: usize) -> f32 {
+    if depth > 16 {
+        return 0.0;
+    }
+    if !goal.targets.is_empty() {
+        return goal
+            .targets
+            .iter()
+            .map(|target| goal_target_live_progress(tasks, target))
+            .sum::<f32>()
+            / goal.targets.len() as f32;
+    }
+    let children: Vec<&Goal> = goals
+        .iter()
+        .filter(|candidate| {
+            candidate.parent.as_deref() == Some(goal.id.as_str())
+                && !candidate.archived
+                && candidate.id != goal.id
+        })
+        .collect();
+    if children.is_empty() {
+        return 0.0;
+    }
+    children
+        .iter()
+        .map(|child| goal_live_progress(goals, tasks, child, depth + 1))
+        .sum::<f32>()
+        / children.len() as f32
+}
+
+fn goal_target_live_progress(tasks: &[Task], target: &GoalTarget) -> f32 {
+    if target.kind != GoalTargetKind::Tasks {
+        return target.progress();
+    }
+    let mut counted: Vec<&Task> = Vec::new();
+    if let Some(task_key) = target.linked_task.as_deref() {
+        let Some(parent) = tasks.iter().find(|task| task.key() == task_key) else {
+            return 0.0;
+        };
+        if target.include_subtasks {
+            let mut visited = std::collections::HashSet::new();
+            visited.insert(task_key.to_owned());
+            let mut frontier = vec![task_key.to_owned()];
+            while !frontier.is_empty() {
+                let mut next = Vec::new();
+                for task in tasks {
+                    if task.archived {
+                        continue;
+                    }
+                    let Some(parent_key) = task.parent.as_deref() else {
+                        continue;
+                    };
+                    if !frontier.iter().any(|key| key == parent_key) {
+                        continue;
+                    }
+                    let key = task.key();
+                    if visited.insert(key.clone()) {
+                        counted.push(task);
+                        next.push(key);
+                    }
+                }
+                if next.is_empty() {
+                    break;
+                }
+                frontier = next;
+            }
+        } else {
+            counted.extend(
+                tasks
+                    .iter()
+                    .filter(|task| !task.archived && task.parent.as_deref() == Some(task_key)),
+            );
+        }
+        if counted.is_empty() {
+            counted.push(parent);
+        }
+    } else {
+        counted.extend(
+            tasks
+                .iter()
+                .filter(|task| !task.archived)
+                .filter(|task| target.include_subtasks || task.parent.is_none())
+                .filter(|task| {
+                    target
+                        .linked_list
+                        .as_deref()
+                        .is_none_or(|list| task.list.as_deref() == Some(list))
+                }),
+        );
+    }
+    if counted.is_empty() {
+        0.0
+    } else {
+        counted.iter().filter(|task| task.is_done()).count() as f32 / counted.len() as f32
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn search_workspace(
     query: &str,
@@ -470,6 +567,54 @@ pub fn search_workspace(
     whiteboards: &[Whiteboard],
     filters: &SearchFilters,
     limit: usize,
+) -> SearchResults {
+    search_workspace_inner(
+        query, tasks, docs, lists, spaces, goals, whiteboards, filters, limit, None,
+    )
+}
+
+/// Like [`search_workspace`], but task title/haystack texts come from a
+/// precomputed `(lowercase title, lowercase haystack)` corpus parallel to
+/// `tasks`, avoiding per-query re-lowercasing at scale.
+#[allow(clippy::too_many_arguments)]
+pub fn search_workspace_cached(
+    query: &str,
+    tasks: &[Task],
+    docs: &[Doc],
+    lists: &[String],
+    spaces: &[String],
+    goals: &[Goal],
+    whiteboards: &[Whiteboard],
+    filters: &SearchFilters,
+    limit: usize,
+    haystacks: &[(String, String)],
+) -> SearchResults {
+    search_workspace_inner(
+        query,
+        tasks,
+        docs,
+        lists,
+        spaces,
+        goals,
+        whiteboards,
+        filters,
+        limit,
+        Some(haystacks),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search_workspace_inner(
+    query: &str,
+    tasks: &[Task],
+    docs: &[Doc],
+    lists: &[String],
+    spaces: &[String],
+    goals: &[Goal],
+    whiteboards: &[Whiteboard],
+    filters: &SearchFilters,
+    limit: usize,
+    haystacks: Option<&[(String, String)]>,
 ) -> SearchResults {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -506,20 +651,37 @@ pub fn search_workspace(
     }
     let terms: Vec<&str> = query.split_whitespace().collect();
     let mut hits = Vec::new();
+    // Bounded retention: once enough hits are collected, prune to the limit
+    // and skip later hits that cannot displace them. This keeps all-match
+    // queries at 100k tasks from cloning/sorting every hit.
+    let mut threshold: Option<u32> = None;
 
-    for task in tasks {
+    for (index, task) in tasks.iter().enumerate() {
         if !filters.matches_task(task) {
             continue;
         }
-        let title = task.title.to_lowercase();
-        let body_haystack = task_haystack(task);
+        let (title, body_haystack): (std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>) =
+            match haystacks {
+                Some(entries) if index < entries.len() => (
+                    std::borrow::Cow::Borrowed(&entries[index].0),
+                    std::borrow::Cow::Borrowed(&entries[index].1),
+                ),
+                _ => (
+                    std::borrow::Cow::Owned(task.title.to_lowercase()),
+                    std::borrow::Cow::Owned(task_haystack(task)),
+                ),
+            };
         if !terms
             .iter()
             .all(|term| title.contains(term) || body_haystack.contains(term))
         {
             continue;
         }
-        let (score, snippet) = if title == query {
+        let (score, snippet) = if task.custom_id.eq_ignore_ascii_case(&query)
+            || task.id.eq_ignore_ascii_case(&query)
+        {
+            (130, task.body.clone())
+        } else if title == query {
             (120, task.body.clone())
         } else if title.starts_with(&query) {
             (100, task.body.clone())
@@ -528,6 +690,11 @@ pub fn search_workspace(
         } else {
             (45, snippet(&body_haystack, &query, &task.body))
         };
+        if let Some(min_score) = threshold {
+            if score < min_score || (score == min_score && hits.len() >= limit) {
+                continue;
+            }
+        }
         hits.push(SearchHit {
             kind: SearchKind::Task,
             id: task.key(),
@@ -540,6 +707,15 @@ pub fn search_workspace(
             snippet,
             score,
         });
+        if limit > 0 && hits.len() >= limit.saturating_mul(4) {
+            hits.sort_by(|a, b| {
+                b.score
+                    .cmp(&a.score)
+                    .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+            });
+            hits.truncate(limit);
+            threshold = hits.last().map(|hit| hit.score);
+        }
     }
 
     // Assignee, status, tag, and list are task filters; other result types
@@ -653,7 +829,10 @@ pub fn search_workspace(
             kind: SearchKind::Goal,
             id: goal.id.clone(),
             title: goal.name.clone(),
-            subtitle: format!("{}% complete", (goal.progress() * 100.0).round() as i32),
+            subtitle: format!(
+                "{}% complete",
+                (goal_live_progress(goals, tasks, goal, 0) * 100.0).round() as i32
+            ),
             snippet,
             score,
         });
@@ -704,9 +883,13 @@ pub fn search_workspace(
     SearchResults { hits }
 }
 
-fn task_haystack(task: &Task) -> String {
+pub(crate) fn task_haystack(task: &Task) -> String {
     let mut text = String::new();
     text.push_str(&task.title);
+    text.push('\n');
+    text.push_str(&task.custom_id);
+    text.push('\n');
+    text.push_str(&task.id);
     text.push('\n');
     text.push_str(&task.body);
     for tag in &task.tags {

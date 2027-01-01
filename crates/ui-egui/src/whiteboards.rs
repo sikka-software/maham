@@ -34,6 +34,11 @@ enum Tool {
     Ellipse,
     Text,
     Connector,
+    Pen,
+    Frame,
+    Image,
+    Highlighter,
+    Eraser,
 }
 
 impl Tool {
@@ -46,6 +51,11 @@ impl Tool {
             Tool::Ellipse => "Ellipse",
             Tool::Text => "Text",
             Tool::Connector => "Connector",
+            Tool::Pen => "Pen",
+            Tool::Frame => "Frame",
+            Tool::Image => "Image",
+            Tool::Highlighter => "Highlighter",
+            Tool::Eraser => "Eraser",
         }
     }
 
@@ -58,6 +68,11 @@ impl Tool {
             Tool::Ellipse => Icon::Circle,
             Tool::Text => Icon::Doc,
             Tool::Connector => Icon::Connector,
+            Tool::Pen => Icon::Pencil,
+            Tool::Frame => Icon::Square,
+            Tool::Image => Icon::Doc,
+            Tool::Highlighter => Icon::Pencil,
+            Tool::Eraser => Icon::Trash,
         }
     }
 
@@ -67,7 +82,14 @@ impl Tool {
             Tool::Rectangle => Some(WhiteboardNodeKind::Rectangle),
             Tool::Ellipse => Some(WhiteboardNodeKind::Ellipse),
             Tool::Text => Some(WhiteboardNodeKind::Text),
-            Tool::Select | Tool::Hand | Tool::Connector => None,
+            Tool::Frame => Some(WhiteboardNodeKind::Frame),
+            Tool::Select
+            | Tool::Hand
+            | Tool::Connector
+            | Tool::Pen
+            | Tool::Image
+            | Tool::Highlighter
+            | Tool::Eraser => None,
         }
     }
 }
@@ -116,6 +138,9 @@ pub struct WhiteboardsPage {
     edit_text: String,
     edit_focus: bool,
     rename_focus: bool,
+    stroke_draft: Vec<Pos2>,
+    layers_open: bool,
+    textures: std::collections::HashMap<String, Option<egui::TextureHandle>>,
 }
 
 impl WhiteboardsPage {
@@ -760,7 +785,8 @@ impl WhiteboardsPage {
         ui.add_space(6.0);
         let canvas_rect = ui.available_rect_before_wrap();
         if canvas_rect.width() > 10.0 && canvas_rect.height() > 10.0 {
-            self.show_canvas(ui, tokens, &mut board, canvas_rect, &mut save);
+            self.show_canvas(ui, tokens, engine, &mut board, canvas_rect, &mut save);
+            self.show_minimap(ui, tokens, &board, canvas_rect);
         }
 
         if back {
@@ -782,6 +808,7 @@ impl WhiteboardsPage {
         &mut self,
         ui: &mut Ui,
         tokens: &Tokens,
+        engine: &Engine,
         board: &mut Whiteboard,
         canvas: Rect,
         save: &mut bool,
@@ -803,7 +830,7 @@ impl WhiteboardsPage {
         // Floating tool rail.
         let toolbar = Rect::from_min_size(
             egui::pos2(canvas.left() + 14.0, canvas.top() + 14.0),
-            egui::vec2(42.0, 7.0 * 40.0 + 8.0),
+            egui::vec2(42.0, 12.0 * 40.0 + 8.0),
         );
         let mut chosen_tool = None;
         painter.rect(
@@ -821,6 +848,11 @@ impl WhiteboardsPage {
             Tool::Ellipse,
             Tool::Text,
             Tool::Connector,
+            Tool::Pen,
+            Tool::Frame,
+            Tool::Image,
+            Tool::Highlighter,
+            Tool::Eraser,
         ]
         .into_iter()
         .enumerate()
@@ -876,6 +908,200 @@ impl WhiteboardsPage {
                 self.color = default_color(kind).to_owned();
             }
             self.editing = None;
+        }
+
+        // Layers panel toggle (top-right of the canvas).
+        {
+            let layers_rect = Rect::from_min_size(
+                egui::pos2(canvas.right() - 48.0, canvas.top() + 14.0),
+                egui::vec2(34.0, 34.0),
+            );
+            let layers_btn = ui.interact(
+                layers_rect,
+                Id::unique(("whiteboard-layers-btn", board.id.clone())),
+                Sense::click(),
+            );
+            layers_btn.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, "Layers")
+            });
+            painter.rect_filled(
+                layers_rect,
+                CornerRadius::same(RADIUS_LG),
+                if self.layers_open {
+                    tokens.accent_soft
+                } else {
+                    tokens.card
+                },
+            );
+            painter.rect_stroke(
+                layers_rect,
+                CornerRadius::same(RADIUS_LG),
+                Stroke::new(1.0, tokens.border),
+                egui::StrokeKind::Inside,
+            );
+            widgets::paint_icon(
+                &painter,
+                Rect::from_center_size(layers_rect.center(), egui::vec2(16.0, 16.0)),
+                Icon::Layers,
+                tokens.text_muted,
+                Color32::TRANSPARENT,
+            );
+            if layers_btn.clicked() {
+                self.layers_open = !self.layers_open;
+            }
+        }
+        if self.layers_open {
+            let mut reorder: Option<(usize, isize)> = None;
+            let mut align_mode: Option<&'static str> = None;
+            let mut select: Option<String> = None;
+            let mut lock_toggle: Option<(String, bool)> = None;
+            egui::Area::new(Id::unique(("whiteboard-layers", board.id.clone())))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(canvas.right() - 252.0, canvas.top() + 56.0))
+                .show(ui.ctx(), |ui| {
+                    Frame::NONE
+                        .fill(tokens.card)
+                        .stroke(Stroke::new(1.0, tokens.border))
+                        .corner_radius(CornerRadius::same(RADIUS_LG))
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(228.0);
+                            ui.label(
+                                RichText::new("Layers")
+                                    .font(fonts::semibold(12.5))
+                                    .color(tokens.text),
+                            );
+                            ui.add_space(4.0);
+                            if board.nodes.is_empty() {
+                                ui.label(
+                                    RichText::new("No elements yet.")
+                                        .font(fonts::regular(11.0))
+                                        .color(tokens.text_faint),
+                                );
+                            }
+                            for (index, node) in board.nodes.iter().enumerate().rev() {
+                                ui.horizontal(|ui| {
+                                    let snippet: String = node
+                                        .text
+                                        .lines()
+                                        .next()
+                                        .unwrap_or("")
+                                        .chars()
+                                        .take(18)
+                                        .collect();
+                                    let label = if snippet.is_empty() {
+                                        node.kind.label().to_owned()
+                                    } else {
+                                        format!("{}: {snippet}", node.kind.label())
+                                    };
+                                    let is_selected =
+                                        self.selected.as_deref() == Some(node.id.as_str());
+                                    if ui
+                                        .selectable_label(is_selected, label)
+                                        .clicked()
+                                    {
+                                        select = Some(node.id.clone());
+                                    }
+                                    if ui
+                                        .small_button("↑")
+                                        .on_hover_text("Bring forward")
+                                        .clicked()
+                                        && index + 1 < board.nodes.len()
+                                    {
+                                        reorder = Some((index, 1));
+                                    }
+                                    if ui
+                                        .small_button("↓")
+                                        .on_hover_text("Send backward")
+                                        .clicked()
+                                        && index > 0
+                                    {
+                                        reorder = Some((index, -1));
+                                    }
+                                    if ui
+                                        .small_button(if node.locked { "Unlock" } else { "Lock" })
+                                        .on_hover_text("Toggle locked")
+                                        .clicked()
+                                    {
+                                        lock_toggle =
+                                            Some((node.id.clone(), !node.locked));
+                                    }
+                                });
+                            }
+                            if self.selected.is_some() {
+                                ui.separator();
+                                ui.label(
+                                    RichText::new("Align selected")
+                                        .font(fonts::medium(11.0))
+                                        .color(tokens.text_muted),
+                                );
+                                ui.horizontal(|ui| {
+                                    for (label, mode) in [
+                                        ("Left", "left"),
+                                        ("Center", "center"),
+                                        ("Right", "right"),
+                                        ("Top", "top"),
+                                        ("Middle", "middle"),
+                                        ("Bottom", "bottom"),
+                                    ] {
+                                        if ui.small_button(label).clicked() {
+                                            align_mode = Some(mode);
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                });
+            if let Some(id) = select {
+                self.selected = Some(id);
+            }
+            if let Some((index, direction)) = reorder {
+                let target =
+                    (index as isize + direction).clamp(0, board.nodes.len() as isize - 1) as usize;
+                if target != index {
+                    board.nodes.swap(index, target);
+                    self.record_history(board);
+                    *save = true;
+                }
+            }
+            if let Some((id, locked)) = lock_toggle {
+                if let Some(node) = board.nodes.iter_mut().find(|node| node.id == id) {
+                    node.locked = locked;
+                    self.record_history(board);
+                    *save = true;
+                }
+            }
+            if let Some(mode) = align_mode {
+                if let Some(selected_id) = self.selected.clone() {
+                    let min_x = board.nodes.iter().map(|n| n.x).fold(f32::INFINITY, f32::min);
+                    let min_y = board.nodes.iter().map(|n| n.y).fold(f32::INFINITY, f32::min);
+                    let max_x = board
+                        .nodes
+                        .iter()
+                        .map(|n| n.x + n.w)
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let max_y = board
+                        .nodes
+                        .iter()
+                        .map(|n| n.y + n.h)
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    if let Some(node) =
+                        board.nodes.iter_mut().find(|node| node.id == selected_id)
+                    {
+                        match mode {
+                            "left" => node.x = min_x,
+                            "center" => node.x = (min_x + max_x - node.w) / 2.0,
+                            "right" => node.x = max_x - node.w,
+                            "top" => node.y = min_y,
+                            "middle" => node.y = (min_y + max_y - node.h) / 2.0,
+                            "bottom" => node.y = max_y - node.h,
+                            _ => {}
+                        }
+                        self.record_history(board);
+                        *save = true;
+                    }
+                }
+            }
         }
 
         // Color palette for the current tool or selection.
@@ -1002,6 +1228,37 @@ impl WhiteboardsPage {
                     } else {
                         self.pending_connection = None;
                     }
+                } else if self.tool == Tool::Eraser {
+                    if let Some(node) = hit.as_ref() {
+                        let id = node.id.clone();
+                        board.nodes.retain(|candidate| candidate.id != id);
+                        board.edges.retain(|edge| edge.from != id && edge.to != id);
+                        self.record_history(board);
+                        *save = true;
+                        if self.selected.as_deref() == Some(id.as_str()) {
+                            self.selected = None;
+                        }
+                    }
+                } else if self.tool == Tool::Image {
+                    if let Some(world) = world_pointer {
+                        let id = next_node_id(board);
+                        let mut node = WhiteboardNode::new(
+                            id.clone(),
+                            WhiteboardNodeKind::Image,
+                            world.x - 120.0,
+                            world.y - 80.0,
+                            240.0,
+                            160.0,
+                        );
+                        node.color = self.color.clone();
+                        board.nodes.push(node);
+                        self.record_history(board);
+                        self.selected = Some(id.clone());
+                        self.editing = Some(id.clone());
+                        self.edit_text = String::new();
+                        self.edit_focus = true;
+                        *save = true;
+                    }
                 } else if let (Some(tool), Some(world)) = (self.tool.node_kind(), world_pointer) {
                     let (w, h) = default_size(tool);
                     let id = next_node_id(board);
@@ -1031,7 +1288,7 @@ impl WhiteboardsPage {
                 }
             }
             if canvas_response.double_clicked() {
-                if let Some(node) = hit.as_ref() {
+                if let Some(node) = hit.as_ref().filter(|node| !node.locked) {
                     self.selected = Some(node.id.clone());
                     self.editing = Some(node.id.clone());
                     self.edit_text = node.text.clone();
@@ -1047,6 +1304,10 @@ impl WhiteboardsPage {
                             origin: self.pan,
                         });
                     }
+                } else if matches!(self.tool, Tool::Pen | Tool::Highlighter) {
+                    if let Some(pos) = pointer {
+                        self.stroke_draft = vec![self.screen_to_world(pos, canvas)];
+                    }
                 } else if self.tool == Tool::Select {
                     let resize_handle = self
                         .selected
@@ -1054,7 +1315,9 @@ impl WhiteboardsPage {
                         .and_then(|id| board.nodes.iter().find(|node| &node.id == id))
                         .zip(pointer)
                         .filter(|(node, pos)| {
-                            pos.distance(self.node_screen_rect(node, canvas).right_bottom()) <= 12.0
+                            !node.locked
+                                && pos.distance(self.node_screen_rect(node, canvas).right_bottom())
+                                    <= 12.0
                         })
                         .map(|(node, pos)| (node.clone(), pos));
                     if let Some((node, pos)) = resize_handle {
@@ -1066,11 +1329,13 @@ impl WhiteboardsPage {
                         self.node_drag = None;
                     } else if let (Some(node), Some(pos)) = (hit.as_ref(), pointer) {
                         self.selected = Some(node.id.clone());
-                        self.node_drag = Some(NodeDrag {
-                            id: node.id.clone(),
-                            pointer: pos,
-                            origin: egui::pos2(node.x, node.y),
-                        });
+                        if !node.locked {
+                            self.node_drag = Some(NodeDrag {
+                                id: node.id.clone(),
+                                pointer: pos,
+                                origin: egui::pos2(node.x, node.y),
+                            });
+                        }
                     } else {
                         self.selected = None;
                     }
@@ -1100,7 +1365,51 @@ impl WhiteboardsPage {
                     }
                 }
             }
+            if canvas_response.dragged() && matches!(self.tool, Tool::Pen | Tool::Highlighter) {
+                if let Some(pos) = pointer {
+                    let world = self.screen_to_world(pos, canvas);
+                    let too_close = self
+                        .stroke_draft
+                        .last()
+                        .is_some_and(|last| (world - *last).length() < 2.0 / self.zoom);
+                    if !too_close {
+                        self.stroke_draft.push(world);
+                    }
+                }
+            }
             if canvas_response.drag_stopped() {
+                if matches!(self.tool, Tool::Pen | Tool::Highlighter) && self.stroke_draft.len() >= 2 {
+                    let points = std::mem::take(&mut self.stroke_draft);
+                    let min_x = points.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+                    let min_y = points.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+                    let max_x = points.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max);
+                    let max_y = points.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max);
+                    let id = next_node_id(board);
+                    let mut node = WhiteboardNode::new(
+                        id.clone(),
+                        WhiteboardNodeKind::Stroke,
+                        min_x,
+                        min_y,
+                        (max_x - min_x).max(1.0),
+                        (max_y - min_y).max(1.0),
+                    );
+                    node.color = self.color.clone();
+                    node.stroke_width = if self.tool == Tool::Highlighter {
+                        Some(9.0)
+                    } else {
+                        None
+                    };
+                    node.text = points
+                        .iter()
+                        .map(|p| format!("{:.1},{:.1}", p.x - min_x, p.y - min_y))
+                        .collect::<Vec<_>>()
+                        .join(";");
+                    board.nodes.push(node);
+                    self.record_history(board);
+                    self.selected = Some(id);
+                    *save = true;
+                }
+                self.stroke_draft.clear();
                 if self.resize_drag.take().is_some() {
                     self.record_history(board);
                     *save = true;
@@ -1169,6 +1478,36 @@ impl WhiteboardsPage {
                     egui::WidgetInfo::labeled(egui::Role::Button, true, "Resize item")
                 });
             }
+            if node.kind == WhiteboardNodeKind::Image && !node.text.trim().is_empty() {
+                let path = node.text.trim().to_owned();
+                let texture = self
+                    .textures
+                    .entry(path.clone())
+                    .or_insert_with(|| {
+                        engine.read_asset(&path).ok().and_then(|bytes| {
+                            image::load_from_memory(&bytes).ok()
+                        }).map(|img| {
+                            let rgba = img.to_rgba8();
+                            ui.ctx().load_texture(
+                                path.clone(),
+                                egui::ColorImage::from_rgba_unmultiplied(
+                                    [rgba.width() as usize, rgba.height() as usize],
+                                    rgba.as_raw(),
+                                ),
+                                egui::TextureOptions::LINEAR,
+                            )
+                        })
+                    })
+                    .clone();
+                if let Some(texture) = texture {
+                    painter.image(
+                        texture.id(),
+                        rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+            }
             paint_node(
                 &painter,
                 tokens,
@@ -1196,6 +1535,11 @@ impl WhiteboardsPage {
             Tool::Ellipse,
             Tool::Text,
             Tool::Connector,
+            Tool::Pen,
+            Tool::Frame,
+            Tool::Image,
+            Tool::Highlighter,
+            Tool::Eraser,
         ]
         .into_iter()
         .enumerate()
@@ -1327,6 +1671,90 @@ impl WhiteboardsPage {
         }
     }
 
+    /// Minimap in the canvas corner: every node scaled into a small box with
+    /// the current viewport outlined.
+    fn show_minimap(&self, ui: &Ui, tokens: &Tokens, board: &Whiteboard, canvas: Rect) {
+        if board.nodes.is_empty() {
+            return;
+        }
+        let view_min = self.screen_to_world(canvas.min, canvas);
+        let view_max = self.screen_to_world(canvas.max, canvas);
+        let min = egui::pos2(
+            view_min.x.min(
+                board
+                    .nodes
+                    .iter()
+                    .map(|node| node.x)
+                    .fold(f32::INFINITY, f32::min),
+            ),
+            view_min.y.min(
+                board
+                    .nodes
+                    .iter()
+                    .map(|node| node.y)
+                    .fold(f32::INFINITY, f32::min),
+            ),
+        );
+        let mut max = egui::pos2(
+            view_max.x.max(
+                board
+                    .nodes
+                    .iter()
+                    .map(|node| node.x + node.w)
+                    .fold(f32::NEG_INFINITY, f32::max),
+            ),
+            view_max.y.max(
+                board
+                    .nodes
+                    .iter()
+                    .map(|node| node.y + node.h)
+                    .fold(f32::NEG_INFINITY, f32::max),
+            ),
+        );
+        if max.x <= min.x {
+            max.x = min.x + 1.0;
+        }
+        if max.y <= min.y {
+            max.y = min.y + 1.0;
+        }
+        let box_size = egui::vec2(180.0, 120.0);
+        let rect = Rect::from_min_size(
+            egui::pos2(canvas.right() - box_size.x - 10.0, canvas.bottom() - box_size.y - 10.0),
+            box_size,
+        );
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(6), tokens.card);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(6),
+            Stroke::new(1.0, tokens.border),
+            egui::StrokeKind::Inside,
+        );
+        let scale = (box_size.x / (max.x - min.x)).min(box_size.y / (max.y - min.y));
+        let to_map = |x: f32, y: f32| {
+            egui::pos2(rect.left() + (x - min.x) * scale, rect.top() + (y - min.y) * scale)
+        };
+        for node in &board.nodes {
+            let top_left = to_map(node.x, node.y);
+            let size = egui::vec2((node.w * scale).max(2.0), (node.h * scale).max(2.0));
+            let color = crate::theme::parse_color(&node.color)
+                .unwrap_or(tokens.accent)
+                .gamma_multiply(0.75);
+            painter.rect_filled(
+                Rect::from_min_size(top_left, size),
+                CornerRadius::same(2),
+                color,
+            );
+        }
+        let view_rect = Rect::from_min_max(to_map(view_min.x, view_min.y), to_map(view_max.x, view_max.y));
+        painter.rect_stroke(
+            view_rect.intersect(rect),
+            CornerRadius::same(3),
+            Stroke::new(1.5, tokens.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+
     fn screen_to_world(&self, pos: Pos2, canvas: Rect) -> Pos2 {
         ((pos - canvas.min - self.pan) / self.zoom).to_pos2()
     }
@@ -1354,7 +1782,11 @@ fn default_color(kind: WhiteboardNodeKind) -> &'static str {
     match kind {
         WhiteboardNodeKind::Sticky => DEFAULT_STICKY,
         WhiteboardNodeKind::Text => DEFAULT_TEXT,
-        WhiteboardNodeKind::Rectangle | WhiteboardNodeKind::Ellipse => DEFAULT_SHAPE,
+        WhiteboardNodeKind::Rectangle
+        | WhiteboardNodeKind::Ellipse
+        | WhiteboardNodeKind::Stroke
+        | WhiteboardNodeKind::Frame
+        | WhiteboardNodeKind::Image => DEFAULT_SHAPE,
     }
 }
 
@@ -1363,6 +1795,9 @@ fn default_size(kind: WhiteboardNodeKind) -> (f32, f32) {
         WhiteboardNodeKind::Sticky => (220.0, 170.0),
         WhiteboardNodeKind::Text => (240.0, 80.0),
         WhiteboardNodeKind::Rectangle | WhiteboardNodeKind::Ellipse => (240.0, 150.0),
+        WhiteboardNodeKind::Stroke => (120.0, 80.0),
+        WhiteboardNodeKind::Frame => (320.0, 220.0),
+        WhiteboardNodeKind::Image => (240.0, 160.0),
     }
 }
 
@@ -1498,8 +1933,55 @@ fn paint_node(
             ));
         }
         WhiteboardNodeKind::Text => {}
+        WhiteboardNodeKind::Frame => {
+            painter.rect(
+                rect,
+                CornerRadius::same(RADIUS_MD),
+                color.gamma_multiply(0.08),
+                Stroke::new(2.5, color),
+                StrokeKind::Inside,
+            );
+        }
+        WhiteboardNodeKind::Image => {
+            painter.rect(
+                rect,
+                CornerRadius::same(RADIUS_MD),
+                tokens.panel_alt,
+                Stroke::new(1.0, tokens.border),
+                StrokeKind::Inside,
+            );
+        }
+        WhiteboardNodeKind::Stroke => {
+            let points: Vec<egui::Pos2> = node
+                .text
+                .split(';')
+                .filter_map(|pair| {
+                    let (x, y) = pair.split_once(',')?;
+                    Some(egui::pos2(
+                        rect.left() + x.trim().parse::<f32>().ok()? * zoom,
+                        rect.top() + y.trim().parse::<f32>().ok()? * zoom,
+                    ))
+                })
+                .collect();
+            let width = node.stroke_width.unwrap_or(2.5);
+            let stroke_color = if width > 5.0 {
+                color.gamma_multiply(0.45)
+            } else {
+                color
+            };
+            for pair in points.windows(2) {
+                painter.line_segment(
+                    [pair[0], pair[1]],
+                    Stroke::new((width * zoom).clamp(1.0, 14.0), stroke_color),
+                );
+            }
+        }
     }
-    if !editing && !node.text.is_empty() {
+    if !editing
+        && node.kind != WhiteboardNodeKind::Stroke
+        && node.kind != WhiteboardNodeKind::Image
+        && !node.text.is_empty()
+    {
         let font_size = (14.0 * zoom).clamp(9.0, 22.0);
         let text_color = if node.kind == WhiteboardNodeKind::Sticky {
             text_on(color)

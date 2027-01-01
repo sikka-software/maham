@@ -2,6 +2,24 @@
 
 use std::path::{Path, PathBuf};
 
+/// GitHub API endpoint for the newest published Maham release.
+pub const LATEST_RELEASE_API_URL: &str =
+    "https://api.github.com/repos/sikka-software/maham/releases/latest";
+
+/// Release page for one tag, or the list when the tag is empty.
+pub const RELEASES_PAGE_URL: &str = "https://github.com/sikka-software/maham/releases";
+
+/// An action requested from the system tray menu or a global hotkey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayAction {
+    /// Show/focus the main window.
+    Open,
+    /// Open a new-task draft (quick-add).
+    QuickAdd,
+    /// Quit the application.
+    Quit,
+}
+
 /// Things only a host shell can do. The UI never links against `rfd` or browser
 /// APIs directly.
 pub trait Platform: 'static {
@@ -71,6 +89,101 @@ pub trait Platform: 'static {
     /// Opens a task in a separate native window. Returns false when the shell
     /// cannot create one.
     fn open_task_window(&mut self, _workspace: Option<&Path>, _key: &str) -> bool {
+        false
+    }
+
+    /// A Doc id passed by the shell at startup (deep link / second window).
+    fn initial_doc(&mut self) -> Option<String> {
+        None
+    }
+
+    /// A saved-view id passed by the shell at startup.
+    fn initial_view(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Encoded location passed at startup: `list:<key>` or `space:<name>`.
+    fn initial_location(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Opens a Doc in a separate native window.
+    fn open_doc_window(&mut self, _workspace: Option<&Path>, _id: &str) -> bool {
+        false
+    }
+
+    /// Opens a saved view in a separate native window.
+    fn open_view_window(&mut self, _workspace: Option<&Path>, _view_id: &str) -> bool {
+        false
+    }
+
+    /// True when the shell was started as a Dashboard window (`--dashboard`).
+    fn initial_dashboard(&mut self) -> bool {
+        false
+    }
+
+    /// Opens the Dashboard in a separate native window.
+    fn open_dashboard_window(&mut self, _workspace: Option<&Path>) -> bool {
+        false
+    }
+
+    /// Shows a native OS notification (best effort; shells without one no-op).
+    fn notify(&mut self, _title: &str, _body: &str) {}
+
+    /// Whether this shell provides a system-tray icon.
+    fn supports_tray(&self) -> bool {
+        false
+    }
+
+    /// Polls for a tray-menu or global-hotkey action since the last frame.
+    fn tray_action(&mut self) -> Option<TrayAction> {
+        None
+    }
+
+    /// Whether the app is registered to launch at login; `None` when the
+    /// shell cannot manage autostart.
+    fn launch_at_login(&self) -> Option<bool> {
+        None
+    }
+
+    /// Registers or removes the login autostart entry. Returns success.
+    fn set_launch_at_login(&mut self, _enabled: bool) -> bool {
+        false
+    }
+
+    /// Whether this shell can check the release channel for a newer version.
+    fn supports_update_checks(&self) -> bool {
+        false
+    }
+
+    /// Starts a background update check. Shells must never block the UI
+    /// thread on the network: the desktop shell fetches on a worker thread
+    /// and the browser shell with an async fetch, reporting the outcome
+    /// through [`Platform::poll_update_check`].
+    fn begin_update_check(&mut self) {}
+
+    /// Takes a finished update check, if any. `Ok(Some(tag))` when a newer
+    /// release exists, `Ok(None)` when this build is current, `Err` on
+    /// failure. `None` means no check has finished yet.
+    fn poll_update_check(&mut self) -> Option<Result<Option<String>, String>> {
+        None
+    }
+
+    /// Whether applying an update means reloading the app (the browser
+    /// build) rather than downloading a new build (the desktop shell).
+    fn update_via_reload(&self) -> bool {
+        false
+    }
+
+    /// Reloads the app so the latest release takes over. Returns false when
+    /// this shell cannot reload in place.
+    fn reload_for_update(&mut self) -> bool {
+        false
+    }
+
+    /// True when the shell was started for quick-add (`--quick-add` or the
+    /// global hotkey), so the app opens a new-task draft.
+    fn initial_quick_add(&mut self) -> bool {
         false
     }
 

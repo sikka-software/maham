@@ -1,0 +1,14 @@
+# Chat: create a channel and send a message. Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- `
+#       --workspace target/ui-lab/chat-workspace `
+#       --script docs/ui-lab/chat.txt --out target/ui-lab/chat
+resize 1440x1000
+click "Chat"
+click "New channel name"
+type "general"
+click "Create channel"
+click "Chat message"
+type "Hello team"
+click "Send chat message"
+shot chat-sent

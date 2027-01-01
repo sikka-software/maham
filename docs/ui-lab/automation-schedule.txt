@@ -1,0 +1,14 @@
+# Scheduled automation trigger in the automation editor.
+# Uses the demo workspace (no --workspace). Run from the repository root:
+#
+#   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+#       --script docs/ui-lab/automation-schedule.txt --out target/ui-lab/automation-schedule
+resize 1440x900
+click "Automations"
+click "New automation"
+type "Daily tagger"
+click "Automation trigger"
+click "On a schedule"
+shot automation-schedule-editor
+click "Save"
+shot automation-schedule-list

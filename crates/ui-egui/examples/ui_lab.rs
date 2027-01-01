@@ -39,11 +39,36 @@ use maham_ui::{MahamApp, Platform};
 struct LabPlatform {
     workspace: Option<PathBuf>,
     preferences: Option<String>,
+    /// Fake newer release tag from `MAHAM_UI_FAKE_UPDATE`, for banner shots.
+    fake_update: Option<String>,
+    pending_update: Option<Result<Option<String>, String>>,
 }
 
 impl Platform for LabPlatform {
     fn supports_folder_picking(&self) -> bool {
         false
+    }
+
+    fn supports_update_checks(&self) -> bool {
+        self.fake_update.is_some()
+    }
+
+    fn begin_update_check(&mut self) {
+        self.pending_update = Some(Ok(self.fake_update.clone()));
+    }
+
+    fn poll_update_check(&mut self) -> Option<Result<Option<String>, String>> {
+        self.pending_update.take()
+    }
+
+    fn update_via_reload(&self) -> bool {
+        std::env::var_os("MAHAM_UI_FAKE_UPDATE_RELOAD").is_some()
+    }
+
+    fn reload_for_update(&mut self) -> bool {
+        // The lab has no page to reload; report success so the banner
+        // action path stays exercised.
+        true
     }
 
     fn supports_file_export(&self) -> bool {
@@ -100,6 +125,8 @@ struct Args {
     scale: f32,
     dump: bool,
     cursor: bool,
+    theme: Option<String>,
+    contrast: bool,
 }
 
 impl Args {
@@ -113,6 +140,8 @@ impl Args {
             scale: 1.0,
             dump: false,
             cursor: false,
+            theme: None,
+            contrast: false,
         };
 
         let mut iter = std::env::args().skip(1);
@@ -124,6 +153,8 @@ impl Args {
                 "--shot" => args.shot = Some(PathBuf::from(next(&mut iter, "--shot")?)),
                 "--dump" => args.dump = true,
                 "--cursor" => args.cursor = true,
+                "--theme" => args.theme = Some(next(&mut iter, "--theme")?),
+                "--contrast" => args.contrast = true,
                 "--size" => {
                     let value = next(&mut iter, "--size")?;
                     let (width, height) = value
@@ -229,9 +260,30 @@ fn run() -> Result<(), String> {
     } else {
         Engine::sample()
     };
+    let preferences = if args.theme.is_some() || args.contrast {
+        let mut value: serde_json::Value = desktop_preferences()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        if let Some(object) = value.as_object_mut() {
+            if let Some(theme) = &args.theme {
+                object.insert(
+                    "theme".to_owned(),
+                    serde_json::Value::String(theme.to_lowercase()),
+                );
+            }
+            if args.contrast {
+                object.insert("high_contrast".to_owned(), serde_json::Value::Bool(true));
+            }
+        }
+        Some(value.to_string())
+    } else {
+        desktop_preferences()
+    };
     let platform = LabPlatform {
         workspace: args.workspace.clone(),
-        preferences: desktop_preferences(),
+        preferences,
+        fake_update: std::env::var("MAHAM_UI_FAKE_UPDATE").ok().filter(|tag| !tag.is_empty()),
+        pending_update: None,
     };
 
     let mut harness = Harness::builder()
@@ -294,6 +346,19 @@ fn run_script(
             "click" => {
                 let label = one_arg(rest, "click")?;
                 run_node_action(harness, &label, 0, NodeAction::Click)
+            }
+            "assert_widget" => {
+                let label = one_arg(rest, "assert_widget")?;
+                for _ in 0..3 {
+                    harness.run();
+                }
+                let total = harness.query_all_by_label(&label).count();
+                if total == 0 {
+                    Err(format!("no widget labelled {label:?}"))
+                } else {
+                    println!("  assert_widget {label:?}: {total} widget(s) found");
+                    Ok(())
+                }
             }
             "click_nth" => {
                 let [label, index] = rest else {
@@ -452,6 +517,28 @@ fn run_script(
                 harness.run();
                 Ok(())
             }
+            "right_click_at" => {
+                let [x, y] = rest else {
+                    return Err("right_click_at expects X Y".to_owned());
+                };
+                let pos = egui::pos2(
+                    x.parse()
+                        .map_err(|_| "right_click_at: bad x".to_owned())?,
+                    y.parse()
+                        .map_err(|_| "right_click_at: bad y".to_owned())?,
+                );
+                harness.event(egui::Event::PointerMoved(pos));
+                for pressed in [true, false] {
+                    harness.event(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Secondary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                harness.run();
+                Ok(())
+            }
             "hover" => {
                 let label = one_arg(rest, "hover")?;
                 run_node_action(harness, &label, 0, NodeAction::Hover)
@@ -520,7 +607,11 @@ fn run_node_action(
             node.scroll_to_me();
         }
     }
-    harness.run();
+    // Let scroll animations settle before re-querying the node position;
+    // one frame can leave the click point mid-animation on the wrong widget.
+    for _ in 0..6 {
+        harness.run();
+    }
 
     {
         let nodes: Vec<_> = harness.query_all_by_label(label).collect();
@@ -559,7 +650,11 @@ fn drag_node(
             node.scroll_to_me();
         }
     }
-    harness.run();
+    // Let scroll animations settle before re-querying the node position;
+    // one frame can leave the click point mid-animation on the wrong widget.
+    for _ in 0..6 {
+        harness.run();
+    }
 
     let center = {
         let nodes: Vec<_> = harness.query_all_by_label(label).collect();
@@ -592,7 +687,11 @@ fn press_node(
             node.scroll_to_me();
         }
     }
-    harness.run();
+    // Let scroll animations settle before re-querying the node position;
+    // one frame can leave the click point mid-animation on the wrong widget.
+    for _ in 0..6 {
+        harness.run();
+    }
 
     let center = {
         let nodes: Vec<_> = harness.query_all_by_label(label).collect();
