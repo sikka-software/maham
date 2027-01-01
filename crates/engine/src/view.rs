@@ -1223,7 +1223,11 @@ impl WorkspaceConfig {
         }
         if self.version < 4 {
             ensure_visible_column(&mut self.columns, COL_RANK, 96.0);
-            move_column_after_any(&mut self.columns, COL_RANK, &[COL_PRIORITY, COL_CUSTOM_ID, COL_TITLE]);
+            move_column_after_any(
+                &mut self.columns,
+                COL_RANK,
+                &[COL_PRIORITY, COL_CUSTOM_ID, COL_TITLE],
+            );
             for view in &mut self.views {
                 if view.settings.columns.is_empty() {
                     continue;
@@ -3253,7 +3257,10 @@ mod tests {
             .column(COL_RANK)
             .is_some_and(|column| column.visible && column.width == 96.0));
         assert_eq!(
-            config.columns.iter().position(|column| column.id == COL_RANK),
+            config
+                .columns
+                .iter()
+                .position(|column| column.id == COL_RANK),
             config
                 .columns
                 .iter()

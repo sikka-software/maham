@@ -34,7 +34,8 @@ impl Server {
             None => (
                 None,
                 Some(
-                    "No workspace found. Pass --workspace <path> or set MAHAM_WORKSPACE.".to_owned(),
+                    "No workspace found. Pass --workspace <path> or set MAHAM_WORKSPACE."
+                        .to_owned(),
                 ),
             ),
         };
@@ -401,15 +402,13 @@ impl Server {
             })
             .filter(|task| {
                 tag_filter.is_none_or(|filter| {
-                    task.tags
-                        .iter()
-                        .any(|tag| tag.eq_ignore_ascii_case(filter))
+                    task.tags.iter().any(|tag| tag.eq_ignore_ascii_case(filter))
                 })
             })
             .filter(|task| {
-                task_type_canonical.as_deref().is_none_or(|filter| {
-                    task.task_type.eq_ignore_ascii_case(filter)
-                })
+                task_type_canonical
+                    .as_deref()
+                    .is_none_or(|filter| task.task_type.eq_ignore_ascii_case(filter))
             })
             .filter(|task| {
                 space_filter.is_none_or(|filter| {
@@ -446,9 +445,8 @@ impl Server {
                 })
             })
             .filter(|task| {
-                priority_filter.is_none_or(|priority| {
-                    priority_rank(task.priority) == priority_rank(priority)
-                })
+                priority_filter
+                    .is_none_or(|priority| priority_rank(task.priority) == priority_rank(priority))
             })
             .filter(|task| {
                 due_before.is_none_or(|date| task.due_date.is_some_and(|due| due <= date))
@@ -466,9 +464,7 @@ impl Server {
         tasks.sort_by(|a, b| {
             let ordering = match sort.as_str() {
                 "title" => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
-                "priority" => {
-                    priority_rank(b.priority).cmp(&priority_rank(a.priority))
-                }
+                "priority" => priority_rank(b.priority).cmp(&priority_rank(a.priority)),
                 "rank" => match (a.rank, b.rank) {
                     (Some(left), Some(right)) => left.total_cmp(&right),
                     (Some(_), None) => std::cmp::Ordering::Less,
@@ -554,10 +550,7 @@ impl Server {
         };
         let (patch, _) = self.task_patch_from_args(args, list.as_deref())?;
         let command = match parent_key {
-            Some(parent) => Command::CreateSubtask {
-                parent,
-                title,
-            },
+            Some(parent) => Command::CreateSubtask { parent, title },
             None => Command::CreateTask { title, list },
         };
         let outcome = self.execute(command)?;
@@ -611,7 +604,9 @@ impl Server {
             return Ok(());
         };
         let Some(object) = fields.as_object() else {
-            return Err("'fields' must be an object mapping field id or name to a value.".to_owned());
+            return Err(
+                "'fields' must be an object mapping field id or name to a value.".to_owned(),
+            );
         };
         for (field_raw, raw_value) in object {
             let field_id = self
@@ -748,7 +743,9 @@ impl Server {
                     value
                         .as_u64()
                         .and_then(|points| u32::try_from(points).ok())
-                        .ok_or_else(|| "'sprint_points' must be a whole number or null.".to_owned())?,
+                        .ok_or_else(|| {
+                            "'sprint_points' must be a whole number or null.".to_owned()
+                        })?,
                 )
             });
         }
@@ -1303,7 +1300,9 @@ impl Server {
             description,
             required,
             default_value: None,
-            formula: optional_string(args, "formula").unwrap_or_default().to_owned(),
+            formula: optional_string(args, "formula")
+                .unwrap_or_default()
+                .to_owned(),
             rollup_field: optional_string(args, "rollup_field")
                 .unwrap_or_default()
                 .to_owned(),
@@ -2048,8 +2047,12 @@ pub(crate) fn task_detail(task: &Task) -> Value {
     let mut value = task_summary(task);
     value["body"] = json!(task.body);
     value["watchers"] = json!(task.watchers);
-    value["due_time"] = json!(task.due_time.map(|time| time.format("%H:%M:%S").to_string()));
-    value["start_time"] = json!(task.start_time.map(|time| time.format("%H:%M:%S").to_string()));
+    value["due_time"] = json!(task
+        .due_time
+        .map(|time| time.format("%H:%M:%S").to_string()));
+    value["start_time"] = json!(task
+        .start_time
+        .map(|time| time.format("%H:%M:%S").to_string()));
     value["created_at"] = json!(task.created_at.to_rfc3339());
     value["created_by"] = json!(task.created_by);
     value["closed_at"] = json!(task.closed_at.map(|date| date.to_rfc3339()));
@@ -2134,9 +2137,10 @@ pub(crate) fn resolve_doc<'a>(engine: &'a Engine, raw: &str) -> Result<&'a Doc, 
     engine
         .doc(raw)
         .or_else(|| {
-            engine.docs().iter().find(|doc| {
-                doc.id.eq_ignore_ascii_case(raw) || doc.title.eq_ignore_ascii_case(raw)
-            })
+            engine
+                .docs()
+                .iter()
+                .find(|doc| doc.id.eq_ignore_ascii_case(raw) || doc.title.eq_ignore_ascii_case(raw))
         })
         .ok_or_else(|| format!("Doc '{raw}' was not found."))
 }
@@ -2187,10 +2191,7 @@ fn parse_date(raw: &str) -> Result<Option<NaiveDate>, String> {
         .map_err(|_| format!("'{raw}' is not a YYYY-MM-DD date."))
 }
 
-pub(crate) fn parse_optional_time(
-    value: &Value,
-    key: &str,
-) -> Result<Option<NaiveTime>, String> {
+pub(crate) fn parse_optional_time(value: &Value, key: &str) -> Result<Option<NaiveTime>, String> {
     if value.is_null() {
         return Ok(None);
     }
@@ -2299,7 +2300,11 @@ pub(crate) fn resolve_checklist_id(task: &Task, raw: &str) -> Result<String, Str
         .ok_or_else(|| format!("Checklist '{raw}' was not found on this task."))
 }
 
-pub(crate) fn resolve_checklist_item_id(task: &Task, checklist_id: &str, raw: &str) -> Result<String, String> {
+pub(crate) fn resolve_checklist_item_id(
+    task: &Task,
+    checklist_id: &str,
+    raw: &str,
+) -> Result<String, String> {
     let checklist = task
         .checklists
         .iter()
@@ -2647,7 +2652,9 @@ mod tests {
             let name = def["name"].as_str().expect("tool name");
             assert!(names.insert(name.to_owned()), "duplicate tool {name}");
             assert_eq!(def["inputSchema"]["type"], "object", "{name}");
-            assert!(def["description"].as_str().is_some_and(|text| !text.is_empty()));
+            assert!(def["description"]
+                .as_str()
+                .is_some_and(|text| !text.is_empty()));
         }
         for expected in [
             "space_create",
@@ -2678,7 +2685,11 @@ mod tests {
         ] {
             assert!(names.contains(expected), "missing tool {expected}");
         }
-        assert!(names.len() >= 150, "expected 150+ tools, got {}", names.len());
+        assert!(
+            names.len() >= 150,
+            "expected 150+ tools, got {}",
+            names.len()
+        );
     }
 
     #[test]
@@ -2819,14 +2830,21 @@ mod tests {
             json!({ "key": first_key, "checklist": "Launch", "item": "Ship the release" }),
         );
         assert!(converted["key"].as_str().is_some());
-        assert_eq!(converted["task"]["checklists"][0]["items"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            converted["task"]["checklists"][0]["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
 
         let commented = call(
             &mut server,
             "task_comment",
             json!({ "key": first_key, "body": "First comment" }),
         );
-        let comment_id = call(&mut server, "task_get", json!({ "key": first_key }))["task"]["comments"][0]["id"]
+        let comment_id = call(&mut server, "task_get", json!({ "key": first_key }))["task"]
+            ["comments"][0]["id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -2855,7 +2873,8 @@ mod tests {
             "task_time_add",
             json!({ "key": first_key, "duration": 600, "description": "work" }),
         );
-        let entry_id = call(&mut server, "task_get", json!({ "key": first_key }))["task"]["time_entries"][0]["id"]
+        let entry_id = call(&mut server, "task_get", json!({ "key": first_key }))["task"]
+            ["time_entries"][0]["id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -2865,14 +2884,20 @@ mod tests {
             json!({ "key": first_key, "entry": entry_id, "duration": 900, "description": "edited" }),
         );
         assert_eq!(time_updated["task"]["time_entries"][0]["duration"], 900);
-        assert_eq!(time_updated["task"]["time_entries"][0]["description"], "edited");
+        assert_eq!(
+            time_updated["task"]["time_entries"][0]["description"],
+            "edited"
+        );
         let time_deleted = call(
             &mut server,
             "task_time_delete",
             json!({ "key": first_key, "entry": entry_id }),
         );
         assert_eq!(
-            time_deleted["task"]["time_entries"].as_array().unwrap().len(),
+            time_deleted["task"]["time_entries"]
+                .as_array()
+                .unwrap()
+                .len(),
             0
         );
 
@@ -2950,10 +2975,18 @@ mod tests {
         assert_eq!(archived["doc"]["archived"], true);
         let listed = call(&mut server, "docs_list", json!({}));
         assert_eq!(listed["count"], 1);
-        let listed_all = call(&mut server, "docs_list", json!({ "include_archived": true }));
+        let listed_all = call(
+            &mut server,
+            "docs_list",
+            json!({ "include_archived": true }),
+        );
         assert_eq!(listed_all["count"], 2);
 
-        call(&mut server, "doc_template_save", json!({ "doc": doc_id, "name": "Runbook template" }));
+        call(
+            &mut server,
+            "doc_template_save",
+            json!({ "doc": doc_id, "name": "Runbook template" }),
+        );
         let templates = call(&mut server, "doc_templates_list", json!({}));
         assert_eq!(templates["count"], 1);
         let from_template = call(
@@ -3036,7 +3069,11 @@ mod tests {
             "task_create",
             json!({ "title": "Tagged", "tags": ["old-tag"] }),
         );
-        call(&mut server, "tag_rename", json!({ "from": "old-tag", "to": "new-tag" }));
+        call(
+            &mut server,
+            "tag_rename",
+            json!({ "from": "old-tag", "to": "new-tag" }),
+        );
         let tags = call(&mut server, "tags_list", json!({}));
         assert!(tags["tags"]
             .as_array()
@@ -3084,13 +3121,21 @@ mod tests {
 
         let created = call(&mut server, "task_create", json!({ "title": "Temporary" }));
         let key = created["task"]["key"].as_str().unwrap().to_owned();
-        call(&mut server, "task_delete", json!({ "key": key, "confirm": true }));
+        call(
+            &mut server,
+            "task_delete",
+            json!({ "key": key, "confirm": true }),
+        );
         let trash = call(&mut server, "trash_list", json!({}));
         assert_eq!(trash["count"], 1);
         let trash_id = trash["entries"][0]["id"].as_str().unwrap().to_owned();
         let restored = call(&mut server, "task_restore", json!({ "trash_id": trash_id }));
         assert!(restored["key"].as_str().is_some());
-        let fetched = call(&mut server, "task_get", json!({ "key": restored["key"].as_str().unwrap() }));
+        let fetched = call(
+            &mut server,
+            "task_get",
+            json!({ "key": restored["key"].as_str().unwrap() }),
+        );
         assert_eq!(fetched["task"]["title"], "Temporary");
 
         let goal = call(
@@ -3145,7 +3190,10 @@ mod tests {
             "import_tasks",
             json!({ "content": clickup.to_string(), "format": "json" }),
         );
-        assert!(imported["notice"].as_str().unwrap().contains("Imported 1 task"));
+        assert!(imported["notice"]
+            .as_str()
+            .unwrap()
+            .contains("Imported 1 task"));
         let migrated = call(
             &mut server,
             "tasks_list",

@@ -298,7 +298,12 @@ pub struct UpdateTaskArgs {
     pub priority: Option<PriorityArg>,
 
     /// Replace the numeric rank (higher is more important).
-    #[arg(long, value_name = "NUMBER", allow_hyphen_values = true, conflicts_with = "clear_rank")]
+    #[arg(
+        long,
+        value_name = "NUMBER",
+        allow_hyphen_values = true,
+        conflicts_with = "clear_rank"
+    )]
     pub rank: Option<f64>,
 
     /// Clear the numeric rank.

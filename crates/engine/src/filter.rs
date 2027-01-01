@@ -118,22 +118,53 @@ impl DueFilter {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FilterCondition {
-    Status { status: String },
-    Priority { priority: crate::model::Priority },
-    Due { due: DueFilter },
-    Assignee { person: String },
-    Watcher { person: String },
+    Status {
+        status: String,
+    },
+    Priority {
+        priority: crate::model::Priority,
+    },
+    Due {
+        due: DueFilter,
+    },
+    Assignee {
+        person: String,
+    },
+    Watcher {
+        person: String,
+    },
     /// Tasks created by this person; `"me"` resolves to the current user.
-    Creator { person: String },
+    Creator {
+        person: String,
+    },
     /// Tasks with a comment assigned to this person.
-    CommentAssignee { person: String },
-    Tag { tag: String },
-    TaskType { task_type: String },
-    FieldEquals { field: String, value: String },
-    FieldNotEquals { field: String, value: String },
-    FieldContains { field: String, value: String },
-    FieldIsEmpty { field: String },
-    FieldIsNotEmpty { field: String },
+    CommentAssignee {
+        person: String,
+    },
+    Tag {
+        tag: String,
+    },
+    TaskType {
+        task_type: String,
+    },
+    FieldEquals {
+        field: String,
+        value: String,
+    },
+    FieldNotEquals {
+        field: String,
+        value: String,
+    },
+    FieldContains {
+        field: String,
+        value: String,
+    },
+    FieldIsEmpty {
+        field: String,
+    },
+    FieldIsNotEmpty {
+        field: String,
+    },
 }
 
 impl FilterCondition {
@@ -259,9 +290,7 @@ impl FilterCondition {
                 .watchers
                 .iter()
                 .any(|existing| existing.eq_ignore_ascii_case(person)),
-            FilterCondition::Creator { person } => {
-                task.created_by.eq_ignore_ascii_case(person)
-            }
+            FilterCondition::Creator { person } => task.created_by.eq_ignore_ascii_case(person),
             FilterCondition::CommentAssignee { person } => task.comments.iter().any(|comment| {
                 comment
                     .assigned_to
@@ -284,19 +313,13 @@ impl FilterCondition {
                     .is_none_or(|current| !current.eq_ignore_ascii_case(value))
             }
             FilterCondition::FieldContains { field, value } => {
-                field_display(task, fields, tasks, field)
+                { field_display(task, fields, tasks, field) }
+                    .is_some_and(|current| current.to_lowercase().contains(&value.to_lowercase()))
             }
-                .is_some_and(|current| {
-                    current.to_lowercase().contains(&value.to_lowercase())
-                }),
-            FilterCondition::FieldIsEmpty { field } => {
-                field_display(task, fields, tasks, field)
-                    .is_none_or(|current| current.trim().is_empty())
-            }
-            FilterCondition::FieldIsNotEmpty { field } => {
-                field_display(task, fields, tasks, field)
-                    .is_some_and(|current| !current.trim().is_empty())
-            }
+            FilterCondition::FieldIsEmpty { field } => field_display(task, fields, tasks, field)
+                .is_none_or(|current| current.trim().is_empty()),
+            FilterCondition::FieldIsNotEmpty { field } => field_display(task, fields, tasks, field)
+                .is_some_and(|current| !current.trim().is_empty()),
         }
     }
 }
@@ -308,8 +331,7 @@ fn field_display(
     field_ref: &str,
 ) -> Option<String> {
     let def = fields.iter().find(|field| {
-        field.id.eq_ignore_ascii_case(field_ref)
-            || field.name.eq_ignore_ascii_case(field_ref)
+        field.id.eq_ignore_ascii_case(field_ref) || field.name.eq_ignore_ascii_case(field_ref)
     });
     match def {
         Some(def) if def.kind == crate::view::FieldKind::Relationship => {
@@ -336,10 +358,7 @@ fn field_display(
         }
         Some(def) => crate::model::resolved_field_value(task, def, fields, tasks)
             .map(|value| value.display_text()),
-        None => task
-            .fields
-            .get(field_ref)
-            .map(|value| value.display_text()),
+        None => task.fields.get(field_ref).map(|value| value.display_text()),
     }
 }
 
@@ -380,8 +399,7 @@ pub fn conditions_and_groups_match(
     tasks: &[Task],
     me: &str,
 ) -> bool {
-    let resolved: Vec<FilterCondition> =
-        conditions.iter().map(|c| c.resolved_me(me)).collect();
+    let resolved: Vec<FilterCondition> = conditions.iter().map(|c| c.resolved_me(me)).collect();
     if !conditions_match(&resolved, match_any, task, today, fields, tasks) {
         return false;
     }
@@ -458,17 +476,29 @@ pub fn query_tasks(
         QuerySort::WorkspaceOrder => {}
         QuerySort::Title => matched.sort_by(|a, b| {
             let cmp = a.title.to_lowercase().cmp(&b.title.to_lowercase());
-            if descending { cmp.reverse() } else { cmp }
+            if descending {
+                cmp.reverse()
+            } else {
+                cmp
+            }
         }),
         QuerySort::DueDate => matched.sort_by(|a, b| {
             let cmp = (a.due_date, a.due_time)
                 .cmp(&(b.due_date, b.due_time))
                 .then_with(|| a.created_at.cmp(&b.created_at));
-            if descending { cmp.reverse() } else { cmp }
+            if descending {
+                cmp.reverse()
+            } else {
+                cmp
+            }
         }),
         QuerySort::CreatedAt => matched.sort_by(|a, b| {
             let cmp = a.created_at.cmp(&b.created_at);
-            if descending { cmp.reverse() } else { cmp }
+            if descending {
+                cmp.reverse()
+            } else {
+                cmp
+            }
         }),
         QuerySort::Status => matched.sort_by(|a, b| {
             let cmp = a
@@ -476,7 +506,11 @@ pub fn query_tasks(
                 .to_lowercase()
                 .cmp(&b.status_name.to_lowercase())
                 .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
-            if descending { cmp.reverse() } else { cmp }
+            if descending {
+                cmp.reverse()
+            } else {
+                cmp
+            }
         }),
     }
     let mut keys: Vec<String> = matched.iter().map(|task| task.key()).collect();
@@ -565,10 +599,7 @@ pub struct Counts {
 
 impl Counts {
     /// Counts a borrowed task stream without cloning every task first.
-    pub fn from_tasks<'a>(
-        tasks: impl IntoIterator<Item = &'a Task>,
-        today: NaiveDate,
-    ) -> Self {
+    pub fn from_tasks<'a>(tasks: impl IntoIterator<Item = &'a Task>, today: NaiveDate) -> Self {
         let mut counts = Counts::default();
         for task in tasks {
             counts.all += 1;
@@ -645,10 +676,7 @@ mod tests {
         };
         let conditions = settings.effective_conditions();
         assert_eq!(conditions.len(), 4);
-        assert!(matches!(
-            conditions[0],
-            FilterCondition::Status { .. }
-        ));
+        assert!(matches!(conditions[0], FilterCondition::Status { .. }));
         assert!(matches!(
             conditions[1],
             FilterCondition::Priority {
@@ -730,7 +758,10 @@ mod tests {
             include_archived: true,
             ..Default::default()
         };
-        assert_eq!(query_tasks(&tasks, &[], &with_done, date(10), "You").len(), 3);
+        assert_eq!(
+            query_tasks(&tasks, &[], &with_done, date(10), "You").len(),
+            3
+        );
         let paged = TaskQuery {
             include_done: true,
             include_archived: true,
@@ -779,13 +810,27 @@ mod tests {
             },
         ]];
         assert!(conditions_and_groups_match(
-            &[], false, &groups, &task, today, &[], &[], "Ada",
+            &[],
+            false,
+            &groups,
+            &task,
+            today,
+            &[],
+            &[],
+            "Ada",
         ));
         let miss = vec![vec![FilterCondition::Status {
             status: "done".into(),
         }]];
         assert!(!conditions_and_groups_match(
-            &[], false, &miss, &task, today, &[], &[], "Ada",
+            &[],
+            false,
+            &miss,
+            &task,
+            today,
+            &[],
+            &[],
+            "Ada",
         ));
     }
 

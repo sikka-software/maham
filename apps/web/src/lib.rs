@@ -4,9 +4,9 @@ mod github;
 mod updates;
 
 use github::{Auth, GitHubRuntime, GitHubTaskStore};
-use updates::WebUpdatePlatform;
 use maham_engine::Engine;
 use maham_ui::MahamApp;
+use updates::WebUpdatePlatform;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 

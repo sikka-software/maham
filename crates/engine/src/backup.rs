@@ -257,7 +257,11 @@ pub fn export_view_html(
     }
     let mut body = String::new();
     for (status, group_tasks) in &groups {
-        body.push_str(&format!("<h2>{} ({})</h2><ul>", escape(status), group_tasks.len()));
+        body.push_str(&format!(
+            "<h2>{} ({})</h2><ul>",
+            escape(status),
+            group_tasks.len()
+        ));
         for task in group_tasks.iter().copied() {
             let due = task
                 .due_date
@@ -321,9 +325,7 @@ fn export_csv(tasks: &[Task], fields: &[FieldDef]) -> String {
             let value = fields
                 .iter()
                 .find(|field| field.id == column.id)
-                .and_then(|field| {
-                    crate::model::resolved_field_value(task, field, fields, tasks)
-                })
+                .and_then(|field| crate::model::resolved_field_value(task, field, fields, tasks))
                 .or_else(|| task.fields.get(&column.id).cloned());
             row.push(value.as_ref().map(field_value_text).unwrap_or_default());
         }
@@ -762,7 +764,12 @@ pub enum ImportFormat {
 
 impl ImportFormat {
     pub fn from_extension(extension: &str) -> Option<Self> {
-        match extension.trim().trim_start_matches('.').to_lowercase().as_str() {
+        match extension
+            .trim()
+            .trim_start_matches('.')
+            .to_lowercase()
+            .as_str()
+        {
             "csv" => Some(Self::Csv),
             "json" => Some(Self::Json),
             _ => None,
@@ -817,10 +824,7 @@ fn parse_task_import_csv(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
     rows_to_import(header, rows)
 }
 
-fn rows_to_import(
-    header: &[String],
-    rows: &[Vec<String>],
-) -> Result<Vec<ImportedTaskRow>, String> {
+fn rows_to_import(header: &[String], rows: &[Vec<String>]) -> Result<Vec<ImportedTaskRow>, String> {
     let columns: Vec<String> = header
         .iter()
         .map(|name| name.trim().to_lowercase())
@@ -878,9 +882,12 @@ fn rows_to_import(
 }
 
 fn parse_task_import_json(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
-    let value: Value =
-        serde_json::from_str(text).map_err(|err| format!("That JSON file could not be read: {err}"))?;
-    if value.as_object().is_some_and(|map| map.contains_key("spaces")) {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|err| format!("That JSON file could not be read: {err}"))?;
+    if value
+        .as_object()
+        .is_some_and(|map| map.contains_key("spaces"))
+    {
         // ClickUp's own JSON export shape.
         return Ok(parse_clickup_json(&value));
     }
@@ -1195,17 +1202,16 @@ pub fn export_ics_text(tasks: &[Task]) -> String {
         let start_time = task.start_time.or(task.due_time);
         let due_time = task.due_time.or(task.start_time);
         match start_time {
-            Some(time) => out.push_str(&format!(
-                "DTSTART:{}\r\n",
-                format_ics_dt(start, Some(time))
+            Some(time) => {
+                out.push_str(&format!("DTSTART:{}\r\n", format_ics_dt(start, Some(time))))
+            }
+            None => out.push_str(&format!(
+                "DTSTART;VALUE=DATE:{}\r\n",
+                start.format("%Y%m%d")
             )),
-            None => out.push_str(&format!("DTSTART;VALUE=DATE:{}\r\n", start.format("%Y%m%d"))),
         }
         match due_time {
-            Some(time) => out.push_str(&format!(
-                "DTEND:{}\r\n",
-                format_ics_dt(due, Some(time))
-            )),
+            Some(time) => out.push_str(&format!("DTEND:{}\r\n", format_ics_dt(due, Some(time)))),
             None => out.push_str(&format!(
                 "DTEND;VALUE=DATE:{}\r\n",
                 (due + chrono::Duration::days(1)).format("%Y%m%d")
@@ -1215,7 +1221,14 @@ pub fn export_ics_text(tasks: &[Task]) -> String {
         if !task.body.trim().is_empty() {
             out.push_str(&format!("DESCRIPTION:{}\r\n", ics_escape(task.body.trim())));
         }
-        out.push_str(&format!("STATUS:{}\r\n", if task.is_done() { "COMPLETED" } else { "CONFIRMED" }));
+        out.push_str(&format!(
+            "STATUS:{}\r\n",
+            if task.is_done() {
+                "COMPLETED"
+            } else {
+                "CONFIRMED"
+            }
+        ));
         out.push_str("END:VEVENT\r\n");
     }
     out.push_str("END:VCALENDAR\r\n");
@@ -1265,9 +1278,10 @@ fn clickup_list_tasks(list: &Value, space: &str, folder: &str, rows: &mut Vec<Im
             continue;
         }
         let status = match json_value(task, "status") {
-            Some(Value::Object(_)) => {
-                json_str(&json_value(task, "status").cloned().unwrap_or(Value::Null), &["status", "name"])
-            }
+            Some(Value::Object(_)) => json_str(
+                &json_value(task, "status").cloned().unwrap_or(Value::Null),
+                &["status", "name"],
+            ),
             Some(Value::String(text)) => text.clone(),
             _ => String::new(),
         };
@@ -1322,7 +1336,10 @@ fn clickup_list_tasks(list: &Value, space: &str, folder: &str, rows: &mut Vec<Im
             assignees,
             tags,
             body: {
-                let text = json_str(task, &["text_content", "description", "markdown_description"]);
+                let text = json_str(
+                    task,
+                    &["text_content", "description", "markdown_description"],
+                );
                 text
             },
             ..Default::default()
@@ -1421,17 +1438,17 @@ pub fn parse_markdown_import(files: &[(String, String)]) -> Vec<ImportedTaskRow>
 
 fn split_frontmatter(content: &str) -> (Option<Value>, String) {
     let trimmed = content.trim_start_matches('\u{feff}');
-    let Some(rest) = trimmed.strip_prefix("---\n").or_else(|| trimmed.strip_prefix("---\r\n")) else {
+    let Some(rest) = trimmed
+        .strip_prefix("---\n")
+        .or_else(|| trimmed.strip_prefix("---\r\n"))
+    else {
         return (None, content.to_owned());
     };
     if let Some(end) = rest.find("\n---\n").or_else(|| rest.find("\n---\r\n")) {
         let yaml = &rest[..end];
         let after = &rest[end + 5..];
         let body = after.strip_prefix('\n').unwrap_or(after);
-        return (
-            serde_yaml_ng::from_str::<Value>(yaml).ok(),
-            body.to_owned(),
-        );
+        return (serde_yaml_ng::from_str::<Value>(yaml).ok(), body.to_owned());
     }
     (None, content.to_owned())
 }
@@ -1468,7 +1485,8 @@ pub fn export_workspace_zip(
             .unwrap_or(file.as_path())
             .to_string_lossy()
             .replace('\\', "/");
-        let bytes = fs::read(file).map_err(|err| StoreError::io(file.display().to_string(), err))?;
+        let bytes =
+            fs::read(file).map_err(|err| StoreError::io(file.display().to_string(), err))?;
         let crc = crc32(&bytes);
         let offset = out.len() as u32;
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
@@ -1643,7 +1661,9 @@ fn xml_texts(xml: &str, tag: &str) -> Vec<String> {
     let mut rest = xml;
     while let Some(start) = rest.find(&open) {
         let after = &rest[start + open.len()..];
-        let Some(open_end) = after.find('>') else { break };
+        let Some(open_end) = after.find('>') else {
+            break;
+        };
         let content_start = start + open.len() + open_end + 1;
         let Some(close_at) = rest[content_start..].find(&close) else {
             break;
@@ -1674,14 +1694,15 @@ pub fn parse_xlsx_import(bytes: &[u8]) -> Result<Vec<ImportedTaskRow>, String> {
     use std::io::Read;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
         .map_err(|err| format!("That Excel file could not be read: {err}"))?;
-    let read_entry = |archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>, name: &str| -> String {
-        let Ok(mut entry) = archive.by_name(name) else {
-            return String::new();
+    let read_entry =
+        |archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>, name: &str| -> String {
+            let Ok(mut entry) = archive.by_name(name) else {
+                return String::new();
+            };
+            let mut text = String::new();
+            let _ = entry.read_to_string(&mut text);
+            text
         };
-        let mut text = String::new();
-        let _ = entry.read_to_string(&mut text);
-        text
-    };
     let shared_xml = read_entry(&mut archive, "xl/sharedStrings.xml");
     let shared: Vec<String> = if shared_xml.is_empty() {
         Vec::new()
@@ -1690,7 +1711,9 @@ pub fn parse_xlsx_import(bytes: &[u8]) -> Result<Vec<ImportedTaskRow>, String> {
         let mut items = Vec::new();
         let mut rest = shared_xml.as_str();
         while let Some(start) = rest.find("<si") {
-            let Some(end) = rest[start..].find("</si>") else { break };
+            let Some(end) = rest[start..].find("</si>") else {
+                break;
+            };
             let segment = &rest[start..start + end];
             items.push(xml_texts(segment, "t").join(""));
             rest = &rest[start + end + 5..];
@@ -1714,14 +1737,18 @@ pub fn parse_xlsx_import(bytes: &[u8]) -> Result<Vec<ImportedTaskRow>, String> {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut rest = sheet_xml.as_str();
     while let Some(start) = rest.find("<row") {
-        let Some(end) = rest[start..].find("</row>") else { break };
+        let Some(end) = rest[start..].find("</row>") else {
+            break;
+        };
         let segment = &rest[start..start + end];
         rest = &rest[start + end + 6..];
         let mut row: Vec<String> = Vec::new();
         let mut cells = segment;
         while let Some(cell_start) = cells.find("<c") {
             let after = &cells[cell_start + 2..];
-            let Some(tag_end) = after.find('>') else { break };
+            let Some(tag_end) = after.find('>') else {
+                break;
+            };
             let attrs = &after[..tag_end];
             let cell_ref = attrs
                 .split_whitespace()
@@ -1736,7 +1763,9 @@ pub fn parse_xlsx_import(bytes: &[u8]) -> Result<Vec<ImportedTaskRow>, String> {
             let column = cell_ref
                 .chars()
                 .take_while(|ch| ch.is_ascii_alphabetic())
-                .fold(0usize, |acc, ch| acc * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1));
+                .fold(0usize, |acc, ch| {
+                    acc * 26 + (ch.to_ascii_uppercase() as usize - 'A' as usize + 1)
+                });
             let column = column.saturating_sub(1);
             let body = &after[tag_end + 1..];
             let value_text = if cell_type == "s" {
@@ -1840,20 +1869,29 @@ pub fn parse_todoist_csv(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
 
 /// Trello board JSON export: lists + cards.
 pub fn parse_trello_json(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
-    let value: Value =
-        serde_json::from_str(text).map_err(|err| format!("That JSON file could not be read: {err}"))?;
+    let value: Value = serde_json::from_str(text)
+        .map_err(|err| format!("That JSON file could not be read: {err}"))?;
     let board_name = value
         .as_object()
         .and_then(|map| map.get("name"))
         .and_then(Value::as_str)
         .unwrap_or("Trello")
         .to_owned();
-    let mut list_names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    if let Some(lists) = value.as_object().and_then(|map| map.get("lists")).and_then(Value::as_array) {
+    let mut list_names: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    if let Some(lists) = value
+        .as_object()
+        .and_then(|map| map.get("lists"))
+        .and_then(Value::as_array)
+    {
         for list in lists {
             if let (Some(id), Some(name)) = (
-                list.as_object().and_then(|m| m.get("id")).and_then(Value::as_str),
-                list.as_object().and_then(|m| m.get("name")).and_then(Value::as_str),
+                list.as_object()
+                    .and_then(|m| m.get("id"))
+                    .and_then(Value::as_str),
+                list.as_object()
+                    .and_then(|m| m.get("name"))
+                    .and_then(Value::as_str),
             ) {
                 list_names.insert(id.to_owned(), name.to_owned());
             }
@@ -1867,7 +1905,12 @@ pub fn parse_trello_json(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
         .unwrap_or_default();
     let mut imported = Vec::new();
     for card in &cards {
-        if card.as_object().and_then(|m| m.get("closed")).and_then(Value::as_bool) == Some(true) {
+        if card
+            .as_object()
+            .and_then(|m| m.get("closed"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
             continue;
         }
         let title = card
@@ -1940,9 +1983,7 @@ pub fn parse_trello_json(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
 pub fn parse_asana_csv(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
     let header_start = text
         .lines()
-        .position(|line| {
-            line.to_lowercase().contains("task") && line.contains(',')
-        })
+        .position(|line| line.to_lowercase().contains("task") && line.contains(','))
         .ok_or_else(|| "No Task header row found in that CSV".to_owned())?;
     let sliced: String = text
         .lines()
@@ -1954,8 +1995,7 @@ pub fn parse_asana_csv(text: &str) -> Result<Vec<ImportedTaskRow>, String> {
 
 /// Converts an HTML document (or Word .doc pseudo-HTML) to `(title, body)`.
 pub fn html_to_doc(content: &str) -> (String, String) {
-    let title = extract_tag_inner(content, "title")
-        .unwrap_or_default();
+    let title = extract_tag_inner(content, "title").unwrap_or_default();
     let mut out = String::new();
     let mut rest = content;
     while let Some(start) = rest.find('<') {
@@ -2037,7 +2077,9 @@ pub fn docx_to_doc(bytes: &[u8]) -> Result<(String, String), String> {
     let mut paragraphs: Vec<String> = Vec::new();
     let mut rest = xml.as_str();
     while let Some(start) = rest.find("<w:p") {
-        let Some(end) = rest[start..].find("</w:p>") else { break };
+        let Some(end) = rest[start..].find("</w:p>") else {
+            break;
+        };
         let segment = &rest[start..start + end];
         let text: String = xml_texts(segment, "w:t").join("");
         let text = xml_unescape(&text);
@@ -2076,19 +2118,16 @@ fn import_workspace_zip_native(root: &Path, zip_path: &Path) -> Result<usize, St
     use std::io::Read;
     let file = fs::File::open(zip_path)
         .map_err(|err| StoreError::io(zip_path.display().to_string(), err))?;
-    let mut archive = zip::ZipArchive::new(file)
-        .map_err(|err| StoreError::Parse {
+    let mut archive = zip::ZipArchive::new(file).map_err(|err| StoreError::Parse {
+        path: zip_path.display().to_string(),
+        message: err.to_string(),
+    })?;
+    let mut count = 0usize;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|err| StoreError::Parse {
             path: zip_path.display().to_string(),
             message: err.to_string(),
         })?;
-    let mut count = 0usize;
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|err| StoreError::Parse {
-                path: zip_path.display().to_string(),
-                message: err.to_string(),
-            })?;
         let name = entry.name().to_string();
         if entry.is_dir() || !name.starts_with("tasks/") || name.contains("..") {
             continue;
@@ -2386,7 +2425,8 @@ mod tests {
         assert!(!rows[0].archived);
         assert!(rows[1].archived);
 
-        let json = r#"{"tasks":[{"title":"Ship","list":"Design","assignees":["Omar"],"Estimate":2.5}]}"#;
+        let json =
+            r#"{"tasks":[{"title":"Ship","list":"Design","assignees":["Omar"],"Estimate":2.5}]}"#;
         let rows = parse_task_import(json, ImportFormat::Json).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].title, "Ship");
@@ -2431,7 +2471,8 @@ mod tests {
 
         let files = vec![(
             "My Note.md".to_owned(),
-            "---\ntitle: \"Vault task\"\ntags: [work]\ndue_date: 2026-03-01\n---\nBody text\n".to_owned(),
+            "---\ntitle: \"Vault task\"\ntags: [work]\ndue_date: 2026-03-01\n---\nBody text\n"
+                .to_owned(),
         )];
         let rows = parse_markdown_import(&files);
         assert_eq!(rows[0].title, "Vault task");
@@ -2463,8 +2504,8 @@ mod tests {
     fn make_zip(entries: &[(&str, &str)]) -> Vec<u8> {
         use std::io::Write;
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        let options =
-            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
         for (name, content) in entries {
             writer.start_file(*name, options).unwrap();
             writer.write_all(content.as_bytes()).unwrap();

@@ -325,8 +325,7 @@ impl DocCommentsState {
                             {
                                 let chars: Vec<char> = doc_body.chars().collect();
                                 if start < end && end <= chars.len() {
-                                    let quote: String =
-                                        chars[start..end].iter().collect();
+                                    let quote: String = chars[start..end].iter().collect();
                                     let trimmed = quote.trim();
                                     if !trimmed.is_empty() {
                                         ui.label(
@@ -415,7 +414,11 @@ impl DocCommentsState {
         let Some(output) = output else {
             return;
         };
-        let response = output.response.response.clone().accessible_name("Edit comment body");
+        let response = output
+            .response
+            .response
+            .clone()
+            .accessible_name("Edit comment body");
         if let Some(range) = output.cursor_range {
             if !self.edit_cursor_dirty {
                 self.edit_selection = Some((range.primary.index.0, range.secondary.index.0));
@@ -760,14 +763,16 @@ fn comment_markdown_selection(
         return None;
     }
     let space_typed = ui.input(|input| {
-        input.events.iter().any(|event| {
-            matches!(event, egui::Event::Text(text) if text.contains(' '))
-        })
+        input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Text(text) if text.contains(' ')))
     });
     let backtick_typed = ui.input(|input| {
-        input.events.iter().any(|event| {
-            matches!(event, egui::Event::Text(text) if text.contains('`'))
-        })
+        input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Text(text) if text.contains('`')))
     });
     match docs_slash::apply_markdown_shortcut(text, start, space_typed, backtick_typed) {
         Some((next, range)) => {

@@ -1100,14 +1100,12 @@ fn computed_field_inputs(
                     .selected_text(link_label)
                     .width(220.0)
                     .show_ui(ui, |ui| {
-                        for field in fields.iter().filter(|field| {
-                            field.kind == FieldKind::Relationship
-                        }) {
+                        for field in fields
+                            .iter()
+                            .filter(|field| field.kind == FieldKind::Relationship)
+                        {
                             if ui
-                                .selectable_label(
-                                    rollup_link_field == &field.id,
-                                    &field.name,
-                                )
+                                .selectable_label(rollup_link_field == &field.id, &field.name)
                                 .clicked()
                             {
                                 *rollup_link_field = field.id.clone();
@@ -1118,7 +1116,10 @@ fn computed_field_inputs(
             let source_label = fields
                 .iter()
                 .find(|field| field.id == *rollup_field)
-                .map_or_else(|| "Choose subtask field".to_owned(), |field| field.name.clone());
+                .map_or_else(
+                    || "Choose subtask field".to_owned(),
+                    |field| field.name.clone(),
+                );
             ComboBox::from_id_salt(format!("{salt_prefix}-rollup-field"))
                 .selected_text(source_label)
                 .width(220.0)
@@ -1808,12 +1809,13 @@ impl CellEditorState {
                             let numeric = self.draft.trim().trim_end_matches('%').trim();
                             match numeric.parse::<f64>() {
                                 Ok(number) if number.is_finite() => {
-                                    if matches!(field.kind, FieldKind::Progress | FieldKind::Percent)
-                                        && !(0.0..=100.0).contains(&number)
+                                    if matches!(
+                                        field.kind,
+                                        FieldKind::Progress | FieldKind::Percent
+                                    ) && !(0.0..=100.0).contains(&number)
                                     {
-                                        self.error = Some(
-                                            "Value must be between 0 and 100.".to_owned(),
-                                        );
+                                        self.error =
+                                            Some("Value must be between 0 and 100.".to_owned());
                                         return None;
                                     }
                                     Some(FieldValue::Number(number))
@@ -1951,9 +1953,7 @@ impl CellEditorState {
                         .color(tokens.text_muted),
                 );
                 match self.buttons(ui, tokens) {
-                    EditorButtons::Save | EditorButtons::Cancel => {
-                        Some(CellEditorAction::Close)
-                    }
+                    EditorButtons::Save | EditorButtons::Cancel => Some(CellEditorAction::Close),
                     EditorButtons::None => None,
                 }
             }
@@ -2060,8 +2060,7 @@ impl CellEditorState {
                                 continue;
                             }
                             let key = task.key();
-                            let mut checked =
-                                keys.iter().any(|existing| existing == &key);
+                            let mut checked = keys.iter().any(|existing| existing == &key);
                             if ui.checkbox(&mut checked, &task.title).changed() {
                                 if checked {
                                     keys.push(key);

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use maham_engine::{
-    list_folder, list_name, list_space, split_list_key, AuditFilter, Command, Engine,
-    ExportFormat, Filter, GitStatus, ImportFormat, ListFilter, StoreKind, Task, TaskPatch,
+    list_folder, list_name, list_space, split_list_key, AuditFilter, Command, Engine, ExportFormat,
+    Filter, GitStatus, ImportFormat, ListFilter, StoreKind, Task, TaskPatch,
 };
 use serde_json::{json, Value};
 
@@ -183,15 +183,18 @@ fn run_forms(engine: &mut Engine, command: FormCommand, json_output: bool) -> Re
             let forms: Vec<Value> = engine
                 .forms()
                 .iter()
-                .map(|form| {
-                    json!({ "id": form.id, "name": form.name, "open": form.open })
-                })
+                .map(|form| json!({ "id": form.id, "name": form.name, "open": form.open }))
                 .collect();
             if json_output {
                 return output::print_json(&json!({ "ok": true, "forms": forms }));
             }
             for form in engine.forms() {
-                println!("{}\t{}\t{}", form.id, form.name, if form.open { "open" } else { "closed" });
+                println!(
+                    "{}\t{}\t{}",
+                    form.id,
+                    form.name,
+                    if form.open { "open" } else { "closed" }
+                );
             }
             Ok(())
         }

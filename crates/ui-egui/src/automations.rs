@@ -210,9 +210,7 @@ impl ActionDraft {
                 draft.field_value = value.clone();
             }
             AutomationAction::AddComment { body } => draft.comment = body.clone(),
-            AutomationAction::DelayMinutes { minutes } => {
-                draft.minutes = minutes.to_string()
-            }
+            AutomationAction::DelayMinutes { minutes } => draft.minutes = minutes.to_string(),
         }
         draft
     }
@@ -351,7 +349,9 @@ impl ConditionKind {
     fn needs_value(self) -> bool {
         matches!(
             self,
-            ConditionKind::FieldEquals | ConditionKind::FieldNotEquals | ConditionKind::FieldContains
+            ConditionKind::FieldEquals
+                | ConditionKind::FieldNotEquals
+                | ConditionKind::FieldContains
         )
     }
 }
@@ -399,9 +399,7 @@ impl ConditionDraft {
             AutomationCondition::AssigneeIncludes { person } => draft.person = person.clone(),
             AutomationCondition::CreatorIs { person } => draft.person = person.clone(),
             AutomationCondition::TagIncludes { tag } => draft.tag = tag.clone(),
-            AutomationCondition::TaskTypeIs { task_type } => {
-                draft.task_type = task_type.clone()
-            }
+            AutomationCondition::TaskTypeIs { task_type } => draft.task_type = task_type.clone(),
             AutomationCondition::DueWithinDays { days } => draft.days = days.to_string(),
             AutomationCondition::FieldIsEmpty { field }
             | AutomationCondition::FieldIsNotEmpty { field } => draft.field = field.clone(),
@@ -421,9 +419,9 @@ impl ConditionDraft {
                 status: self.status.clone(),
             })
             .filter(|_| !self.status.trim().is_empty()),
-            ConditionKind::StatusGroupIs => Some(AutomationCondition::StatusGroupIs {
-                kind: self.group,
-            }),
+            ConditionKind::StatusGroupIs => {
+                Some(AutomationCondition::StatusGroupIs { kind: self.group })
+            }
             ConditionKind::PriorityIs => Some(AutomationCondition::PriorityIs {
                 priority: self.priority,
             }),
@@ -443,9 +441,12 @@ impl ConditionDraft {
                 task_type: self.task_type.clone(),
             })
             .filter(|_| !self.task_type.trim().is_empty()),
-            ConditionKind::DueWithinDays => self.days.trim().parse::<i64>().ok().map(|days| {
-                AutomationCondition::DueWithinDays { days }
-            }),
+            ConditionKind::DueWithinDays => self
+                .days
+                .trim()
+                .parse::<i64>()
+                .ok()
+                .map(|days| AutomationCondition::DueWithinDays { days }),
             ConditionKind::FieldEquals => Some(AutomationCondition::FieldEquals {
                 field: self.field.clone(),
                 value: self.value.clone(),
@@ -1041,8 +1042,7 @@ impl AutomationsPage {
                 );
             }
             if editor.actions.len() < MAX_AUTOMATION_ACTIONS
-                && widgets::button(ui, tokens, "+ Add action", ButtonStyle::Ghost, false)
-                    .clicked()
+                && widgets::button(ui, tokens, "+ Add action", ButtonStyle::Ghost, false).clicked()
             {
                 editor.actions.push(ActionDraft::new());
             }
@@ -1115,8 +1115,11 @@ impl AutomationsPage {
         if save {
             let actions: Option<Vec<AutomationAction>> =
                 editor.actions.iter().map(ActionDraft::build).collect();
-            let conditions: Option<Vec<AutomationCondition>> =
-                editor.conditions.iter().map(ConditionDraft::build).collect();
+            let conditions: Option<Vec<AutomationCondition>> = editor
+                .conditions
+                .iter()
+                .map(ConditionDraft::build)
+                .collect();
             let trigger = match editor.trigger {
                 TriggerKind::Created => Some(AutomationTrigger::TaskCreated),
                 TriggerKind::StatusChanged => Some(AutomationTrigger::StatusChanged {
@@ -1130,9 +1133,7 @@ impl AutomationsPage {
                 TriggerKind::CommentAdded => Some(AutomationTrigger::CommentAdded),
                 TriggerKind::Updated => Some(AutomationTrigger::TaskUpdated),
                 TriggerKind::AttachmentAdded => Some(AutomationTrigger::AttachmentAdded),
-                TriggerKind::ChecklistCompleted => {
-                    Some(AutomationTrigger::ChecklistCompleted)
-                }
+                TriggerKind::ChecklistCompleted => Some(AutomationTrigger::ChecklistCompleted),
                 TriggerKind::TaskArchived => Some(AutomationTrigger::TaskArchived),
                 TriggerKind::TaskRestored => Some(AutomationTrigger::TaskRestored),
                 TriggerKind::Scheduled => editor
@@ -1144,17 +1145,19 @@ impl AutomationsPage {
                     .map(|minutes| AutomationTrigger::Schedule { minutes }),
                 TriggerKind::DependencyResolved => Some(AutomationTrigger::DependencyResolved),
             };
-            let (Some(trigger), Some(actions), Some(conditions)) =
-                (trigger, actions, conditions)
+            let (Some(trigger), Some(actions), Some(conditions)) = (trigger, actions, conditions)
             else {
                 self.error = Some("Complete every action and condition".to_owned());
                 self.editor = Some(editor);
                 return;
             };
             let result = if let Some(id) = &editor.id {
-                let first = actions.first().cloned().unwrap_or(AutomationAction::AddComment {
-                    body: String::new(),
-                });
+                let first = actions
+                    .first()
+                    .cloned()
+                    .unwrap_or(AutomationAction::AddComment {
+                        body: String::new(),
+                    });
                 let mut automation =
                     Automation::new(id.clone(), editor.name.clone(), trigger.clone(), first);
                 automation.actions = actions;
@@ -1226,9 +1229,7 @@ fn action_draft_ui(
                     format!("Action type {index}"),
                 )
             });
-        if removable
-            && widgets::button(ui, tokens, "Remove", ButtonStyle::Ghost, false).clicked()
-        {
+        if removable && widgets::button(ui, tokens, "Remove", ButtonStyle::Ghost, false).clicked() {
             *remove = Some(index);
         }
     });
@@ -1290,7 +1291,12 @@ fn action_draft_ui(
             tag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Tag"));
         }
         ActionKind::SetDueDate | ActionKind::SetStartDate => {
-            days_input(ui, tokens, &mut draft.days, &format!("automation-action-days-{index}"));
+            days_input(
+                ui,
+                tokens,
+                &mut draft.days,
+                &format!("automation-action-days-{index}"),
+            );
         }
         ActionKind::SetField => {
             field_picker(ui, draft, index, field_options, "automation-action-field");
@@ -1463,7 +1469,13 @@ fn condition_draft_ui(
         | ConditionKind::FieldContains
         | ConditionKind::FieldIsEmpty
         | ConditionKind::FieldIsNotEmpty => {
-            field_picker(ui, draft, index, field_options, "automation-condition-field");
+            field_picker(
+                ui,
+                draft,
+                index,
+                field_options,
+                "automation-condition-field",
+            );
             if draft.kind.needs_value() {
                 ui.add_space(SPACE_1);
                 let value = ui.add(

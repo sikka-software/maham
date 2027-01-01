@@ -1069,7 +1069,9 @@ pub fn live_layout_job(
             && trimmed.ends_with('|')
             && trimmed.matches('|').count() > 1
         {
-            let separator = trimmed.chars().all(|ch| matches!(ch, '|' | '-' | ':' | ' '))
+            let separator = trimmed
+                .chars()
+                .all(|ch| matches!(ch, '|' | '-' | ':' | ' '))
                 && trimmed.contains('-');
             if separator {
                 let rule = LiveStyle {
@@ -1233,8 +1235,7 @@ fn parse_live_inline(
                 let rest: String = display[index..end].iter().collect();
                 if let Some(hit) = docs_slash::mention_at(&rest, mentions) {
                     let len = rest[..hit.byte_len].chars().count();
-                    let color =
-                        crate::theme::parse_color(&hit.color).unwrap_or(tokens.accent);
+                    let color = crate::theme::parse_color(&hit.color).unwrap_or(tokens.accent);
                     let mention = LiveStyle {
                         bold: true,
                         color,
@@ -1273,10 +1274,11 @@ fn parse_live_inline(
             }
         }
 
-        if (ch == '[' || ch == '!')
-            && (ch == '[' || display.get(index + 1) == Some(&'['))
-        {
-            if ch == '!' && display.get(index + 1) == Some(&'[') && display.get(index + 2) == Some(&'[') {
+        if (ch == '[' || ch == '!') && (ch == '[' || display.get(index + 1) == Some(&'[')) {
+            if ch == '!'
+                && display.get(index + 1) == Some(&'[')
+                && display.get(index + 2) == Some(&'[')
+            {
                 if let Some(close) = find_pattern(display, index + 3, end, &[']', ']']) {
                     let inner_start = index + 3;
                     let pipe = (inner_start..close).find(|&pos| display[pos] == '|');
@@ -1308,7 +1310,9 @@ fn parse_live_inline(
                 }
             }
             let bracket_start = index + usize::from(ch == '!');
-            if display.get(bracket_start) == Some(&'[') && display.get(bracket_start + 1) == Some(&'[') {
+            if display.get(bracket_start) == Some(&'[')
+                && display.get(bracket_start + 1) == Some(&'[')
+            {
                 if let Some(close) = find_pattern(display, bracket_start + 2, end, &[']', ']']) {
                     let inner_start = bracket_start + 2;
                     let pipe = (inner_start..close).find(|&pos| display[pos] == '|');
@@ -1395,15 +1399,7 @@ fn parse_live_inline(
                         ..base.clone()
                     };
                     live_fill(styles, index + 2, close, &struck);
-                    parse_live_inline(
-                        display,
-                        styles,
-                        index + 2,
-                        close,
-                        &struck,
-                        tokens,
-                        mentions,
-                    );
+                    parse_live_inline(display, styles, index + 2, close, &struck, tokens, mentions);
                     index = close + 2;
                     continue;
                 }
@@ -1420,15 +1416,7 @@ fn parse_live_inline(
                         ..base.clone()
                     };
                     live_fill(styles, index + 2, close, &bold);
-                    parse_live_inline(
-                        display,
-                        styles,
-                        index + 2,
-                        close,
-                        &bold,
-                        tokens,
-                        mentions,
-                    );
+                    parse_live_inline(display, styles, index + 2, close, &bold, tokens, mentions);
                     index = close + 2;
                     continue;
                 }
@@ -1444,15 +1432,7 @@ fn parse_live_inline(
                         ..base.clone()
                     };
                     live_fill(styles, index + 2, close, &bold);
-                    parse_live_inline(
-                        display,
-                        styles,
-                        index + 2,
-                        close,
-                        &bold,
-                        tokens,
-                        mentions,
-                    );
+                    parse_live_inline(display, styles, index + 2, close, &bold, tokens, mentions);
                     index = close + 2;
                     continue;
                 }
@@ -1467,10 +1447,7 @@ fn parse_live_inline(
                     .is_some_and(|prev| prev.is_alphanumeric());
             if word_boundary {
                 if let Some(close) = find_char(display, index + 1, end, ch) {
-                    if close > index + 1
-                        && display[index + 1] != ' '
-                        && display[close - 1] != ' '
-                    {
+                    if close > index + 1 && display[index + 1] != ' ' && display[close - 1] != ' ' {
                         live_hide(styles, index, index + 1, base);
                         live_hide(styles, close, close + 1, base);
                         let italic = LiveStyle {

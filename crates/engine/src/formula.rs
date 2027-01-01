@@ -26,7 +26,9 @@ impl FormulaError {
                 format!("Unexpected '{token}' in the formula.")
             }
             FormulaError::UnexpectedEnd => "The formula ends unexpectedly.".to_owned(),
-            FormulaError::UnclosedReference => "A field reference is missing its closing '}'.".to_owned(),
+            FormulaError::UnclosedReference => {
+                "A field reference is missing its closing '}'.".to_owned()
+            }
             FormulaError::UnclosedParen => "A parenthesis is missing its closing ')'.".to_owned(),
             FormulaError::UnknownField(field) => format!("Unknown field '{field}'."),
             FormulaError::TrailingCharacters(rest) => {
@@ -102,7 +104,11 @@ fn tokenize(input: &str) -> Result<Vec<Token>, FormulaError> {
                 if end >= chars.len() {
                     return Err(FormulaError::UnclosedReference);
                 }
-                let name: String = chars[start..end].iter().collect::<String>().trim().to_owned();
+                let name: String = chars[start..end]
+                    .iter()
+                    .collect::<String>()
+                    .trim()
+                    .to_owned();
                 if name.is_empty() {
                     return Err(FormulaError::UnexpectedToken("{}".to_owned()));
                 }
@@ -151,7 +157,10 @@ impl<'a> Parser<'a> {
         token
     }
 
-    fn parse_expr(&mut self, lookup: &dyn Fn(&str) -> Option<f64>) -> Result<Option<f64>, FormulaError> {
+    fn parse_expr(
+        &mut self,
+        lookup: &dyn Fn(&str) -> Option<f64>,
+    ) -> Result<Option<f64>, FormulaError> {
         let mut value = self.parse_term(lookup)?;
         loop {
             match self.peek() {
@@ -168,7 +177,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_term(&mut self, lookup: &dyn Fn(&str) -> Option<f64>) -> Result<Option<f64>, FormulaError> {
+    fn parse_term(
+        &mut self,
+        lookup: &dyn Fn(&str) -> Option<f64>,
+    ) -> Result<Option<f64>, FormulaError> {
         let mut value = self.parse_factor(lookup)?;
         loop {
             match self.peek() {
@@ -197,7 +209,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_factor(&mut self, lookup: &dyn Fn(&str) -> Option<f64>) -> Result<Option<f64>, FormulaError> {
+    fn parse_factor(
+        &mut self,
+        lookup: &dyn Fn(&str) -> Option<f64>,
+    ) -> Result<Option<f64>, FormulaError> {
         match self.next() {
             Some(Token::Number(number)) => Ok(Some(*number)),
             Some(Token::FieldRef(name)) => Ok(lookup(name)),
@@ -230,11 +245,7 @@ fn token_text(token: &Token) -> String {
     }
 }
 
-fn combine(
-    left: Option<f64>,
-    right: Option<f64>,
-    op: impl Fn(f64, f64) -> f64,
-) -> Option<f64> {
+fn combine(left: Option<f64>, right: Option<f64>, op: impl Fn(f64, f64) -> f64) -> Option<f64> {
     match (left, right) {
         (Some(a), Some(b)) => Some(op(a, b)).filter(|value| value.is_finite()),
         _ => None,
@@ -267,7 +278,10 @@ pub fn evaluate(
     if tokens.is_empty() {
         return Err(FormulaError::Empty);
     }
-    let mut parser = Parser { tokens: &tokens, pos: 0 };
+    let mut parser = Parser {
+        tokens: &tokens,
+        pos: 0,
+    };
     let value = parser.parse_expr(lookup)?;
     if let Some(token) = parser.peek() {
         return Err(FormulaError::TrailingCharacters(token_text(token)));
@@ -289,7 +303,10 @@ pub fn validate(expression: &str, known: &dyn Fn(&str) -> bool) -> Result<(), Fo
             }
         }
     }
-    let mut parser = Parser { tokens: &tokens, pos: 0 };
+    let mut parser = Parser {
+        tokens: &tokens,
+        pos: 0,
+    };
     let _ = parser.parse_expr(&|_| Some(0.0))?;
     if let Some(token) = parser.peek() {
         return Err(FormulaError::TrailingCharacters(token_text(token)));
@@ -311,8 +328,14 @@ mod tests {
 
     #[test]
     fn evaluates_precedence_parens_and_refs() {
-        assert_eq!(evaluate("{estimate} * {rate} + 1", &lookup).unwrap(), Some(11.0));
-        assert_eq!(evaluate("({estimate} + {rate}) * 2", &lookup).unwrap(), Some(13.0));
+        assert_eq!(
+            evaluate("{estimate} * {rate} + 1", &lookup).unwrap(),
+            Some(11.0)
+        );
+        assert_eq!(
+            evaluate("({estimate} + {rate}) * 2", &lookup).unwrap(),
+            Some(13.0)
+        );
         assert_eq!(evaluate("-{estimate} / 2", &lookup).unwrap(), Some(-2.0));
         assert_eq!(evaluate("{estimate} % 3", &lookup).unwrap(), Some(1.0));
     }
@@ -321,7 +344,10 @@ mod tests {
     fn missing_refs_and_div_zero_are_none() {
         assert_eq!(evaluate("{missing} + 1", &lookup).unwrap(), None);
         assert_eq!(evaluate("1 / 0", &lookup).unwrap(), None);
-        assert_eq!(evaluate("{estimate} / ({rate} - {rate})", &lookup).unwrap(), None);
+        assert_eq!(
+            evaluate("{estimate} / ({rate} - {rate})", &lookup).unwrap(),
+            None
+        );
     }
 
     #[test]

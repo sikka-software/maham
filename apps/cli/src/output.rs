@@ -67,10 +67,7 @@ pub fn print_task_table(tasks: &[Task]) {
             .due_date
             .map(|date| date.to_string())
             .unwrap_or_default();
-        let rank = task
-            .rank
-            .map(maham_engine::format_rank)
-            .unwrap_or_default();
+        let rank = task.rank.map(maham_engine::format_rank).unwrap_or_default();
         println!(
             "{:<key_width$}  {:<11}  {:<8}  {:<6}  {:<10}  {}",
             task.key(),
