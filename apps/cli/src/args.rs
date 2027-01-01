@@ -259,6 +259,10 @@ pub struct CreateTaskArgs {
     #[arg(long, value_enum)]
     pub priority: Option<PriorityArg>,
 
+    /// Initial numeric rank (higher is more important).
+    #[arg(long, value_name = "NUMBER", allow_hyphen_values = true)]
+    pub rank: Option<f64>,
+
     /// Due date (`YYYY-MM-DD`, `today`, `tomorrow`, or `none`).
     #[arg(long, value_name = "DATE")]
     pub due: Option<String>,
@@ -292,6 +296,14 @@ pub struct UpdateTaskArgs {
     /// Replace the priority.
     #[arg(long, value_enum)]
     pub priority: Option<PriorityArg>,
+
+    /// Replace the numeric rank (higher is more important).
+    #[arg(long, value_name = "NUMBER", allow_hyphen_values = true, conflicts_with = "clear_rank")]
+    pub rank: Option<f64>,
+
+    /// Clear the numeric rank.
+    #[arg(long)]
+    pub clear_rank: bool,
 
     /// Replace the due date (`YYYY-MM-DD`, `today`, `tomorrow`, or `none`).
     #[arg(long, value_name = "DATE", conflicts_with = "clear_due")]

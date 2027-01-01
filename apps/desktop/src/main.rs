@@ -845,8 +845,7 @@ fn main() -> eframe::Result<()> {
             // ClickUp opens maximized; the reference capture is the 1920x1040
             // client area of a maximized window.
             .with_maximized(!task_window)
-            // The app paints the ClickUp-style title and menu bars itself.
-            .with_decorations(false)
+            // Native Windows title bar with app name and min/max/close buttons.
             .with_app_id("com.maham.tasks"),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()

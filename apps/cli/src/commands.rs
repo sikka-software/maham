@@ -368,6 +368,12 @@ fn create_task(engine: &mut Engine, args: CreateTaskArgs, json_output: bool) -> 
     if let Some(priority) = args.priority {
         patch.priority = Some(priority.into());
     }
+    if let Some(rank) = args.rank {
+        if !rank.is_finite() {
+            return Err(CliError::new("Rank must be a finite number."));
+        }
+        patch.rank = Some(Some(rank));
+    }
     if let Some(raw) = args.due.as_deref() {
         patch.due_date = Some(parse_due(raw, today)?);
     }
@@ -414,6 +420,15 @@ fn update_task(engine: &mut Engine, args: UpdateTaskArgs, json_output: bool) -> 
     }
     if let Some(priority) = args.priority {
         patch.priority = Some(priority.into());
+    }
+    if let Some(rank) = args.rank {
+        if !rank.is_finite() {
+            return Err(CliError::new("Rank must be a finite number."));
+        }
+        patch.rank = Some(Some(rank));
+    }
+    if args.clear_rank {
+        patch.rank = Some(None);
     }
     if let Some(raw) = args.due.as_deref() {
         patch.due_date = Some(parse_due(raw, today)?);
@@ -1200,15 +1215,18 @@ fn resolve_task(engine: &Engine, raw: &str) -> Result<Task> {
     let candidates: Vec<&Task> = engine
         .tasks()
         .iter()
-        .filter(|task| task.id == raw)
+        .filter(|task| {
+            task.id.eq_ignore_ascii_case(raw)
+                || (!task.custom_id.trim().is_empty() && task.custom_id.eq_ignore_ascii_case(raw))
+        })
         .collect();
     match candidates.as_slice() {
         [task] => Ok((*task).clone()),
         [] => Err(CliError::new(format!(
-            "Task '{raw}' was not found. Run `maham-cli tasks list --json` to see task keys."
+            "Task '{raw}' was not found. Use a task key (list/id), task id, or custom_id; run `maham-cli tasks list --json` to see task keys."
         ))),
         _ => Err(CliError::new(format!(
-            "Task id '{raw}' is ambiguous. Use one of: {}",
+            "Task key '{raw}' matches more than one task. Use one of: {}",
             candidates
                 .iter()
                 .map(|task| task.key())
@@ -1287,6 +1305,23 @@ mod tests {
         let engine = Engine::sample();
         let task = engine.tasks().first().expect("sample workspace has tasks");
         let resolved = resolve_task(&engine, &task.id).unwrap();
+        assert_eq!(resolved.key(), task.key());
+    }
+
+    #[test]
+    fn resolves_custom_ids_case_insensitively() {
+        let mut engine = Engine::sample();
+        let key = engine
+            .execute(Command::CreateTask {
+                title: "Custom id lookup".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .expect("task created");
+        let task = engine.task(&key).unwrap().clone();
+        assert!(!task.custom_id.is_empty());
+        let resolved = resolve_task(&engine, &task.custom_id.to_lowercase()).unwrap();
         assert_eq!(resolved.key(), task.key());
     }
 }
