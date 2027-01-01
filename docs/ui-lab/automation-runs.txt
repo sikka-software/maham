@@ -7,6 +7,7 @@
 #       --workspace target/ui-lab/automation-workspace \
 #       --script docs/ui-lab/automation-runs.txt --out target/ui-lab/automation-runs
 resize 1440x900
+click "More"
 click "Automations"
 shot automations-empty
 click "New automation"
@@ -18,6 +19,7 @@ type "new task"
 key Enter
 type "Fix the login redirect"
 click "Create task"
+click "More"
 click "Automations"
 click "Recent runs for High new tasks"
 shot automation-run-history

@@ -45,7 +45,7 @@ pub use location::{field_display as location_display, LocationError, LocationVal
 pub use markdown::{parse_doc, parse_task, serialize_doc, serialize_task, MarkdownError};
 pub use model::{
     canonical_status_key, comment_mentions_person, day_delta, default_status_id, doc_copy_title,
-    doc_id_for, format_duration, is_valid_list_key, is_valid_list_name, is_valid_task_id,
+    doc_id_for, format_duration, format_rank, is_valid_list_key, is_valid_list_name, is_valid_task_id,
     list_folder, list_key, list_key_in, list_name, list_space, list_subfolder,
     normalize_assignee_estimates, normalize_assignee_points, normalize_assignees, normalize_tags,
     parse_duration, resolved_field_value, shift_date, slugify, split_list_key, split_task_key,
@@ -76,6 +76,6 @@ pub use view::{
     FolderMeta, FolderTemplate, ListMeta, ListTemplate, SavedFilter, SortSpec, SpaceMeta,
     SpaceTemplate, ViewConfig, ViewKind, ViewSettings, WorkspaceConfig, COL_ASSIGNEE,
     COL_CLOSED_AT, COL_COMMENTS, COL_CREATED_AT, COL_CREATED_BY, COL_CUSTOM_ID, COL_DUE_DATE,
-    COL_LIST, COL_PRIORITY, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS, COL_TASK_TYPE,
+    COL_LIST, COL_PRIORITY, COL_RANK, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS, COL_TASK_TYPE,
     COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME, COL_UPDATED_AT, COL_WATCHERS,
 };

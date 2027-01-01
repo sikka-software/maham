@@ -24,6 +24,7 @@ pub const COL_WATCHERS: &str = "watchers";
 pub const COL_STATUS: &str = "status";
 pub const COL_TASK_TYPE: &str = "task_type";
 pub const COL_PRIORITY: &str = "priority";
+pub const COL_RANK: &str = "rank";
 pub const COL_DUE_DATE: &str = "due_date";
 pub const COL_TAGS: &str = "tags";
 pub const COL_LIST: &str = "list";
@@ -991,7 +992,7 @@ pub struct FolderMeta {
 /// Current on-disk workspace schema version. Bump when a migration changes
 /// how fields are represented; additive serde-defaulted fields only need a
 /// version bump when older builds must not silently drop them.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// Everything that describes how a workspace is presented and extended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1181,10 +1182,60 @@ impl WorkspaceConfig {
     /// additive: v2 added forms, sprints, chat, Me Mode, space order, and
     /// per-view condition groups/manual order/everything/linked lists, all
     /// serde-defaulted, so a v1 file needs no rewriting beyond the version.
+    /// v3 shows the task ID column after Name so task IDs are visible by
+    /// default in every List and saved view.
     fn migrate(&mut self) {
         if self.version < 2 {
             // v1 → v2: new collections start empty via serde defaults.
             self.version = 2;
+        }
+        if self.version < 3 {
+            if let Some(column) = self
+                .columns
+                .iter_mut()
+                .find(|column| column.id == COL_CUSTOM_ID)
+            {
+                column.visible = true;
+            } else {
+                self.columns
+                    .push(ColumnConfig::new(COL_CUSTOM_ID, true, 110.0));
+            }
+            move_column_after_title(&mut self.columns, COL_CUSTOM_ID);
+            for view in &mut self.views {
+                if view.settings.columns.is_empty() {
+                    continue;
+                }
+                if let Some(column) = view
+                    .settings
+                    .columns
+                    .iter_mut()
+                    .find(|column| column.id == COL_CUSTOM_ID)
+                {
+                    column.visible = true;
+                } else {
+                    view.settings
+                        .columns
+                        .push(ColumnConfig::new(COL_CUSTOM_ID, true, 110.0));
+                }
+                move_column_after_title(&mut view.settings.columns, COL_CUSTOM_ID);
+            }
+            self.version = 3;
+        }
+        if self.version < 4 {
+            ensure_visible_column(&mut self.columns, COL_RANK, 96.0);
+            move_column_after_any(&mut self.columns, COL_RANK, &[COL_PRIORITY, COL_CUSTOM_ID, COL_TITLE]);
+            for view in &mut self.views {
+                if view.settings.columns.is_empty() {
+                    continue;
+                }
+                ensure_visible_column(&mut view.settings.columns, COL_RANK, 96.0);
+                move_column_after_any(
+                    &mut view.settings.columns,
+                    COL_RANK,
+                    &[COL_PRIORITY, COL_CUSTOM_ID, COL_TITLE],
+                );
+            }
+            self.version = 4;
         }
         self.version = SCHEMA_VERSION;
 
@@ -2069,6 +2120,8 @@ impl WorkspaceConfig {
         });
 
         let had_assignee = seen_columns.contains(COL_ASSIGNEE);
+        let had_custom_id = seen_columns.contains(COL_CUSTOM_ID);
+        let had_rank = seen_columns.contains(COL_RANK);
         let mut initial = default_columns();
         initial.retain(|column| !seen_columns.contains(&column.id));
         self.columns.extend(initial);
@@ -2089,6 +2142,16 @@ impl WorkspaceConfig {
                     .map_or(1, |index| index + 1);
                 self.columns.insert(target.min(self.columns.len()), column);
             }
+        }
+        if !had_custom_id {
+            move_column_after_title(&mut self.columns, COL_CUSTOM_ID);
+        }
+        if !had_rank {
+            move_column_after_any(
+                &mut self.columns,
+                COL_RANK,
+                &[COL_PRIORITY, COL_CUSTOM_ID, COL_TITLE],
+            );
         }
 
         // Existing saved views predate newly introduced built-in columns.
@@ -2864,6 +2927,7 @@ pub fn is_builtin_column(id: &str) -> bool {
             | COL_TIME_ESTIMATE
             | COL_SPRINT_POINTS
             | COL_CUSTOM_ID
+            | COL_RANK
             | COL_TRACKED_TIME
     )
 }
@@ -3084,14 +3148,44 @@ fn normalize_hex_color(raw: &str) -> String {
     }
 }
 
+fn move_column_after_title(columns: &mut Vec<ColumnConfig>, id: &str) {
+    move_column_after_any(columns, id, &[COL_TITLE]);
+}
+
+fn move_column_after_any(columns: &mut Vec<ColumnConfig>, id: &str, anchors: &[&str]) {
+    if let Some(index) = columns.iter().position(|column| column.id == id) {
+        let column = columns.remove(index);
+        let target = anchors
+            .iter()
+            .find_map(|anchor| {
+                columns
+                    .iter()
+                    .position(|column| column.id == *anchor)
+                    .map(|index| index + 1)
+            })
+            .unwrap_or(0);
+        columns.insert(target.min(columns.len()), column);
+    }
+}
+
+fn ensure_visible_column(columns: &mut Vec<ColumnConfig>, id: &str, width: f32) {
+    if let Some(column) = columns.iter_mut().find(|column| column.id == id) {
+        column.visible = true;
+    } else {
+        columns.push(ColumnConfig::new(id, true, width));
+    }
+}
+
 fn default_columns() -> Vec<ColumnConfig> {
-    // ClickUp's default List: Name, Assignee, Due date, Priority.
+    // ClickUp's default List: Name, ID, Assignee, Due date, Priority, Rank.
     vec![
         ColumnConfig::new(COL_TITLE, true, 340.0),
+        ColumnConfig::new(COL_CUSTOM_ID, true, 110.0),
         ColumnConfig::new(COL_ASSIGNEE, true, 160.0),
         ColumnConfig::new(COL_WATCHERS, false, 140.0),
         ColumnConfig::new(COL_DUE_DATE, true, 160.0),
         ColumnConfig::new(COL_PRIORITY, true, 160.0),
+        ColumnConfig::new(COL_RANK, true, 96.0),
         ColumnConfig::new(COL_STATUS, false, 132.0),
         ColumnConfig::new(COL_TASK_TYPE, false, 130.0),
         ColumnConfig::new(COL_COMMENTS, false, 100.0),
@@ -3103,7 +3197,6 @@ fn default_columns() -> Vec<ColumnConfig> {
         ColumnConfig::new(COL_CLOSED_AT, false, 132.0),
         ColumnConfig::new(COL_TIME_ESTIMATE, false, 116.0),
         ColumnConfig::new(COL_SPRINT_POINTS, false, 116.0),
-        ColumnConfig::new(COL_CUSTOM_ID, false, 110.0),
         ColumnConfig::new(COL_TRACKED_TIME, false, 112.0),
     ]
 }
@@ -3124,7 +3217,7 @@ mod tests {
     fn default_config_has_all_builtin_columns() {
         let config = WorkspaceConfig::default();
         assert_eq!(config.version, SCHEMA_VERSION);
-        assert_eq!(config.columns.len(), 18);
+        assert_eq!(config.columns.len(), 19);
         assert!(config
             .column(COL_TITLE)
             .is_some_and(|column| column.visible));
@@ -3152,6 +3245,22 @@ mod tests {
         assert!(config
             .column(COL_TASK_TYPE)
             .is_some_and(|column| !column.visible && column.width == 130.0));
+        assert!(config
+            .column(COL_CUSTOM_ID)
+            .is_some_and(|column| column.visible && column.width == 110.0));
+        assert_eq!(config.columns[1].id, COL_CUSTOM_ID);
+        assert!(config
+            .column(COL_RANK)
+            .is_some_and(|column| column.visible && column.width == 96.0));
+        assert_eq!(
+            config.columns.iter().position(|column| column.id == COL_RANK),
+            config
+                .columns
+                .iter()
+                .position(|column| column.id == COL_PRIORITY)
+                .map(|index| index + 1)
+        );
+        assert!(is_builtin_column(COL_RANK));
         assert!(is_builtin_column(COL_TASK_TYPE));
         assert_eq!(config.views.len(), 3);
         assert_eq!(next_view_name(&config.views, ViewKind::List), "List 2");
@@ -3426,6 +3535,100 @@ people:
         config.normalize();
         assert!(!config.views.iter().any(|view| view.id == "view-board"));
         assert_eq!(config.views.len(), 2);
+    }
+
+    #[test]
+    fn v2_config_shows_the_id_column_after_name_in_columns_and_views() {
+        let mut config = WorkspaceConfig::default();
+        config.version = 2;
+        for column in &mut config.columns {
+            if column.id == COL_CUSTOM_ID {
+                column.visible = false;
+            }
+        }
+        let moved = config
+            .columns
+            .iter()
+            .position(|column| column.id == COL_CUSTOM_ID)
+            .unwrap();
+        let column = config.columns.remove(moved);
+        config.columns.push(column);
+        for view in &mut config.views {
+            if let Some(column) = view
+                .settings
+                .columns
+                .iter_mut()
+                .find(|column| column.id == COL_CUSTOM_ID)
+            {
+                column.visible = false;
+            }
+        }
+
+        config.normalize();
+
+        assert_eq!(config.version, SCHEMA_VERSION);
+        assert_eq!(config.columns[0].id, COL_TITLE);
+        assert_eq!(config.columns[1].id, COL_CUSTOM_ID);
+        assert!(config.columns[1].visible);
+        for view in &config.views {
+            if view.settings.columns.is_empty() {
+                continue;
+            }
+            let index = view
+                .settings
+                .columns
+                .iter()
+                .position(|column| column.id == COL_CUSTOM_ID)
+                .expect("view keeps the ID column");
+            assert_eq!(index, 1);
+            assert!(view.settings.columns[index].visible);
+        }
+    }
+
+    #[test]
+    fn v3_config_adds_the_rank_column_after_priority() {
+        let mut config = WorkspaceConfig::default();
+        config.version = 3;
+        config.columns.retain(|column| column.id != COL_RANK);
+        let view = config
+            .views
+            .iter_mut()
+            .find(|view| view.id == "view-list")
+            .expect("default list view");
+        view.settings.columns = vec![
+            ColumnConfig::new(COL_TITLE, true, 340.0),
+            ColumnConfig::new(COL_PRIORITY, true, 160.0),
+            ColumnConfig::new(COL_STATUS, false, 132.0),
+        ];
+
+        config.normalize();
+
+        assert_eq!(config.version, SCHEMA_VERSION);
+        let global = config
+            .columns
+            .iter()
+            .position(|column| column.id == COL_RANK)
+            .expect("rank column exists");
+        let priority = config
+            .columns
+            .iter()
+            .position(|column| column.id == COL_PRIORITY)
+            .unwrap();
+        assert_eq!(global, priority + 1);
+        assert!(config.columns[global].visible);
+        let view = config
+            .views
+            .iter()
+            .find(|view| view.id == "view-list")
+            .unwrap();
+        let index = view
+            .settings
+            .columns
+            .iter()
+            .position(|column| column.id == COL_RANK)
+            .expect("view gets rank");
+        assert_eq!(index, 2);
+        assert!(view.settings.columns[index].visible);
     }
 
     #[test]

@@ -31,6 +31,27 @@ This runs `cargo build --release -p maham-desktop`, writes the portable zip, and
 then builds the NSIS installer. Pass `-SkipBuild` to reuse an existing release
 binary, or `-SkipInstaller` for the portable zip only.
 
+For day-to-day testing, the installed app at
+`%LOCALAPPDATA%\Programs\Maham\maham.exe` is the binary the Start menu and
+desktop shortcuts launch. Refresh it after any desktop change with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/sync-desktop.ps1
+```
+
+It builds the release desktop binary, replaces the installed `maham.exe`, and
+checks that both hashes match. Pass `-StopRunning` to close a running Maham
+first, or `-SkipBuild` to reinstall the existing release binary. If a restricted
+shell cannot write directly to the install folder, the script retries the copy
+in an elevated PowerShell process and still verifies the installed hash before
+reporting success. `scripts/sync-mcp.ps1` (and `scripts/sync-cli.ps1` for the
+terminal CLI) use the same install path; the MCP script retires a locked
+running executable so active agent sessions keep working while new sessions
+pick up the new binary.
+
+The running build's version is shown in the title bar (for example `v0.8.0`)
+and in Settings → About; Windows file properties carry the same product version.
+
 cargo-packager downloads NSIS 3.09 into its cache the first time.
 
 ### macOS

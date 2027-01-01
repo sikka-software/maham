@@ -1,6 +1,6 @@
 //! Headless application engine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -32,10 +32,7 @@ use crate::model::{
     GoalTargetKind, GoalUpdate, MergeOptions, Person, Recurrence, Status, StatusDef, Task, TaskKey,
     TaskPatch, TaskTemplate, TaskTypeDef, TrashEntry, Whiteboard,
 };
-use crate::rollup::{
-    direct_subtask_rollup, nested_subtask_rollup, parent_breadcrumb, ParentBreadcrumb,
-    SubtaskRollup,
-};
+use crate::rollup::{parent_breadcrumb, ParentBreadcrumb, SubtaskRollup};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsTaskStore;
 #[cfg(not(target_arch = "wasm32"))]
@@ -46,8 +43,8 @@ use crate::view::{
     ColumnConfig, FieldDef, FieldKind, FieldSpec, FolderMeta, FolderTemplate, ListMeta,
     ListTemplate, SavedFilter, SortSpec, SpaceMeta, SpaceTemplate, ViewConfig, ViewKind,
     ViewSettings, WorkspaceConfig, COL_CLOSED_AT, COL_CREATED_AT, COL_CREATED_BY, COL_CUSTOM_ID,
-    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS, COL_TASK_TYPE,
-    COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME, COL_UPDATED_AT,
+    COL_DUE_DATE, COL_LIST, COL_PRIORITY, COL_RANK, COL_SPRINT_POINTS, COL_STATUS, COL_TAGS,
+    COL_TASK_TYPE, COL_TIME_ESTIMATE, COL_TITLE, COL_TRACKED_TIME, COL_UPDATED_AT,
 };
 
 const WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -55,6 +52,52 @@ const MAX_TITLE_CHARS: usize = 300;
 
 /// Optional Space, folder, and list identity for a scoped definition.
 type DefinitionScope = (Option<String>, Option<String>, Option<String>);
+
+/// Derived subtask parent/child index reused across repeated rollup lookups
+/// in one engine revision. Built once per revision instead of scanning every
+/// task for each rendered row.
+struct RollupCache {
+    revision: u64,
+    task_count: usize,
+    known: HashSet<TaskKey>,
+    children: HashMap<TaskKey, Vec<(TaskKey, bool)>>,
+    direct: HashMap<TaskKey, SubtaskRollup>,
+    nested: HashMap<TaskKey, SubtaskRollup>,
+}
+
+struct TaskStatsCache {
+    revision: u64,
+    task_count: usize,
+    today: NaiveDate,
+    counts: Counts,
+    list_summaries: Vec<(String, usize)>,
+    inbox_count: usize,
+}
+
+impl RollupCache {
+    fn build(tasks: &[Task], revision: u64) -> Self {
+        let mut known = HashSet::with_capacity(tasks.len());
+        let mut children: HashMap<TaskKey, Vec<(TaskKey, bool)>> = HashMap::new();
+        for task in tasks {
+            let key = task.key();
+            known.insert(key.clone());
+            if task.archived {
+                continue;
+            }
+            if let Some(parent) = &task.parent {
+                children.entry(parent.clone()).or_default().push((key, task.is_done()));
+            }
+        }
+        Self {
+            revision,
+            task_count: tasks.len(),
+            known,
+            children,
+            direct: HashMap::new(),
+            nested: HashMap::new(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -193,7 +236,10 @@ pub struct Engine {
     manual_order: Vec<String>,
     everything_view: bool,
     integrity_issues: Vec<String>,
-    search_cache: std::cell::RefCell<Option<(u64, Vec<(String, String)>)>>,
+    search_cache: std::cell::RefCell<Option<(u64, Vec<(String, String, String)>)>>,
+    rollup_cache: std::cell::RefCell<Option<RollupCache>>,
+    task_index_cache: std::cell::RefCell<Option<(u64, usize, HashMap<TaskKey, usize>)>>,
+    stats_cache: std::cell::RefCell<Option<TaskStatsCache>>,
     list_filter: ListFilter,
     show_closed: bool,
     query: String,
@@ -256,6 +302,9 @@ impl Engine {
             everything_view: false,
             integrity_issues: Vec::new(),
             search_cache: std::cell::RefCell::new(None),
+            rollup_cache: std::cell::RefCell::new(None),
+            task_index_cache: std::cell::RefCell::new(None),
+            stats_cache: std::cell::RefCell::new(None),
             list_filter: ListFilter::Any,
             show_closed: true,
             query: String::new(),
@@ -320,6 +369,9 @@ impl Engine {
             everything_view: false,
             integrity_issues: Vec::new(),
             search_cache: std::cell::RefCell::new(None),
+            rollup_cache: std::cell::RefCell::new(None),
+            task_index_cache: std::cell::RefCell::new(None),
+            stats_cache: std::cell::RefCell::new(None),
             list_filter: ListFilter::Any,
             show_closed: true,
             query: String::new(),
@@ -409,6 +461,9 @@ impl Engine {
             everything_view: false,
             integrity_issues: Vec::new(),
             search_cache: std::cell::RefCell::new(None),
+            rollup_cache: std::cell::RefCell::new(None),
+            task_index_cache: std::cell::RefCell::new(None),
+            stats_cache: std::cell::RefCell::new(None),
             list_filter: ListFilter::Any,
             show_closed: true,
             query: String::new(),
@@ -846,28 +901,72 @@ impl Engine {
         self.config_error.as_deref()
     }
 
+    fn ensure_stats_cache<'a>(
+        slot: &'a mut Option<TaskStatsCache>,
+        tasks: &[Task],
+        lists: &[String],
+        revision: u64,
+        today: NaiveDate,
+    ) -> &'a TaskStatsCache {
+        if slot.as_ref().is_none_or(|cache| {
+            cache.revision != revision || cache.task_count != tasks.len() || cache.today != today
+        }) {
+            let mut by_list: HashMap<&str, usize> = HashMap::new();
+            let mut inbox_count = 0usize;
+            for task in tasks {
+                match task.list.as_deref() {
+                    Some(list) => *by_list.entry(list).or_default() += 1,
+                    None => inbox_count += 1,
+                }
+            }
+            let list_summaries = lists
+                .iter()
+                .map(|name| {
+                    (
+                        name.clone(),
+                        by_list.get(name.as_str()).copied().unwrap_or(0),
+                    )
+                })
+                .collect();
+            let counts = Counts::from_tasks(tasks.iter().filter(|task| !task.archived), today);
+            *slot = Some(TaskStatsCache {
+                revision,
+                task_count: tasks.len(),
+                today,
+                counts,
+                list_summaries,
+                inbox_count,
+            });
+        }
+        slot.as_ref().expect("stats cache just built")
+    }
+
     /// Task counts per list, in the same order as [`Engine::lists`].
     pub fn list_summaries(&self) -> Vec<(String, usize)> {
-        // One pass over tasks instead of one pass per list: the sidebar asks
-        // for this every frame and large workspaces have many lists.
-        let mut counts: std::collections::HashMap<&str, usize> =
-            std::collections::HashMap::new();
-        for task in &self.tasks {
-            if let Some(list) = task.list.as_deref() {
-                *counts.entry(list).or_default() += 1;
-            }
-        }
-        self.lists
-            .iter()
-            .map(|name| {
-                let count = counts.get(name.as_str()).copied().unwrap_or(0);
-                (name.clone(), count)
-            })
-            .collect()
+        // One pass over tasks instead of one pass per list, cached per revision:
+        // the sidebar asks for this every frame.
+        let mut slot = self.stats_cache.borrow_mut();
+        Self::ensure_stats_cache(
+            &mut slot,
+            &self.tasks,
+            &self.lists,
+            self.revision,
+            self.today(),
+        )
+        .list_summaries
+        .clone()
     }
 
     pub fn inbox_count(&self) -> usize {
-        self.tasks.iter().filter(|task| task.list.is_none()).count()
+        let mut slot = self.stats_cache.borrow_mut();
+        Self::ensure_stats_cache(
+            &mut slot,
+            &self.tasks,
+            &self.lists,
+            self.revision,
+            self.today(),
+        )
+        .inbox_count
     }
 
     pub fn filter(&self) -> Filter {
@@ -1173,6 +1272,35 @@ impl Engine {
     }
 
     pub fn task(&self, key: &str) -> Option<&Task> {
+        let mut slot = self.task_index_cache.borrow_mut();
+        if slot
+            .as_ref()
+            .is_none_or(|(revision, len, _)| *revision != self.revision || *len != self.tasks.len())
+        {
+            let index = self
+                .tasks
+                .iter()
+                .enumerate()
+                .map(|(position, task)| (task.key(), position))
+                .collect();
+            *slot = Some((self.revision, self.tasks.len(), index));
+        }
+        if let Some(position) = slot
+            .as_ref()
+            .and_then(|(_, _, index)| index.get(key))
+            .copied()
+        {
+            if self
+                .tasks
+                .get(position)
+                .is_some_and(|task| task.key() == key)
+            {
+                return Some(&self.tasks[position]);
+            }
+        }
+        // A command can reorder tasks before the revision bumps at the end of
+        // execute; fall back to a direct scan and let the next revision
+        // rebuild the index.
         self.tasks.iter().find(|task| task.key() == key)
     }
 
@@ -1219,7 +1347,8 @@ impl Engine {
     }
 
     /// Effective prefix for new tasks in `list`: the List's own prefix,
-    /// else its Space's, else the workspace default `MAHAM`.
+    /// else its Space's, else `INBOX` (list-less inbox captures keep their
+    /// own counter and never mint a project or legacy `MAHAM` id).
     fn id_prefix_for(&self, list: Option<&str>) -> String {
         let list_prefix = list
             .and_then(|list| {
@@ -1240,7 +1369,7 @@ impl Engine {
                         .and_then(|(_, meta)| meta.id_prefix.clone())
                 })
             })
-            .unwrap_or_else(|| "MAHAM".to_owned())
+            .unwrap_or_else(|| "INBOX".to_owned())
     }
 
     /// Stamps the next custom id (`PREFIX-N`) onto a freshly created task.
@@ -1393,12 +1522,75 @@ impl Engine {
 
     /// Direct subtask completion for a task, ignoring archived children.
     pub fn subtask_rollup(&self, key: &str) -> SubtaskRollup {
-        direct_subtask_rollup(&self.tasks, key)
+        let mut cache = self.rollup_cache.borrow_mut();
+        let cache = Self::ensure_rollup_cache(&mut cache, &self.tasks, self.revision);
+        if let Some(&rollup) = cache.direct.get(key) {
+            return rollup;
+        }
+        let rollup = if !cache.known.contains(key) {
+            SubtaskRollup::EMPTY
+        } else {
+            let mut rollup = SubtaskRollup::EMPTY;
+            if let Some(kids) = cache.children.get(key) {
+                for (_, done) in kids {
+                    rollup.total += 1;
+                    if *done {
+                        rollup.completed += 1;
+                    }
+                }
+            }
+            rollup
+        };
+        cache.direct.insert(key.to_owned(), rollup);
+        rollup
     }
 
     /// Subtask completion across every non-archived descendant.
     pub fn nested_subtask_rollup(&self, key: &str) -> SubtaskRollup {
-        nested_subtask_rollup(&self.tasks, key)
+        let mut cache = self.rollup_cache.borrow_mut();
+        let cache = Self::ensure_rollup_cache(&mut cache, &self.tasks, self.revision);
+        if let Some(&rollup) = cache.nested.get(key) {
+            return rollup;
+        }
+        let rollup = if !cache.known.contains(key) {
+            SubtaskRollup::EMPTY
+        } else {
+            let mut visited = HashSet::from([key.to_owned()]);
+            let mut stack = vec![key.to_owned()];
+            let mut rollup = SubtaskRollup::EMPTY;
+            while let Some(current) = stack.pop() {
+                let Some(kids) = cache.children.get(&current) else {
+                    continue;
+                };
+                for (child_key, done) in kids {
+                    if !visited.insert(child_key.clone()) {
+                        continue;
+                    }
+                    rollup.total += 1;
+                    if *done {
+                        rollup.completed += 1;
+                    }
+                    stack.push(child_key.clone());
+                }
+            }
+            rollup
+        };
+        cache.nested.insert(key.to_owned(), rollup);
+        rollup
+    }
+
+    fn ensure_rollup_cache<'a>(
+        slot: &'a mut Option<RollupCache>,
+        tasks: &[Task],
+        revision: u64,
+    ) -> &'a mut RollupCache {
+        if slot
+            .as_ref()
+            .is_none_or(|cache| cache.revision != revision || cache.task_count != tasks.len())
+        {
+            *slot = Some(RollupCache::build(tasks, revision));
+        }
+        slot.as_mut().expect("rollup cache just built")
     }
 
     /// Root-first parent chain for the task panel breadcrumb.
@@ -1474,12 +1666,13 @@ impl Engine {
                     .as_ref()
                     .is_none_or(|(cached, _)| *cached != fingerprint)
                 {
-                    let corpus: Vec<(String, String)> = self
+                    let corpus: Vec<(String, String, String)> = self
                         .tasks
                         .iter()
                         .map(|task| {
                             (
                                 task.title.to_lowercase(),
+                                task.body.to_lowercase(),
                                 crate::search::task_haystack(task),
                             )
                         })
@@ -1557,10 +1750,15 @@ impl Engine {
 
     pub fn counts(&self) -> Counts {
         let today = self.today();
-        Counts::from_tasks(
-            self.tasks.iter().filter(|task| !task.archived),
+        let mut slot = self.stats_cache.borrow_mut();
+        Self::ensure_stats_cache(
+            &mut slot,
+            &self.tasks,
+            &self.lists,
+            self.revision,
             today,
         )
+        .counts
     }
 
     /// Counts restricted to the active list scope, for headers.
@@ -1632,15 +1830,35 @@ impl Engine {
 
     /// Opens a native workspace folder, creating it (and `tasks/`) if needed.
     pub fn open_workspace(&mut self, path: PathBuf) -> Result<Outcome, EngineError> {
+        self.open_workspace_with_lock(path, true)
+    }
+
+    /// Opens a native workspace for a long-lived adapter without taking the
+    /// exclusive workspace lock. Callers should reopen (or refresh) from disk
+    /// before each operation so task files stay the source of truth across
+    /// processes, including alongside the desktop app.
+    pub fn open_shared_workspace(&mut self, path: PathBuf) -> Result<Outcome, EngineError> {
+        self.open_workspace_with_lock(path, false)
+    }
+
+    fn open_workspace_with_lock(
+        &mut self,
+        path: PathBuf,
+        exclusive_lock: bool,
+    ) -> Result<Outcome, EngineError> {
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = path;
+            let _ = (path, exclusive_lock);
             return Err(EngineError::UnsupportedOnWeb);
         }
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut store = FsTaskStore::open(path)?;
+            let mut store = if exclusive_lock {
+                FsTaskStore::open(path)?
+            } else {
+                FsTaskStore::open_shared(path)?
+            };
             let mut tasks = store.list_tasks()?;
             let mut trash = store.list_trash()?;
             let mut lists = store.list_lists()?;
@@ -1717,6 +1935,15 @@ impl Engine {
         }
     }
 
+    /// True while a watched file change is waiting out the debounce window.
+    ///
+    /// The UI uses this to repaint sooner so an external edit (git sync, CLI
+    /// or MCP write) shows up within the debounce delay instead of waiting for
+    /// the idle repaint interval.
+    pub fn watch_reload_pending(&self) -> bool {
+        self.watch_pending.is_some()
+    }
+
     /// Non-blocking background pump: Git results and external file edits.
     /// Call once per UI frame.
     pub fn poll(&mut self) {
@@ -1728,11 +1955,16 @@ impl Engine {
                 changed = true;
             }
         }
-        if changed {
-            self.watch_pending = Some(Instant::now());
+        // Coalesce a burst of file events into one reload: the window opens on
+        // the first event and is NOT pushed back by later ones, so a git
+        // checkout or a script touching many notes triggers a single reload at
+        // the deadline instead of one reload per event (or none at all while
+        // the burst keeps resetting the timer).
+        if changed && self.watch_pending.is_none() {
+            self.watch_pending = Some(Instant::now() + WATCH_DEBOUNCE);
         }
-        if let Some(since) = self.watch_pending {
-            if since.elapsed() >= WATCH_DEBOUNCE {
+        if let Some(deadline) = self.watch_pending {
+            if Instant::now() >= deadline {
                 self.watch_pending = None;
                 let _ = self.reload_from_store(false);
             }
@@ -1750,6 +1982,9 @@ impl Engine {
         let _ = self.process_scheduled_automations();
         let _ = self.process_scheduled_comments();
         let pending = self.prepare_audit(&command);
+        // Selecting a task only changes which row is highlighted; it must not
+        // invalidate caches for the visible task list in large workspaces.
+        let affects_view = !matches!(&command, Command::SelectTask { .. });
         let result = match self.dispatch(command) {
             Ok(outcome) => {
                 if let Some(pending) = pending {
@@ -1759,7 +1994,9 @@ impl Engine {
             }
             Err(err) => Err(err),
         };
-        self.bump_revision();
+        if affects_view {
+            self.bump_revision();
+        }
         result
     }
 
@@ -8089,6 +8326,13 @@ impl Engine {
         let mut task = self.tasks[index].clone();
         let previous = task.clone();
         let was_done = task.is_done();
+        if let Some(Some(rank)) = patch.rank {
+            if !rank.is_finite() {
+                return Err(EngineError::InvalidTask(
+                    "Rank must be a finite number".to_owned(),
+                ));
+            }
+        }
         task.apply_patch(&patch);
         validate_title(&task.title)?;
         if let (Some(start), Some(due)) = (task.start_date, task.due_date) {
@@ -16554,6 +16798,9 @@ fn compare_single_column(
             descending,
         );
     }
+    if sort.column == COL_RANK {
+        return compare_optional(a.rank.as_ref(), b.rank.as_ref(), |a, b| a.total_cmp(b), descending);
+    }
     if let Some(field) =
         crate::view::field_id_from_column(&sort.column).and_then(|id| config.field(id))
     {
@@ -22438,11 +22685,11 @@ mod tests {
                 .created
                 .unwrap()
         };
-        // Inbox tasks get the default prefix with their own sequence.
+        // Inbox tasks get the INBOX prefix with their own sequence.
         let inbox_a = make(&mut engine, "Inbox A", None);
         let inbox_b = make(&mut engine, "Inbox B", None);
-        assert_eq!(engine.task(&inbox_a).unwrap().custom_id, "MAHAM-1");
-        assert_eq!(engine.task(&inbox_b).unwrap().custom_id, "MAHAM-2");
+        assert_eq!(engine.task(&inbox_a).unwrap().custom_id, "INBOX-1");
+        assert_eq!(engine.task(&inbox_b).unwrap().custom_id, "INBOX-2");
 
         // A Space with a prefix sequences independently.
         engine
@@ -22514,7 +22761,7 @@ mod tests {
             .execute(Command::DeleteTask { key: inbox_b })
             .unwrap();
         let inbox_c = make(&mut engine, "Inbox C", None);
-        assert_eq!(engine.task(&inbox_c).unwrap().custom_id, "MAHAM-3");
+        assert_eq!(engine.task(&inbox_c).unwrap().custom_id, "INBOX-3");
 
         // Counters persist across reload; legacy files parse empty.
         let mut reopened = Engine::new();
@@ -22532,6 +22779,147 @@ mod tests {
         let legacy = "---\nid: \"legacy-task\"\ntitle: \"Legacy\"\nstatus: \"todo\"\npriority: \"normal\"\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody.\n";
         let parsed = crate::markdown::parse_task(legacy, "legacy-task").unwrap();
         assert_eq!(parsed.custom_id, "");
+    }
+
+    #[test]
+    fn inbox_tasks_mint_inbox_prefix_from_their_own_counter() {
+        let (mut engine, dir) = engine_with_temp_workspace();
+        let make = |engine: &mut Engine, title: &str, list: Option<&str>| {
+            engine
+                .execute(Command::CreateTask {
+                    title: title.to_owned(),
+                    list: list.map(str::to_owned),
+                })
+                .unwrap()
+                .created
+                .unwrap()
+        };
+
+        let inbox_a = make(&mut engine, "Inbox A", None);
+        let inbox_b = make(&mut engine, "Inbox B", None);
+        assert_eq!(engine.task(&inbox_a).unwrap().custom_id, "INBOX-1");
+        assert_eq!(engine.task(&inbox_b).unwrap().custom_id, "INBOX-2");
+        assert!(engine
+            .tasks
+            .iter()
+            .all(|task| !task.custom_id.starts_with("MAHAM")));
+        assert_eq!(engine.config().id_sequences.get("INBOX"), Some(&2));
+        assert!(!engine.config().id_sequences.contains_key("MAHAM"));
+
+        // A product List/Space mints its own prefix from the Space counter
+        // without moving the INBOX counter.
+        engine
+            .execute(Command::CreateSpace {
+                name: "Sikka".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetSpaceMeta {
+                space: "Sikka".to_owned(),
+                description: String::new(),
+                color: String::new(),
+                icon: String::new(),
+                id_prefix: Some("SIKKA".to_owned()),
+                default_view: None,
+                view_order: Vec::new(),
+                required_views: Vec::new(),
+                default_task_type: None,
+                required_fields: Vec::new(),
+                field_order: Vec::new(),
+                hidden_fields: Vec::new(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateFolder {
+                space: "Sikka".to_owned(),
+                name: "Products".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Sikka".to_owned(),
+                folder: Some("Products".to_owned()),
+                name: "Lazim".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::CreateList {
+                space: "Sikka".to_owned(),
+                folder: Some("Products".to_owned()),
+                name: "Maham".to_owned(),
+            })
+            .unwrap();
+        engine
+            .execute(Command::SetListMeta {
+                list: "Sikka/Products/Maham".to_owned(),
+                meta: ListMeta {
+                    id_prefix: Some("MAHAMAPP".to_owned()),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let space_task = make(&mut engine, "Space fallback", Some("Sikka/Products/Lazim"));
+        let list_task = make(&mut engine, "List prefix", Some("Sikka/Products/Maham"));
+        assert_eq!(engine.task(&space_task).unwrap().custom_id, "SIKKA-1");
+        assert_eq!(engine.task(&list_task).unwrap().custom_id, "MAHAMAPP-2");
+        assert_eq!(engine.config().id_sequences.get("INBOX"), Some(&2));
+        assert_eq!(engine.config().id_sequences.get("Sikka"), Some(&2));
+        assert_eq!(engine.task(&inbox_a).unwrap().custom_id, "INBOX-1");
+        assert_eq!(engine.task(&inbox_b).unwrap().custom_id, "INBOX-2");
+
+        // The INBOX counter persists across reloads.
+        let mut reopened = Engine::new();
+        reopened.open_workspace(dir.path().to_path_buf()).unwrap();
+        let inbox_c = make(&mut reopened, "Inbox C", None);
+        assert_eq!(reopened.task(&inbox_c).unwrap().custom_id, "INBOX-3");
+        assert_eq!(reopened.task(&inbox_a).unwrap().custom_id, "INBOX-1");
+        assert_eq!(reopened.task(&inbox_b).unwrap().custom_id, "INBOX-2");
+        assert_eq!(reopened.task(&space_task).unwrap().custom_id, "SIKKA-1");
+        assert_eq!(reopened.task(&list_task).unwrap().custom_id, "MAHAMAPP-2");
+    }
+
+    #[test]
+    fn legacy_maham_ids_survive_and_inbox_starts_a_fresh_counter() {
+        let dir = crate::test_support::tempdir();
+        let tasks_dir = dir.path().join("tasks");
+        std::fs::create_dir_all(&tasks_dir).unwrap();
+        let mut config = crate::view::WorkspaceConfig::default();
+        config.id_sequences.insert("MAHAM".to_owned(), 2);
+        std::fs::write(
+            tasks_dir.join(".maham.yaml"),
+            serde_yaml_ng::to_string(&config).unwrap(),
+        )
+        .unwrap();
+        for (id, custom_id, title) in [
+            ("legacy-inbox-a", "MAHAM-1", "Legacy inbox A"),
+            ("legacy-inbox-b", "MAHAM-2", "Legacy inbox B"),
+        ] {
+            let markdown = format!(
+                "---\nid: \"{id}\"\ntitle: \"{title}\"\nstatus: \"todo\"\npriority: \"normal\"\ncreated_at: \"2026-01-01T00:00:00Z\"\ncustom_id: \"{custom_id}\"\n---\nBody.\n"
+            );
+            std::fs::write(tasks_dir.join(format!("{id}.md")), markdown).unwrap();
+        }
+
+        let mut engine = Engine::new();
+        engine.open_workspace(dir.path().to_path_buf()).unwrap();
+        assert_eq!(engine.task("legacy-inbox-a").unwrap().custom_id, "MAHAM-1");
+        assert_eq!(engine.task("legacy-inbox-b").unwrap().custom_id, "MAHAM-2");
+
+        let created = engine
+            .execute(Command::CreateTask {
+                title: "New inbox capture".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        assert_eq!(engine.task(&created).unwrap().custom_id, "INBOX-1");
+        // Existing MAHAM ids are untouched; the legacy counter is kept but
+        // no longer drives inbox captures.
+        assert_eq!(engine.task("legacy-inbox-a").unwrap().custom_id, "MAHAM-1");
+        assert_eq!(engine.task("legacy-inbox-b").unwrap().custom_id, "MAHAM-2");
+        assert_eq!(engine.config().id_sequences.get("MAHAM"), Some(&2));
+        assert_eq!(engine.config().id_sequences.get("INBOX"), Some(&1));
     }
 
     #[test]
@@ -30325,6 +30713,95 @@ conditions:
                 .unwrap()
                 .join(".maham-backups")
         );
+    }
+
+    #[test]
+    fn rank_patch_round_trips_validates_and_sorts_by_rank() {
+        let (mut engine, _dir) = engine_with_temp_workspace();
+        let a = engine
+            .execute(Command::CreateTask {
+                title: "Lower rank".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        let b = engine
+            .execute(Command::CreateTask {
+                title: "Higher rank".to_owned(),
+                list: None,
+            })
+            .unwrap()
+            .created
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: a.clone(),
+                patch: TaskPatch {
+                    rank: Some(Some(10.0)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        engine
+            .execute(Command::UpdateTask {
+                key: b.clone(),
+                patch: TaskPatch {
+                    rank: Some(Some(25.5)),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(engine.task(&a).unwrap().rank, Some(10.0));
+        assert_eq!(engine.task(&b).unwrap().rank, Some(25.5));
+        let markdown = engine.render_task_markdown(&b).unwrap();
+        assert!(markdown.contains("rank: 25.5"));
+        assert!(engine
+            .task(&b)
+            .unwrap()
+            .activity
+            .iter()
+            .any(|entry| entry.kind == "rank"));
+
+        engine
+            .execute(Command::SetSort {
+                column: Some("rank".to_owned()),
+                descending: true,
+                then_by: Vec::new(),
+            })
+            .unwrap();
+        let visible = engine.visible_tasks();
+        assert_eq!(visible[0].key(), b);
+        engine
+            .execute(Command::SetSort {
+                column: Some("rank".to_owned()),
+                descending: false,
+                then_by: Vec::new(),
+            })
+            .unwrap();
+        let visible = engine.visible_tasks();
+        assert_eq!(visible[0].key(), a);
+
+        engine
+            .execute(Command::UpdateTask {
+                key: a.clone(),
+                patch: TaskPatch {
+                    rank: Some(None),
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(engine.task(&a).unwrap().rank, None);
+        let error = engine
+            .execute(Command::UpdateTask {
+                key: b.clone(),
+                patch: TaskPatch {
+                    rank: Some(Some(f64::NAN)),
+                    ..Default::default()
+                },
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("finite"));
     }
 
     #[test]

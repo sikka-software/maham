@@ -40,6 +40,8 @@ struct Frontmatter {
     #[serde(default)]
     priority: Priority,
     #[serde(default)]
+    rank: Option<f64>,
+    #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
     assignees: Vec<String>,
@@ -854,6 +856,7 @@ pub fn parse_task(source: &str, fallback_id: &str) -> Result<Task, MarkdownError
         status_color,
         task_type: frontmatter.task_type,
         priority: frontmatter.priority,
+        rank: frontmatter.rank.filter(|value| value.is_finite()),
         tags: normalize_tags(frontmatter.tags),
         assignees: normalize_assignees(frontmatter.assignees),
         watchers: normalize_assignees(frontmatter.watchers),
@@ -949,6 +952,9 @@ pub fn serialize_task(task: &Task) -> String {
         let _ = writeln!(out, "task_type: {}", yaml_string(&task.task_type));
     }
     let _ = writeln!(out, "priority: {}", yaml_string(task.priority.as_str()));
+    if let Some(rank) = task.rank.filter(|value| value.is_finite()) {
+        let _ = writeln!(out, "rank: {}", crate::model::format_rank(rank));
+    }
     if task.archived {
         out.push_str("archived: true\n");
     }
@@ -1664,6 +1670,22 @@ mod tests {
         assert_eq!(parsed.activity.len(), 1);
         assert_eq!(parsed.activity[0].kind, "status");
         assert_eq!(parsed.activity[0].message, "changed status");
+    }
+
+    #[test]
+    fn round_trips_numeric_rank() {
+        let mut task = sample();
+        task.rank = Some(12.5);
+        let text = serialize_task(&task);
+        assert!(text.contains("rank: 12.5"));
+        let parsed = parse_task(&text, &task.id).unwrap();
+        assert_eq!(parsed.rank, Some(12.5));
+
+        task.rank = Some(42.0);
+        let text = serialize_task(&task);
+        assert!(text.contains("rank: 42"));
+        let parsed = parse_task(&text, &task.id).unwrap();
+        assert_eq!(parsed.rank, Some(42.0));
     }
 
     #[test]

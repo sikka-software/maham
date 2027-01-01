@@ -7,6 +7,7 @@
 #       --workspace target/ui-lab/certification-workspace `
 #       --script docs/ui-lab/certification-batch.txt --out target/ui-lab/certification-batch
 resize 1920x1040
+click "Home"
 shot home
 click "Spaces"
 shot spaces-sidebar
@@ -19,12 +20,15 @@ click "Docs"
 shot docs
 click "Dashboard"
 shot dashboard
+click "More"
 click "Whiteboards"
 shot whiteboards
 click "Forms"
 shot forms
+click "More"
 click "Chat"
 shot chat
+click "More"
 click "Sprints"
 shot sprints
 hotkey ctrl+k

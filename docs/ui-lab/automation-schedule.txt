@@ -4,6 +4,7 @@
 #   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 #       --script docs/ui-lab/automation-schedule.txt --out target/ui-lab/automation-schedule
 resize 1440x900
+click "More"
 click "Automations"
 click "New automation"
 type "Daily tagger"

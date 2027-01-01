@@ -7,33 +7,55 @@
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use maham_engine::{
-    Command, Engine, FieldKind, FieldSpec, FieldValue, Goal, GoalPatch, Priority, SearchFilters,
-    Task, TaskKey, TaskPatch,
+    Command, Doc, Engine, FieldKind, FieldSpec, FieldValue, GoalPatch, Outcome, Priority,
+    SearchFilters, Task, TaskKey, TaskPatch,
 };
 use serde_json::{json, Value};
 
 pub struct Server {
-    engine: Engine,
-    workspace_error: Option<String>,
+    pub(crate) engine: Engine,
+    pub(crate) workspace_error: Option<String>,
+    pub(crate) workspace_root: Option<PathBuf>,
 }
 
 impl Server {
     pub fn new(root: Option<PathBuf>) -> Self {
         let mut engine = Engine::new();
-        let workspace_error = match root {
-            Some(root) => engine
-                .execute(Command::OpenWorkspace { path: root })
-                .err()
-                .map(|error| error.to_string()),
-            None => Some(
-                "No workspace found. Pass --workspace <path> or set MAHAM_WORKSPACE.".to_owned(),
+        let (workspace_root, workspace_error) = match root {
+            Some(root) => {
+                let error = engine
+                    .open_shared_workspace(root.clone())
+                    .err()
+                    .map(|error| error.to_string());
+                (Some(root), error)
+            }
+            None => (
+                None,
+                Some(
+                    "No workspace found. Pass --workspace <path> or set MAHAM_WORKSPACE.".to_owned(),
+                ),
             ),
         };
         Self {
             engine,
             workspace_error,
+            workspace_root,
+        }
+    }
+
+    /// Reopens the workspace from disk before each MCP operation so the server
+    /// always acts on the files as they are now, including edits made by the
+    /// desktop app or another MCP/CLI process. Uses the shared store so the
+    /// server never holds the exclusive workspace lock between calls.
+    pub(crate) fn refresh_workspace(&mut self) {
+        let Some(root) = self.workspace_root.clone() else {
+            return;
+        };
+        match self.engine.open_shared_workspace(root) {
+            Ok(_) => self.workspace_error = None,
+            Err(error) => self.workspace_error = Some(error.to_string()),
         }
     }
 
@@ -73,6 +95,7 @@ impl Server {
             "tools/list" => Some(ok_response(id, json!({ "tools": tool_definitions() }))),
             "tools/call" => Some(self.tools_call(id, &params)),
             "resources/list" => Some(ok_response(id, self.resources_list())),
+            "resources/templates/list" => Some(ok_response(id, self.resources_templates_list())),
             "resources/read" => Some(self.resources_read(id, &params)),
             "prompts/list" => Some(ok_response(id, json!({ "prompts": [] }))),
             "logging/setLevel" => Some(ok_response(id, json!({}))),
@@ -95,14 +118,14 @@ impl Server {
         json!({
             "protocolVersion": protocol,
             "capabilities": {
-                "tools": {},
-                "resources": {}
+                "tools": { "listChanged": false },
+                "resources": { "subscribe": false, "listChanged": false }
             },
             "serverInfo": {
                 "name": "maham",
                 "version": env!("CARGO_PKG_VERSION")
             },
-            "instructions": "Local-first Maham task manager. All reads and writes stay on this machine and go through the Maham engine."
+            "instructions": "Local-first Maham task manager. All reads and writes stay on this machine and go through the Maham engine. Read tools first (workspace_summary, lists_list, statuses_list, task_types_list, people_list, fields_list), then write with task_create, tasks_create, task_update, tasks_update, and the structure tools. A task 'key' accepts the full key (list/id), the task id, or the task's custom_id (for example KUTUL-5052)."
         })
     }
 
@@ -114,17 +137,20 @@ impl Server {
             .get("arguments")
             .cloned()
             .unwrap_or_else(|| json!({}));
+        self.refresh_workspace();
         match self.call_tool(name, &arguments) {
-            Ok(value) => ok_response(
-                id,
-                json!({
-                    "content": [{
-                        "type": "text",
-                        "text": serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string())
-                    }],
+            Ok(value) => {
+                let text =
+                    serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+                let mut result = json!({
+                    "content": [{ "type": "text", "text": text }],
                     "isError": false
-                }),
-            ),
+                });
+                if value.is_object() {
+                    result["structuredContent"] = value;
+                }
+                ok_response(id, result)
+            }
             Err(error) => ok_response(
                 id,
                 json!({
@@ -167,24 +193,30 @@ impl Server {
             "field_add" => self.field_add(args),
             "field_delete" => self.field_delete(args),
             "search" => self.search(args),
-            "docs_list" => self.docs_list(),
+            "docs_list" => self.docs_list(args),
             "doc_get" => self.doc_get(args),
-            other => Err(format!("Unknown tool: {other}")),
+            other => self.call_extra_tool(other, args),
         }
     }
 
-    fn engine(&self) -> Result<&Engine, String> {
+    pub(crate) fn engine(&self) -> Result<&Engine, String> {
         if let Some(error) = &self.workspace_error {
             return Err(error.clone());
         }
         Ok(&self.engine)
     }
 
-    fn engine_mut(&mut self) -> Result<&mut Engine, String> {
+    pub(crate) fn engine_mut(&mut self) -> Result<&mut Engine, String> {
         if let Some(error) = &self.workspace_error {
             return Err(error.clone());
         }
         Ok(&mut self.engine)
+    }
+
+    pub(crate) fn execute(&mut self, command: Command) -> Result<Outcome, String> {
+        self.engine_mut()?
+            .execute(command)
+            .map_err(|error| error.to_string())
     }
 
     fn workspace_summary(&self) -> Result<Value, String> {
@@ -252,18 +284,9 @@ impl Server {
     fn lists_list(&self) -> Result<Value, String> {
         let engine = self.engine()?;
         let lists: Vec<Value> = engine
-            .list_summaries()
-            .into_iter()
-            .map(|(identity, count)| {
-                json!({
-                    "identity": identity,
-                    "name": maham_engine::list_name(&identity),
-                    "space": maham_engine::list_space(&identity),
-                    "folder": maham_engine::list_folder(&identity),
-                    "subfolder": maham_engine::list_subfolder(&identity),
-                    "tasks": count
-                })
-            })
+            .lists()
+            .iter()
+            .map(|identity| crate::extra::list_entry(engine, identity))
             .collect();
         Ok(json!({ "lists": lists, "count": lists.len() }))
     }
@@ -273,9 +296,30 @@ impl Server {
         let list_filter = optional_string(args, "list");
         let status_filter = optional_string(args, "status");
         let assignee_filter = optional_string(args, "assignee");
+        let tag_filter = optional_string(args, "tag");
+        let task_type_filter = optional_string(args, "task_type");
+        let space_filter = optional_string(args, "space");
+        let folder_filter = optional_string(args, "folder");
+        let parent_filter = optional_string(args, "parent");
         let query = optional_string(args, "query").map(|query| query.to_lowercase());
+        let priority_filter = match optional_string(args, "priority") {
+            Some(raw) => Some(parse_priority(raw)?),
+            None => None,
+        };
+        let due_before = match optional_string(args, "due_before") {
+            Some(raw) => parse_optional_date(&json!(raw), "due_before")?,
+            None => None,
+        };
+        let due_after = match optional_string(args, "due_after") {
+            Some(raw) => parse_optional_date(&json!(raw), "due_after")?,
+            None => None,
+        };
         let include_archived = args
             .get("include_archived")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let top_level_only = args
+            .get("top_level_only")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let limit = args
@@ -283,6 +327,53 @@ impl Server {
             .and_then(Value::as_u64)
             .unwrap_or(50)
             .clamp(1, 500) as usize;
+        let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let sort = optional_string(args, "sort")
+            .unwrap_or("due")
+            .to_ascii_lowercase();
+        if !matches!(
+            sort.as_str(),
+            "due" | "title" | "priority" | "rank" | "created" | "status"
+        ) {
+            return Err(format!(
+                "Unknown sort '{sort}' (use due, title, priority, rank, created, or status)."
+            ));
+        }
+        let descending = args
+            .get("descending")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let parent_key = match parent_filter {
+            None => None,
+            Some(raw)
+                if matches!(
+                    raw.to_ascii_lowercase().as_str(),
+                    "none" | "top" | "top-level" | "null"
+                ) =>
+            {
+                Some(String::new())
+            }
+            Some(raw) => Some(resolve_task(engine, raw)?.key()),
+        };
+        let task_type_canonical: Option<String> = task_type_filter.map(|raw| {
+            engine
+                .config()
+                .task_types
+                .iter()
+                .find(|candidate| {
+                    candidate.id.eq_ignore_ascii_case(raw)
+                        || candidate.name.eq_ignore_ascii_case(raw)
+                })
+                .map(|candidate| candidate.id.clone())
+                .unwrap_or_else(|| raw.to_owned())
+        });
+        let priority_rank = |priority: Priority| match priority {
+            Priority::Urgent => 4,
+            Priority::High => 3,
+            Priority::Normal => 2,
+            Priority::Low => 1,
+            Priority::None => 0,
+        };
         let mut tasks: Vec<&Task> = engine
             .tasks()
             .iter()
@@ -309,19 +400,107 @@ impl Server {
                 })
             })
             .filter(|task| {
+                tag_filter.is_none_or(|filter| {
+                    task.tags
+                        .iter()
+                        .any(|tag| tag.eq_ignore_ascii_case(filter))
+                })
+            })
+            .filter(|task| {
+                task_type_canonical.as_deref().is_none_or(|filter| {
+                    task.task_type.eq_ignore_ascii_case(filter)
+                })
+            })
+            .filter(|task| {
+                space_filter.is_none_or(|filter| {
+                    task.list
+                        .as_deref()
+                        .and_then(maham_engine::list_space)
+                        .is_some_and(|space| space.eq_ignore_ascii_case(filter))
+                })
+            })
+            .filter(|task| {
+                folder_filter.is_none_or(|filter| {
+                    task.list.as_deref().is_some_and(|list| {
+                        let Some(space) = maham_engine::list_space(list) else {
+                            return false;
+                        };
+                        let Some(folder) = maham_engine::list_folder(list) else {
+                            return false;
+                        };
+                        folder.eq_ignore_ascii_case(filter)
+                            || format!("{space}/{folder}").eq_ignore_ascii_case(filter)
+                    })
+                })
+            })
+            .filter(|task| {
+                if top_level_only {
+                    return task.parent.is_none();
+                }
+                parent_key.as_deref().is_none_or(|parent| {
+                    if parent.is_empty() {
+                        task.parent.is_none()
+                    } else {
+                        task.parent.as_deref() == Some(parent)
+                    }
+                })
+            })
+            .filter(|task| {
+                priority_filter.is_none_or(|priority| {
+                    priority_rank(task.priority) == priority_rank(priority)
+                })
+            })
+            .filter(|task| {
+                due_before.is_none_or(|date| task.due_date.is_some_and(|due| due <= date))
+            })
+            .filter(|task| {
+                due_after.is_none_or(|date| task.due_date.is_some_and(|due| due >= date))
+            })
+            .filter(|task| {
                 query.as_deref().is_none_or(|query| {
                     task.title.to_lowercase().contains(query)
                         || task.body.to_lowercase().contains(query)
                 })
             })
             .collect();
-        tasks.sort_by_key(|task| task.due_date);
+        tasks.sort_by(|a, b| {
+            let ordering = match sort.as_str() {
+                "title" => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
+                "priority" => {
+                    priority_rank(b.priority).cmp(&priority_rank(a.priority))
+                }
+                "rank" => match (a.rank, b.rank) {
+                    (Some(left), Some(right)) => left.total_cmp(&right),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                },
+                "created" => a.created_at.cmp(&b.created_at),
+                "status" => (a.status_kind as u8, a.status_name.to_lowercase())
+                    .cmp(&(b.status_kind as u8, b.status_name.to_lowercase())),
+                _ => match (a.due_date, b.due_date) {
+                    (Some(left), Some(right)) => left.cmp(&right),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                },
+            };
+            ordering
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+                .then_with(|| a.key().cmp(&b.key()))
+        });
+        if descending {
+            tasks.reverse();
+        }
         let total = tasks.len();
-        tasks.truncate(limit);
+        let page: Vec<&Task> = tasks.into_iter().skip(offset).take(limit).collect();
         Ok(json!({
-            "tasks": tasks.iter().map(|task| task_summary(task)).collect::<Vec<_>>(),
-            "count": tasks.len(),
-            "total": total
+            "tasks": page.iter().map(|task| task_summary(task)).collect::<Vec<_>>(),
+            "count": page.len(),
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "has_more": offset + page.len() < total
         }))
     }
 
@@ -329,38 +508,70 @@ impl Server {
         let engine = self.engine()?;
         let key = required_string(args, "key")?;
         let task = resolve_task(engine, key)?;
-        Ok(json!({ "task": task_detail(task) }))
+        let task_key = task.key();
+        let subtasks: Vec<Value> = engine
+            .tasks()
+            .iter()
+            .filter(|candidate| {
+                candidate.parent.as_deref() == Some(task_key.as_str()) && !candidate.archived
+            })
+            .map(|candidate| {
+                json!({
+                    "key": candidate.key(),
+                    "id": candidate.id,
+                    "title": candidate.title,
+                    "status": candidate.status,
+                    "status_name": candidate.status_name,
+                    "done": candidate.is_done()
+                })
+            })
+            .collect();
+        Ok(json!({
+            "task": task_detail(task),
+            "subtasks": subtasks,
+            "subtask_count": subtasks.len()
+        }))
     }
 
-    fn task_create(&mut self, args: &Value) -> Result<Value, String> {
+    pub(crate) fn task_create(&mut self, args: &Value) -> Result<Value, String> {
         let title = required_string(args, "title")?.trim().to_owned();
         if title.is_empty() {
             return Err("A task title cannot be empty.".to_owned());
         }
-        let list_raw = optional_string(args, "list");
-        let list = match list_raw {
-            Some(raw) => list_target(self.engine()?, raw)?,
-            None => None,
+        let parent_raw = optional_string(args, "parent");
+        let (list, parent_key) = match parent_raw {
+            Some(raw) => {
+                let parent = resolve_task(self.engine()?, raw)?;
+                (parent.list.clone(), Some(parent.key()))
+            }
+            None => {
+                let list = match optional_string(args, "list") {
+                    Some(raw) => list_target(self.engine()?, raw)?,
+                    None => None,
+                };
+                (list, None)
+            }
         };
-        let (patch, status_requested) = self.task_patch_from_args(args, list.as_deref())?;
-        let outcome = self
-            .engine_mut()?
-            .execute(Command::CreateTask { title, list })
-            .map_err(|error| error.to_string())?;
+        let (patch, _) = self.task_patch_from_args(args, list.as_deref())?;
+        let command = match parent_key {
+            Some(parent) => Command::CreateSubtask {
+                parent,
+                title,
+            },
+            None => Command::CreateTask { title, list },
+        };
+        let outcome = self.execute(command)?;
         let key = outcome
             .task
+            .or(outcome.created)
             .ok_or_else(|| "The engine did not report the created task.".to_owned())?;
         if !patch.is_empty() {
-            self.engine_mut()?
-                .execute(Command::UpdateTask {
-                    key: key.clone(),
-                    patch,
-                })
-                .map_err(|error| error.to_string())?;
+            self.execute(Command::UpdateTask {
+                key: key.clone(),
+                patch,
+            })?;
         }
-        if status_requested {
-            // The patch already carried the resolved status id.
-        }
+        self.apply_fields_map(&key, args)?;
         let task = self
             .engine()?
             .task(&key)
@@ -368,30 +579,65 @@ impl Server {
         Ok(json!({ "task": task_detail(task), "notice": outcome.notice }))
     }
 
-    fn task_update(&mut self, args: &Value) -> Result<Value, String> {
+    pub(crate) fn task_update(&mut self, args: &Value) -> Result<Value, String> {
         let key_raw = required_string(args, "key")?.to_owned();
-        let task = resolve_task(self.engine()?, &key_raw)?;
-        let key = task.key();
-        let list = task.list.clone();
+        let (key, list) = {
+            let task = resolve_task(self.engine()?, &key_raw)?;
+            (task.key(), task.list.clone())
+        };
         let (patch, _) = self.task_patch_from_args(args, list.as_deref())?;
-        if patch.is_empty() {
+        let has_fields = args.get("fields").is_some();
+        if patch.is_empty() && !has_fields {
             return Err("Nothing to update. Pass at least one field.".to_owned());
         }
-        let outcome = self
-            .engine_mut()?
-            .execute(Command::UpdateTask {
+        let mut notice = None;
+        if !patch.is_empty() {
+            let outcome = self.execute(Command::UpdateTask {
                 key: key.clone(),
                 patch,
-            })
-            .map_err(|error| error.to_string())?;
+            })?;
+            notice = outcome.notice;
+        }
+        self.apply_fields_map(&key, args)?;
         let task = self
             .engine()?
             .task(&key)
             .ok_or_else(|| format!("Updated task '{key}' could not be reloaded."))?;
-        Ok(json!({ "task": task_detail(task), "notice": outcome.notice }))
+        Ok(json!({ "task": task_detail(task), "notice": notice }))
     }
 
-    fn task_patch_from_args(
+    pub(crate) fn apply_fields_map(&mut self, key: &str, args: &Value) -> Result<(), String> {
+        let Some(fields) = args.get("fields") else {
+            return Ok(());
+        };
+        let Some(object) = fields.as_object() else {
+            return Err("'fields' must be an object mapping field id or name to a value.".to_owned());
+        };
+        for (field_raw, raw_value) in object {
+            let field_id = self
+                .engine()?
+                .fields()
+                .iter()
+                .find(|definition| {
+                    definition.id.eq_ignore_ascii_case(field_raw)
+                        || definition.name.eq_ignore_ascii_case(field_raw)
+                })
+                .map(|definition| definition.id.clone())
+                .ok_or_else(|| format!("Unknown custom field '{field_raw}'."))?;
+            let value = match raw_value {
+                Value::Null => None,
+                other => Some(field_value(other)?),
+            };
+            self.execute(Command::SetTaskField {
+                key: key.to_owned(),
+                field: field_id,
+                value,
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn task_patch_from_args(
         &self,
         args: &Value,
         list: Option<&str>,
@@ -428,23 +674,57 @@ impl Server {
         if let Some(raw) = optional_string(args, "priority") {
             patch.priority = Some(parse_priority(raw)?);
         }
-        if let Some(raw) = optional_string(args, "due_date") {
-            patch.due_date = Some(parse_date(raw)?);
+        if let Some(value) = args.get("rank") {
+            patch.rank = Some(match value {
+                Value::Null => None,
+                Value::Number(number) => Some(
+                    number
+                        .as_f64()
+                        .filter(|rank| rank.is_finite())
+                        .ok_or_else(|| "'rank' must be a finite number or null.".to_owned())?,
+                ),
+                _ => return Err("'rank' must be a number or null.".to_owned()),
+            });
         }
-        if let Some(raw) = optional_string(args, "start_date") {
-            patch.start_date = Some(parse_date(raw)?);
+        if let Some(value) = args.get("due_date") {
+            patch.due_date = Some(parse_optional_date(value, "due_date")?);
+        }
+        if let Some(value) = args.get("start_date") {
+            patch.start_date = Some(parse_optional_date(value, "start_date")?);
+        }
+        if let Some(value) = args.get("due_time") {
+            patch.due_time = Some(parse_optional_time(value, "due_time")?);
+        }
+        if let Some(value) = args.get("start_time") {
+            patch.start_time = Some(parse_optional_time(value, "start_time")?);
         }
         if let Some(tags) = args.get("tags") {
-            patch.tags = Some(string_list(tags)?);
+            patch.tags = Some(if tags.is_null() {
+                Vec::new()
+            } else {
+                string_list(tags)?
+            });
         }
         if let Some(assignees) = args.get("assignees") {
-            patch.assignees = Some(string_list(assignees)?);
+            patch.assignees = Some(if assignees.is_null() {
+                Vec::new()
+            } else {
+                string_list(assignees)?
+            });
         }
         if let Some(watchers) = args.get("watchers") {
-            patch.watchers = Some(string_list(watchers)?);
+            patch.watchers = Some(if watchers.is_null() {
+                Vec::new()
+            } else {
+                string_list(watchers)?
+            });
         }
-        if let Some(body) = optional_string(args, "description") {
-            patch.body = Some(body.to_owned());
+        if let Some(value) = args.get("description") {
+            match value {
+                Value::Null => patch.body = Some(String::new()),
+                Value::String(text) => patch.body = Some(text.clone()),
+                _ => return Err("'description' must be a string or null.".to_owned()),
+            }
         }
         if let Some(title) = optional_string(args, "title") {
             patch.title = Some(title.to_owned());
@@ -460,11 +740,26 @@ impl Server {
                 )
             });
         }
+        if let Some(value) = args.get("sprint_points") {
+            patch.sprint_points = Some(if value.is_null() {
+                None
+            } else {
+                Some(
+                    value
+                        .as_u64()
+                        .and_then(|points| u32::try_from(points).ok())
+                        .ok_or_else(|| "'sprint_points' must be a whole number or null.".to_owned())?,
+                )
+            });
+        }
         if let Some(milestone) = args.get("milestone").and_then(Value::as_bool) {
             patch.milestone = Some(milestone);
         }
         if let Some(private) = args.get("private").and_then(Value::as_bool) {
             patch.private = Some(private);
+        }
+        if let Some(favorite) = args.get("favorite").and_then(Value::as_bool) {
+            patch.favorite = Some(favorite);
         }
         Ok((patch, status_requested))
     }
@@ -517,14 +812,21 @@ impl Server {
             Some("inbox") | None => None,
             Some(raw) => list_target(self.engine()?, raw)?,
         };
-        self.engine_mut()?
-            .execute(Command::MoveTaskToList {
-                key: key.clone(),
-                list,
-            })
-            .map_err(|error| error.to_string())?;
-        let task = self.engine()?.task(&key).ok_or("Task disappeared")?;
-        Ok(json!({ "task": task_detail(task) }))
+        let outcome = self.execute(Command::MoveTaskToList {
+            key: key.clone(),
+            list,
+        })?;
+        let new_key = outcome.task.clone().unwrap_or_else(|| key.clone());
+        let task = self
+            .engine()?
+            .task(&new_key)
+            .ok_or_else(|| format!("Moved task '{new_key}' could not be reloaded."))?;
+        Ok(json!({
+            "task": task_detail(task),
+            "key": new_key,
+            "previous_key": key,
+            "notice": outcome.notice
+        }))
     }
 
     fn task_comment(&mut self, args: &Value) -> Result<Value, String> {
@@ -773,9 +1075,14 @@ impl Server {
                         json!({
                             "id": target.id,
                             "name": target.name,
+                            "unit": target.unit,
                             "kind": target.kind.label(),
+                            "start": target.start,
                             "current": current,
-                            "target": total
+                            "target": total,
+                            "linked_list": target.linked_list,
+                            "linked_task": target.linked_task,
+                            "include_subtasks": target.include_subtasks
                         })
                     })
                     .collect();
@@ -789,7 +1096,8 @@ impl Server {
                     "start_date": goal.start_date.map(|date| date.to_string()),
                     "due_date": goal.due_date.map(|date| date.to_string()),
                     "progress": engine.goal_progress(goal),
-                    "targets": targets
+                    "targets": targets,
+                    "updates": goal.updates
                 })
             })
             .collect();
@@ -798,29 +1106,65 @@ impl Server {
 
     fn goal_create(&mut self, args: &Value) -> Result<Value, String> {
         let name = required_string(args, "name")?.to_owned();
-        let outcome = self
-            .engine_mut()?
-            .execute(Command::CreateGoal { name })
-            .map_err(|error| error.to_string())?;
+        let outcome = self.execute(Command::CreateGoal { name })?;
         let id = outcome
             .goal
             .ok_or_else(|| "The engine did not report the created goal.".to_owned())?;
+        let mut patch = GoalPatch::default();
         if let Some(description) = optional_string(args, "description") {
-            self.engine_mut()?
-                .execute(Command::UpdateGoal {
-                    id: id.clone(),
-                    patch: GoalPatch {
-                        description: Some(description.to_owned()),
-                        ..Default::default()
-                    },
-                })
-                .map_err(|error| error.to_string())?;
+            patch.description = Some(description.to_owned());
+        }
+        if let Some(owner) = args.get("owner") {
+            patch.owner = Some(
+                owner
+                    .as_str()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty()),
+            );
+        }
+        if let Some(folder) = args.get("folder") {
+            patch.folder = Some(
+                folder
+                    .as_str()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty()),
+            );
+        }
+        if let Some(parent) = args.get("parent") {
+            let parent_id = match parent {
+                Value::String(raw) if !raw.trim().is_empty() => {
+                    Some(resolve_goal_id(self.engine()?, raw)?)
+                }
+                Value::Null | Value::String(_) => None,
+                _ => return Err("'parent' must be a goal id or name, or null.".to_owned()),
+            };
+            patch.parent = Some(parent_id);
+        }
+        if let Some(start_date) = args.get("start_date") {
+            patch.start_date = Some(parse_optional_date(start_date, "start_date")?);
+        }
+        if let Some(due_date) = args.get("due_date") {
+            patch.due_date = Some(parse_optional_date(due_date, "due_date")?);
+        }
+        if patch.name.is_some()
+            || patch.description.is_some()
+            || patch.owner.is_some()
+            || patch.folder.is_some()
+            || patch.parent.is_some()
+            || patch.start_date.is_some()
+            || patch.due_date.is_some()
+            || patch.archived.is_some()
+        {
+            self.execute(Command::UpdateGoal {
+                id: id.clone(),
+                patch,
+            })?;
         }
         let goal = self
             .engine()?
             .goal(&id)
             .ok_or_else(|| "The created goal could not be reloaded.".to_owned())?;
-        Ok(json!({ "goal": goal_summary(goal) }))
+        Ok(json!({ "goal": crate::extra::goal_detail(self.engine()?, goal) }))
     }
 
     fn goal_update(&mut self, args: &Value) -> Result<Value, String> {
@@ -830,11 +1174,38 @@ impl Server {
         if let Some(name) = optional_string(args, "name") {
             patch.name = Some(name.to_owned());
         }
-        if let Some(description) = optional_string(args, "description") {
-            patch.description = Some(description.to_owned());
+        if let Some(description) = args.get("description") {
+            patch.description = Some(match description {
+                Value::Null => String::new(),
+                Value::String(text) => text.trim().to_owned(),
+                _ => return Err("'description' must be a string or null.".to_owned()),
+            });
         }
         if let Some(owner) = args.get("owner") {
-            patch.owner = Some(owner.as_str().map(|value| value.trim().to_owned()));
+            patch.owner = Some(
+                owner
+                    .as_str()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty()),
+            );
+        }
+        if let Some(folder) = args.get("folder") {
+            patch.folder = Some(
+                folder
+                    .as_str()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty()),
+            );
+        }
+        if let Some(parent) = args.get("parent") {
+            let parent_id = match parent {
+                Value::String(raw) if !raw.trim().is_empty() => {
+                    Some(resolve_goal_id(self.engine()?, raw)?)
+                }
+                Value::Null | Value::String(_) => None,
+                _ => return Err("'parent' must be a goal id or name, or null.".to_owned()),
+            };
+            patch.parent = Some(parent_id);
         }
         if let Some(start_date) = args.get("start_date") {
             patch.start_date = Some(parse_optional_date(start_date, "start_date")?);
@@ -848,23 +1219,23 @@ impl Server {
         if patch.name.is_none()
             && patch.description.is_none()
             && patch.owner.is_none()
+            && patch.folder.is_none()
+            && patch.parent.is_none()
             && patch.start_date.is_none()
             && patch.due_date.is_none()
             && patch.archived.is_none()
         {
             return Err("Nothing to update. Pass at least one goal field.".to_owned());
         }
-        self.engine_mut()?
-            .execute(Command::UpdateGoal {
-                id: id.clone(),
-                patch,
-            })
-            .map_err(|error| error.to_string())?;
+        self.execute(Command::UpdateGoal {
+            id: id.clone(),
+            patch,
+        })?;
         let goal = self
             .engine()?
             .goal(&id)
             .ok_or_else(|| "The updated goal could not be reloaded.".to_owned())?;
-        Ok(json!({ "goal": goal_summary(goal) }))
+        Ok(json!({ "goal": crate::extra::goal_detail(self.engine()?, goal) }))
     }
 
     fn views_list(&self) -> Result<Value, String> {
@@ -993,12 +1364,44 @@ impl Server {
             .and_then(Value::as_u64)
             .unwrap_or(30)
             .clamp(1, 200) as usize;
-        let results = self
-            .engine()?
-            .search_filtered(query, &SearchFilters::default(), limit);
+        let filters = SearchFilters {
+            assignee: optional_string(args, "assignee").map(str::to_owned),
+            status: optional_string(args, "status").map(str::to_owned),
+            tag: optional_string(args, "tag").map(str::to_owned),
+            list: optional_string(args, "list").map(str::to_owned),
+            due: optional_string(args, "due")
+                .map(parse_date_window)
+                .transpose()?,
+            created: optional_string(args, "created")
+                .map(parse_date_window)
+                .transpose()?,
+        };
+        let kinds: Option<Vec<String>> = match args.get("kinds") {
+            Some(value) => Some(
+                string_list(value)?
+                    .into_iter()
+                    .map(|kind| singular_kind(&kind))
+                    .collect(),
+            ),
+            None => None,
+        };
+        let fetch_limit = if kinds.is_some() {
+            limit.saturating_mul(8).min(1000)
+        } else {
+            limit
+        };
+        let results = self.engine()?.search_filtered(query, &filters, fetch_limit);
         let hits: Vec<Value> = results
             .hits
             .iter()
+            .filter(|hit| {
+                kinds.as_ref().is_none_or(|kinds| {
+                    kinds
+                        .iter()
+                        .any(|kind| kind == &hit.kind.label().to_ascii_lowercase())
+                })
+            })
+            .take(limit)
             .map(|hit| {
                 json!({
                     "kind": hit.kind.label(),
@@ -1012,19 +1415,36 @@ impl Server {
         Ok(json!({ "hits": hits, "count": hits.len() }))
     }
 
-    fn docs_list(&self) -> Result<Value, String> {
+    fn docs_list(&self, args: &Value) -> Result<Value, String> {
         let engine = self.engine()?;
+        let include_archived = args
+            .get("include_archived")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let location = optional_string(args, "location");
         let docs: Vec<Value> = engine
             .docs()
             .iter()
-            .filter(|doc| !doc.archived)
+            .filter(|doc| include_archived || !doc.archived)
+            .filter(|doc| {
+                location.is_none_or(|filter| {
+                    doc.location
+                        .as_deref()
+                        .is_some_and(|value| value.eq_ignore_ascii_case(filter))
+                })
+            })
             .map(|doc| {
                 json!({
                     "id": doc.id,
                     "title": doc.title,
+                    "kind": doc.kind.as_str(),
+                    "parent": doc.parent,
                     "location": doc.location,
+                    "icon": doc.icon,
                     "tags": doc.tags,
                     "wiki": doc.wiki,
+                    "favorite": doc.favorite,
+                    "archived": doc.archived,
                     "updated_at": doc.updated_at.to_rfc3339()
                 })
             })
@@ -1035,23 +1455,8 @@ impl Server {
     fn doc_get(&self, args: &Value) -> Result<Value, String> {
         let engine = self.engine()?;
         let raw = required_string(args, "id")?;
-        let doc = engine
-            .docs()
-            .iter()
-            .find(|doc| doc.id == raw || doc.title.eq_ignore_ascii_case(raw))
-            .ok_or_else(|| format!("Doc '{raw}' was not found."))?;
-        Ok(json!({
-            "doc": {
-                "id": doc.id,
-                "title": doc.title,
-                "location": doc.location,
-                "tags": doc.tags,
-                "wiki": doc.wiki,
-                "archived": doc.archived,
-                "updated_at": doc.updated_at.to_rfc3339(),
-                "body": doc.body
-            }
-        }))
+        let doc = resolve_doc(engine, raw)?;
+        Ok(json!({ "doc": doc_detail(doc) }))
     }
 
     fn resources_list(&self) -> Value {
@@ -1063,13 +1468,33 @@ impl Server {
         })
     }
 
-    fn resources_read(&self, id: Value, params: &Value) -> Value {
-        let Some(uri) = params.get("uri").and_then(Value::as_str) else {
+    fn resources_templates_list(&self) -> Value {
+        json!({
+            "resourceTemplates": [
+                {
+                    "uriTemplate": "maham://task/{key}",
+                    "name": "Task detail",
+                    "description": "One task by key or id, including body, comments, checklists, fields, links, and time.",
+                    "mimeType": "application/json"
+                },
+                {
+                    "uriTemplate": "maham://doc/{id}",
+                    "name": "Doc detail",
+                    "description": "One Doc page by id or title, including its body and comments.",
+                    "mimeType": "application/json"
+                }
+            ]
+        })
+    }
+
+    fn resources_read(&mut self, id: Value, params: &Value) -> Value {
+        let Some(uri) = params.get("uri").and_then(Value::as_str).map(str::to_owned) else {
             return error_response(id, -32602, "resources/read needs a uri".to_owned());
         };
-        let result = match uri {
+        self.refresh_workspace();
+        let result = match uri.as_str() {
             "maham://workspace" => self.workspace_summary(),
-            "maham://docs" => self.docs_list(),
+            "maham://docs" => self.docs_list(&json!({})),
             other => {
                 if let Some(key) = other.strip_prefix("maham://task/") {
                     self.task_get(&json!({ "key": key }))
@@ -1097,7 +1522,7 @@ impl Server {
 }
 
 fn tool_definitions() -> Vec<Value> {
-    vec![
+    let mut tools = vec![
         tool(
             "workspace_summary",
             "Workspace counts, spaces, folders, lists, Docs, and people.",
@@ -1124,15 +1549,27 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "tasks_list",
-            "List tasks, optionally filtered by list, status, assignee, or text.",
+            "List tasks with optional filters (list, status, assignee, tag, task_type, priority, space, folder, parent, due date range, text), sorting (due, title, priority, rank, created, status), and pagination.",
             json!({
                 "type": "object",
                 "properties": {
                     "list": { "type": "string", "description": "List identity or name." },
-                    "status": { "type": "string" },
+                    "status": { "type": "string", "description": "Status id or display name." },
                     "assignee": { "type": "string" },
-                    "query": { "type": "string" },
+                    "tag": { "type": "string" },
+                    "task_type": { "type": "string", "description": "Task type id or name." },
+                    "priority": { "type": "string", "enum": ["none", "low", "normal", "high", "urgent"] },
+                    "space": { "type": "string" },
+                    "folder": { "type": "string", "description": "Folder identity or name." },
+                    "parent": { "type": "string", "description": "Parent task key or id; \"none\" lists top-level tasks." },
+                    "top_level_only": { "type": "boolean", "default": false },
+                    "query": { "type": "string", "description": "Case-insensitive text match in title or description." },
+                    "due_before": { "type": "string", "description": "YYYY-MM-DD, inclusive." },
+                    "due_after": { "type": "string", "description": "YYYY-MM-DD, inclusive." },
                     "include_archived": { "type": "boolean", "default": false },
+                    "sort": { "type": "string", "enum": ["due", "title", "priority", "rank", "created", "status"], "default": "due" },
+                    "descending": { "type": "boolean", "default": false },
+                    "offset": { "type": "integer", "default": 0, "minimum": 0 },
                     "limit": { "type": "integer", "default": 50, "minimum": 1, "maximum": 500 }
                 },
                 "additionalProperties": false
@@ -1141,10 +1578,10 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "task_get",
-            "Read one task by key or id.",
+            "Read one task by key, id, or custom_id (for example KUTUL-5052).",
             json!({
                 "type": "object",
-                "properties": { "key": { "type": "string" } },
+                "properties": { "key": { "type": "string", "description": "Task key (list/id), task id, or custom_id." } },
                 "required": ["key"],
                 "additionalProperties": false
             }),
@@ -1152,24 +1589,31 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "task_create",
-            "Create a task.",
+            "Create a task, or a subtask when parent is set. Can set status, priority, numeric rank, dates/times, tags, assignees, watchers, description, custom fields, and more in one call.",
             json!({
                 "type": "object",
                 "properties": {
                     "title": { "type": "string" },
-                    "list": { "type": "string" },
+                    "list": { "type": "string", "description": "List identity or name; omit for the inbox." },
+                    "parent": { "type": "string", "description": "Parent task key or id to create a subtask." },
                     "task_type": { "type": "string", "description": "Task type id or name." },
-                    "status": { "type": "string" },
+                    "status": { "type": "string", "description": "Status id or display name." },
                     "priority": { "type": "string", "enum": ["none", "low", "normal", "high", "urgent"] },
+                    "rank": { "type": ["number", "null"], "description": "Numeric importance/order; higher is more important; null clears." },
                     "due_date": { "type": "string", "description": "YYYY-MM-DD" },
+                    "due_time": { "type": "string", "description": "HH:MM (24-hour)." },
                     "start_date": { "type": "string", "description": "YYYY-MM-DD" },
+                    "start_time": { "type": "string", "description": "HH:MM (24-hour)." },
                     "description": { "type": "string" },
                     "tags": { "type": "array", "items": { "type": "string" } },
                     "assignees": { "type": "array", "items": { "type": "string" } },
                     "watchers": { "type": "array", "items": { "type": "string" } },
                     "time_estimate": { "type": ["integer", "null"], "description": "Seconds." },
+                    "sprint_points": { "type": ["integer", "null"] },
                     "milestone": { "type": "boolean" },
-                    "private": { "type": "boolean" }
+                    "private": { "type": "boolean" },
+                    "favorite": { "type": "boolean" },
+                    "fields": { "type": "object", "description": "Custom field values keyed by field id or name; null clears." }
                 },
                 "required": ["title"],
                 "additionalProperties": false
@@ -1178,24 +1622,30 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "task_update",
-            "Update task fields by key or id.",
+            "Update task fields by key, id, or custom_id (for example KUTUL-5052). Pass null to clear rank, dates, times, estimates, or sprint points; pass fields to set custom fields.",
             json!({
                 "type": "object",
                 "properties": {
-                    "key": { "type": "string" },
+                    "key": { "type": "string", "description": "Task key (list/id), task id, or custom_id." },
                     "title": { "type": "string" },
                     "task_type": { "type": "string", "description": "Task type id or name." },
-                    "status": { "type": "string" },
+                    "status": { "type": "string", "description": "Status id or display name." },
                     "priority": { "type": "string", "enum": ["none", "low", "normal", "high", "urgent"] },
-                    "due_date": { "type": "string", "description": "YYYY-MM-DD" },
-                    "start_date": { "type": "string", "description": "YYYY-MM-DD" },
-                    "description": { "type": "string" },
-                    "tags": { "type": "array", "items": { "type": "string" } },
-                    "assignees": { "type": "array", "items": { "type": "string" } },
-                    "watchers": { "type": "array", "items": { "type": "string" } },
-                    "time_estimate": { "type": ["integer", "null"], "description": "Seconds." },
+                    "rank": { "type": ["number", "null"], "description": "Numeric importance/order; higher is more important; null clears." },
+                    "due_date": { "type": ["string", "null"], "description": "YYYY-MM-DD; null clears." },
+                    "due_time": { "type": ["string", "null"], "description": "HH:MM; null clears." },
+                    "start_date": { "type": ["string", "null"], "description": "YYYY-MM-DD; null clears." },
+                    "start_time": { "type": ["string", "null"], "description": "HH:MM; null clears." },
+                    "description": { "type": ["string", "null"] },
+                    "tags": { "type": ["array", "null"], "items": { "type": "string" } },
+                    "assignees": { "type": ["array", "null"], "items": { "type": "string" } },
+                    "watchers": { "type": ["array", "null"], "items": { "type": "string" } },
+                    "time_estimate": { "type": ["integer", "null"], "description": "Seconds; null clears." },
+                    "sprint_points": { "type": ["integer", "null"] },
                     "milestone": { "type": "boolean" },
-                    "private": { "type": "boolean" }
+                    "private": { "type": "boolean" },
+                    "favorite": { "type": "boolean" },
+                    "fields": { "type": "object", "description": "Custom field values keyed by field id or name; null clears." }
                 },
                 "required": ["key"],
                 "additionalProperties": false
@@ -1243,11 +1693,11 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "task_comment",
-            "Append a comment to a task.",
+            "Append a comment to a task by key, id, or custom_id (for example KUTUL-5052).",
             json!({
                 "type": "object",
                 "properties": {
-                    "key": { "type": "string" },
+                    "key": { "type": "string", "description": "Task key (list/id), task id, or custom_id." },
                     "body": { "type": "string" }
                 },
                 "required": ["key", "body"],
@@ -1407,12 +1857,17 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "goal_create",
-            "Create a Goal with an optional description.",
+            "Create a Goal with optional description, owner, folder, parent, and dates.",
             json!({
                 "type": "object",
                 "properties": {
                     "name": { "type": "string" },
-                    "description": { "type": "string" }
+                    "description": { "type": "string" },
+                    "owner": { "type": ["string", "null"] },
+                    "folder": { "type": ["string", "null"] },
+                    "parent": { "type": ["string", "null"], "description": "Parent goal id or name." },
+                    "start_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
+                    "due_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" }
                 },
                 "required": ["name"],
                 "additionalProperties": false
@@ -1427,8 +1882,10 @@ fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "id": { "type": "string", "description": "Goal id or name." },
                     "name": { "type": "string" },
-                    "description": { "type": "string" },
+                    "description": { "type": ["string", "null"] },
                     "owner": { "type": ["string", "null"] },
+                    "folder": { "type": ["string", "null"] },
+                    "parent": { "type": ["string", "null"], "description": "Parent goal id or name." },
                     "start_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
                     "due_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
                     "archived": { "type": "boolean" }
@@ -1462,13 +1919,19 @@ fn tool_definitions() -> Vec<Value> {
                         "enum": [
                             "text", "long_text", "number", "currency", "date", "select",
                             "labels", "checkbox", "email", "phone", "url", "rating",
-                            "progress", "location"
+                            "progress", "location", "percent", "date_range", "people",
+                            "formula", "rollup", "relationship"
                         ],
                         "default": "text"
                     },
                     "options": { "type": "array", "items": { "type": "string" } },
                     "description": { "type": "string" },
                     "required": { "type": "boolean", "default": false },
+                    "formula": { "type": "string", "description": "Expression for formula fields." },
+                    "rollup_field": { "type": "string" },
+                    "rollup_op": { "type": "string" },
+                    "rollup_over": { "type": "string" },
+                    "rollup_link_field": { "type": "string" },
                     "space": { "type": "string" },
                     "folder": { "type": "string", "description": "Space/Folder identity." },
                     "list": { "type": "string", "description": "List identity." }
@@ -1491,11 +1954,25 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "search",
-            "Search tasks, Docs, Lists, Spaces, Goals, and files.",
+            "Search tasks, Docs, Lists, Spaces, Goals, people, views, whiteboards, and files, with optional task filters and a kind filter.",
             json!({
                 "type": "object",
                 "properties": {
                     "query": { "type": "string" },
+                    "assignee": { "type": "string" },
+                    "status": { "type": "string" },
+                    "tag": { "type": "string" },
+                    "list": { "type": "string", "description": "Exact list identity." },
+                    "due": { "type": "string", "enum": ["today", "tomorrow", "overdue", "week", "month", "year"] },
+                    "created": { "type": "string", "enum": ["today", "week", "month", "year"] },
+                    "kinds": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["task", "doc", "list", "space", "goal", "whiteboard", "person", "view", "file"]
+                        },
+                        "description": "Restrict hits to these kinds."
+                    },
                     "limit": { "type": "integer", "default": 30, "minimum": 1, "maximum": 200 }
                 },
                 "required": ["query"],
@@ -1505,13 +1982,20 @@ fn tool_definitions() -> Vec<Value> {
         ),
         tool(
             "docs_list",
-            "List non-archived Docs.",
-            json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            "List Docs, optionally including archived pages or filtering by location.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "include_archived": { "type": "boolean", "default": false },
+                    "location": { "type": "string", "description": "Location key such as list:Work/Design." }
+                },
+                "additionalProperties": false
+            }),
             true,
         ),
         tool(
             "doc_get",
-            "Read one Doc by id or title.",
+            "Read one Doc by id or title, including body, comments, watchers, and metadata.",
             json!({
                 "type": "object",
                 "properties": { "id": { "type": "string" } },
@@ -1520,7 +2004,9 @@ fn tool_definitions() -> Vec<Value> {
             }),
             true,
         ),
-    ]
+    ];
+    tools.extend(crate::extra::extra_tool_definitions());
+    tools
 }
 
 fn tool(name: &str, description: &str, input_schema: Value, read_only: bool) -> Value {
@@ -1535,7 +2021,7 @@ fn tool(name: &str, description: &str, input_schema: Value, read_only: bool) -> 
     })
 }
 
-fn task_summary(task: &Task) -> Value {
+pub(crate) fn task_summary(task: &Task) -> Value {
     json!({
         "key": task.key(),
         "id": task.id,
@@ -1544,62 +2030,118 @@ fn task_summary(task: &Task) -> Value {
         "status": task.status,
         "status_name": task.status_name,
         "priority": task.priority.as_str(),
+        "rank": task.rank,
         "task_type": task.task_type,
         "tags": task.tags,
         "assignees": task.assignees,
+        "start_date": task.start_date.map(|date| date.to_string()),
         "due_date": task.due_date.map(|date| date.to_string()),
+        "custom_id": task.custom_id,
+        "favorite": task.favorite,
         "parent": task.parent,
         "archived": task.archived,
         "file": task.relative_file_path()
     })
 }
 
-fn task_detail(task: &Task) -> Value {
+pub(crate) fn task_detail(task: &Task) -> Value {
     let mut value = task_summary(task);
     value["body"] = json!(task.body);
     value["watchers"] = json!(task.watchers);
-    value["start_date"] = json!(task.start_date.map(|date| date.to_string()));
+    value["due_time"] = json!(task.due_time.map(|time| time.format("%H:%M:%S").to_string()));
+    value["start_time"] = json!(task.start_time.map(|time| time.format("%H:%M:%S").to_string()));
     value["created_at"] = json!(task.created_at.to_rfc3339());
-    value["comments"] = json!(task.comments.len());
+    value["created_by"] = json!(task.created_by);
+    value["closed_at"] = json!(task.closed_at.map(|date| date.to_rfc3339()));
+    value["comments"] = json!(task.comments);
+    value["comment_count"] = json!(task.comments.len());
     value["checklists"] = json!(task.checklists);
-    value["attachments"] = json!(task.attachments.len());
+    value["attachments"] = json!(task.attachments);
+    value["attachment_count"] = json!(task.attachments.len());
+    value["cover"] = json!(task.cover);
+    value["cover_position"] = json!(task.cover_position);
     value["fields"] = json!(task.fields);
     value["waiting_on"] = json!(task.waiting_on);
     value["related"] = json!(task.related);
+    value["linked_docs"] = json!(task.linked_docs);
     value["reminders"] = json!(task.reminders);
+    value["recurrence"] = json!(task.recurrence);
+    value["sprint"] = json!(task.sprint);
+    value["milestone"] = json!(task.milestone);
+    value["private"] = json!(task.private);
     value["time_entries"] = json!(task.time_entries);
     value["time_estimate"] = json!(task.time_estimate);
+    value["assignee_estimates"] = json!(task.assignee_estimates);
+    value["sprint_points"] = json!(task.sprint_points);
+    value["assignee_points"] = json!(task.assignee_points);
+    value["activity_count"] = json!(task.activity.len());
     value
 }
 
-fn goal_summary(goal: &Goal) -> Value {
+pub(crate) fn doc_detail(doc: &Doc) -> Value {
     json!({
-        "id": goal.id,
-        "name": goal.name,
-        "description": goal.description,
-        "owner": goal.owner,
-        "folder": goal.folder,
-        "parent": goal.parent,
-        "start_date": goal.start_date.map(|date| date.to_string()),
-        "due_date": goal.due_date.map(|date| date.to_string()),
-        "archived": goal.archived,
-        "targets": goal.targets
+        "id": doc.id,
+        "title": doc.title,
+        "kind": doc.kind.as_str(),
+        "parent": doc.parent,
+        "location": doc.location,
+        "icon": doc.icon,
+        "cover": doc.cover,
+        "favorite": doc.favorite,
+        "wiki": doc.wiki,
+        "archived": doc.archived,
+        "tags": doc.tags,
+        "watchers": doc.watchers,
+        "comments": doc.comments,
+        "comment_count": doc.comments.len(),
+        "created_at": doc.created_at.to_rfc3339(),
+        "updated_at": doc.updated_at.to_rfc3339(),
+        "body": doc.body
     })
 }
 
-fn resolve_task<'a>(engine: &'a Engine, raw: &str) -> Result<&'a Task, String> {
+pub(crate) fn resolve_task<'a>(engine: &'a Engine, raw: &str) -> Result<&'a Task, String> {
     let raw = raw.trim();
     if let Some(task) = engine.task(raw) {
         return Ok(task);
     }
-    engine
+    let matches: Vec<&Task> = engine
         .tasks()
         .iter()
-        .find(|task| task.id.eq_ignore_ascii_case(raw))
-        .ok_or_else(|| format!("Task '{raw}' was not found."))
+        .filter(|task| {
+            task.id.eq_ignore_ascii_case(raw)
+                || (!task.custom_id.trim().is_empty() && task.custom_id.eq_ignore_ascii_case(raw))
+        })
+        .collect();
+    match matches.as_slice() {
+        [task] => Ok(task),
+        [] => Err(format!(
+            "Task '{raw}' was not found. Use a task key (list/id), task id, or custom_id (for example KUTUL-5052)."
+        )),
+        _ => Err(format!(
+            "Task key '{raw}' matches more than one task; use the full key (list/id): {}",
+            matches
+                .iter()
+                .map(|task| task.key())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
 }
 
-fn list_target(engine: &Engine, raw: &str) -> Result<Option<String>, String> {
+pub(crate) fn resolve_doc<'a>(engine: &'a Engine, raw: &str) -> Result<&'a Doc, String> {
+    let raw = raw.trim();
+    engine
+        .doc(raw)
+        .or_else(|| {
+            engine.docs().iter().find(|doc| {
+                doc.id.eq_ignore_ascii_case(raw) || doc.title.eq_ignore_ascii_case(raw)
+            })
+        })
+        .ok_or_else(|| format!("Doc '{raw}' was not found."))
+}
+
+pub(crate) fn list_target(engine: &Engine, raw: &str) -> Result<Option<String>, String> {
     let raw = raw.trim();
     if raw.eq_ignore_ascii_case("inbox") {
         return Ok(None);
@@ -1645,7 +2187,57 @@ fn parse_date(raw: &str) -> Result<Option<NaiveDate>, String> {
         .map_err(|_| format!("'{raw}' is not a YYYY-MM-DD date."))
 }
 
-fn string_list(value: &Value) -> Result<Vec<String>, String> {
+pub(crate) fn parse_optional_time(
+    value: &Value,
+    key: &str,
+) -> Result<Option<NaiveTime>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let text = value
+        .as_str()
+        .ok_or_else(|| format!("'{key}' must be an HH:MM time string or null."))?
+        .trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    NaiveTime::parse_from_str(text, "%H:%M")
+        .or_else(|_| NaiveTime::parse_from_str(text, "%H:%M:%S"))
+        .map(Some)
+        .map_err(|_| format!("'{text}' is not an HH:MM time."))
+}
+
+fn parse_date_window(raw: &str) -> Result<maham_engine::search::DateWindow, String> {
+    use maham_engine::search::DateWindow;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "today" => Ok(DateWindow::Today),
+        "tomorrow" => Ok(DateWindow::Tomorrow),
+        "overdue" => Ok(DateWindow::Overdue),
+        "week" => Ok(DateWindow::Week),
+        "month" => Ok(DateWindow::Month),
+        "year" => Ok(DateWindow::Year),
+        other => Err(format!(
+            "Unknown date window '{other}' (use today, tomorrow, overdue, week, month, or year)."
+        )),
+    }
+}
+
+fn singular_kind(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "docs" => "doc".to_owned(),
+        "tasks" => "task".to_owned(),
+        "lists" => "list".to_owned(),
+        "spaces" => "space".to_owned(),
+        "goals" => "goal".to_owned(),
+        "files" => "file".to_owned(),
+        "people" => "person".to_owned(),
+        "views" => "view".to_owned(),
+        "whiteboards" => "whiteboard".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+pub(crate) fn string_list(value: &Value) -> Result<Vec<String>, String> {
     let array = value
         .as_array()
         .ok_or_else(|| "Expected an array of strings.".to_owned())?;
@@ -1661,7 +2253,7 @@ fn string_list(value: &Value) -> Result<Vec<String>, String> {
         .collect()
 }
 
-fn field_value(value: &Value) -> Result<FieldValue, String> {
+pub(crate) fn field_value(value: &Value) -> Result<FieldValue, String> {
     if let Some(text) = value.as_str() {
         return Ok(FieldValue::Text(text.to_owned()));
     }
@@ -1697,7 +2289,7 @@ fn resolve_task_keys(engine: &Engine, value: Option<&Value>) -> Result<Vec<TaskK
         .collect()
 }
 
-fn resolve_checklist_id(task: &Task, raw: &str) -> Result<String, String> {
+pub(crate) fn resolve_checklist_id(task: &Task, raw: &str) -> Result<String, String> {
     task.checklists
         .iter()
         .find(|checklist| {
@@ -1707,7 +2299,7 @@ fn resolve_checklist_id(task: &Task, raw: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Checklist '{raw}' was not found on this task."))
 }
 
-fn resolve_checklist_item_id(task: &Task, checklist_id: &str, raw: &str) -> Result<String, String> {
+pub(crate) fn resolve_checklist_item_id(task: &Task, checklist_id: &str, raw: &str) -> Result<String, String> {
     let checklist = task
         .checklists
         .iter()
@@ -1721,7 +2313,7 @@ fn resolve_checklist_item_id(task: &Task, checklist_id: &str, raw: &str) -> Resu
         .ok_or_else(|| format!("Checklist item '{raw}' was not found."))
 }
 
-fn parse_field_kind(raw: &str) -> Result<FieldKind, String> {
+pub(crate) fn parse_field_kind(raw: &str) -> Result<FieldKind, String> {
     match raw
         .to_ascii_lowercase()
         .replace([' ', '-', '_'], "")
@@ -1741,11 +2333,17 @@ fn parse_field_kind(raw: &str) -> Result<FieldKind, String> {
         "rating" => Ok(FieldKind::Rating),
         "progress" => Ok(FieldKind::Progress),
         "location" => Ok(FieldKind::Location),
+        "percent" | "percentage" => Ok(FieldKind::Percent),
+        "daterange" => Ok(FieldKind::DateRange),
+        "people" | "person" => Ok(FieldKind::People),
+        "formula" => Ok(FieldKind::Formula),
+        "rollup" => Ok(FieldKind::Rollup),
+        "relationship" | "relation" => Ok(FieldKind::Relationship),
         _ => Err(format!("Unknown custom field kind '{raw}'.")),
     }
 }
 
-fn resolve_goal_id(engine: &Engine, raw: &str) -> Result<String, String> {
+pub(crate) fn resolve_goal_id(engine: &Engine, raw: &str) -> Result<String, String> {
     engine
         .goals()
         .iter()
@@ -1754,7 +2352,7 @@ fn resolve_goal_id(engine: &Engine, raw: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Goal '{raw}' was not found."))
 }
 
-fn parse_optional_date(value: &Value, key: &str) -> Result<Option<NaiveDate>, String> {
+pub(crate) fn parse_optional_date(value: &Value, key: &str) -> Result<Option<NaiveDate>, String> {
     if value.is_null() {
         return Ok(None);
     }
@@ -1764,14 +2362,14 @@ fn parse_optional_date(value: &Value, key: &str) -> Result<Option<NaiveDate>, St
     parse_date(text)
 }
 
-fn optional_string<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn optional_string<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
 }
 
-fn required_string<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+pub(crate) fn required_string<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     optional_string(args, key).ok_or_else(|| format!("Missing '{key}'."))
 }
 
@@ -1859,6 +2457,7 @@ mod tests {
                 &json!({
                     "title": "MCP task",
                     "priority": "high",
+                    "rank": 12.5,
                     "due_date": "2026-12-19",
                     "description": "Created through MCP."
                 }),
@@ -1866,6 +2465,7 @@ mod tests {
             .unwrap();
         let key = created["task"]["key"].as_str().unwrap().to_owned();
         assert_eq!(created["task"]["priority"], "high");
+        assert_eq!(created["task"]["rank"], 12.5);
 
         let updated = server
             .call_tool(
@@ -1876,7 +2476,8 @@ mod tests {
                     "tags": ["agent"],
                     "task_type": "bug",
                     "watchers": ["Sikka"],
-                    "time_estimate": 3600
+                    "time_estimate": 3600,
+                    "rank": 7
                 }),
             )
             .unwrap();
@@ -1885,12 +2486,33 @@ mod tests {
         assert_eq!(updated["task"]["task_type"], "bug");
         assert_eq!(updated["task"]["watchers"][0], "Sikka");
         assert_eq!(updated["task"]["time_estimate"], 3600);
+        assert_eq!(updated["task"]["rank"], 7.0);
 
         let fetched = server
             .call_tool("task_get", &json!({ "key": key }))
             .unwrap();
         assert_eq!(fetched["task"]["title"], "MCP task");
         assert_eq!(fetched["task"]["body"], "Created through MCP.");
+        assert_eq!(fetched["task"]["rank"], 7.0);
+
+        let custom_id = fetched["task"]["custom_id"].as_str().unwrap().to_owned();
+        assert!(!custom_id.is_empty());
+        for tool in ["task_get", "task_update"] {
+            let args = if tool == "task_get" {
+                json!({ "key": custom_id })
+            } else {
+                json!({ "key": custom_id, "rank": 8 })
+            };
+            let result = server.call_tool(tool, &args).unwrap();
+            assert_eq!(result["task"]["key"], key, "{tool} by custom_id");
+        }
+        let commented = server
+            .call_tool(
+                "task_comment",
+                &json!({ "key": custom_id, "body": "comment by custom id" }),
+            )
+            .unwrap();
+        assert_eq!(commented["key"], key);
 
         let searched = server
             .call_tool("search", &json!({ "query": "MCP task" }))
@@ -1999,7 +2621,7 @@ mod tests {
     #[test]
     fn resources_read_the_workspace_summary() {
         let dir = tempdir();
-        let server = Server::new(Some(dir.path().to_path_buf()));
+        let mut server = Server::new(Some(dir.path().to_path_buf()));
         let response = server.resources_read(json!(1), &json!({ "uri": "maham://workspace" }));
         assert_eq!(
             response["result"]["contents"][0]["uri"],
@@ -2009,5 +2631,555 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("counts"));
+    }
+
+    fn call(server: &mut Server, name: &str, args: Value) -> Value {
+        server
+            .call_tool(name, &args)
+            .unwrap_or_else(|error| panic!("{name} failed: {error}"))
+    }
+
+    #[test]
+    fn tool_list_has_unique_names_and_covers_extended_surface() {
+        let defs = tool_definitions();
+        let mut names = std::collections::BTreeSet::new();
+        for def in &defs {
+            let name = def["name"].as_str().expect("tool name");
+            assert!(names.insert(name.to_owned()), "duplicate tool {name}");
+            assert_eq!(def["inputSchema"]["type"], "object", "{name}");
+            assert!(def["description"].as_str().is_some_and(|text| !text.is_empty()));
+        }
+        for expected in [
+            "space_create",
+            "folder_create",
+            "list_create",
+            "list_move",
+            "statuses_list",
+            "status_add",
+            "task_types_list",
+            "people_list",
+            "tasks_create",
+            "tasks_update",
+            "task_set_parent",
+            "task_checklist_rename",
+            "task_comment_update",
+            "task_time_update",
+            "task_attach_bytes",
+            "doc_create",
+            "doc_update",
+            "doc_comment_add",
+            "doc_versions_list",
+            "goal_target_add",
+            "trash_list",
+            "task_restore",
+            "import_tasks",
+            "backup_create",
+            "sprints_list",
+        ] {
+            assert!(names.contains(expected), "missing tool {expected}");
+        }
+        assert!(names.len() >= 150, "expected 150+ tools, got {}", names.len());
+    }
+
+    #[test]
+    fn structure_tools_build_hierarchy_and_move_tasks_across_keys() {
+        let dir = tempdir();
+        let mut server = Server::new(Some(dir.path().to_path_buf()));
+
+        call(&mut server, "space_create", json!({ "name": "Work" }));
+        call(
+            &mut server,
+            "folder_create",
+            json!({ "space": "Work", "name": "Website" }),
+        );
+        let created = call(
+            &mut server,
+            "list_create",
+            json!({ "space": "Work", "folder": "Website", "name": "Design" }),
+        );
+        assert_eq!(created["list"]["identity"], "Work/Website/Design");
+
+        let task = call(&mut server, "task_create", json!({ "title": "Inbox task" }));
+        let original_key = task["task"]["key"].as_str().unwrap().to_owned();
+        assert!(!original_key.contains('/'));
+
+        let moved = call(
+            &mut server,
+            "task_move",
+            json!({ "key": original_key, "list": "Work/Website/Design" }),
+        );
+        let new_key = moved["key"].as_str().unwrap().to_owned();
+        assert!(new_key.starts_with("Work/Website/Design/"));
+        assert_eq!(moved["task"]["key"], new_key);
+        assert_eq!(moved["task"]["list"], "Work/Website/Design");
+
+        let listed = call(&mut server, "lists_list", json!({}));
+        assert_eq!(listed["count"], 1);
+        assert_eq!(listed["lists"][0]["tasks"], 1);
+
+        let duplicated = call(
+            &mut server,
+            "list_duplicate",
+            json!({ "list": "Work/Website/Design" }),
+        );
+        assert!(duplicated["notice"].as_str().is_some());
+        assert_eq!(duplicated["lists"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn bulk_subtask_checklist_comment_time_and_attachment_tools() {
+        let dir = tempdir();
+        let mut server = Server::new(Some(dir.path().to_path_buf()));
+
+        let field = call(
+            &mut server,
+            "field_add",
+            json!({ "name": "Effort", "kind": "number" }),
+        );
+        let field_id = field["field"]["id"].as_str().unwrap().to_owned();
+
+        let bulk = call(
+            &mut server,
+            "tasks_create",
+            json!({
+                "tasks": [
+                    { "title": "One", "priority": "low", "fields": { "Effort": 3 } },
+                    { "title": "Two" },
+                    "bad entry",
+                    { "title": "" }
+                ]
+            }),
+        );
+        assert_eq!(bulk["created_count"], 2);
+        assert_eq!(bulk["failed_count"], 2);
+        let first_key = bulk["created"][0]["key"].as_str().unwrap().to_owned();
+        let second_key = bulk["created"][1]["key"].as_str().unwrap().to_owned();
+        assert_eq!(bulk["created"][0]["fields"][&field_id], 3.0);
+
+        let updated = call(
+            &mut server,
+            "tasks_update",
+            json!({
+                "keys": [first_key, second_key],
+                "priority": "high",
+                "status": "in_progress",
+                "tags": ["migrated"]
+            }),
+        );
+        assert_eq!(updated["count"], 2);
+        assert_eq!(updated["updated"][0]["priority"], "high");
+
+        let subtask = call(
+            &mut server,
+            "task_create",
+            json!({ "title": "Child", "parent": first_key }),
+        );
+        let subtask_key = subtask["task"]["key"].as_str().unwrap().to_owned();
+        assert_eq!(subtask["task"]["parent"], first_key);
+        let fetched = call(&mut server, "task_get", json!({ "key": first_key }));
+        assert_eq!(fetched["subtask_count"], 1);
+        let detached = call(
+            &mut server,
+            "task_set_parent",
+            json!({ "key": subtask_key, "parent": null }),
+        );
+        assert!(detached["task"]["parent"].is_null());
+
+        call(
+            &mut server,
+            "task_checklist_add",
+            json!({ "key": first_key, "name": "Launch" }),
+        );
+        call(
+            &mut server,
+            "task_checklist_item_add",
+            json!({ "key": first_key, "checklist": "Launch", "text": "Ship it" }),
+        );
+        let renamed = call(
+            &mut server,
+            "task_checklist_item_rename",
+            json!({ "key": first_key, "checklist": "Launch", "item": "Ship it", "text": "Ship the release" }),
+        );
+        assert_eq!(
+            renamed["task"]["checklists"][0]["items"][0]["text"],
+            "Ship the release"
+        );
+        let assigned = call(
+            &mut server,
+            "task_checklist_item_assign",
+            json!({ "key": first_key, "checklist": "Launch", "item": "Ship the release", "assignee": "Dana" }),
+        );
+        assert_eq!(
+            assigned["task"]["checklists"][0]["items"][0]["assignee"],
+            "Dana"
+        );
+        let converted = call(
+            &mut server,
+            "task_checklist_item_to_subtask",
+            json!({ "key": first_key, "checklist": "Launch", "item": "Ship the release" }),
+        );
+        assert!(converted["key"].as_str().is_some());
+        assert_eq!(converted["task"]["checklists"][0]["items"].as_array().unwrap().len(), 0);
+
+        let commented = call(
+            &mut server,
+            "task_comment",
+            json!({ "key": first_key, "body": "First comment" }),
+        );
+        let comment_id = call(&mut server, "task_get", json!({ "key": first_key }))["task"]["comments"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(commented["key"], first_key);
+        let edited = call(
+            &mut server,
+            "task_comment_update",
+            json!({ "key": first_key, "comment": comment_id, "body": "Edited comment" }),
+        );
+        assert_eq!(edited["task"]["comments"][0]["body"], "Edited comment");
+        let reply = call(
+            &mut server,
+            "task_comment_reply",
+            json!({ "key": first_key, "parent": comment_id, "body": "A reply" }),
+        );
+        assert_eq!(reply["task"]["comment_count"], 2);
+        let resolved = call(
+            &mut server,
+            "task_comment_resolve",
+            json!({ "key": first_key, "comment": comment_id }),
+        );
+        assert_eq!(resolved["task"]["comments"][0]["resolved"], true);
+
+        call(
+            &mut server,
+            "task_time_add",
+            json!({ "key": first_key, "duration": 600, "description": "work" }),
+        );
+        let entry_id = call(&mut server, "task_get", json!({ "key": first_key }))["task"]["time_entries"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let time_updated = call(
+            &mut server,
+            "task_time_update",
+            json!({ "key": first_key, "entry": entry_id, "duration": 900, "description": "edited" }),
+        );
+        assert_eq!(time_updated["task"]["time_entries"][0]["duration"], 900);
+        assert_eq!(time_updated["task"]["time_entries"][0]["description"], "edited");
+        let time_deleted = call(
+            &mut server,
+            "task_time_delete",
+            json!({ "key": first_key, "entry": entry_id }),
+        );
+        assert_eq!(
+            time_deleted["task"]["time_entries"].as_array().unwrap().len(),
+            0
+        );
+
+        let attached = call(
+            &mut server,
+            "task_attach_bytes",
+            json!({ "key": first_key, "name": "note.txt", "content_base64": "aGVsbG8=" }),
+        );
+        assert_eq!(attached["task"]["attachment_count"], 1);
+        assert_eq!(attached["task"]["attachments"][0]["name"], "note.txt");
+        let removed = call(
+            &mut server,
+            "task_attachment_remove",
+            json!({ "key": first_key, "attachment": "note.txt" }),
+        );
+        assert_eq!(removed["task"]["attachment_count"], 0);
+    }
+
+    #[test]
+    fn docs_write_comments_and_templates() {
+        let dir = tempdir();
+        let mut server = Server::new(Some(dir.path().to_path_buf()));
+
+        let created = call(
+            &mut server,
+            "doc_create",
+            json!({
+                "title": "Runbook",
+                "body": "# Runbook\n",
+                "tags": ["ops"],
+                "wiki": true
+            }),
+        );
+        let doc_id = created["doc"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(created["doc"]["wiki"], true);
+        assert_eq!(created["doc"]["body"], "# Runbook\n");
+
+        let updated = call(
+            &mut server,
+            "doc_update",
+            json!({ "id": doc_id, "body": "Updated body", "kind": "notepad" }),
+        );
+        assert_eq!(updated["doc"]["body"], "Updated body");
+        assert_eq!(updated["doc"]["kind"], "notepad");
+
+        let commented = call(
+            &mut server,
+            "doc_comment_add",
+            json!({ "doc": doc_id, "body": "Please review" }),
+        );
+        let comment_id = commented["doc"]["comments"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let edited = call(
+            &mut server,
+            "doc_comment_update",
+            json!({ "doc": doc_id, "comment": comment_id, "body": "Reviewed" }),
+        );
+        assert_eq!(edited["doc"]["comments"][0]["body"], "Reviewed");
+        let deleted_comment = call(
+            &mut server,
+            "doc_comment_delete",
+            json!({ "doc": doc_id, "comment": comment_id }),
+        );
+        assert_eq!(deleted_comment["doc"]["comment_count"], 0);
+
+        let duplicated = call(&mut server, "doc_duplicate", json!({ "id": doc_id }));
+        let copy_id = duplicated["doc"]["id"].as_str().unwrap().to_owned();
+        let archived = call(
+            &mut server,
+            "doc_archive",
+            json!({ "id": copy_id, "archived": true }),
+        );
+        assert_eq!(archived["doc"]["archived"], true);
+        let listed = call(&mut server, "docs_list", json!({}));
+        assert_eq!(listed["count"], 1);
+        let listed_all = call(&mut server, "docs_list", json!({ "include_archived": true }));
+        assert_eq!(listed_all["count"], 2);
+
+        call(&mut server, "doc_template_save", json!({ "doc": doc_id, "name": "Runbook template" }));
+        let templates = call(&mut server, "doc_templates_list", json!({}));
+        assert_eq!(templates["count"], 1);
+        let from_template = call(
+            &mut server,
+            "doc_template_create",
+            json!({ "template": "Runbook template" }),
+        );
+        assert_eq!(from_template["doc"]["body"], "Updated body");
+
+        let deleted = call(&mut server, "doc_delete", json!({ "id": copy_id }));
+        assert_eq!(deleted["deleted"], copy_id);
+    }
+
+    #[test]
+    fn catalogues_statuses_types_tags_people() {
+        let dir = tempdir();
+        let mut server = Server::new(Some(dir.path().to_path_buf()));
+
+        let added = call(
+            &mut server,
+            "status_add",
+            json!({ "name": "Review", "kind": "in_progress", "color": "#123456" }),
+        );
+        assert_eq!(added["status"]["name"], "Review");
+        assert_eq!(added["status"]["kind"], "in_progress");
+        let listed = call(&mut server, "statuses_list", json!({}));
+        assert!(listed["statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|status| status["name"] == "Review"));
+        call(
+            &mut server,
+            "status_update",
+            json!({ "id": "review", "name": "In review" }),
+        );
+        let deleted = call(&mut server, "status_delete", json!({ "id": "review" }));
+        assert_eq!(deleted["deleted"], "review");
+
+        let type_added = call(
+            &mut server,
+            "task_type_add",
+            json!({ "name": "Incident", "color": "#FF0000", "icon": "flag" }),
+        );
+        assert_eq!(type_added["task_type"]["name"], "Incident");
+        let types = call(&mut server, "task_types_list", json!({}));
+        assert!(types["task_types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|kind| kind["id"] == "incident"));
+        call(
+            &mut server,
+            "task_type_update",
+            json!({ "id": "incident", "name": "Outage" }),
+        );
+        let type_deleted = call(&mut server, "task_type_delete", json!({ "id": "outage" }));
+        assert_eq!(type_deleted["deleted"], "incident");
+
+        let person = call(
+            &mut server,
+            "person_add",
+            json!({ "name": "Dana", "email": "dana@example.com" }),
+        );
+        let person_id = person["person"]["id"].as_str().unwrap().to_owned();
+        call(
+            &mut server,
+            "person_update",
+            json!({ "id": person_id, "title": "Designer" }),
+        );
+        let people = call(&mut server, "people_list", json!({}));
+        assert!(people["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == "Dana" && entry["title"] == "Designer"));
+
+        call(
+            &mut server,
+            "task_create",
+            json!({ "title": "Tagged", "tags": ["old-tag"] }),
+        );
+        call(&mut server, "tag_rename", json!({ "from": "old-tag", "to": "new-tag" }));
+        let tags = call(&mut server, "tags_list", json!({}));
+        assert!(tags["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tag| tag["name"] == "new-tag" && tag["tasks"] == 1));
+        call(&mut server, "tag_delete", json!({ "tag": "new-tag" }));
+        let tags_after = call(&mut server, "tags_list", json!({}));
+        assert_eq!(tags_after["count"], 0);
+
+        let deleted_person = call(&mut server, "person_delete", json!({ "id": person_id }));
+        assert_eq!(deleted_person["deleted"], person_id);
+    }
+
+    #[test]
+    fn server_treats_files_as_source_of_truth_and_shares_the_workspace() {
+        let dir = tempdir();
+        let tasks_dir = dir.path().join("tasks");
+        std::fs::create_dir_all(&tasks_dir).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let lock_path = tasks_dir.join(".maham-lock");
+        let lock_contents = format!("999999 {now}\n");
+        std::fs::write(&lock_path, &lock_contents).unwrap();
+
+        let mut server = Server::new(Some(dir.path().to_path_buf()));
+        let created = call(&mut server, "task_create", json!({ "title": "From MCP" }));
+        assert!(created["task"]["key"].is_string());
+        // The MCP server uses the shared store, so the desktop lock is untouched.
+        assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), lock_contents);
+
+        // A second MCP server instance sees the task written by the first.
+        let mut other = Server::new(Some(dir.path().to_path_buf()));
+        let listed = call(&mut other, "tasks_list", json!({}));
+        assert_eq!(listed["count"], 1);
+        assert_eq!(listed["tasks"][0]["title"], "From MCP");
+    }
+
+    #[test]
+    fn trash_goals_import_backup_and_export() {
+        let dir = tempdir();
+        let mut server = Server::new(Some(dir.path().to_path_buf()));
+
+        let created = call(&mut server, "task_create", json!({ "title": "Temporary" }));
+        let key = created["task"]["key"].as_str().unwrap().to_owned();
+        call(&mut server, "task_delete", json!({ "key": key, "confirm": true }));
+        let trash = call(&mut server, "trash_list", json!({}));
+        assert_eq!(trash["count"], 1);
+        let trash_id = trash["entries"][0]["id"].as_str().unwrap().to_owned();
+        let restored = call(&mut server, "task_restore", json!({ "trash_id": trash_id }));
+        assert!(restored["key"].as_str().is_some());
+        let fetched = call(&mut server, "task_get", json!({ "key": restored["key"].as_str().unwrap() }));
+        assert_eq!(fetched["task"]["title"], "Temporary");
+
+        let goal = call(
+            &mut server,
+            "goal_create",
+            json!({ "name": "Ship it", "description": "Q4", "due_date": "2026-12-31" }),
+        );
+        let goal_id = goal["goal"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(goal["goal"]["due_date"], "2026-12-31");
+        let with_target = call(
+            &mut server,
+            "goal_target_add",
+            json!({ "goal": goal_id, "name": "Customers", "target": 100 }),
+        );
+        assert_eq!(with_target["goal"]["targets"].as_array().unwrap().len(), 1);
+        let target = call(
+            &mut server,
+            "goal_target_update",
+            json!({ "goal": goal_id, "target": "Customers", "current": 25, "unit": "accounts" }),
+        );
+        assert_eq!(target["goal"]["targets"][0]["unit"], "accounts");
+        assert_eq!(target["goal"]["targets"][0]["current"], 25.0);
+        let updated_goal = call(
+            &mut server,
+            "goal_update_add",
+            json!({ "goal": goal_id, "text": "Halfway there" }),
+        );
+        assert_eq!(updated_goal["goal"]["updates"].as_array().unwrap().len(), 1);
+
+        let clickup = json!({
+            "spaces": [{
+                "name": "Engineering",
+                "folders": [{
+                    "name": "Platform",
+                    "lists": [{
+                        "name": "Sprint 1",
+                        "tasks": [{
+                            "name": "Fix login",
+                            "status": { "status": "in progress" },
+                            "priority": 2,
+                            "assignees": [{ "username": "dana" }],
+                            "tags": [{ "name": "bug" }],
+                            "due_date": "1798761600000",
+                            "text_content": "Details here"
+                        }]
+                    }]
+                }]
+            }]
+        });
+        let imported = call(
+            &mut server,
+            "import_tasks",
+            json!({ "content": clickup.to_string(), "format": "json" }),
+        );
+        assert!(imported["notice"].as_str().unwrap().contains("Imported 1 task"));
+        let migrated = call(
+            &mut server,
+            "tasks_list",
+            json!({ "list": "Engineering/Platform/Sprint 1" }),
+        );
+        assert_eq!(migrated["count"], 1);
+        assert_eq!(migrated["tasks"][0]["title"], "Fix login");
+        assert_eq!(migrated["tasks"][0]["priority"], "high");
+        assert_eq!(migrated["tasks"][0]["assignees"][0], "dana");
+        assert_eq!(migrated["tasks"][0]["tags"][0], "bug");
+
+        let filtered = call(
+            &mut server,
+            "tasks_list",
+            json!({ "tag": "bug", "priority": "high", "sort": "priority" }),
+        );
+        assert_eq!(filtered["count"], 1);
+        assert_eq!(filtered["has_more"], false);
+
+        let backup = call(&mut server, "backup_create", json!({}));
+        assert!(backup["notice"].as_str().unwrap().contains("Backup"));
+        let backups = call(&mut server, "backups_list", json!({}));
+        assert_eq!(backups["count"], 1);
+
+        let export_dir = dir.path().join("exports");
+        let exported = call(
+            &mut server,
+            "export_tasks",
+            json!({ "destination": export_dir.display().to_string(), "format": "json" }),
+        );
+        assert!(exported["notice"].as_str().unwrap().contains("Exported"));
+        assert!(std::fs::read_dir(&export_dir).unwrap().count() >= 1);
+
+        let deleted_goal = call(&mut server, "goal_delete", json!({ "id": goal_id }));
+        assert_eq!(deleted_goal["deleted"], goal_id);
     }
 }

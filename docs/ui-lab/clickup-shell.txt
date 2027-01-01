@@ -1,0 +1,17 @@
+# ClickUp 3.5 shell parity: rail order, More popover, Planner/Teams,
+# unified Command Bar via Ctrl+K, and the Spaces sidebar.
+resize 1920x1040
+shot clickup-shell-home
+click "More"
+shot clickup-shell-more
+key Escape
+click_nth "Planner" 1
+shot clickup-shell-planner
+click "Teams"
+shot clickup-shell-teams
+hotkey ctrl+k
+type "roadmap"
+shot clickup-shell-command-bar
+key Escape
+click "Spaces"
+shot clickup-shell-spaces-sidebar

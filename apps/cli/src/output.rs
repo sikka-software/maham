@@ -26,6 +26,7 @@ pub fn task_summary(task: &Task) -> Value {
         "title": task.title,
         "status": task.status.as_str(),
         "priority": task.priority.as_str(),
+        "rank": task.rank,
         "tags": task.tags,
         "due_date": task.due_date.map(|date| date.to_string()),
         "file": task.relative_file_path(),
@@ -57,8 +58,8 @@ pub fn print_task_table(tasks: &[Task]) {
         .unwrap_or(3)
         .clamp(3, 48);
     println!(
-        "{:<key_width$}  {:<11}  {:<8}  {:<10}  TITLE",
-        "KEY", "STATUS", "PRIORITY", "DUE"
+        "{:<key_width$}  {:<11}  {:<8}  {:<6}  {:<10}  TITLE",
+        "KEY", "STATUS", "PRIORITY", "RANK", "DUE"
     );
 
     for task in tasks {
@@ -66,11 +67,16 @@ pub fn print_task_table(tasks: &[Task]) {
             .due_date
             .map(|date| date.to_string())
             .unwrap_or_default();
+        let rank = task
+            .rank
+            .map(maham_engine::format_rank)
+            .unwrap_or_default();
         println!(
-            "{:<key_width$}  {:<11}  {:<8}  {:<10}  {}",
+            "{:<key_width$}  {:<11}  {:<8}  {:<6}  {:<10}  {}",
             task.key(),
             task.status_label(),
             task.priority.label(),
+            rank,
             due,
             task.title
         );
@@ -82,6 +88,12 @@ pub fn print_task_detail(task: &Task) {
     println!("Title:     {}", task.title);
     println!("Status:    {}", task.status_label());
     println!("Priority:  {}", task.priority.label());
+    println!(
+        "Rank:      {}",
+        task.rank
+            .map(maham_engine::format_rank)
+            .unwrap_or_else(|| "None".to_owned())
+    );
     println!(
         "Due:       {}",
         task.due_date

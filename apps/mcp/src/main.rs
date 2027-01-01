@@ -3,6 +3,8 @@
 //! Speaks the Model Context Protocol over stdio, exposes the local workspace as
 //! tools and resources, and routes every mutation through `maham-engine`.
 
+mod extra;
+mod extra_defs;
 mod server;
 mod workspace;
 

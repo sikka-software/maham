@@ -8,6 +8,7 @@ resize 1440x1000
 hotkey ctrl+k
 type "settings"
 key Enter
+click "Shortcuts & commands"
 scroll "Custom commands" 400
 click "Custom command name"
 type "Daily standup note"

@@ -4,6 +4,7 @@
 #   cargo run -p maham-ui --features ui-lab --example ui_lab -- \
 #       --script docs/ui-lab/automation-delay.txt --out target/ui-lab/automation-delay
 resize 1440x900
+click "More"
 click "Automations"
 click "New automation"
 type "Delayed escalation"
@@ -17,5 +18,6 @@ type "new task"
 key Enter
 type "Delay probe"
 click "Create task"
+click "More"
 click "Automations"
 shot automation-delay-pending

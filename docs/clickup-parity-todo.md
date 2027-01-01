@@ -1,6 +1,13 @@
 # ClickUp parity TODO
 
-Last updated: 2026-12-05
+Last updated: 2026-12-18
+
+> **Shell sync 2026-12-18:** Sections 2.1–2.4 and 7 were reconciled after the
+> ClickUp 3.5.452 shell parity pass (rail, workspace bar, always-present
+> recent strip, sidebar footer, and the unified Command Bar opened by Ctrl+K).
+> Remaining unchecked or `Partial` items in those sections are the honest
+> gaps. The rest of this document is the historical feature backlog and should
+> be re-verified before planning from it.
 
 This is the exhaustive gap list for making Maham behave like ClickUp in every
 non-AI respect. It is deliberately broader than `docs/clickup-parity.md`: that
@@ -106,8 +113,8 @@ re-plan them, not because they are at full ClickUp parity.
       highlight, and a bottom bulk bar for done, to-do, delete, and clear.
 - [x] Five custom field types (text, number, date, select, checkbox), column
       manager, inline cell editor, single-column sort.
-- [x] Basic command palette (new task/list, go to list/filter/task, sync,
-      settings, theme).
+- [x] Browser/desktop command palette (`new task`, `new list`, `go to list/filter/task`, sync,
+      settings, theme) superseded by the unified ClickUp Command Bar below.
 - [x] Search across title, body, and tags; tag-filter state exists, but it is
       not yet exposed as a full sidebar/tag-manager experience.
 - [x] Dark/light theme, accent schemes, UI scale, preferences.
@@ -120,12 +127,12 @@ re-plan them, not because they are at full ClickUp parity.
 
 | Area | Today | Target |
 | --- | --- | --- |
-| Home, navigation, command bar | Home/My Tasks, Inbox feed, Replies, Assigned Comments, live rail pages | Full ClickUp Home/My Tasks experience |
+| Home, navigation, command bar | Complete ClickUp 3.5 shell (workspace bar, rail, Home/Spaces sidebars, recent strip, Priorities footer), Home cards, unified Command Bar with previews/filters/commands | Full ClickUp Home/My Tasks experience, remaining sidebar rows and global hotkey |
 | Spaces, folders, lists | Basic CRUD and drag | Metadata, privacy, permissions, templates, archive, multiple locations |
 | Tasks | Title, per-Space status catalogues, five priorities, due date, tags, body, comments, activity, files, time | Full ClickUp task model and every task panel action |
 | Custom fields | 14 common types with defaults, required flags, coloured options, inline editing, and workspace/Space/Folder/List scopes | ~12 specialised types, formulas, rollups, relationships, permissions |
 | Views | Grouped List, Board, Calendar month/week/day, Docs, Dashboard, Goals | All 15+ views and the complete view engine |
-| Search | Workspace search overlay across tasks, Docs, Lists, Spaces, and Goals | Persistent index, saved searches, operators, detailed previews |
+| Search | ClickUp Command Bar searching tasks, Docs, Lists, Spaces, Goals, Whiteboards, People, Views, Files, and Dashboard with saved/recent searches, filters, and query operators | Persistent index, custom-field/date filters, natural-language queries, richer previews |
 | Communication | Comments, Inbox feed, Replies, Assigned Comments | Chat, Clips, email, meetings, notifications |
 | Knowledge | Markdown Docs hub and local Whiteboards | Rich Docs, wikis, Notepad, Sheets |
 | Dashboards, Goals, Forms | Configurable live dashboard and goals with metadata/targets | Full reporting, folders, key results, and intake surfaces |
@@ -350,42 +357,69 @@ building more screens.
 
 ### 2.1 Global shell
 
-- [ ] Match the full workspace bar: workspace pill, workspace switcher,
-      search, create button, notifications, help, settings, profile menu, time
-      tracking, calendar glance, inbox, and new-task button in ClickUp's order.
+- [x] Match the ClickUp 3.5.452 workspace bar: neutral workspace pill, pinned
+      Planner shortcut with today's day number, back/forward, 360 px search pill
+      with `Search` and inline `Ctrl J`, top-right quick actions in ClickUp order
+      (Create, Inbox, Calendar, Record a Clip, Talk to Text, Reminders), 24 px
+      avatar with contrast initial, status dot, and chevron, plus the profile
+      menu. Clips and Talk to Text show local placeholder toasts. Top-bar quick
+      actions are configurable.
 - [x] **Partial:** real List recents (newest first, deduplicated, capped at
       eight), click-through, right-click **Pin**/**Unpin**, and **Remove**.
-      Pinned Lists stay ahead of the rest. Overflow menu, keyboard navigation,
-      and per-workspace persistence remain.
-- [ ] Build the full rail: Home, Spaces, Everything, My Tasks, Docs, Dashboards,
-      Whiteboards, Goals, Forms, Chat, Calendar, Inbox, More, plus Labs/Install/
-      Invite equivalents. Add badges, active glow, tooltips, collapse, and
-      user-customisable ordering.
-- [ ] Add the workspace switcher for multiple local workspaces, with recent
-      workspaces, "Open folder", and a keyboard shortcut.
+      Pinned Lists stay ahead of the rest; the 28 px strip is always allocated
+      so content starts at y = 119 even when it has no chips. Overflow menu,
+      keyboard navigation, and per-workspace persistence remain.
+- [x] **Partial:** ClickUp 3.5.452 rail order: Home (dynamic open-task badge),
+      Spaces, Planner (date-numbered calendar), Teams (People directory), Docs,
+      Dashboard, Forms, Goals, More, plus the pinned 56 px bottom group Labs
+      (Settings → Labs), Install (releases page), and Invite (People → Add
+      person). Whiteboards, Automations, Chat, Sprints, Command bar, and Edit
+      navigation rail live in the More popover; rail labels are 10.5 px and the
+      customizer lists only the nine rail items. Drag-reordering rail items
+      remains.
+- [x] **Partial:** workspace switcher on the workspace pill lists the current
+      folder and recent local workspaces, opens a folder picker, reveals the
+      current folder, and opens from `Ctrl/Cmd+Shift+O` (configurable shortcut).
+      Recent roots persist in preferences (capped at eight). Remote/cloud
+      workspaces remain tied to the web build's GitHub store.
 - [x] **Partial:** top-bar profile menu: local person header, Online/Away/Focus
-      status, theme toggle, Settings, Keyboard shortcuts, Lock app, and Open
-      workspace folder. Help, What's new, Report a bug, and Quit remain.
-- [x] **Partial:** workspace-bar "Create" split chip plus the sidebar create
-      buttons share one menu: task, Doc, Whiteboard, Dashboard, List, Folder,
-      Space, Goal, and template. Forms and Chat are out of scope.
-- [ ] Add the location header above every Space, Folder, List, and view, with
-      breadcrumbs and hierarchy jump actions.
-- [ ] Add the quick action menu (task, reminder, Doc, Whiteboard, Dashboard,
-      timer) to the top bar and make its pinned actions configurable.
-- [ ] Add global search, notification, and command-bar entry points that work
-      from every screen.
-- [ ] Add the window footer/status strip parity: sync status, offline status,
-      current workspace, keyboard hints, and the ClickUp-style bottom-right
-      status chip.
+      status, theme toggle, Settings, Customize quick actions, Keyboard
+      shortcuts, Lock app, and Open workspace folder. Help, What's new, Report a
+      bug, and Quit remain.
+- [x] **Partial:** the top-right Create check-plus action (accessible name
+      `Create`), workspace-bar/sidebar capsule `+` buttons, and the sidebar
+      create buttons share one menu: task, Doc, Whiteboard, Dashboard, List,
+      Folder, Space, Goal, and template. Forms and Chat creation stay out of
+      scope.
+- [x] Location header above List, Folder, and Space views: clickable workspace,
+      Space, and Folder breadcrumbs; favorite star; and ClickUp's right-side
+      `SyncUp`, `Automate`, `Ask`, `Share` (copies a `maham://` link), and
+      `Manage` (opens the scoped settings dialog) actions beside the compact
+      overflow and Add task controls.
+- [x] **Partial:** configurable top-bar quick actions: Create, Inbox, Calendar,
+      Record a Clip, Talk to Text, and Reminders are enabled by default and can
+      be toggled from Profile → Customize quick actions or the quick-action
+      context menu, persisted in preferences. Clips and Talk to Text still show
+      placeholder toasts, and the full pinned quick-action menu with reminder
+      and timer entries remains partial.
+- [x] ClickUp-style global Command Bar entry points work from every screen:
+      top search pill, Ctrl/Cmd+J, Ctrl/Cmd+F, Ctrl/Cmd+K, `/`, the sidebar More
+      row, the rail More menu, and the Window menu's Find item.
+- [x] Window status footer: 6 px bottom strip with a 1 px rule, sync-state dot
+      (idle/syncing/synced/error), and an accessible hover summary covering
+      sync status, current workspace, local-workspace mode, and the Ctrl+K /
+      Ctrl+J keyboard hints.
 
 ### 2.2 Home sidebar
 
-- [ ] Rebuild Home as ClickUp's customisable sidebar with: New, Inbox
-      (notifications, not the task inbox), Everything, All Tasks, My Tasks,
-      Today & Overdue, Recently assigned, Personal List, More, Favourites,
-      Spaces tree, Docs, Dashboards, Whiteboards, Goals, Forms, Calendars, Chat,
-      Templates, Trash, and app sections.
+- [ ] **Partial:** ClickUp-style Home sidebar shell with New, Inbox (the
+      notification/task feed), Replies, Assigned Comments, All Spaces,
+      Everything, All Tasks, My Tasks, Today & Overdue, Personal List, More, a
+      Favorites heading, the Spaces tree, and a dark footer strip whose flag
+      pill reads `Priorities` when empty or `1 Priority` / `N Priorities` with a
+      task popover and Manage on Home. Dedicated sidebar rows for Docs,
+      Dashboards, Whiteboards, Goals, Forms, Calendars, Chat, Templates, Trash,
+      and app sections, plus pinned pages and drag ordering, remain.
 - [x] Add "Everything" (all tasks in the workspace) and "Me Mode" (only work
       assigned to me). Me Mode is the assignee-filter pill in the view toolbar.
 - [x] Make "My Tasks" a real assigned-to-me page: assigned tasks grouped by due
@@ -398,17 +432,24 @@ building more screens.
       (never auto-reordering from navigation) and opens them on click.
       Favorites for folders, spaces, views, Dashboards, Whiteboards, Goals,
       forms, and chat; reordering; and multiple sections remain.
-- [ ] Add custom sidebar sections: create, rename, reorder, collapse, hide, and
-      drag items into them.
-- [ ] Add the "Tray": pin tasks/Docs to the bottom of the sidebar and reopen
-      them.
+- [x] **Partial:** custom sidebar sections: create from the sidebar contextual
+      menu or Customize sidebar → Sections, rename, move up/down, collapse, hide
+      from the Sections list, delete, and drag lists, table tasks, or Docs onto
+      a section header. Per-section item reordering remains.
+- [x] **Partial:** the sidebar Tray pins selected tasks and Docs from their
+      context menus (`Add to Tray` / `Remove from Tray`), persists in
+      preferences, collapses, reopens items on click, and shows up to four rows
+      above the Priorities footer in both Home and Spaces sidebars. Reordering
+      Tray rows remains.
 - [x] **Partial:** sidebar search in the Spaces sidebar filters
      Spaces/Folders/Lists by name with branches expanded while searching.
      Resizing, keyboard navigation, and multi-select remain.
 - [x] Add the "Spaces Home" page: browse, show/hide, and manage every Space.
       Hidden Spaces are stored in local preferences and stay on disk.
-- [ ] Add the "Customize Sidebar" panel with live preview, reorder, visibility,
-      and reset.
+- [x] **Partial:** Customize navigation dialog with Sidebar / Sections / Rail
+      tabs, a live preview of visible items, visibility switches, section
+      create/rename/move/hide/delete controls, and Show all reset per tab.
+      Reordering built-in sidebar rows and rail buttons remains.
 
 ### 2.3 Home / My Tasks page
 
@@ -441,39 +482,48 @@ building more screens.
 
 ### 2.4 Command bar
 
-- [x] **Partial:** command bar searches tasks, Docs, Lists, Spaces, Goals,
-      Whiteboards, People, saved Views, and the Dashboard page, and includes
-      create/navigation/action commands plus a Commands section. Forms and Chat
-      results are postponed with those features.
-- [x] **Partial:** Commands section, keyboard hints, curated empty state, and
-      arrow/Enter traversal between commands and tasks. The empty palette now
-      lists the six most recent commands and custom entries. Previews and error
-      states remain.
-- [x] **Partial:** search supports Assignee, Status, Tag, and List chips, plus
-      `assignee:`, `status:`, `tag:`, `list:`, `due:`, and `created:` query
-      operators with quoted values; `me` and person names resolve to ids.
-      Relative windows cover today, tomorrow, overdue, week, month, and year as
-      appropriate. Custom date expressions remain.
-- [x] **Partial:** create actions for task, Subtask (under the selected task),
-      Doc, Whiteboard, Dashboard, List, Folder, Space, Goal, Person, and
-      Automation. Form, reminder, and Chat channel remain.
-- [x] **Partial:** task actions for complete/reopen, advance status, set status,
-      set priority, assign to me, due today/tomorrow, watch/unwatch, duplicate,
-      archive, copy key, move to another List, and delete with confirmation.
-      Add to list (multi-location) and a link format remain.
-- [x] **Partial:** navigation actions for Home/My Tasks, Inbox, Docs,
+- [x] **Partial:** Command Bar searches tasks, Docs, Lists, Spaces, Goals,
+      Whiteboards, People, saved Views, Files, and the Dashboard page with
+      results, Commands, and Ask AI chrome; Forms and Chat results are postponed
+      with those features.
+- [x] ClickUp 3.5.452 Command Bar surface: 800×542 modal at 16% viewport
+      height, tabs, multi-select kind chips with the `...` pin menu, Filter
+      popover with searchable sub-pages and Clear filters, Sort menu, 34 px
+      result rows with hover actions (Preview, Copy link, Open in new window,
+      Open), footer history arrows, keycap tips, and the Settings popover
+      (Save current search, Show commands, Include archived items, Clear recent
+      searches).
+- [x] **Partial:** search supports Assignee, Creator, Location, Status, Task
+      types, and Archived filters plus `assignee:`, `status:`, `tag:`, `list:`,
+      `due:`, and `created:` query operators with quoted values; `me` and person
+      names resolve to ids. Relative windows cover today, tomorrow, overdue,
+      week, month, and year. Custom date expressions and multi-value filters
+      remain.
+- [x] **Partial:** commands cover create actions for task, Subtask (under the
+      selected task), Doc, Whiteboard, Dashboard, List, Folder, Space, Goal,
+      Person, and Automation, plus the selected task's complete/reopen, advance
+      status, set status, set priority, assign to me, due today/tomorrow,
+      watch/unwatch, duplicate, archive, copy key, move to another List, and
+      delete actions under a Commands heading. Form, reminder, and Chat channel
+      commands remain.
+- [x] **Partial:** navigation commands cover Home/My Tasks, Inbox, Docs,
       Whiteboards, Dashboards, Goals, People, Automations, and Settings. Each
-      Space/Folder/List, view, Doc, and Dashboard remains.
-- [x] **Partial:** custom command palette entries can open an external link or
-      copy saved text. Settings → Custom commands names each entry and validates
+      Space/Folder/List, view, Doc, and Dashboard command remains.
+- [x] **Partial:** custom command entries can open an external link or copy
+      saved text. Settings → Custom commands names each entry and validates
       links; entries are capped at 20 and can be deleted. Running local scripts
       with explicit permission remains.
-- [ ] Add command bar access from anywhere, including a global desktop shortcut,
-      and make it work without a workspace open.
-- [x] Recent searches and saved searches: the empty search overlay lists up to
-      six recents and six saved queries, with delete and Clear actions; saved
-      searches persist in preferences and cap at twenty entries.
-- [ ] Add full keyboard operation (arrows, Enter, Tab, Esc, Backspace, shortcuts).
+- [x] **Partial:** command access works from the top search pill, Ctrl/Cmd+J,
+      Ctrl/Cmd+F, Ctrl/Cmd+K, `/`, the sidebar More row, the rail More popover,
+      and the Window menu's Find item, including without a workspace open. The
+      legacy palette surface is retired. An OS-global Command Bar hotkey
+      remains.
+- [x] Recent searches and saved searches: the empty Command Bar lists saved
+      searches, recent searches, and recent items; delete and Clear actions
+      persist in preferences (saved capped at twenty).
+- [ ] **Partial:** keyboard operation covers arrows, Enter, Ctrl+Enter,
+      Escape with popups first, and history arrows. Tab additional-actions
+      strip, Ctrl+1–9 source filters, and Backspace/forward-delete remain.
 
 ## 3. Spaces, Folders, and Lists
 
@@ -491,9 +541,9 @@ building more screens.
 - [x] **Partial:** hierarchy drag/drop covers Spaces (reorder), Folders,
       Subfolders, Lists, and tasks with drop highlighting. Multi-select drag,
       auto-expand, and undo remain.
-- [x] **Partial:** Spaces-sidebar multi-select (Cmd/Ctrl+click toggle,
-      Shift+click range) with a bulk bar (Archive/Duplicate/Delete). Home
-      sidebar and Space/Folder bulk actions remain.
+- [x] Spaces-sidebar lists use per-row three-dot menu actions (rename,
+      duplicate, archive, delete); clicking a list only navigates. Multi-select
+      bulk actions are not used on lists.
 - [x] **Partial:** double-clicking a Space, Folder, or List row in the Spaces
       sidebar opens its rename dialog. True inline text editing remains.
 - [x] **Partial:** Spaces-sidebar keyboard navigation (Up/Down moves between
@@ -1343,30 +1393,34 @@ Implement every non-AI ClickUp field type:
 
 ## 7. Search and command navigation
 
-- [x] Workspace search across tasks, Docs, Lists, Spaces, and Goals using a
-      live in-memory scan. A persistent index remains.
-- [x] Global search overlay with ranked results, type filters, and keyboard
-      navigation. Whiteboards are included; section previews and per-result
+- [x] Workspace search across tasks, Docs, Lists, Spaces, Goals, Whiteboards,
+      People, saved Views, Files, and the Dashboard page using a live in-memory
+      scan. A persistent index remains.
+- [x] ClickUp 3.5 Command Bar with ranked results, source tabs, kind chips,
+      Sort menu, per-result preview strip, and keyboard navigation. Section
       previews remain.
-- [ ] **Partial:** search filters cover Assignee, Status, Tag, and List with
-      removable chips. Dates, custom fields, location groups, and multi-value
-      filters remain.
-- [ ] Search operators and natural phrases.
-- [x] Recent searches, recorded when a result is opened and shown in the empty
-      overlay with Clear. Saved searches persist with names and a delete
-      control, capped at twenty entries.
+- [x] **Partial:** Filter popover covers Assignee, Creator, Location, Status,
+      Task types, and Archived with searchable sub-pages, subtitles, switches,
+      and Clear filters. Custom-field, multi-value, and date filters remain.
+- [x] **Partial:** query operators cover `assignee:`, `status:`, `tag:`,
+      `list:`, `due:`, and `created:` with quoted values and `me` resolution;
+      natural-language phrases remain.
+- [x] Recent searches, saved searches (twenty-entry cap, names, delete, Clear),
+      and the empty-query saved/recent/recent-items sections persist in
+      preferences.
 - [x] Search within the current view and within comments: engine
       `matches_query` and List view search include comment bodies/authors
       and multi-term queries.
 - [ ] Connected search for configured integrations (Drive, GitHub, Slack, etc.).
 - [x] Search result actions: open, open in a new window (tasks/files),
-     in-overlay preview, and copy local `maham://` link, from the selected or
-     hovered row and Cmd/Ctrl+Enter.
+      in-Command-Bar preview, and copy local `maham://` link, from the row
+      hover/focus actions and Cmd/Ctrl+Enter.
 - [ ] Search indexing updates incrementally after every command and external
       file change.
-- [x] **Partial:** empty-query, no-result (with clear-filters), and preview
-     states in the search overlay. Search is synchronous and local, so there
-     is no loading state yet.
+- [x] Empty-query, no-result (with Clear filters), and preview states in the
+      Command Bar; Settings popover saves searches, toggles Show commands and
+      Include archived items, and clears recent searches. Search is synchronous
+      and local, so there is no loading state.
 - [ ] Search card for Dashboards.
 
 ## 8. Communication

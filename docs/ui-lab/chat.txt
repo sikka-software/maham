@@ -4,6 +4,7 @@
 #       --workspace target/ui-lab/chat-workspace `
 #       --script docs/ui-lab/chat.txt --out target/ui-lab/chat
 resize 1440x1000
+click "More"
 click "Chat"
 click "New channel name"
 type "general"

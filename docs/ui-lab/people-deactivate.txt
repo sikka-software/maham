@@ -1,6 +1,6 @@
 # Deactivate a person, then confirm assignee pickers skip them while the
 # existing profile and stored assignments stay visible.
-click "People"
+click "Teams"
 
 click "Add person"
 click "Person name"

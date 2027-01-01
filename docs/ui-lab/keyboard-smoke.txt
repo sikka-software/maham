@@ -7,6 +7,7 @@
 #       --workspace target/ui-lab/space-overview-workspace `
 #       --script docs/ui-lab/keyboard-smoke.txt --out target/ui-lab/keyboard-smoke
 resize 1600x1000
+click "Home"
 click "Spaces"
 click "Errands"
 hotkey ctrl+k

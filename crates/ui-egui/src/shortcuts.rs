@@ -24,6 +24,7 @@ pub enum ShortcutAction {
     NewTask,
     OpenSettings,
     OpenWorkspaceFolder,
+    SwitchWorkspace,
     SaveDoc,
     ToggleTheme,
     ToggleSidebar,
@@ -35,12 +36,13 @@ pub enum ShortcutAction {
 impl ShortcutAction {
     /// Display and normalization order. When two stored bindings collide, the
     /// action later in this list gets its default instead.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::CommandPalette,
         Self::SearchWorkspace,
         Self::NewTask,
         Self::OpenSettings,
         Self::OpenWorkspaceFolder,
+        Self::SwitchWorkspace,
         Self::SaveDoc,
         Self::ToggleTheme,
         Self::ToggleSidebar,
@@ -57,6 +59,7 @@ impl ShortcutAction {
             Self::NewTask => "new_task",
             Self::OpenSettings => "open_settings",
             Self::OpenWorkspaceFolder => "open_workspace_folder",
+            Self::SwitchWorkspace => "switch_workspace",
             Self::SaveDoc => "save_doc",
             Self::ToggleTheme => "toggle_theme",
             Self::ToggleSidebar => "toggle_sidebar",
@@ -74,6 +77,7 @@ impl ShortcutAction {
             Self::NewTask => "New task",
             Self::OpenSettings => "Open settings",
             Self::OpenWorkspaceFolder => "Open workspace folder",
+            Self::SwitchWorkspace => "Switch workspace",
             Self::SaveDoc => "Save doc",
             Self::ToggleTheme => "Toggle theme",
             Self::ToggleSidebar => "Toggle sidebar",
@@ -96,6 +100,7 @@ impl ShortcutAction {
             Self::NewTask => &["Ctrl+N"],
             Self::OpenSettings => &["Ctrl+,"],
             Self::OpenWorkspaceFolder => &["Ctrl+O"],
+            Self::SwitchWorkspace => &["Ctrl+Shift+O"],
             Self::SaveDoc => &["Ctrl+S"],
             Self::ToggleTheme
             | Self::ToggleSidebar

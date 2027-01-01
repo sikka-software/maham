@@ -274,6 +274,60 @@ pub struct NotificationLogEntry {
     pub task_key: Option<String>,
 }
 
+/// One item pinned to the sidebar Tray. `kind` is `"task"` or `"doc"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrayEntry {
+    pub kind: String,
+    pub id: String,
+}
+
+/// One item inside a custom sidebar section. `kind` is `"task"`, `"doc"`, or
+/// `"list"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidebarSectionItem {
+    pub kind: String,
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+}
+
+/// A user-created sidebar section. Items can be dragged in from the sidebar,
+/// task rows, and Doc tree; hidden sections keep their items for later.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomSidebarSection {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub collapsed: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub items: Vec<SidebarSectionItem>,
+}
+
+/// The top-bar quick actions in default left-to-right order.
+pub fn default_quick_actions() -> Vec<String> {
+    vec![
+        "Create".to_owned(),
+        "Inbox".to_owned(),
+        "Calendar".to_owned(),
+        "Record a Clip".to_owned(),
+        "Talk to Text".to_owned(),
+        "Reminders".to_owned(),
+    ]
+}
+
+pub const QUICK_ACTION_IDS: [&str; 6] = [
+    "Create",
+    "Inbox",
+    "Calendar",
+    "Record a Clip",
+    "Talk to Text",
+    "Reminders",
+];
+
+const MAX_RECENT_WORKSPACES: usize = 8;
+
 /// User-configurable presentation settings, stored by the host shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -552,6 +606,18 @@ pub struct Preferences {
     /// Comment drafts saved for later from the composer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_comments: Vec<String>,
+    /// Tasks and Docs pinned to the bottom-of-sidebar Tray.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tray_items: Vec<TrayEntry>,
+    /// User-created sidebar sections shown after the built-in Favorites.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_sections: Vec<CustomSidebarSection>,
+    /// Recently opened workspace roots, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_workspaces: Vec<String>,
+    /// Enabled top-bar quick actions, in left-to-right order.
+    #[serde(default = "default_quick_actions")]
+    pub quick_actions: Vec<String>,
 }
 
 fn default_dashboard_cards() -> Vec<DashboardCardConfig> {
@@ -826,6 +892,10 @@ impl Default for Preferences {
             new_task_draft_title: String::new(),
             new_task_draft_notes: String::new(),
             saved_comments: Vec::new(),
+            tray_items: Vec::new(),
+            sidebar_sections: Vec::new(),
+            recent_workspaces: Vec::new(),
+            quick_actions: default_quick_actions(),
         }
     }
 }
@@ -1084,6 +1154,59 @@ impl Preferences {
         self.recent_lists = normalize_recent_lists(self.recent_lists, MAX_RECENT_LISTS);
         self.pinned_recents = normalize_recent_lists(self.pinned_recents, MAX_RECENT_LISTS);
         self.saved_searches = normalize_saved_searches(self.saved_searches);
+        self.recent_workspaces = normalize_recent_workspaces(self.recent_workspaces);
+        let mut tray_seen = std::collections::BTreeSet::new();
+        self.tray_items.retain_mut(|entry| {
+            entry.kind = match entry.kind.trim().to_ascii_lowercase().as_str() {
+                "task" => "task".to_owned(),
+                "doc" => "doc".to_owned(),
+                _ => return false,
+            };
+            entry.id = entry.id.trim().to_owned();
+            !entry.id.is_empty() && tray_seen.insert((entry.kind.clone(), entry.id.clone()))
+        });
+        let mut section_ids = std::collections::BTreeSet::new();
+        let existing_sections = self.sidebar_sections.len();
+        self.sidebar_sections.retain_mut(|section| {
+            section.id = section.id.trim().to_owned();
+            if section.id.is_empty() {
+                section.id = format!("section-{}", section_ids.len() + 1);
+            }
+            let base = section.id.clone();
+            let mut suffix = 2;
+            while !section_ids.insert(section.id.clone()) {
+                section.id = format!("{base}-{suffix}");
+                suffix += 1;
+            }
+            section.name = section.name.trim().to_owned();
+            if section.name.is_empty() {
+                section.name = "New section".to_owned();
+            }
+            let mut item_seen = std::collections::BTreeSet::new();
+            section.items.retain_mut(|item| {
+                item.kind = match item.kind.trim().to_ascii_lowercase().as_str() {
+                    "task" => "task".to_owned(),
+                    "doc" => "doc".to_owned(),
+                    "list" => "list".to_owned(),
+                    _ => return false,
+                };
+                item.id = item.id.trim().to_owned();
+                item.title = item.title.trim().to_owned();
+                !item.id.is_empty()
+                    && item_seen.insert((item.kind.clone(), item.id.clone()))
+            });
+            !section.name.is_empty() || existing_sections == 0
+        });
+        let mut valid_actions: Vec<String> = Vec::new();
+        for action in self.quick_actions.drain(..) {
+            let action = action.trim().to_owned();
+            if QUICK_ACTION_IDS.iter().any(|known| *known == action)
+                && !valid_actions.iter().any(|existing| existing == &action)
+            {
+                valid_actions.push(action);
+            }
+        }
+        self.quick_actions = valid_actions;
 
         // A lock needs both a valid salt and hash. Corrupt or missing
         // credentials disable the lock instead of trapping the user behind a
@@ -1121,6 +1244,119 @@ impl Preferences {
             .retain(|existing| !existing.eq_ignore_ascii_case(query));
         self.recent_searches.insert(0, query.to_owned());
         self.recent_searches.truncate(MAX_RECENT_SEARCHES);
+    }
+
+    /// Records a recently opened workspace root, newest first.
+    pub fn push_recent_workspace(&mut self, path: &str) {
+        let path = path.trim();
+        if path.is_empty() {
+            return;
+        }
+        self.recent_workspaces
+            .retain(|existing| !existing.eq_ignore_ascii_case(path));
+        self.recent_workspaces.insert(0, path.to_owned());
+        self.recent_workspaces.truncate(MAX_RECENT_WORKSPACES);
+    }
+
+    /// Whether a task or Doc is pinned to the Tray.
+    pub fn in_tray(&self, kind: &str, id: &str) -> bool {
+        self.tray_items
+            .iter()
+            .any(|entry| entry.kind == kind && entry.id == id)
+    }
+
+    /// Adds or removes a task or Doc from the Tray. Returns true when pinned.
+    pub fn toggle_tray(&mut self, kind: &str, id: &str) -> bool {
+        if self.in_tray(kind, id) {
+            self.tray_items
+                .retain(|entry| !(entry.kind == kind && entry.id == id));
+            false
+        } else {
+            self.tray_items.insert(
+                0,
+                TrayEntry {
+                    kind: kind.to_owned(),
+                    id: id.to_owned(),
+                },
+            );
+            true
+        }
+    }
+
+    /// Creates a new custom sidebar section with a unique id and returns it.
+    pub fn add_sidebar_section(&mut self, name: &str) -> String {
+        let mut index = self.sidebar_sections.len() + 1;
+        let id = loop {
+            let candidate = format!("section-{index}");
+            if !self
+                .sidebar_sections
+                .iter()
+                .any(|section| section.id == candidate)
+            {
+                break candidate;
+            }
+            index += 1;
+        };
+        let name = name.trim();
+        self.sidebar_sections.push(CustomSidebarSection {
+            id: id.clone(),
+            name: if name.is_empty() {
+                format!("Section {index}")
+            } else {
+                name.to_owned()
+            },
+            collapsed: false,
+            hidden: false,
+            items: Vec::new(),
+        });
+        id
+    }
+
+    /// Adds an item to a custom sidebar section, returning true when added.
+    pub fn add_to_sidebar_section(
+        &mut self,
+        section_id: &str,
+        kind: &str,
+        id: &str,
+        title: &str,
+    ) -> bool {
+        let Some(section) = self
+            .sidebar_sections
+            .iter_mut()
+            .find(|section| section.id == section_id)
+        else {
+            return false;
+        };
+        if section
+            .items
+            .iter()
+            .any(|item| item.kind == kind && item.id == id)
+        {
+            return false;
+        }
+        section.items.push(SidebarSectionItem {
+            kind: kind.to_owned(),
+            id: id.to_owned(),
+            title: title.trim().to_owned(),
+        });
+        true
+    }
+
+    /// Moves a custom sidebar section up or down by one step.
+    pub fn move_sidebar_section(&mut self, id: &str, offset: isize) {
+        let Some(index) = self
+            .sidebar_sections
+            .iter()
+            .position(|section| section.id == id)
+        else {
+            return;
+        };
+        let target = index as isize + offset;
+        if target < 0 || target >= self.sidebar_sections.len() as isize {
+            return;
+        }
+        let section = self.sidebar_sections.remove(index);
+        self.sidebar_sections.insert(target as usize, section);
     }
 
     /// Records a List opened from the sidebar or a recent chip.
@@ -1305,6 +1541,25 @@ fn saved_search_id(query: &str, saved: &[SavedSearch]) -> String {
 }
 
 /// Trims, de-duplicates case-insensitively, and caps a stored search history.
+fn normalize_recent_workspaces(values: Vec<String>) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for value in values {
+        let value = value.trim();
+        if value.is_empty()
+            || normalized
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(value))
+        {
+            continue;
+        }
+        normalized.push(value.to_owned());
+        if normalized.len() == MAX_RECENT_WORKSPACES {
+            break;
+        }
+    }
+    normalized
+}
+
 fn normalize_recent_lists(values: Vec<String>, limit: usize) -> Vec<String> {
     let mut normalized = Vec::new();
     for value in values {
@@ -2156,6 +2411,12 @@ impl SettingsPage {
         self.open();
         self.section = SettingsSection::Shortcuts;
         self.scroll_to_shortcuts = true;
+    }
+
+    /// Opens Settings on the Labs page (the rail's Labs item).
+    pub fn open_labs(&mut self) {
+        self.open();
+        self.section = SettingsSection::Labs;
     }
 
     pub fn close(&mut self) {
@@ -9228,6 +9489,10 @@ mod tests {
             new_task_draft_title: "Draft".to_owned(),
             new_task_draft_notes: String::new(),
             saved_comments: Vec::new(),
+            tray_items: Vec::new(),
+            sidebar_sections: Vec::new(),
+            recent_workspaces: Vec::new(),
+            quick_actions: default_quick_actions(),
         };
         let json = prefs.to_json().expect("preferences serialize");
         assert_eq!(Preferences::from_json(&json), Some(prefs));

@@ -526,6 +526,37 @@ cargo run -p maham-ui --features ui-lab --example ui_lab -- \
     --script docs/ui-lab/search-dashboard.txt --out target/ui-lab/search-dashboard
 ```
 
+[`search-command-bar.txt`](ui-lab/search-command-bar.txt) opens the ClickUp-style
+Command Bar from the top search pill, previews a result, walks the Filter, kind
+chip and Sort popovers, runs a slash command, and captures the Spaces sidebar:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --size 1920x1040 \
+    --script docs/ui-lab/search-command-bar.txt --out target/ui-lab/search-command-bar
+```
+
+[`clickup-shell.txt`](ui-lab/clickup-shell.txt) captures the ClickUp 3.5 shell:
+rail order, More popover, Planner/Teams pages, the unified Command Bar opened
+with `Ctrl+K`, and the Spaces sidebar:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --size 1920x1040 \
+    --script docs/ui-lab/clickup-shell.txt --out target/ui-lab/clickup-shell
+```
+
+[`shell-sidebar-parity.txt`](ui-lab/shell-sidebar-parity.txt) captures the shell
+follow-up: workspace switcher, configurable quick actions, location-header
+actions, sidebar contextual menu, custom sections with live-preview customizer,
+and the Tray pin flow:
+
+```sh
+cargo run -p maham-ui --features ui-lab --example ui_lab -- \
+    --size 1920x1040 \
+    --script docs/ui-lab/shell-sidebar-parity.txt --out target/ui-lab/shell-sidebar-parity
+```
+
 [`custom-commands.txt`](ui-lab/custom-commands.txt) adds a copy-text custom
 command in Settings and runs it from the command palette:
 

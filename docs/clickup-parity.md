@@ -98,7 +98,7 @@ Dates 369–381, Priority 405–415, Tags 441–452, divider 493, description 51
 Current alignment against the active ClickUp captures
 (`target/clickup/ref-list-client.png` for Chrome, `ref-client.png` for the
 panel): the menu baseline, workspace pill, recent chips, rail items, sidebar
-labels, tabs (165–183), tab underline (192–193), filter chip (202–225), table
+labels, tabs (170–183), tab underline (193–194), filter chip (202–225), table
 rule (238), header labels (248–259), and sidebar rows are at the same pixel
 coordinates. The task panel header row, task-type row, title, Status, Assignees,
 Dates, Priority and Tags sit within 1–2 px; property rows are a constant 35 px,
@@ -210,6 +210,15 @@ heat-map artifacts are under `target/ui-lab/parity-certification/`; the
 remaining differences are workspace data, ClickUp promotional/update chrome,
 font rasterization, and icon artwork, not fixed-region geometry.
 
+Refreshed 2026-12-18 after the shell follow-up (location-header actions,
+configurable quick actions, Tray, custom sections, customizer live preview,
+and the 6 px status strip): List/panel fixed-chrome MAD is menu 4.56,
+workspace bar 3.87, rail 10.34, sidebar top 11.25, tabs 10.21, table header
+2.71, and the equal-size panel crop 6.78 (89.62% within 10 levels). The
+Calendar capture in `certify_1920.py` remains the 2026-12-10 baseline because
+its fixture workspace is not checked in; regenerate it when the fixture is
+recreated.
+
 The remaining structural gaps are missing components, not pixel nudges:
 Replies, Assigned Comments, Posts, Assigned to me, Planner/Teams/Forms, and
 the task-panel Subtasks/dependencies/checklist/attach sections. Those are
@@ -228,31 +237,80 @@ still TODO.
 - ClickUp menu strip: plain File, Edit, View, History, Window labels with a 6 px
   inset and no resting button boxes, matching the live capture; folder, task,
   list, save, find, palette, theme, sync, and window actions still work.
-- Workspace bar: workspace pill that sizes to the workspace name (102×27 at the
-  reference name length, 18 px avatar, 12 px chevron), 346×28 centered search
-  with the inline `Ctrl J` hint, ClickUp's top-right actions in their order
-  (time tracking, calendar, inbox, new task) on a 29 px grid, and the avatar
-  with its chevron. The avatar opens the profile menu with the local-person
-  header, Online/Away/Focus status (the avatar dot changes colour), theme
-  toggle, Settings, Keyboard shortcuts, Lock app when a passcode exists, and
-  Open workspace folder. Reference:
-  `target/ui-lab/profile-menu/profile-menu.png` and `profile-focus.png`.
-- 28 px recent-item strip between the workspace bar and the content, showing the
-  active List plus up to six pinned and recently opened Lists. Chips overlap the
-  bar by 3 px. The rail, sidebar, central pane, and task panel all start at
-  y = 119.
-- 64 px rail slot with a floating 52 px rail panel (6 px gutter), 62 px items,
-  18 px icons, active glow, and open-task badge: Home, Spaces, Docs, Dashboard,
-  Goals, More, then Labs, Install, Invite.
-- Workspace bar: workspace pill, back/forward, centred search, a **Create**
-  split chip (plus, label, chevron), then the profile cluster. The chip and
-  both sidebar create buttons open one shared menu: New task, New Doc, New
-  Whiteboard, New Dashboard, New list, New folder, New Space, New Goal, and
-  New from template. Forms and Chat stay out of scope.
+- Title bar uses ClickUp's `View | Location | Workspace (Kind)` title
+  (for example `List View | Sikka Pay | Sikka (List)`), with the brand glyph at
+  15 px and a regular 12 px title at x = 27.
+- Workspace bar (parity pass 2026-12-18): neutral 27 px workspace pill sized to
+  the name, the pinned Planner shortcut with today's day number beside it,
+  back/forward arrows, and a 360×28 centred search pill with the magnifier,
+  `Search`, and the inline `Ctrl J` hint right after the label. The
+  top-right cluster matches ClickUp 3.5.452 order on a 26 px grid: Create
+  (check + plus, opens the shared create menu), Inbox, Calendar, Record a Clip,
+  Talk to Text, Reminders, then the 24 px avatar with contrast initial, status
+  dot and chevron. The old workspace-bar Create split chip is gone. Reference:
+  `target/clickup/bar-left-4x.png`, `bar-center-2x.png`, `bar-right-2x.png`.
+  Clip/Talk to Text show honest local placeholder toasts.
+- 28 px recent strip between the workspace bar and the content, always
+  allocated so the rail, sidebar, central pane, and task panel start at
+  y = 119 even with no chips; chips inset 10 px, 26 px tall, overlapping the
+  bar by 3 px, with 16 px icons.
+- 64 px rail slot with a floating 52 px rail panel (6 px gutter), 62 px top
+  items and a tighter 56 px bottom group (12 px bottom margin):
+  - Top: Home (open-task badge), Spaces, Planner (calendar glyph with today's
+    date), Teams (People directory), Docs, Dashboard, Forms, Goals, More.
+  - Bottom: Labs (Settings → Labs), Install (releases page), Invite (People →
+    Add person).
+  - More opens a popover with Whiteboards, Automations, Chat, Sprints, Command
+    bar, and Edit navigation rail; the old extra rail buttons are no longer
+    drawn directly. Labels are 10.5 px, active tiles 35 px, and badges use a
+    dynamic 17 px pill (`99+` caps).
+  - The rail customizer now lists only the nine ClickUp rail items. Reference:
+    `target/ui-lab/shell-pass2b.png`, `target/clickup/rail-top-4x.png`, and
+    `rail-bottom-4x.png`.
+- Location-header actions (2026-12-18 follow-up): workspace, Space, and Folder
+  breadcrumbs are clickable jump targets; the right side adds ClickUp's compact
+  `SyncUp`, `Automate`, `Ask`, `Share`, and bordered `Manage` controls before the
+  overflow and Add-task buttons. `Share` copies a `maham://` link and `Manage`
+  opens the scoped List, Folder, or Space settings dialog.
+- Workspace switcher: clicking the workspace pill opens a popover with the
+  current workspace, recent local workspace folders (up to eight, persisted),
+  `Open folder`, `Reveal workspace folder`, and the `Ctrl/Cmd+Shift+O` binding.
+  The shortcut opens the same switcher from anywhere. Reference:
+  `target/ui-lab/shell-sidebar-parity/workspace-switcher.png`.
+- Configurable top-bar quick actions: `Profile and settings` → `Customize quick
+  actions` (or right-click any top-bar action) toggles Create, Inbox, Calendar,
+  Record a Clip, Talk to Text, and Reminders with Reset/Done; enabled icons stay
+  flush against the avatar. Reference:
+  `target/ui-lab/shell-sidebar-parity/quick-actions-dialog.png` and
+  `quick-actions-changed.png`.
+- Pinned Tray block above the sidebar footer: task and Doc context menus expose
+  `Add to Tray` / `Remove from Tray`, entries persist in preferences, the Tray
+  header collapses/reopens, clicking opens the task or Doc, and right-clicking a
+  row removes it. Shows up to four rows in both Home and Spaces sidebars.
+  Reference: `target/ui-lab/shell-sidebar-parity/task-row-menu.png` and
+  `tray-pinned.png`.
+- Custom sidebar sections after Favorites: create from the sidebar contextual
+  menu or Customize navigation → Sections, rename, reorder, collapse, hide/show,
+  delete, and drop dragged Lists, table tasks, or Doc-tree rows onto a section
+  header. The Customize navigation dialog now has Sidebar / Sections / Rail tabs,
+  a live preview of visible items, section controls, visibility switches, and
+  Show all reset. Reference:
+  `target/ui-lab/shell-sidebar-parity/sidebar-context.png`,
+  `customizer-sidebar.png`, `section-rename.png`, and
+  `custom-section-created.png`.
+- Window status footer: a 6 px bottom strip with a rule, sync-state dot, and an
+  accessible hover summary of sync state, current workspace, local-workspace
+  mode, and the Ctrl+K / Ctrl+J shortcuts.
+- Sidebar footer: a dark 40 px strip with a top rule and an 8 px rounded pill
+  with a flag icon: `Priorities` when nothing is pinned, `1 Priority` or
+  `N Priorities` otherwise. It opens a popover of the priority tasks and
+  Manage priorities on Home. The old Customize sidebar footer button is gone;
+  the customizer remains on sidebar right-click and in the rail's More menu.
 - Sidebar: ClickUp's Home structure at 30 px rows with a 40 px header - 16 px
   semibold title; the resting header is one 46 x 33 outlined capsule with a
   26 px Create half and a 20 px Collapse half. Search lives in the workspace
-  bar and the sidebar customiser lives in the footer. Rows are New, Inbox,
+  bar, the customizer opens from sidebar right-click and the rail's More menu,
+  and the footer holds the dark Priorities pill strip. Rows are New, Inbox,
   Replies, Assigned Comments, All Spaces, Everything, All Tasks, My Tasks,
   Today & Overdue, Personal List, More, then a group rule, Favorites, a second
   group, and the space tree. **Everything** opens every task, **My Tasks** is a
@@ -261,16 +319,20 @@ still TODO.
   Reference: `target/ui-lab/workspace-pages/spaces-home.png`.
   Nav icons are 16 px with an 8 px inset and 8 px icon gap; row hover/selection
   is the same 7% white ClickUp uses. The tree adds a bordered `All Tasks –
-  workspace` tile, coloured Space initials, folder and list indent guides, and
-  `+ New Space`. `+` / `...` hover actions open the ClickUp-style create and
+  workspace` tile aligned to the same icon centre and label inset as the Space
+  rows (both sidebars), coloured Space initials, and `+ New Space`. Expanded
+  Spaces and Folders draw one 2 px `#222222` guide at the parent's icon centre
+  down to the bottom of their last visible descendant; collapsed containers and
+  empty folders draw no guide, and the two sidebars share the same deferred
+  guide painter. Space, folder, and list privacy locks sit after the label the
+  way ClickUp shows them. `+` / `...` hover actions open the ClickUp-style create and
   rename/delete menus. Right-click a space for New list / New folder / Rename /
   Delete, a folder for New list / Rename / Delete, or a list for Rename / Delete.
-  The pinned `Customize Sidebar` footer replaces the old People block. The
-  collapse action hides the panel; the rail reopens it. Drag a list onto a space
-  or folder to move it there, and drag a task row onto a list to file it there;
-  both show an accent drop outline. Dragging a folder onto another Space moves
-  the folder tree, lists, tasks, and saved metadata together and reports the new
-  identity. Reference: `target/ui-lab/folder-move/folder-moved.png`.
+  The collapse action hides the panel; the rail reopens it. Drag a list onto a
+  space or folder to move it there, and drag a task row onto a list to file it
+  there; both show an accent drop outline. Dragging a folder onto another Space
+  moves the folder tree, lists, tasks, and saved metadata together and reports
+  the new identity. Reference: `target/ui-lab/folder-move/folder-moved.png`.
 - Home cards: My Work groups assigned tasks into Overdue, Today, Next, and
   Unscheduled with an inline completion circle. Assigned Comments lists assigned
   threads with Resolve/Open. Personal List creates a list named Personal when
@@ -346,9 +408,11 @@ still TODO.
   show a lock. Reference: `target/ui-lab/view-menu/view-menu.png` and
   `target/ui-lab/view-reorder5/view-reordered.png`. The settings for grouping, filters, sort,
   columns, row height, subtasks, and closed-task visibility stored on each view.
-  The strip uses a white active underline at y = 192 and a full-width rule
-  across the central pane below the tabs. Tab icons are 18 px and the first
-  icon starts on the content edge. The breadcrumb, tabs, and view-specific
+  The strip uses a 2 px white active underline flush on the full-width rule
+  across the central pane below the tabs, spanning the full active tab. Tabs
+  use 16 px icon boxes with 4 px horizontal padding, a 2 px gap before the
+  label, 2 px between tabs, and a 28 px rounded hover pill. The first tab
+  starts on the content edge. The breadcrumb, tabs, and view-specific
   toolbar stay visible on Calendar, Workload, Gantt, Timeline, and Activity,
   matching ClickUp's chrome. Private views show a small lock on their tab.
   Channel was removed at the user's request.
@@ -590,9 +654,16 @@ still TODO.
   comes from a per-Space sequence persisted in `id_sequences:` (never
   reused after deletes, unchanged by moves, survives reloads). Legacy
   files without the field stay empty. The panel badge shows the real id
-  (click to copy; legacy tasks fall back to the old hash code), and a
-  hidden-by-default **Custom ID** column lists it with (prefix, number)
-  sorting. Reference: `target/ui-lab/custom-id/custom-id-panel.png`.
+  (click to copy; legacy tasks fall back to the old hash code), and the **ID**
+  column shows it after Name in every List and saved view by default (schema
+  v3 migrates older workspaces) with (prefix, number) sorting. Table views now
+  also render grouped rows by the active Group by field. Reference:
+  `target/ui-lab/custom-id/custom-id-panel.png`.
+- **Rank** is a built-in numeric importance/order field on every task
+  (`rank: 25.5` in frontmatter; higher = more important, blank = unranked).
+  It has an editable column after Priority, a Rank property in the task
+  panel, CLI `--rank` / `--clear-rank`, MCP `rank` (number or null), is
+  included in JSON task output, and sorts with missing values last.
 - The Task type manager keeps the workspace catalogue: icon, name, colour, and
   task count per type, with up/down reorder, an inline add/edit form (name,
   twelve swatches or a hex field, and sixteen built-in Lucide icons), and a
@@ -1277,55 +1348,74 @@ still TODO.
   current List/Board/Table results by title, description, status, assignee, or
   tag without touching workspace filters, and its clear control restores the
   full view. Reference: `target/ui-lab/view-search/view-search.png`.
-- The command palette (`Ctrl/Cmd + K`) lists create, navigation, and action
-  commands above task results. Commands cover new task/space/folder/list/doc/
-  whiteboard/dashboard/goal/person/automation; Home, Inbox, Docs, Whiteboards,
-  Dashboards, Goals, People, Automations, Settings; toggle theme, sync Git, search, open
-  workspace, refresh, and manage statuses. Empty query shows a curated launchpad;
-  only real shortcuts are shown; arrow keys traverse commands and tasks and
-  Enter runs the selection. When a task is selected, a Task section adds
-  complete/reopen, advance status, assign to me, due today/tomorrow,
-  watch/unwatch, duplicate, duplicate with options, archive, copy key, and
-  delete through the inspector confirmation, plus **New subtask**, **Set
-  status: …** for every effective catalogue status, **Set priority: …** for all
-  five levels, and **Move to …** for every List.
+- The unified Command Bar offers create, navigation, and action commands
+  alongside task results. Matching commands appear under the Commands heading
+  (up to six for an ordinary query; `/` or `>` lists every command). Commands
+  cover new task/subtask/space/folder/list/doc/whiteboard/dashboard/goal/
+  person/automation; Home, Inbox, Docs, Whiteboards, Dashboards, Goals, People,
+  Automations, Settings; toggle theme, sync Git, search, open workspace,
+  refresh, custom commands, and manage statuses. Arrow keys traverse results
+  and commands and Enter runs the selection. When a task is selected, its task
+  commands cover complete/reopen, advance status, assign to me, due
+  today/tomorrow, watch/unwatch, duplicate, duplicate with options, archive,
+  copy key, delete through the inspector confirmation, **New subtask**,
+  **Set status: …** for every effective catalogue status, **Set priority: …**
+  for all five levels, and **Move to …** for every List. Reference:
+  `target/ui-lab/search-command-bar/search-command-bar-commands.png`,
+  `target/ui-lab/search-test/search-commands-slash.png`, and
+  `target/ui-lab/palette-task-actions/palette-task-actions.png`.
+- The rail has no **Search** button, matching ClickUp 3.5.452: the top-centre
+  search pill (magnifier, `Search`, inline `Ctrl J` hint, full 14 px radius) is
+  a button that opens ClickUp's Command Bar dialog,
+  as do `Ctrl/Cmd + J`, `Ctrl/Cmd + F`, `Ctrl/Cmd + K` (unified with the old
+  command palette), `/`, the sidebar More row, the More popover's Command bar
+  item, and the window menu's Find item. The old small command-palette surface
+  is no longer opened anywhere; task actions, status/priority choices, and Move
+  to List entries for the selected task are appended to the Command Bar's
+  Commands section.
+  The dialog is an 800 × 542 modal at 16% viewport height with a 1 px `#484848`
+  border, 12 px radius and `#191919` surface: a 40 px header with the 16 px
+  medium input, a 20 px clear button, and the Ask AI button; a 40 px source-tab
+  row (`All`, `Maham`) with a 2 px active underline; a 40 px chip row with
+  24 px kind pills (Tasks, Docs, Lists, Spaces by default, plus the `...` pin
+  menu), 1 px divider, active-count `Filter` pill, and `Sort` pill; a 384 px
+  results region; and a 36 px footer with search-history arrows, keycap tips
+  and a Settings popover. Pinned kind chips are multi-select and paint the
+  ClickUp active fill (`#2A2A2A`) and border (`#313131`). The Filter popover
+  (`240 px`, 12 px radius) exposes Assignee, Creator, Location, Status, Task
+  types and Archived with searchable sub-pages, per-row subtitles, checkmarks
+  and a switch; the Filter pill reports `N Filter` and offers Clear filters.
+  Sort offers Relevance, Last Updated, Last Created, Trending In Workspace and
+  Trending For You (the trending modes keep relevance order locally). The `...`
+  popover pins or hides kind chips with checkboxes and its own search field.
+  Results are 34 px rows with 10 px radius, 16 px leading icon, 14 px title,
+  muted `in List · Type` context, right-aligned relative age, and on
+  hover/focus a white primary Enter button plus Preview, Copy link and Open in
+  new window icon buttons. Empty queries show Saved searches, Recent searches
+  and recent items before the workspace fill, while `/` or `>` shows every
+  command and ordinary queries include up to six matching commands under a
+  Commands heading. Arrow keys wrap through hits and commands, Enter opens or
+  runs the selection, Ctrl+Enter opens a task/File in a second window, Escape
+  closes popups first and then the dialog, and the footer history arrows step
+  through committed searches. The Settings popover saves the current search,
+  toggles Show commands and Include archived items, and clears recent searches.
+  Saved and recent search persistence, query operators, preview strip,
+  Clear search filters, and every result type's open behaviour remain intact.
   Reference:
-  `target/ui-lab/palette/palette-commands.png`,
-  `palette-commands-search.png`, and `palette-command-selected.png`,
-  `target/ui-lab/task-actions/palette-task-actions.png`,
-  `target/ui-lab/palette-create/palette-new-space.png`,
-  `new-space.png`, `new-folder.png`, and
-  `target/ui-lab/palette-status/palette-status-choices.png`,
-  `palette-status-set.png`, and `palette-priority-choices.png`, and
-  `target/ui-lab/palette-move/palette-move-choices.png` and
-  `palette-task-moved.png`, and
-  `target/ui-lab/palette-subtask/palette-new-subtask.png`,
-  `palette-subtask-dialog.png`, and `palette-subtask-created.png`.
-- The rail **Search** item, `Ctrl/Cmd + J`, `Ctrl/Cmd + F`, `/`, the command
-  palette, or Enter in the top search field opens a global search overlay.
-  It ranks tasks, Docs, Whiteboards, Lists, Spaces, Goals, People, saved
-  views, and the Dashboard page, filters by type, and adds task filters for
-  Assignee, Status, Tag, and List with removable chips. Opening a Person result
-  switches to People with that profile selected; opening a View result applies
-  that saved view and its layout; the Dashboard result opens the overview page.
-  It supports arrow-key navigation and Enter to open, and closes with
-  Escape. The empty overlay lists up to six recent queries with a Clear action;
-  opening a result records the trimmed query, newest first, capped at eight
-  case-insensitive entries. A non-empty query offers **Save search**, which pins
-  it with the query as its name; the empty overlay then lists up to six saved
-  searches above the recent ones, each with a star icon, a click-to-apply row,
-  and a delete control. Saved searches persist in preferences, are trimmed and
-  de-duplicated case-insensitively, and cap at twenty entries. Query operators
-  `assignee:me`, `status:"Done"`, `tag:bug`, `list:"Work/Website/Design"`,
-  `due:today`, `due:overdue`, and `created:week` apply on top of the chips;
-  person names resolve to ids, and a filter-only query lists matching tasks
-  without extra text. Reference:
-  `target/ui-lab/search2/search-results.png`,
-  `target/ui-lab/search4/search-sections.png`,
-  `target/ui-lab/search7/search-assignee-filter.png`,
-  `target/ui-lab/search8/search-whiteboard.png`,
-  `target/ui-lab/recent-searches/recent-searches.png`, and
-  `target/ui-lab/saved-searches/saved-searches.png`. Operator evidence:
+  `target/clickup/pw-search-dialog.png`, `pw-search-typed.png`,
+  `pw-search-filter.png`, `pw-search-sort.png`, `pw-search-more-chips.png`,
+  `target/ui-lab/search-test/search-empty.png`, `search-typed.png`,
+  `search-filter.png`, `search-commands-slash.png`,
+  `target/ui-lab/search-test2/search-preview.png`, `search-kinds.png`,
+  `search-sort.png`, `search-gear.png`,
+  `target/ui-lab/search-test3/filter-assignee.png`,
+  `filter-task-types.png`, `chip-tasks.png`, and
+  `target/ui-lab/search-test4/filter-applied.png`, `saved-recents.png`.
+  Sidebar evidence: `target/ui-lab/review-new.png`,
+  `target/ui-lab/spaces-test/spaces-sidebar.png`,
+  `target/ui-lab/shell-pass2b.png`, `target/ui-lab/shell-test/more-menu.png`,
+  `planner-page.png`, `ctrl-k-command-bar.png`, and
+  `docs/ui-lab/clickup-shell.txt`. Operator evidence:
   `target/ui-lab/search-operators/search-operators.png`,
   `search-operators-assignee.png`, and `search-operators-due.png`. People
   evidence: `target/ui-lab/search-people/search-people.png` and
@@ -1333,16 +1423,12 @@ still TODO.
   `target/ui-lab/search-views/search-views.png` and `view-opened.png`.
   Dashboard evidence: `target/ui-lab/search-dashboard/search-dashboard.png` and
   `dashboard-opened.png`.
-- Settings → **Custom commands** stores up to twenty named palette entries.
+- Settings → **Custom commands** stores up to twenty named command entries.
   Each opens an external `https://`, `http://`, or `mailto:` link, or copies
-  saved text to the clipboard. Matching entries appear under **Custom** in the
-  command palette; running one opens the link or shows a copied toast.
+  saved text to the clipboard. Matching entries appear in the Command Bar's
+  Commands heading; running one opens the link or shows a copied toast.
   Reference: `target/ui-lab/custom-commands/custom-command-added.png` and
   `custom-command-run.png`.
-- The empty command palette lists up to six **Recent** commands ahead of the
-  curated set, newest first. Running a command records its label, case-insensitive
-  duplicates are removed, and custom command entries participate too. Reference:
-  `target/ui-lab/palette-recent/palette-recent.png`.
 - Task names rename in place from the row pencil. The static and editable text
   share the same 500-weight 14 px face and baseline, and the editor is rendered
   in a child UI that cannot advance the row cursor, so row height and text
@@ -1770,8 +1856,11 @@ short list below is the immediate sequence from that document.
    table, multi-select, drag handles, and ClickUp's exact context menus.
 6. **Board view.** Match ClickUp's lanes, card anatomy, add-card row, and drag
    ghost.
-7. **Command palette and settings.** Restyle to ClickUp's command bar and
-   settings pages; add shortcuts (`Ctrl J`, `Ctrl K`, `Ctrl N`, `Esc`).
+7. **Settings pages and desktop Command Bar hotkey.** The unified ClickUp
+   Command Bar surface, its `/` and `Ctrl+K`, `Ctrl+J`, `Ctrl+N`, and `Esc`
+   shortcuts, and the shell workspace-bar/rail/sidebar parity now ship (see
+   §2 and §7 of the TODO). Remaining: Settings page parity, built-in sidebar/rail
+   drag reorder, and the OS-global Command Bar hotkey.
 8. **Iconography.** Lucide is now the icon set (see `docs/credits.md`). ClickUp's
    rail uses 3D-style artwork; keep the Lucide glyphs but tune per-item colour
    and weight until the rail reads the same without copying ClickUp assets.
@@ -1815,9 +1904,9 @@ short list below is the immediate sequence from that document.
 
 ## Recent batches: hierarchy, task lifecycle, views, whole products
 
-- **Hierarchy & sidebar completion.** Spaces-sidebar multi-select
-  (Cmd/Ctrl+click, Shift+click ranges) with a bulk bar
-  (Archive/Duplicate/Delete), double-click rename on Space/Folder/List rows,
+- **Hierarchy & sidebar completion.** Sidebar list clicks navigate to the
+  list; rename, duplicate, archive, and delete live in each row's three-dot
+  menu (the sidebar multi-select bulk bar was removed). Double-click rename on Space/Folder/List rows,
   keyboard navigation (Up/Down/Left/Right with hover gating), Space
   drag-reorder (`space_order`), and Space colours in the list-editor picker.
   Labs: `sidebar-search.txt`, `sidebar-keyboard.txt`.

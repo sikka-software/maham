@@ -304,6 +304,15 @@ pub enum Priority {
     Urgent,
 }
 
+/// Display a numeric task rank without a trailing `.0` for whole numbers.
+pub fn format_rank(rank: f64) -> String {
+    if rank.fract() == 0.0 && rank.abs() < 1e15 {
+        format!("{}", rank as i64)
+    } else {
+        rank.to_string()
+    }
+}
+
 impl Priority {
     pub const ALL: [Priority; 5] = [
         Priority::Urgent,
@@ -2036,6 +2045,10 @@ pub struct Task {
     #[serde(default = "default_task_type")]
     pub task_type: String,
     pub priority: Priority,
+    /// Optional numeric importance / order of action. Higher means more
+    /// important; `None` is unranked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<f64>,
     pub tags: Vec<String>,
     /// Local assignee names. A person registry can resolve these to avatars
     /// later; the Markdown file stays readable without one.
@@ -2581,6 +2594,7 @@ impl Task {
             status_color: Status::Todo.default_color().to_owned(),
             task_type: default_task_type(),
             priority: Priority::None,
+            rank: None,
             tags: Vec::new(),
             assignees: Vec::new(),
             watchers: Vec::new(),
@@ -2867,6 +2881,25 @@ impl Task {
                     ),
                 ));
                 self.priority = priority;
+            }
+        }
+        if let Some(rank) = patch.rank {
+            let next = rank.filter(|value| value.is_finite());
+            if next != self.rank {
+                let message = match (self.rank, next) {
+                    (Some(old), Some(new)) => format!(
+                        "changed rank from {} to {}",
+                        format_rank(old),
+                        format_rank(new)
+                    ),
+                    (Some(_), None) => "cleared the rank".to_owned(),
+                    (None, Some(new)) => format!("set the rank to {}", format_rank(new)),
+                    (None, None) => String::new(),
+                };
+                if !message.is_empty() {
+                    self.activity.push(ActivityEntry::new("rank", message));
+                }
+                self.rank = next;
             }
         }
         if let Some(tags) = &patch.tags {
@@ -3564,6 +3597,8 @@ pub struct TaskPatch {
     pub status: Option<String>,
     pub task_type: Option<String>,
     pub priority: Option<Priority>,
+    /// `Some(None)` clears the numeric rank.
+    pub rank: Option<Option<f64>>,
     pub tags: Option<Vec<String>>,
     pub assignees: Option<Vec<String>>,
     pub watchers: Option<Vec<String>>,
@@ -3597,6 +3632,7 @@ impl TaskPatch {
             && self.status.is_none()
             && self.task_type.is_none()
             && self.priority.is_none()
+            && self.rank.is_none()
             && self.tags.is_none()
             && self.assignees.is_none()
             && self.watchers.is_none()
